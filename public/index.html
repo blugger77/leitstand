@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Leitstand</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='3' width='8' height='8' rx='2' fill='%238ea3c0'/%3E%3Crect x='13' y='3' width='8' height='8' rx='2' fill='%23596577'/%3E%3Crect x='3' y='13' width='8' height='8' rx='2' fill='%23596577'/%3E%3Crect x='13' y='13' width='8' height='8' rx='2' fill='%238ea3c0'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <link rel="stylesheet" href="style.css">
+  <script src="/vendor/sortable.min.js" defer></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div id="bg"><div id="bg-media"></div><div id="bg-dim"></div></div>
+
+  <div class="shell">
+    <header class="top">
+      <div id="clock" class="widget glass side"></div>
+      <div class="search-wrap">
+        <div class="search glass">
+          <svg viewBox="0 0 24 24" class="svg-icon"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"/></svg>
+          <input id="search" type="text" placeholder="Suchen oder einfach lostippen …" autocomplete="off" spellcheck="false">
+        </div>
+        <div id="search-results" class="glass"></div>
+      </div>
+      <div id="weather" class="widget glass side"></div>
+    </header>
+
+    <nav id="tabs" class="glass"></nav>
+    <main id="grid"></main>
+  </div>
+
+  <button id="edit-toggle" class="glass" title="Bearbeiten">
+    <svg viewBox="0 0 24 24" class="svg-icon"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>
+  </button>
+  <div id="editbar" class="glass"></div>
+  <div id="modals"></div>
+  <div id="toasts"></div>
+</body>
+</html>

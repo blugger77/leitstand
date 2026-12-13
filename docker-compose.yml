@@ -1,0 +1,23 @@
+services:
+  leitstand:
+    # Fertiges Image aus GitHub (wird bei jedem Push automatisch gebaut)
+    image: ghcr.io/blugger77/leitstand:latest
+    # Alternativ lokal aus dem Quellcode bauen: obige Zeile auskommentieren und diese aktivieren
+    # build: .
+    container_name: leitstand
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # Passwort für den Bearbeitungsmodus (Pflicht)
+      ADMIN_PASSWORD: "bitte-aendern"
+      # Optional: eigener Schlüssel für die Verschlüsselung der API-Keys.
+      # Ohne Angabe wird er automatisch in ./data/secret.key erzeugt.
+      # SECRET_KEY: "langer-zufaelliger-text"
+      # false = auch zum Ansehen ist eine Anmeldung nötig
+      PUBLIC_VIEW: "true"
+      # true, wenn Leitstand nur per https (z. B. über Nginx Proxy Manager) aufgerufen wird
+      SECURE_COOKIE: "false"
+      TZ: "Europe/Vienna"
+    volumes:
+      - ./data:/data

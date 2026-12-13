@@ -1,0 +1,896 @@
+import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, weatherIcon, weatherInfo } from './ui.js';
+import { TOOLS } from './tools.js';
+
+const ACCENTS = {
+  slate: { label: 'Schieferblau', color: '#8ea3c0' },
+  sage: { label: 'Salbei', color: '#93ab9b' },
+  sand: { label: 'Sand', color: '#bfa98a' },
+  rose: { label: 'Altrosa', color: '#b8959a' },
+  steel: { label: 'Stahl', color: '#98a4b0' },
+  lavender: { label: 'Lavendel', color: '#a59cc0' }
+};
+
+const state = {
+  settings: {},
+  tabs: [],
+  loggedIn: false,
+  edit: false,
+  tabId: null,
+  integrations: [],
+  status: {},
+  data: {},
+  weather: null
+};
+
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* ohne Speicher weiter */ } }
+};
+
+// ---------- Laden ----------
+
+async function loadBoard() {
+  try {
+    const board = await api('GET', '/api/board');
+    state.settings = board.settings;
+    state.tabs = board.tabs;
+    state.loggedIn = board.loggedIn;
+    if (!state.loggedIn) state.edit = false;
+    if (!state.tabs.some(t => t.id === state.tabId)) {
+      const saved = Number(store.get('leitstand.tab'));
+      state.tabId = state.tabs.some(t => t.id === saved) ? saved : state.tabs[0]?.id ?? null;
+    }
+    document.title = state.settings.title || 'Leitstand';
+    render();
+  } catch (err) {
+    if (err.status === 401) return showLogin(true);
+    toast(err.message, 'error');
+  }
+}
+
+async function refreshLive() {
+  if (!state.tabId) return;
+  const tab = state.tabId;
+  const [status, data] = await Promise.all([
+    api('GET', `/api/status?tab=${tab}`).catch(() => ({})),
+    api('GET', `/api/data?tab=${tab}`).catch(() => ({}))
+  ]);
+  Object.assign(state.status, status);
+  Object.assign(state.data, data);
+  paintLive();
+}
+
+async function refreshWeather() {
+  state.weather = await api('GET', '/api/weather').catch(() => null);
+  renderWeather();
+}
+
+// ---------- Darstellung ----------
+
+function applyTheme() {
+  const s = state.settings;
+  const root = document.documentElement.style;
+  root.setProperty('--accent', (ACCENTS[s.accent] || ACCENTS.slate).color);
+  root.setProperty('--glass-blur', `${s.glassBlur}px`);
+  root.setProperty('--card-alpha', String(s.cardOpacity / 100));
+  root.setProperty('--shadow-alpha', String(s.shadow / 100 * 0.55));
+  root.setProperty('--bg-dim', String(s.backgroundDim / 100));
+  root.setProperty('--bg-blur', `${s.backgroundBlur}px`);
+}
+
+let currentBackground = null;
+function renderBackground() {
+  const bg = state.settings.background || '';
+  if (bg === currentBackground) return;
+  currentBackground = bg;
+  const media = document.getElementById('bg-media');
+  media.replaceChildren();
+  if (!bg) return;
+  if (/\.(mp4|webm)(\?|$)/i.test(bg)) {
+    const video = h('video', { autoplay: true, muted: true, loop: true, playsInline: true, src: bg });
+    video.muted = true;
+    media.append(video);
+    video.play().catch(() => {});
+  } else {
+    media.append(h('div', { class: 'bg-image', style: { backgroundImage: `url("${bg.replace(/"/g, '%22')}")` } }));
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  const video = document.querySelector('#bg-media video');
+  if (!video) return;
+  if (document.hidden) video.pause(); else video.play().catch(() => {});
+});
+
+function render() {
+  applyTheme();
+  renderBackground();
+  renderClock(true);
+  renderWeather();
+  renderTabs();
+  renderGrid();
+  renderEditBar();
+  paintLive();
+}
+
+// Uhr
+let lastMinute = '';
+function renderClock(force = false) {
+  const el = document.getElementById('clock');
+  if (!state.settings.showClock) {
+    el.classList.add('hidden-widget');
+    el.replaceChildren();
+    lastMinute = '';
+    return;
+  }
+  el.classList.remove('hidden-widget');
+  const now = new Date();
+  const minute = now.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' });
+  if (!force && minute === lastMinute) return;
+  lastMinute = minute;
+  el.replaceChildren(
+    h('div', { class: 'clock-time' }, minute),
+    h('div', { class: 'clock-date' }, now.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })));
+}
+
+// Wetter
+function renderWeather() {
+  const el = document.getElementById('weather');
+  const w = state.weather;
+  if (!w || w.error || !w.current) {
+    el.classList.add('hidden-widget');
+    el.replaceChildren();
+    return;
+  }
+  el.classList.remove('hidden-widget');
+  const temp = v => `${Math.round(v)}°`;
+  el.replaceChildren(
+    h('div', { class: 'weather-now' },
+      weatherIcon(w.current.code, w.current.isDay),
+      h('div', {},
+        h('div', { class: 'weather-temp' }, temp(w.current.temp)),
+        h('div', { class: 'weather-text' }, [w.name, weatherInfo(w.current.code).text].filter(Boolean).join(' · ')))),
+    h('div', { class: 'weather-days' }, w.days.map(d =>
+      h('div', { class: 'weather-day', title: d.rain !== null && d.rain !== undefined ? `Niederschlag ${d.rain} %` : '' },
+        h('div', { class: 'wd-name' }, new Date(d.date).toLocaleDateString('de-AT', { weekday: 'short' }).replace('.', '')),
+        weatherIcon(d.code, true),
+        h('div', { class: 'wd-temp' }, `${temp(d.max)} / ${temp(d.min)}`)))));
+}
+
+// Tabs
+function renderTabs() {
+  const nav = document.getElementById('tabs');
+  nav.replaceChildren();
+  if (state.tabs.length <= 1 && !state.edit) {
+    nav.classList.add('hidden');
+    return;
+  }
+  nav.classList.remove('hidden');
+  const list = h('div', { class: 'tab-list' }, state.tabs.map(tab =>
+    h('button', {
+      class: `tab${tab.id === state.tabId ? ' active' : ''}`,
+      dataset: { id: tab.id },
+      onclick: () => selectTab(tab.id)
+    }, tab.name,
+    state.edit ? h('span', { class: 'tab-edit', title: 'Tab bearbeiten', onclick: e => { e.stopPropagation(); openTabForm(tab); } }, svgIcon('pencil')) : null)));
+  nav.append(list);
+  if (state.edit) {
+    nav.append(h('button', { class: 'tab add', onclick: () => openTabForm() }, svgIcon('plus'), 'Tab'));
+    Sortable.create(list, {
+      animation: 160,
+      onEnd: () => reorder('tabs', 0, list)
+    });
+  }
+}
+
+function selectTab(id) {
+  state.tabId = id;
+  store.set('leitstand.tab', String(id));
+  renderTabs();
+  renderGrid();
+  paintLive();
+  refreshLive();
+}
+
+function currentTab() {
+  return state.tabs.find(t => t.id === state.tabId);
+}
+
+function effectiveColumns(tab) {
+  const fit = Math.max(1, Math.floor((window.innerWidth - 64) / 300));
+  return Math.min(tab?.columns || 4, fit);
+}
+
+// Gruppen und Kacheln
+function renderGrid() {
+  const grid = document.getElementById('grid');
+  grid.replaceChildren();
+  const tab = currentTab();
+
+  if (!state.tabs.length) {
+    grid.style.gridTemplateColumns = '1fr';
+    grid.append(h('div', { class: 'empty glass' },
+      h('h2', {}, 'Willkommen im Leitstand'),
+      h('p', {}, 'Noch ist alles leer. Übernimm deine GetHomepage-Konfiguration oder lege den ersten Tab an.'),
+      h('div', { class: 'empty-actions' },
+        h('button', { class: 'btn primary', onclick: () => requireEdit(openImport) }, svgIcon('import'), 'Aus GetHomepage importieren'),
+        h('button', { class: 'btn', onclick: () => requireEdit(() => openTabForm()) }, svgIcon('plus'), 'Tab anlegen'))));
+    return;
+  }
+
+  const cols = effectiveColumns(tab);
+  grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+
+  for (const group of tab?.groups || []) grid.append(groupEl(group, cols));
+
+  if (state.edit) {
+    grid.append(h('button', { class: 'add-group', onclick: () => openGroupForm(null) }, svgIcon('plus'), 'Gruppe hinzufügen'));
+    Sortable.create(grid, {
+      animation: 160,
+      handle: '.group-head',
+      draggable: '.group',
+      onEnd: () => reorder('groups', state.tabId, grid)
+    });
+  }
+}
+
+function groupEl(group, cols) {
+  const isRow = group.layout === 'row';
+  const list = h('div', {
+    class: `tile-list${isRow ? ' row' : ''}`,
+    dataset: { group: group.id },
+    style: isRow ? { gridTemplateColumns: `repeat(${Math.min(group.columns, Math.max(1, cols * 2))}, minmax(0, 1fr))` } : {}
+  }, group.tiles.map(tileEl));
+
+  if (state.edit) {
+    list.append(h('button', { class: 'add-tile', onclick: () => openTileForm(null, group.id) }, svgIcon('plus'), 'Kachel'));
+    Sortable.create(list, {
+      group: 'tiles',
+      animation: 160,
+      draggable: '.tile',
+      onEnd: evt => {
+        reorder('tiles', Number(evt.to.dataset.group), evt.to);
+        if (evt.from !== evt.to) reorder('tiles', Number(evt.from.dataset.group), evt.from);
+      }
+    });
+  }
+
+  return h('section', { class: `group glass${isRow ? ' span-all' : ''}`, dataset: { id: group.id } },
+    h('div', { class: 'group-head' },
+      h('h2', {}, group.name),
+      state.edit ? h('div', { class: 'group-actions' },
+        h('button', { class: 'icon-btn', title: 'Kachel hinzufügen', onclick: () => openTileForm(null, group.id) }, svgIcon('plus')),
+        h('button', { class: 'icon-btn', title: 'Gruppe bearbeiten', onclick: () => openGroupForm(group) }, svgIcon('pencil'))) : null),
+    list);
+}
+
+function tileEl(t) {
+  const newTab = t.newTab ?? state.settings.newTab;
+  const isLink = !state.edit && t.kind !== 'tool' && t.url;
+  const tool = t.kind === 'tool' ? TOOLS[t.tool] : null;
+  const attrs = {
+    class: `tile ${t.kind}`,
+    dataset: { id: t.id },
+    title: t.url || ''
+  };
+  if (isLink) {
+    attrs.href = t.url;
+    if (newTab) { attrs.target = '_blank'; attrs.rel = 'noopener noreferrer'; }
+  }
+  if (state.edit) attrs.onclick = () => openTileForm(t.id, t.groupId);
+  else if (tool) attrs.onclick = () => openTool(t.tool, t.name);
+
+  const compact = t.kind === 'bookmark';
+  return h(isLink ? 'a' : 'div', attrs,
+    h('div', { class: 'tile-main' },
+      iconEl(t.icon || tool?.icon, t.name, compact ? 'sm' : 'md'),
+      h('div', { class: 'tile-text' },
+        h('div', { class: 'tile-name' }, t.name),
+        t.description && !compact ? h('div', { class: 'tile-desc' }, t.description) : null),
+      t.monitor !== 'none' ? h('span', { class: 'dot', dataset: { state: 'unknown' } }) : null,
+      state.edit && t.legacyType && !t.integration ? h('span', { class: 'badge', title: 'Widget aus GetHomepage übernommen – Integration noch nicht zugeordnet' }, t.legacyType) : null),
+    t.integration ? h('div', { class: 'stats' }) : null);
+}
+
+// Status-Punkte und Integrationswerte aktualisieren, ohne neu aufzubauen
+function paintLive() {
+  for (const el of document.querySelectorAll('#grid .tile')) {
+    const id = el.dataset.id;
+    const dot = el.querySelector('.dot');
+    const st = state.status[id];
+    if (dot && st) {
+      dot.dataset.state = st.state;
+      dot.title = st.state === 'up' ? `Erreichbar${st.ms !== null ? ` · ${st.ms} ms` : ''}` : `Nicht erreichbar · ${st.detail}`;
+    }
+    const stats = el.querySelector('.stats');
+    const d = state.data[id];
+    if (stats && d) {
+      if (d.error) {
+        stats.replaceChildren(h('div', { class: 'stat-error', title: d.error }, d.error));
+        stats.style.gridTemplateColumns = '';
+      } else {
+        stats.style.gridTemplateColumns = `repeat(${Math.max(1, d.values.length)}, minmax(0, 1fr))`;
+        stats.replaceChildren(...d.values.map(v =>
+          h('div', { class: 'stat' }, h('div', { class: 'stat-value' }, v.value), h('div', { class: 'stat-label' }, v.label))));
+      }
+    }
+  }
+}
+
+window.addEventListener('resize', () => {
+  const grid = document.getElementById('grid');
+  if (state.tabs.length) grid.style.gridTemplateColumns = `repeat(${effectiveColumns(currentTab())}, minmax(0, 1fr))`;
+});
+
+async function reorder(kind, parentId, container) {
+  const selector = kind === 'tabs' ? '.tab[data-id]' : kind === 'groups' ? '.group[data-id]' : '.tile[data-id]';
+  const ids = [...container.querySelectorAll(`:scope > ${selector}`)].map(el => Number(el.dataset.id));
+  try {
+    await api('POST', '/api/reorder', { kind, parentId, ids });
+    await loadBoard();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+// ---------- Suche / Schnellstart ----------
+
+function initSearch() {
+  const input = document.getElementById('search');
+  const results = document.getElementById('search-results');
+  let matches = [];
+  let selected = 0;
+
+  const allTiles = () => state.tabs.flatMap(tab => tab.groups.flatMap(g => g.tiles.map(t => ({ ...t, tabName: tab.name, groupName: g.name }))));
+
+  const open = item => {
+    if (item.kind === 'tool') return openTool(item.tool, item.name);
+    if (!item.url) return;
+    if (item.newTab ?? state.settings.newTab) window.open(item.url, '_blank', 'noopener');
+    else location.href = item.url;
+  };
+
+  const paint = () => {
+    results.replaceChildren();
+    const q = input.value.trim();
+    if (!q) { results.classList.remove('open'); return; }
+    results.classList.add('open');
+    matches.forEach((m, i) => results.append(
+      h('div', { class: `result${i === selected ? ' selected' : ''}`, onmousedown: e => { e.preventDefault(); open(m); clear(); } },
+        iconEl(m.icon || TOOLS[m.tool]?.icon, m.name, 'sm'),
+        h('div', { class: 'result-text' },
+          h('div', {}, m.name),
+          h('div', { class: 'muted small' }, `${m.tabName} · ${m.groupName}`)))));
+    results.append(h('div', { class: `result web${selected === matches.length ? ' selected' : ''}`, onmousedown: e => { e.preventDefault(); webSearch(q); } },
+      svgIcon('search'), h('div', {}, `Im Web suchen: „${q}“`)));
+  };
+
+  const webSearch = q => {
+    const url = (state.settings.searchUrl || 'https://duckduckgo.com/?q=') + encodeURIComponent(q);
+    if (state.settings.newTab) window.open(url, '_blank', 'noopener'); else location.href = url;
+    clear();
+  };
+
+  const clear = () => { input.value = ''; matches = []; paint(); input.blur(); };
+
+  input.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    matches = q ? allTiles().filter(t => [t.name, t.description, t.url].some(v => (v || '').toLowerCase().includes(q))).slice(0, 7) : [];
+    selected = 0;
+    paint();
+  });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { selected = Math.min(matches.length, selected + 1); paint(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { selected = Math.max(0, selected - 1); paint(); e.preventDefault(); }
+    else if (e.key === 'Enter') {
+      if (selected < matches.length) { open(matches[selected]); clear(); }
+      else if (input.value.trim()) webSearch(input.value.trim());
+    } else if (e.key === 'Escape') clear();
+  });
+  input.addEventListener('blur', () => setTimeout(() => results.classList.remove('open'), 150));
+  input.addEventListener('focus', () => { if (input.value.trim()) results.classList.add('open'); });
+
+  // Einfach lostippen: Tastatureingaben landen automatisch in der Suche
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    if (document.getElementById('modals').children.length) return;
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    input.focus();
+  });
+}
+
+// ---------- Tools ----------
+
+function openTool(id, title) {
+  const tool = TOOLS[id];
+  if (!tool) return toast('Tool nicht gefunden', 'error');
+  const body = h('div', { class: 'tool' });
+  openModal({ title: title || tool.name, body });
+  tool.render(body);
+}
+
+// ---------- Bearbeitungsmodus ----------
+
+async function requireEdit(then) {
+  if (state.loggedIn) {
+    if (!state.edit) { state.edit = true; render(); }
+    then?.();
+    return;
+  }
+  showLogin(false, () => { state.edit = true; render(); then?.(); });
+}
+
+function showLogin(forView, after) {
+  const input = h('input', { type: 'password', placeholder: 'Passwort', autocomplete: 'current-password' });
+  const submit = async () => {
+    try {
+      await api('POST', '/api/auth/login', { password: input.value });
+      modal.close();
+      state.loggedIn = true;
+      if (forView) await loadBoard();
+      if (!state.integrations.length) state.integrations = await api('GET', '/api/integrations').catch(() => []);
+      after?.();
+    } catch (err) {
+      toast(err.message, 'error');
+      input.select();
+    }
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+  const modal = openModal({
+    title: forView ? 'Anmelden' : 'Bearbeiten – Anmelden',
+    body: h('div', { class: 'field' }, input),
+    footer: [h('button', { class: 'btn primary', onclick: submit }, 'Anmelden')]
+  });
+  setTimeout(() => input.focus(), 50);
+}
+
+function renderEditBar() {
+  const bar = document.getElementById('editbar');
+  const toggle = document.getElementById('edit-toggle');
+  bar.replaceChildren();
+  bar.classList.toggle('show', state.edit);
+  toggle.classList.toggle('hidden', state.edit);
+  if (!state.edit) return;
+  bar.append(
+    h('span', { class: 'editbar-title' }, 'Bearbeitungsmodus'),
+    h('button', { class: 'btn', onclick: () => openTabForm() }, svgIcon('plus'), 'Tab'),
+    h('button', { class: 'btn', onclick: () => openGroupForm(null), disabled: !state.tabs.length }, svgIcon('plus'), 'Gruppe'),
+    h('button', { class: 'btn', onclick: openImport }, svgIcon('import'), 'Import'),
+    h('button', { class: 'btn', onclick: openSettings }, svgIcon('palette'), 'Design'),
+    h('button', { class: 'btn', title: 'Abmelden', onclick: logout }, svgIcon('logout')),
+    h('button', { class: 'btn primary', onclick: () => { state.edit = false; render(); } }, svgIcon('check'), 'Fertig'));
+}
+
+async function logout() {
+  await api('POST', '/api/auth/logout').catch(() => {});
+  state.loggedIn = false;
+  state.edit = false;
+  render();
+}
+
+// Formular-Bausteine
+function field(label, control, help) {
+  return h('div', { class: 'field' }, h('label', {}, label), control, help ? h('div', { class: 'help' }, help) : null);
+}
+const textInput = (value, attrs = {}) => h('input', { type: 'text', value: value ?? '', ...attrs });
+function selectInput(options, value) {
+  const sel = h('select', {}, options.map(([v, l]) => h('option', { value: v }, l)));
+  sel.value = value ?? options[0]?.[0];
+  return sel;
+}
+function checkInput(label, checked) {
+  const input = h('input', { type: 'checkbox', checked: !!checked });
+  return { el: h('label', { class: 'check' }, input, h('span', {}, label)), input };
+}
+
+// Tab
+function openTabForm(tab) {
+  const name = textInput(tab?.name, { placeholder: 'z. B. Privat' });
+  const cols = selectInput([1, 2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} Spalten`]), String(tab?.columns || 4));
+  const save = async () => {
+    try {
+      const body = { name: name.value, columns: Number(cols.value) };
+      if (tab) await api('PUT', `/api/tabs/${tab.id}`, body);
+      else state.tabId = (await api('POST', '/api/tabs', body)).id;
+      modal.close();
+      await loadBoard();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  const remove = async () => {
+    if (!await confirmDialog({ message: `Tab „${tab.name}“ mit allen Gruppen und Kacheln löschen?` })) return;
+    await api('DELETE', `/api/tabs/${tab.id}`);
+    modal.close();
+    await loadBoard();
+  };
+  const modal = openModal({
+    title: tab ? 'Tab bearbeiten' : 'Neuer Tab',
+    body: [field('Name', name), field('Spalten (auf breiten Bildschirmen)', cols)],
+    footer: [
+      tab ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
+      h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
+  });
+  setTimeout(() => name.focus(), 50);
+}
+
+// Gruppe
+function openGroupForm(group) {
+  const name = textInput(group?.name, { placeholder: 'z. B. Netzwerk' });
+  const tabSel = selectInput(state.tabs.map(t => [String(t.id), t.name]), String(state.tabId));
+  const layout = selectInput([['column', 'Liste (untereinander)'], ['row', 'Zeile (volle Breite)']], group?.layout || 'column');
+  const cols = selectInput([2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} Spalten`]), String(group?.columns || 4));
+  const colsField = field('Spalten in der Zeile', cols);
+  const syncLayout = () => { colsField.style.display = layout.value === 'row' ? '' : 'none'; };
+  layout.addEventListener('change', syncLayout);
+  syncLayout();
+
+  const save = async () => {
+    try {
+      const body = { name: name.value, layout: layout.value, columns: Number(cols.value), tabId: Number(tabSel.value) };
+      if (group) await api('PUT', `/api/groups/${group.id}`, body);
+      else await api('POST', '/api/groups', body);
+      modal.close();
+      await loadBoard();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  const remove = async () => {
+    if (!await confirmDialog({ message: `Gruppe „${group.name}“ mit allen Kacheln löschen?` })) return;
+    await api('DELETE', `/api/groups/${group.id}`);
+    modal.close();
+    await loadBoard();
+  };
+  const modal = openModal({
+    title: group ? 'Gruppe bearbeiten' : 'Neue Gruppe',
+    body: [field('Name', name), field('Tab', tabSel), field('Darstellung', layout), colsField],
+    footer: [
+      group ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
+      h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
+  });
+  setTimeout(() => name.focus(), 50);
+}
+
+// Kachel
+async function openTileForm(tileId, groupId) {
+  if (!state.integrations.length) state.integrations = await api('GET', '/api/integrations').catch(() => []);
+  let tile = null;
+  if (tileId) {
+    try { tile = await api('GET', `/api/tiles/${tileId}`); } catch (err) { return toast(err.message, 'error'); }
+  }
+
+  const kind = selectInput([['service', 'Dienst'], ['bookmark', 'Lesezeichen'], ['tool', 'Tool']], tile?.kind || 'service');
+  const name = textInput(tile?.name, { placeholder: 'z. B. Proxmox' });
+  const description = textInput(tile?.description, { placeholder: 'kurze Beschreibung (optional)' });
+  const url = textInput(tile?.url, { placeholder: 'https://…', type: 'url' });
+  const icon = textInput(tile?.icon, { placeholder: 'proxmox · mdi-router · si-plex · https://…' });
+  const iconPreview = h('div', { class: 'icon-preview' });
+  const paintIcon = () => iconPreview.replaceChildren(iconEl(icon.value || TOOLS[toolSel.value]?.icon, name.value || '?', 'md'));
+  const newTab = selectInput([['default', 'Standard (laut Design)'], ['new', 'Neuer Tab'], ['same', 'Gleicher Tab']],
+    tile?.newTab === true ? 'new' : tile?.newTab === false ? 'same' : 'default');
+
+  const monitor = selectInput([['none', 'Keine'], ['http', 'HTTP-Abfrage'], ['ping', 'Ping']], tile?.monitor || 'none');
+  const monitorUrl = textInput(tile?.monitorUrl, { placeholder: 'leer = Link der Kachel' });
+  const insecure = checkInput('Zertifikat nicht prüfen (selbst signiert)', tile?.insecure);
+  const monitorFields = h('div', { class: 'sub' }, field('Prüfziel (URL oder Host)', monitorUrl), insecure.el);
+
+  const toolSel = selectInput(Object.entries(TOOLS).map(([id, t]) => [id, t.name]), tile?.tool || 'password');
+  const toolField = field('Tool', toolSel);
+
+  const integration = selectInput([['', 'Keine'], ...state.integrations.map(i => [i.id, i.name])], tile?.integration || '');
+  const refresh = selectInput([[10, '10 Sekunden'], [30, '30 Sekunden'], [60, '1 Minute'], [300, '5 Minuten'], [900, '15 Minuten']].map(([v, l]) => [String(v), l]), String(tile?.refresh || 30));
+  const configBox = h('div', { class: 'sub' });
+  const testResult = h('div', { class: 'test-result' });
+  let configInputs = {};
+
+  const renderConfig = () => {
+    configInputs = {};
+    configBox.replaceChildren();
+    testResult.replaceChildren();
+    const def = state.integrations.find(i => i.id === integration.value);
+    if (!def) { configBox.style.display = 'none'; return; }
+    configBox.style.display = '';
+    if (def.description) configBox.append(h('p', { class: 'help' }, def.description));
+    const sameIntegration = tile?.integration === def.id;
+    for (const f of def.fields) {
+      const value = sameIntegration ? tile.config?.[f.key] : undefined;
+      const isSet = sameIntegration && tile.secretsSet?.includes(f.key);
+      let control;
+      if (f.type === 'checkbox') {
+        const c = checkInput(f.label, value);
+        configInputs[f.key] = () => c.input.checked;
+        configBox.append(c.el);
+        continue;
+      }
+      if (f.type === 'textarea') control = h('textarea', { rows: 3, placeholder: isSet ? 'gespeichert – leer lassen zum Beibehalten' : (f.placeholder || '') }, value ?? '');
+      else if (f.type === 'select') control = selectInput(f.options.map(o => [o, o]), value);
+      else control = h('input', {
+        type: f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text',
+        value: value ?? '',
+        placeholder: isSet ? 'gespeichert – leer lassen zum Beibehalten' : (f.placeholder || ''),
+        autocomplete: 'off'
+      });
+      configInputs[f.key] = () => control.value;
+      configBox.append(field(f.label + (f.required ? ' *' : ''), control, f.help));
+    }
+    configBox.append(field('Aktualisierung', refresh),
+      h('div', { class: 'test-row' }, h('button', { class: 'btn', onclick: testIntegration }, 'Verbindung testen'), testResult));
+  };
+
+  const collect = () => ({
+    kind: kind.value,
+    name: name.value,
+    description: description.value,
+    url: url.value,
+    icon: icon.value,
+    newTab: newTab.value === 'default' ? null : newTab.value === 'new',
+    monitor: kind.value === 'tool' ? 'none' : monitor.value,
+    monitorUrl: monitorUrl.value,
+    insecure: insecure.input.checked,
+    tool: toolSel.value,
+    integration: kind.value === 'service' ? integration.value || null : null,
+    refresh: Number(refresh.value),
+    config: Object.fromEntries(Object.entries(configInputs).map(([k, get]) => [k, get()])),
+    groupId
+  });
+
+  async function testIntegration() {
+    testResult.replaceChildren(h('span', { class: 'muted' }, 'Teste …'));
+    try {
+      const r = await api('POST', '/api/integrations/test', { ...collect(), id: tile?.id });
+      testResult.replaceChildren(r.error
+        ? h('span', { class: 'error-text' }, r.error)
+        : h('span', { class: 'ok-text' }, r.values.map(v => `${v.label}: ${v.value}`).join(' · ') || 'OK'));
+    } catch (err) {
+      testResult.replaceChildren(h('span', { class: 'error-text' }, err.message));
+    }
+  }
+
+  const linkFields = [field('Link', url), field('Öffnen in', newTab)];
+  const monitorField = field('Überwachung', monitor);
+  const integrationField = field('Integration', integration);
+  const sync = () => {
+    const k = kind.value;
+    linkFields.forEach(f => { f.style.display = k === 'tool' ? 'none' : ''; });
+    toolField.style.display = k === 'tool' ? '' : 'none';
+    monitorField.style.display = k === 'tool' ? 'none' : '';
+    monitorFields.style.display = k !== 'tool' && monitor.value !== 'none' ? '' : 'none';
+    insecure.el.style.display = monitor.value === 'http' ? '' : 'none';
+    integrationField.style.display = k === 'service' ? '' : 'none';
+    configBox.style.display = k === 'service' && integration.value ? '' : 'none';
+    paintIcon();
+  };
+  kind.addEventListener('change', sync);
+  monitor.addEventListener('change', sync);
+  toolSel.addEventListener('change', () => { if (!name.value) name.value = TOOLS[toolSel.value].name; sync(); });
+  integration.addEventListener('change', () => { renderConfig(); sync(); });
+  icon.addEventListener('input', paintIcon);
+  name.addEventListener('input', paintIcon);
+
+  const legacyNote = tile?.legacy && !tile.integration ? h('div', { class: 'note' },
+    h('strong', {}, `Aus GetHomepage übernommen: Widget „${tile.legacy.type}“`),
+    h('div', {}, `Gespeicherte Einstellungen: ${tile.legacy.keys.join(', ') || '–'}. Sobald die passende Integration verfügbar ist, kann sie hier ausgewählt werden.`)) : null;
+
+  const save = async () => {
+    try {
+      if (tile) await api('PUT', `/api/tiles/${tile.id}`, collect());
+      else await api('POST', '/api/tiles', collect());
+      modal.close();
+      delete state.data[tile?.id];
+      await loadBoard();
+      refreshLive();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  const remove = async () => {
+    if (!await confirmDialog({ message: `Kachel „${tile.name}“ löschen?` })) return;
+    await api('DELETE', `/api/tiles/${tile.id}`);
+    modal.close();
+    await loadBoard();
+  };
+
+  const modal = openModal({
+    title: tile ? 'Kachel bearbeiten' : 'Neue Kachel',
+    wide: true,
+    body: h('div', { class: 'form-grid' },
+      h('div', { class: 'form-col' },
+        field('Typ', kind), toolField,
+        h('div', { class: 'name-row' }, iconPreview, field('Name', name)),
+        field('Beschreibung', description),
+        ...linkFields,
+        field('Icon', icon, 'Name aus den Dashboard-Icons (z. B. proxmox), mdi-… (Material Design), si-… (Simple Icons) oder eine Bild-URL')),
+      h('div', { class: 'form-col' },
+        legacyNote,
+        monitorField, monitorFields,
+        integrationField, configBox)),
+    footer: [
+      tile ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
+      h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
+  });
+  renderConfig();
+  sync();
+  setTimeout(() => name.focus(), 50);
+}
+
+// Import
+function openImport() {
+  const files = {};
+  const picker = (key, label) => {
+    const status = h('span', { class: 'muted small' }, 'keine Datei');
+    const input = h('input', {
+      type: 'file', accept: '.yaml,.yml,.txt',
+      onchange: async e => {
+        const f = e.target.files[0];
+        files[key] = f ? await f.text() : undefined;
+        status.textContent = f ? f.name : 'keine Datei';
+      }
+    });
+    return field(label, h('div', { class: 'file-row' }, input, status));
+  };
+  const replace = checkInput('Bestehende Tabs, Gruppen und Kacheln ersetzen', false);
+
+  const run = async () => {
+    if (replace.input.checked && state.tabs.length &&
+      !await confirmDialog({ message: 'Alle bestehenden Tabs, Gruppen und Kacheln werden gelöscht und durch den Import ersetzt.', confirmText: 'Ersetzen' })) return;
+    try {
+      const r = await api('POST', '/api/import', { ...files, replace: replace.input.checked });
+      modal.close();
+      state.tabId = null;
+      await loadBoard();
+      refreshLive();
+      const widgets = Object.entries(r.widgets).map(([k, v]) => `${k} (${v})`).join(', ');
+      openModal({
+        title: 'Import abgeschlossen',
+        body: h('div', { class: 'kv' },
+          h('div', { class: 'kv-key' }, 'Neue Tabs'), h('div', { class: 'kv-val' }, String(r.tabs)),
+          h('div', { class: 'kv-key' }, 'Gruppen'), h('div', { class: 'kv-val' }, String(r.groups)),
+          h('div', { class: 'kv-key' }, 'Dienste'), h('div', { class: 'kv-val' }, String(r.services)),
+          h('div', { class: 'kv-key' }, 'Lesezeichen'), h('div', { class: 'kv-val' }, String(r.bookmarks)),
+          h('div', { class: 'kv-key' }, 'Widgets gemerkt'), h('div', { class: 'kv-val' }, widgets || '–'))
+      });
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  const modal = openModal({
+    title: 'Aus GetHomepage importieren',
+    body: [
+      h('p', { class: 'help' }, 'Die Dateien liegen im config-Ordner von GetHomepage. Der Import läuft komplett auf deinem Server – API-Keys aus Widgets werden verschlüsselt gespeichert.'),
+      picker('settings', 'settings.yaml (Tabs und Layout)'),
+      picker('services', 'services.yaml'),
+      picker('bookmarks', 'bookmarks.yaml'),
+      replace.el],
+    footer: [
+      h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: run }, svgIcon('import'), 'Importieren')]
+  });
+}
+
+// Design-Einstellungen mit Live-Vorschau
+async function openSettings() {
+  const original = { ...state.settings };
+  const s = state.settings;
+  let saved = false;
+  const preview = () => { applyTheme(); renderBackground(); renderClock(true); };
+
+  const title = textInput(s.title);
+  const accentRow = h('div', { class: 'swatches' });
+  const paintSwatches = () => accentRow.replaceChildren(...Object.entries(ACCENTS).map(([id, a]) =>
+    h('button', { class: `swatch${s.accent === id ? ' active' : ''}`, title: a.label, style: { background: a.color }, onclick: () => { s.accent = id; paintSwatches(); preview(); } })));
+  paintSwatches();
+
+  const slider = (key, label, min, max, unit = '') => {
+    const value = h('span', { class: 'range-value' }, `${s[key]}${unit}`);
+    const input = h('input', { type: 'range', min, max, value: s[key], oninput: e => { s[key] = Number(e.target.value); value.textContent = `${s[key]}${unit}`; preview(); } });
+    return h('div', { class: 'field' }, h('label', {}, label, ' ', value), input);
+  };
+
+  const bgList = h('div', { class: 'bg-list' });
+  const bgUrl = textInput(/^https?:/.test(s.background) ? s.background : '', { placeholder: 'oder Bild-/Video-URL (https://…)' });
+  bgUrl.addEventListener('change', () => { s.background = bgUrl.value.trim(); preview(); paintBackgrounds(); });
+
+  async function paintBackgrounds() {
+    const list = await api('GET', '/api/backgrounds').catch(() => []);
+    const thumb = path => /\.(mp4|webm)$/i.test(path)
+      ? h('video', { src: path, muted: true, preload: 'metadata' })
+      : h('img', { src: path, alt: '', loading: 'lazy' });
+    bgList.replaceChildren(
+      h('button', { class: `bg-item none${!s.background ? ' active' : ''}`, onclick: () => { s.background = ''; preview(); paintBackgrounds(); } }, 'Kein Hintergrund'),
+      ...list.map(p => h('div', { class: `bg-item${s.background === p ? ' active' : ''}`, onclick: () => { s.background = p; bgUrl.value = ''; preview(); paintBackgrounds(); } },
+        thumb(p),
+        /\.(mp4|webm)$/i.test(p) ? h('span', { class: 'bg-tag' }, 'Video') : null,
+        h('button', {
+          class: 'bg-del', title: 'Löschen',
+          onclick: async e => {
+            e.stopPropagation();
+            if (!await confirmDialog({ message: 'Diesen Hintergrund löschen?' })) return;
+            await api('DELETE', `/api/backgrounds/${encodeURIComponent(p.split('/').pop())}`);
+            if (s.background === p) { s.background = ''; preview(); }
+            paintBackgrounds();
+          }
+        }, svgIcon('trash')))),
+      h('label', { class: 'bg-item upload' }, svgIcon('upload'), 'Hochladen',
+        h('input', { type: 'file', accept: 'image/*,video/mp4,video/webm', hidden: true, onchange: upload })));
+  }
+
+  async function upload(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    toast(`Lade ${file.name} hoch …`);
+    try {
+      const res = await fetch('/api/backgrounds', { method: 'POST', credentials: 'same-origin', headers: { 'X-Filename': file.name, 'Content-Type': 'application/octet-stream' }, body: file });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Upload fehlgeschlagen');
+      s.background = data.path;
+      preview();
+      paintBackgrounds();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  paintBackgrounds();
+
+  const showClock = checkInput('Uhr und Datum anzeigen', s.showClock);
+  showClock.input.addEventListener('change', () => { s.showClock = showClock.input.checked; preview(); });
+  const newTab = checkInput('Links standardmäßig in neuem Tab öffnen', s.newTab);
+  const weatherName = textInput(s.weatherName, { placeholder: 'z. B. Bad Hofgastein' });
+  const weatherLat = textInput(s.weatherLat, { placeholder: '47.17' });
+  const weatherLon = textInput(s.weatherLon, { placeholder: '13.10' });
+  const searchUrl = textInput(s.searchUrl);
+
+  const save = async () => {
+    try {
+      Object.assign(s, {
+        title: title.value,
+        newTab: newTab.input.checked,
+        weatherName: weatherName.value,
+        weatherLat: weatherLat.value,
+        weatherLon: weatherLon.value,
+        searchUrl: searchUrl.value
+      });
+      state.settings = await api('PUT', '/api/settings', s);
+      saved = true;
+      modal.close();
+      render();
+      refreshWeather();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  const modal = openModal({
+    title: 'Design & Einstellungen',
+    wide: true,
+    onClose: () => {
+      if (saved) return;
+      state.settings = original;
+      currentBackground = null;
+      render();
+    },
+    body: h('div', { class: 'form-grid' },
+      h('div', { class: 'form-col' },
+        field('Titel', title),
+        field('Akzentfarbe', accentRow),
+        field('Hintergrund', bgList),
+        h('div', { class: 'field' }, bgUrl),
+        slider('backgroundDim', 'Abdunklung', 0, 95, ' %'),
+        slider('backgroundBlur', 'Hintergrund-Unschärfe', 0, 30, ' px')),
+      h('div', { class: 'form-col' },
+        slider('glassBlur', 'Milchglas-Effekt', 0, 40, ' px'),
+        slider('cardOpacity', 'Deckkraft der Karten', 0, 90, ' %'),
+        slider('shadow', 'Schatten', 0, 100, ' %'),
+        showClock.el,
+        newTab.el,
+        h('div', { class: 'field-row' }, field('Wetter: Ort', weatherName), field('Breite', weatherLat), field('Länge', weatherLon)),
+        field('Websuche', searchUrl, 'Suchbegriff wird angehängt, z. B. https://www.google.com/search?q='))),
+    footer: [
+      h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
+  });
+}
+
+// ---------- Start ----------
+
+document.getElementById('edit-toggle').addEventListener('click', () => requireEdit());
+initSearch();
+loadBoard().then(() => {
+  refreshLive();
+  refreshWeather();
+});
+setInterval(() => renderClock(), 1000);
+setInterval(() => { if (!document.hidden) refreshLive(); }, 15_000);
+setInterval(() => { if (!document.hidden) refreshWeather(); }, 15 * 60_000);

@@ -1,0 +1,519 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { openDb, getSettings, saveSettings, transaction, DEFAULT_SETTINGS } from './db.js';
+import { loadKey, encrypt, decrypt, createAuth } from './security.js';
+import { request, requestJson, joinUrl } from './http.js';
+import * as format from './format.js';
+import { checkTile } from './monitor.js';
+import { loadIntegrations, describe } from './integrations/index.js';
+import { importHomepage } from './importer.js';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DATA_DIR = process.env.DATA_DIR || path.join(root, 'data');
+const BG_DIR = path.join(DATA_DIR, 'backgrounds');
+const PORT = Number(process.env.PORT || 3000);
+const PUBLIC_VIEW = (process.env.PUBLIC_VIEW ?? 'true') !== 'false';
+const SECURE_COOKIE = process.env.SECURE_COOKIE === 'true';
+
+if (!process.env.ADMIN_PASSWORD) {
+  console.error('Umgebungsvariable ADMIN_PASSWORD fehlt – ohne Passwort kein Bearbeitungsmodus.');
+  process.exit(1);
+}
+
+fs.mkdirSync(BG_DIR, { recursive: true });
+const db = openDb(DATA_DIR);
+const key = loadKey(DATA_DIR);
+const auth = createAuth(process.env.ADMIN_PASSWORD);
+const integrations = await loadIntegrations();
+const TOOLS = ['password', 'subnet'];
+const KINDS = ['service', 'bookmark', 'tool'];
+const MONITORS = ['none', 'http', 'ping'];
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '5mb' }));
+
+// ---------- Hilfsfunktionen ----------
+
+const isHttpUrl = v => !v || /^https?:\/\//i.test(String(v));
+const str = (v, max = 500) => String(v ?? '').trim().slice(0, max);
+const int = (v, def, min, max) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
+};
+const fail = (res, status, message) => res.status(status).json({ error: message });
+
+function requireAuth(req, res, next) {
+  if (auth.isLoggedIn(req)) return next();
+  fail(res, 401, 'Anmeldung erforderlich');
+}
+
+function requireView(req, res, next) {
+  if (PUBLIC_VIEW || auth.isLoggedIn(req)) return next();
+  fail(res, 401, 'Anmeldung erforderlich');
+}
+
+function publicTile(t) {
+  return {
+    id: t.id,
+    groupId: t.group_id,
+    kind: t.kind,
+    name: t.name,
+    description: t.description,
+    url: t.url,
+    icon: t.icon,
+    newTab: t.new_tab === null ? null : !!t.new_tab,
+    monitor: t.monitor,
+    tool: t.tool,
+    integration: t.integration,
+    legacyType: t.legacy_type
+  };
+}
+
+function loadBoard() {
+  const tabs = db.prepare('SELECT * FROM tabs ORDER BY sort, id').all();
+  const groups = db.prepare('SELECT * FROM groups ORDER BY sort, id').all();
+  const tiles = db.prepare('SELECT * FROM tiles ORDER BY sort, id').all();
+  return tabs.map(tab => ({
+    id: tab.id,
+    name: tab.name,
+    columns: tab.columns,
+    groups: groups.filter(g => g.tab_id === tab.id).map(g => ({
+      id: g.id,
+      name: g.name,
+      layout: g.layout,
+      columns: g.columns,
+      tiles: tiles.filter(t => t.group_id === g.id).map(publicTile)
+    }))
+  }));
+}
+
+function nextSort(table, column, parentId) {
+  const sql = column
+    ? `SELECT COALESCE(MAX(sort), -1) AS m FROM ${table} WHERE ${column} = ?`
+    : `SELECT COALESCE(MAX(sort), -1) AS m FROM ${table}`;
+  const row = column ? db.prepare(sql).get(parentId) : db.prepare(sql).get();
+  return row.m + 1;
+}
+
+// ---------- Zwischenspeicher für Status und Integrationsdaten ----------
+
+const statusCache = new Map();
+const dataCache = new Map();
+
+async function cached(cache, id, ttlMs, producer) {
+  const entry = cache.get(id);
+  if (entry?.result && Date.now() - entry.at < ttlMs) return entry.result;
+  if (entry?.pending) return entry.pending;
+  const pending = producer().then(result => {
+    cache.set(id, { at: Date.now(), result });
+    return result;
+  });
+  cache.set(id, { ...entry, pending });
+  return pending;
+}
+
+function invalidate(id) {
+  statusCache.delete(id);
+  dataCache.delete(id);
+}
+
+const integrationContext = {
+  request,
+  requestJson,
+  joinUrl,
+  format,
+  baseUrl: null
+};
+
+function runIntegration(tile) {
+  const integration = integrations.get(tile.integration);
+  if (!integration) return Promise.resolve({ error: 'Integration nicht gefunden' });
+  return cached(dataCache, tile.id, int(tile.refresh, 30, 5, 3600) * 1000, async () => {
+    try {
+      const config = decrypt(key, tile.config_enc) || {};
+      const ctx = { ...integrationContext, baseUrl: cfg => cfg.url || tile.url };
+      if (!ctx.baseUrl(config)) throw new Error('Keine URL angegeben');
+      const out = await integration.fetch(config, ctx);
+      return { values: (out?.values || []).slice(0, 6).map(v => ({ label: String(v.label), value: String(v.value) })) };
+    } catch (err) {
+      return { error: err.message };
+    }
+  });
+}
+
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const idx = i++;
+      results[idx] = await fn(items[idx]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+function tilesOfTab(tabId) {
+  return db.prepare('SELECT t.* FROM tiles t JOIN groups g ON g.id = t.group_id WHERE g.tab_id = ?').all(tabId);
+}
+
+// ---------- Öffentliche Endpunkte ----------
+
+app.get('/api/board', requireView, (req, res) => {
+  res.json({
+    settings: getSettings(db),
+    tabs: loadBoard(),
+    loggedIn: auth.isLoggedIn(req)
+  });
+});
+
+app.get('/api/status', requireView, async (req, res) => {
+  const tiles = tilesOfTab(int(req.query.tab, 0, 0, 1e9)).filter(t => t.monitor !== 'none');
+  const results = await mapLimit(tiles, 8, t => cached(statusCache, t.id, 30_000, () => checkTile(t)));
+  res.json(Object.fromEntries(tiles.map((t, i) => [t.id, results[i]])));
+});
+
+app.get('/api/data', requireView, async (req, res) => {
+  const tiles = tilesOfTab(int(req.query.tab, 0, 0, 1e9)).filter(t => t.integration);
+  const results = await mapLimit(tiles, 6, runIntegration);
+  res.json(Object.fromEntries(tiles.map((t, i) => [t.id, results[i]])));
+});
+
+app.get('/api/integrations', requireView, (req, res) => res.json(describe(integrations)));
+
+// Wetter über Open-Meteo (ohne API-Key), 15 Minuten zwischengespeichert
+const weatherCache = new Map();
+app.get('/api/weather', requireView, async (req, res) => {
+  const s = getSettings(db);
+  const lat = Number(String(s.weatherLat).replace(',', '.'));
+  const lon = Number(String(s.weatherLon).replace(',', '.'));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || (!s.weatherLat && !s.weatherLon)) return res.json(null);
+  const result = await cached(weatherCache, `${lat},${lon}`, 15 * 60_000, async () => {
+    try {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
+        + '&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m'
+        + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+        + '&timezone=auto&forecast_days=4';
+      const d = await requestJson(url, { timeout: 8000 });
+      return {
+        name: s.weatherName,
+        current: {
+          temp: d.current?.temperature_2m,
+          feels: d.current?.apparent_temperature,
+          code: d.current?.weather_code,
+          isDay: !!d.current?.is_day,
+          wind: d.current?.wind_speed_10m
+        },
+        days: (d.daily?.time || []).slice(1, 4).map((date, i) => ({
+          date,
+          code: d.daily.weather_code[i + 1],
+          max: d.daily.temperature_2m_max[i + 1],
+          min: d.daily.temperature_2m_min[i + 1],
+          rain: d.daily.precipitation_probability_max?.[i + 1]
+        }))
+      };
+    } catch (err) {
+      return { error: err.message };
+    }
+  });
+  if (result?.error) weatherCache.delete(`${lat},${lon}`);
+  res.json(result);
+});
+
+app.get('/api/backgrounds', requireView, (req, res) => {
+  const files = fs.readdirSync(BG_DIR).filter(f => /\.(jpe?g|png|webp|gif|avif|mp4|webm)$/i.test(f)).sort();
+  res.json(files.map(f => `/backgrounds/${f}`));
+});
+
+app.use('/backgrounds', requireView, express.static(BG_DIR, { maxAge: '7d' }));
+
+// ---------- Anmeldung ----------
+
+let failedLogins = 0;
+app.post('/api/auth/login', async (req, res) => {
+  if (!auth.checkPassword(req.body?.password)) {
+    failedLogins++;
+    await new Promise(r => setTimeout(r, Math.min(5000, 500 * failedLogins)));
+    return fail(res, 401, 'Passwort falsch');
+  }
+  failedLogins = 0;
+  auth.login(res, SECURE_COOKIE);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  auth.logout(req, res);
+  res.json({ ok: true });
+});
+
+// ---------- Bearbeiten (nur angemeldet) ----------
+
+app.put('/api/settings', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const values = {};
+  for (const [k, def] of Object.entries(DEFAULT_SETTINGS)) {
+    if (!(k in b)) continue;
+    if (typeof def === 'boolean') values[k] = !!b[k];
+    else if (typeof def === 'number') values[k] = int(b[k], def, 0, 100);
+    else values[k] = str(b[k], 300);
+  }
+  if (values.searchUrl && !isHttpUrl(values.searchUrl)) return fail(res, 400, 'Such-URL muss mit http(s) beginnen');
+  if (values.background && !isHttpUrl(values.background) && !values.background.startsWith('/backgrounds/')) {
+    return fail(res, 400, 'Ungültiger Hintergrund');
+  }
+  saveSettings(db, values);
+  res.json(getSettings(db));
+});
+
+app.post('/api/backgrounds', requireAuth, express.raw({ type: '*/*', limit: '300mb' }), (req, res) => {
+  const original = str(req.headers['x-filename'], 120);
+  const ext = path.extname(original).toLowerCase();
+  if (!/^\.(jpe?g|png|webp|gif|avif|mp4|webm)$/.test(ext)) return fail(res, 400, 'Erlaubt: JPG, PNG, WebP, GIF, AVIF, MP4, WebM');
+  if (!req.body?.length) return fail(res, 400, 'Leere Datei');
+  const base = path.basename(original, ext).replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 60) || 'hintergrund';
+  const name = `${base}-${crypto.randomBytes(3).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(BG_DIR, name), req.body);
+  res.json({ path: `/backgrounds/${name}` });
+});
+
+app.delete('/api/backgrounds/:name', requireAuth, (req, res) => {
+  const name = path.basename(req.params.name);
+  const file = path.join(BG_DIR, name);
+  if (fs.existsSync(file)) fs.unlinkSync(file);
+  const settings = getSettings(db);
+  if (settings.background === `/backgrounds/${name}`) saveSettings(db, { background: '' });
+  res.json({ ok: true });
+});
+
+// Tabs
+app.post('/api/tabs', requireAuth, (req, res) => {
+  const name = str(req.body?.name, 80);
+  if (!name) return fail(res, 400, 'Name fehlt');
+  const id = db.prepare('INSERT INTO tabs (name, sort, columns) VALUES (?, ?, ?)')
+    .run(name, nextSort('tabs'), int(req.body?.columns, 4, 1, 8)).lastInsertRowid;
+  res.json({ id: Number(id) });
+});
+
+app.put('/api/tabs/:id', requireAuth, (req, res) => {
+  const name = str(req.body?.name, 80);
+  if (!name) return fail(res, 400, 'Name fehlt');
+  db.prepare('UPDATE tabs SET name = ?, columns = ? WHERE id = ?').run(name, int(req.body?.columns, 4, 1, 8), int(req.params.id, 0, 0, 1e9));
+  res.json({ ok: true });
+});
+
+app.delete('/api/tabs/:id', requireAuth, (req, res) => {
+  db.prepare('DELETE FROM tabs WHERE id = ?').run(int(req.params.id, 0, 0, 1e9));
+  res.json({ ok: true });
+});
+
+// Gruppen
+function groupValues(b) {
+  return {
+    name: str(b?.name, 80),
+    layout: b?.layout === 'row' ? 'row' : 'column',
+    columns: int(b?.columns, 4, 1, 8)
+  };
+}
+
+app.post('/api/groups', requireAuth, (req, res) => {
+  const v = groupValues(req.body);
+  const tabId = int(req.body?.tabId, 0, 0, 1e9);
+  if (!v.name) return fail(res, 400, 'Name fehlt');
+  if (!db.prepare('SELECT id FROM tabs WHERE id = ?').get(tabId)) return fail(res, 400, 'Tab nicht gefunden');
+  const id = db.prepare('INSERT INTO groups (tab_id, name, sort, layout, columns) VALUES (?, ?, ?, ?, ?)')
+    .run(tabId, v.name, nextSort('groups', 'tab_id', tabId), v.layout, v.columns).lastInsertRowid;
+  res.json({ id: Number(id) });
+});
+
+app.put('/api/groups/:id', requireAuth, (req, res) => {
+  const v = groupValues(req.body);
+  const id = int(req.params.id, 0, 0, 1e9);
+  const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(id);
+  if (!group) return fail(res, 404, 'Gruppe nicht gefunden');
+  if (!v.name) return fail(res, 400, 'Name fehlt');
+  let tabId = group.tab_id;
+  let sort = group.sort;
+  const wantedTab = int(req.body?.tabId, group.tab_id, 0, 1e9);
+  if (wantedTab !== group.tab_id && db.prepare('SELECT id FROM tabs WHERE id = ?').get(wantedTab)) {
+    tabId = wantedTab;
+    sort = nextSort('groups', 'tab_id', wantedTab);
+  }
+  db.prepare('UPDATE groups SET name = ?, layout = ?, columns = ?, tab_id = ?, sort = ? WHERE id = ?')
+    .run(v.name, v.layout, v.columns, tabId, sort, id);
+  res.json({ ok: true });
+});
+
+app.delete('/api/groups/:id', requireAuth, (req, res) => {
+  db.prepare('DELETE FROM groups WHERE id = ?').run(int(req.params.id, 0, 0, 1e9));
+  res.json({ ok: true });
+});
+
+// Kacheln
+function tileValues(b, existing) {
+  const kind = KINDS.includes(b?.kind) ? b.kind : 'service';
+  const v = {
+    kind,
+    name: str(b?.name, 120),
+    description: str(b?.description, 300),
+    url: str(b?.url, 1000),
+    icon: str(b?.icon, 500),
+    new_tab: b?.newTab === null || b?.newTab === undefined ? null : (b.newTab ? 1 : 0),
+    monitor: MONITORS.includes(b?.monitor) ? b.monitor : 'none',
+    monitor_url: str(b?.monitorUrl, 1000),
+    insecure: b?.insecure ? 1 : 0,
+    tool: kind === 'tool' && TOOLS.includes(b?.tool) ? b.tool : null,
+    integration: kind === 'service' && integrations.has(b?.integration) ? b.integration : null,
+    refresh: int(b?.refresh, 30, 5, 3600),
+    config_enc: null
+  };
+  if (!v.name) throw new Error('Name fehlt');
+  if (!isHttpUrl(v.url)) throw new Error('Link muss mit http:// oder https:// beginnen');
+  if (v.monitor === 'http' && !isHttpUrl(v.monitor_url)) throw new Error('Prüf-URL muss mit http:// oder https:// beginnen');
+  if (kind === 'tool' && !v.tool) throw new Error('Tool auswählen');
+
+  if (v.integration) {
+    const def = integrations.get(v.integration);
+    const previous = existing?.integration === v.integration ? (decrypt(key, existing.config_enc) || {}) : {};
+    const input = b?.config || {};
+    const config = {};
+    for (const field of def.fields || []) {
+      let value = input[field.key];
+      if (field.type === 'checkbox') value = !!value;
+      else value = str(value, 4000);
+      // Leeres Secret-Feld = bisherigen Wert behalten
+      if (field.secret && !value && previous[field.key]) value = previous[field.key];
+      if (field.required && !value) throw new Error(`${field.label}: Pflichtfeld`);
+      if (field.type === 'url' && value && !isHttpUrl(value)) throw new Error(`${field.label}: muss mit http(s) beginnen`);
+      config[field.key] = value;
+    }
+    v.config_enc = encrypt(key, config);
+  }
+  return v;
+}
+
+app.get('/api/tiles/:id', requireAuth, (req, res) => {
+  const t = db.prepare('SELECT * FROM tiles WHERE id = ?').get(int(req.params.id, 0, 0, 1e9));
+  if (!t) return fail(res, 404, 'Kachel nicht gefunden');
+  const config = decrypt(key, t.config_enc) || {};
+  const def = integrations.get(t.integration);
+  const secretsSet = [];
+  for (const field of def?.fields || []) {
+    if (field.secret && config[field.key]) {
+      secretsSet.push(field.key);
+      config[field.key] = '';
+    }
+  }
+  const legacy = decrypt(key, t.legacy_enc);
+  const legacyKeys = legacy ? Object.keys(legacy).filter(k => k !== 'type') : [];
+  res.json({
+    ...publicTile(t),
+    monitorUrl: t.monitor_url,
+    insecure: !!t.insecure,
+    refresh: t.refresh,
+    config,
+    secretsSet,
+    legacy: legacy ? { type: legacy.type, keys: legacyKeys } : null
+  });
+});
+
+app.post('/api/tiles', requireAuth, (req, res) => {
+  const groupId = int(req.body?.groupId, 0, 0, 1e9);
+  if (!db.prepare('SELECT id FROM groups WHERE id = ?').get(groupId)) return fail(res, 400, 'Gruppe nicht gefunden');
+  try {
+    const v = tileValues(req.body);
+    const id = db.prepare(`INSERT INTO tiles
+      (group_id, kind, name, description, url, icon, new_tab, sort, monitor, monitor_url, insecure, tool, integration, refresh, config_enc)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(groupId, v.kind, v.name, v.description, v.url, v.icon, v.new_tab, nextSort('tiles', 'group_id', groupId),
+        v.monitor, v.monitor_url, v.insecure, v.tool, v.integration, v.refresh, v.config_enc).lastInsertRowid;
+    res.json({ id: Number(id) });
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
+});
+
+app.put('/api/tiles/:id', requireAuth, (req, res) => {
+  const id = int(req.params.id, 0, 0, 1e9);
+  const existing = db.prepare('SELECT * FROM tiles WHERE id = ?').get(id);
+  if (!existing) return fail(res, 404, 'Kachel nicht gefunden');
+  try {
+    const v = tileValues(req.body, existing);
+    db.prepare(`UPDATE tiles SET kind = ?, name = ?, description = ?, url = ?, icon = ?, new_tab = ?, monitor = ?,
+      monitor_url = ?, insecure = ?, tool = ?, integration = ?, refresh = ?, config_enc = ? WHERE id = ?`)
+      .run(v.kind, v.name, v.description, v.url, v.icon, v.new_tab, v.monitor, v.monitor_url, v.insecure,
+        v.tool, v.integration, v.refresh, v.config_enc, id);
+    invalidate(id);
+    res.json({ ok: true });
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
+});
+
+app.delete('/api/tiles/:id', requireAuth, (req, res) => {
+  const id = int(req.params.id, 0, 0, 1e9);
+  db.prepare('DELETE FROM tiles WHERE id = ?').run(id);
+  invalidate(id);
+  res.json({ ok: true });
+});
+
+// Integration testen, ohne zu speichern
+app.post('/api/integrations/test', requireAuth, async (req, res) => {
+  try {
+    const existing = req.body?.id ? db.prepare('SELECT * FROM tiles WHERE id = ?').get(int(req.body.id, 0, 0, 1e9)) : null;
+    const v = tileValues({ ...req.body, kind: 'service' }, existing);
+    if (!v.integration) return fail(res, 400, 'Keine Integration gewählt');
+    const testId = `test-${crypto.randomUUID()}`;
+    const result = await runIntegration({ ...v, id: testId, refresh: 5 });
+    dataCache.delete(testId);
+    res.json(result);
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
+});
+
+// Reihenfolge per Drag & Drop
+app.post('/api/reorder', requireAuth, (req, res) => {
+  const { kind, parentId, ids } = req.body || {};
+  if (!Array.isArray(ids)) return fail(res, 400, 'ids fehlen');
+  const list = ids.map(x => int(x, 0, 0, 1e9));
+  const parent = int(parentId, 0, 0, 1e9);
+  transaction(db, () => {
+    if (kind === 'tabs') {
+      const stmt = db.prepare('UPDATE tabs SET sort = ? WHERE id = ?');
+      list.forEach((id, i) => stmt.run(i, id));
+    } else if (kind === 'groups') {
+      const stmt = db.prepare('UPDATE groups SET sort = ?, tab_id = ? WHERE id = ?');
+      list.forEach((id, i) => stmt.run(i, parent, id));
+    } else if (kind === 'tiles') {
+      const stmt = db.prepare('UPDATE tiles SET sort = ?, group_id = ? WHERE id = ?');
+      list.forEach((id, i) => stmt.run(i, parent, id));
+    }
+  });
+  res.json({ ok: true });
+});
+
+// Import aus GetHomepage
+app.post('/api/import', requireAuth, (req, res) => {
+  try {
+    const report = importHomepage(db, key, req.body || {}, { replace: !!req.body?.replace });
+    statusCache.clear();
+    dataCache.clear();
+    res.json(report);
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
+});
+
+// ---------- Oberfläche ----------
+
+app.use('/vendor/sortable.min.js', (req, res) => res.sendFile(path.join(root, 'node_modules/sortablejs/Sortable.min.js')));
+app.use(express.static(path.join(root, 'public')));
+
+app.listen(PORT, () => {
+  console.log(`Leitstand läuft auf Port ${PORT} (${integrations.size} Integrationen geladen)`);
+});
