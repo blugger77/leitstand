@@ -85,6 +85,8 @@ export function createIpamModule({ dataDir, logger = console }) {
   router.put('/spaces/:id', route(req => store.updateSpace(req.params.id, body(req))));
   router.delete('/spaces/:id', route(req => store.removeSpace(req.params.id)));
   router.post('/nets', route(req => store.createNet(body(req))));
+  router.post('/nets/bulk', route(req => store.updateMany(body(req).items)));
+  router.post('/nets/bulk-delete', route(req => store.removeMany(body(req).ids, body(req).mode === 'all' ? 'all' : 'net')));
   router.put('/nets/:id', route(req => store.updateNet(req.params.id, body(req))));
   router.delete('/nets/:id', route(req => store.removeNet(req.params.id, req.query.mode === 'all' ? 'all' : 'net')));
   router.delete('/nets/:id/children', route(req => store.removeChildren(req.params.id)));

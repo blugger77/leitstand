@@ -151,14 +151,34 @@ export function createStore(db) {
     return net;
   }
 
-  function updateNet(id, body) {
-    const net = requireNet(id);
-    const fam = famOf(net);
-    const a = netAttrs(body, fam, bigOf(net), net.prefix, net);
+  function applyUpdate(net, body) {
+    const a = netAttrs(body, famOf(net), bigOf(net), net.prefix, net);
     db.prepare(`UPDATE nets SET name = ?, description = ?, status = ?, vlan_id = ?, vlan_name = ?, location = ?, gateway = ?, updated_at = ? WHERE id = ?`)
       .run(a.name, a.description, a.status, a.vlan_id, a.vlan_name, a.location, a.gateway, now(), net.id);
-    log('Netz geändert', label({ ...net, ...a }));
+    return { ...net, ...a };
+  }
+
+  function updateNet(id, body) {
+    const net = requireNet(id);
+    log('Netz geändert', label(applyUpdate(net, body)));
     return q.net.get(net.id);
+  }
+
+  // Mehrere Netze auf einmal: items = [{ id, name?, status?, vlan_id?, … }] – alles oder nichts
+  function updateMany(items) {
+    if (!Array.isArray(items) || !items.length) fail('Keine Netze ausgewählt');
+    if (items.length > MAX_SPLIT) fail(`Höchstens ${MAX_SPLIT} Netze auf einmal`);
+    const changed = transaction(db, () => items.map(item => {
+      const net = requireNet(item?.id);
+      try {
+        return applyUpdate(net, item);
+      } catch (err) {
+        if (err instanceof IpamError) fail(`${net.network}/${net.prefix}: ${err.message}`);
+        throw err;
+      }
+    }));
+    log('Netze geändert', `${changed.length}: ${changed.slice(0, 5).map(label).join(', ')}${changed.length > 5 ? ' …' : ''}`);
+    return { updated: changed.length, nets: changed.map(n => q.net.get(n.id)) };
   }
 
   // mode: 'net' = nur dieses Netz (Unternetze rücken nach oben), 'all' = samt Unternetzen und Adressen
@@ -172,6 +192,22 @@ export function createStore(db) {
       db.prepare('DELETE FROM nets WHERE id = ?').run(net.id);
     });
     log(mode === 'all' ? 'Netz samt Inhalt gelöscht' : 'Netz entfernt', label(net));
+  }
+
+  function removeMany(ids, mode = 'net') {
+    if (!Array.isArray(ids) || !ids.length) fail('Keine Netze ausgewählt');
+    const nets = ids.map(requireNet);
+    transaction(db, () => {
+      for (const net of nets) {
+        if (mode === 'all') {
+          db.prepare('DELETE FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ?').run(net.space_id, net.family, net.skey, net.ekey, net.prefix);
+          db.prepare('DELETE FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ?').run(net.space_id, net.family, net.skey, net.ekey);
+        }
+        db.prepare('DELETE FROM nets WHERE id = ?').run(net.id);
+      }
+    });
+    log(mode === 'all' ? 'Netze samt Inhalt gelöscht' : 'Netze entfernt', `${nets.length}: ${nets.slice(0, 5).map(label).join(', ')}${nets.length > 5 ? ' …' : ''}`);
+    return { deleted: nets.length };
   }
 
   function removeChildren(id) {
@@ -480,7 +516,7 @@ export function createStore(db) {
   return {
     dump, logList,
     createSpace, updateSpace, removeSpace,
-    createNet, updateNet, removeNet, removeChildren, split, merge,
+    createNet, updateNet, updateMany, removeNet, removeMany, removeChildren, split, merge,
     createAddress, addAddresses, updateAddress, removeAddress,
     importCsv, exportCsv,
     isUserError: e => e instanceof IpamError

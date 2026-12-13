@@ -188,6 +188,10 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 - **Netz anlegen**, **Aufteilen** (alle / ausgewählte / eingegebene Unternetze, jede Zeile wird geprüft),
   **Freie Bereiche anlegen** (Lücken als Netze erfassen), **Zusammenführen** (mit „Unternetze behalten“)
 - **Löschen**: nur das Netz (Unternetze rücken nach oben), nur die Unternetze oder alles samt Adressen
+- **Direkt in der Tabelle bearbeiten**: Name, VLAN-ID, VLAN-Name, Standort per Klick; Enter = nächste Zeile, Tab = nächstes Feld, Esc = abbrechen; Status per Auswahlfeld
+- **Mehrfachauswahl** (Häkchen, Umschalt+Klick für Bereiche): Status, Name, VLAN, Standort für alle setzen, zusammenführen oder löschen.
+  Platzhalter: `{n}` laufende Nummer, `{n+100}`, `{o3}`/`{o4}` drittes/viertes Oktett (z. B. VLAN-ID = `{o3}`), `{net}` Netzadresse; „-“ leert ein Feld
+- **Zusammenführen** auch von einem einzelnen Netz aus (z. B. 10.0.4.0 → mit 10.0.5.0 zu 10.0.4.0/23); im Dialog Klick = Startnetz, Umschalt+Klick = Bereich
 - Attribute: Name, Beschreibung, Status (Frei/Geplant/Reserviert/Zugewiesen), VLAN-ID/-Name, Standort/Interface, Gateway
 - **Adressen**: einzeln, als Bereich, alle fehlenden oder als Liste; Hostname, MAC, Status (Belegt/Reserviert/DHCP); „Nächste freie Adresse“
 - Suche nach Adresse (zeigt das umschließende Netz), Netz, Name, VLAN; Kontextmenü (Rechtsklick), Tastatur ↑↓←→, F2, Entf, Einfg
