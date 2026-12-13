@@ -143,5 +143,7 @@ function renderSubnet(root) {
 
 export const TOOLS = {
   password: { name: 'Passwort-Generator', icon: 'mdi-form-textbox-password', render: renderPassword },
-  subnet: { name: 'Subnetz-Rechner', icon: 'mdi-ip-network', render: renderSubnet }
+  subnet: { name: 'Subnetz-Rechner', icon: 'mdi-ip-network', render: renderSubnet },
+  // öffnet den Familienkalender (calendar-popup.js) statt eines Fensters – siehe app.js
+  familycal: { name: 'Familienkalender', icon: 'mdi-calendar-heart', fullscreen: true }
 };

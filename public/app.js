@@ -320,6 +320,97 @@ function openWeatherPageSettings() {
   });
 }
 
+// ---------- Familienkalender (derselbe calendar-popup.js wie in Home Assistant) ----------
+
+let familyPopup = null;
+async function openFamilyCalendar() {
+  const cfg = state.settings.familyCalendar;
+  if (!cfg?.entity) {
+    if (state.loggedIn) return openFamilyCalendarSettings();
+    return toast('Der Familienkalender ist noch nicht eingerichtet.', 'error');
+  }
+  let states;
+  try {
+    await loadScript('/ha-icon.js');
+    await loadScript('/calendar-popup.js');
+    states = await api('GET', '/api/ha/family/states');
+  } catch (err) {
+    return toast(err.message, 'error');
+  }
+  if (!states[cfg.entity]) return toast(`${cfg.entity} gibt es in Home Assistant nicht.`, 'error');
+
+  // Schlankes "hass" für die Karte: nur Termine dieses Kalenders und die Wettervorhersage
+  const hass = {
+    states,
+    callApi: async (method, path) => {
+      const m = /^calendars\/[^?]+\?(.*)$/.exec(path);
+      if (method !== 'GET' || !m) throw new Error('Aufruf nicht erlaubt');
+      return api('GET', `/api/ha/family/events?${m[1]}`);
+    },
+    callWS: msg => api('POST', '/api/ha/family/ws', { msg })
+  };
+
+  if (!familyPopup) {
+    familyPopup = document.createElement('ha-calendar-popup');
+    familyPopup.style.display = 'none';
+    document.body.append(familyPopup);
+    const fit = () => {
+      // gezeichnet für das 2880 × 1800 große Tablet – auf den Bildschirm verkleinert
+      familyPopup.style.zoom = String(Math.min(window.innerWidth / 2880, window.innerHeight / 1800) * 1.08);
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || familyPopup.style.display === 'none') return;
+      if (familyPopup._picker || familyPopup._tt || familyPopup._evModal || familyPopup._form) return;
+      familyPopup.close();
+    });
+  }
+  familyPopup.setup({
+    entity: cfg.entity,
+    weather_entity: states[state.settings.weatherPage?.weather_entity] ? state.settings.weatherPage.weather_entity : null,
+    onChange: () => {
+      Object.values(calendarView).forEach(v => { v.data = null; });
+      renderGrid();
+      paintLive();
+    }
+  });
+  familyPopup.hass = hass;
+  familyPopup.open();
+}
+
+async function openFamilyCalendarSettings() {
+  const current = state.settings.familyCalendar?.entity || '';
+  const sel = h('select', {}, h('option', { value: '' }, 'Lade Kalender …'));
+  const modal = openModal({
+    title: 'Familienkalender',
+    body: [
+      field('Kalender', sel, 'Der Kalender, den die Karte „Kalender Familie“ in Home Assistant verwendet. Lesen geht ohne Anmeldung, Termine anlegen und ändern nur angemeldet.'),
+      h('p', { class: 'help' }, 'Öffnen über den Kalender-Knopf in einer Kalendergruppe oder als Kachel (Typ „Tool“ → Familienkalender).')],
+    footer: [
+      h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
+      h('button', {
+        class: 'btn primary',
+        onclick: async () => {
+          try {
+            state.settings = await api('PUT', '/api/familycalendar', { entity: sel.value });
+            modal.close();
+            toast('Familienkalender gespeichert');
+            renderGrid();
+          } catch (err) { toast(err.message, 'error'); }
+        }
+      }, 'Speichern')]
+  });
+  try {
+    const list = await api('GET', '/api/homeassistant/calendars');
+    sel.replaceChildren(h('option', { value: '' }, '– keiner –'), ...list.map(c => h('option', { value: c.entity }, `${c.name} (${c.entity})`)));
+    sel.value = current;
+  } catch (err) {
+    sel.replaceChildren(h('option', { value: current }, current || '–'));
+    toast(err.message, 'error');
+  }
+}
+
 // Tabs
 function renderTabs() {
   const nav = document.getElementById('tabs');
@@ -464,6 +555,7 @@ function calendarGroupEl(group) {
         h('button', { class: 'icon-btn', title: 'Zurück', onclick: () => shift(-days) }, svgIcon('left')),
         h('button', { class: 'btn small-btn', onclick: () => { view.start = isoDate(mondayOf(new Date())); view.data = null; loadCalendar(group, body, title); } }, 'Heute'),
         h('button', { class: 'icon-btn', title: 'Weiter', onclick: () => shift(days) }, svgIcon('right')),
+        state.settings.familyCalendar?.entity ? h('button', { class: 'btn small-btn', title: 'Familienkalender öffnen', onclick: openFamilyCalendar }, svgIcon('calendar'), 'Familie') : null,
         state.edit ? h('button', { class: 'icon-btn', title: 'Kalender bearbeiten', onclick: () => openGroupForm(group) }, svgIcon('pencil')) : null)),
     body);
   loadCalendar(group, body, title);
@@ -692,6 +784,7 @@ function initSearch() {
   document.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
     if (document.getElementById('modals').children.length || weatherOpen) return;
+    if (familyPopup && familyPopup.style.display !== 'none') return;
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
     input.focus();
   });
@@ -702,6 +795,7 @@ function initSearch() {
 function openTool(id, title) {
   const tool = TOOLS[id];
   if (!tool) return toast('Tool nicht gefunden', 'error');
+  if (id === 'familycal') return openFamilyCalendar();
   const body = h('div', { class: 'tool' });
   openModal({ title: title || tool.name, body });
   tool.render(body);
@@ -939,9 +1033,13 @@ async function openHomeAssistant(after) {
       field('Adresse', url),
       field('Token', token, 'In Home Assistant: Profil → Sicherheit → Langlebige Zugangstoken → Token erstellen. Wird verschlüsselt gespeichert.'),
       insecure.el,
-      h('div', { class: 'test-row' }, h('button', { class: 'btn', onclick: test }, 'Verbindung testen'), result)],
+      h('div', { class: 'test-row' }, h('button', { class: 'btn', onclick: test }, 'Verbindung testen'), result),
+      h('div', { class: 'ha-pages' },
+        h('div', { class: 'help' }, 'Seiten aus Home Assistant (nach dem Speichern der Verbindung):'),
+        h('div', { class: 'ha-pages-row' },
+          h('button', { class: 'btn', onclick: () => { modal.close(); openWeatherPageSettings(); }, disabled: !current.tokenSet }, 'Wetterseite einrichten'),
+          h('button', { class: 'btn', onclick: () => { modal.close(); openFamilyCalendarSettings(); }, disabled: !current.tokenSet }, svgIcon('calendar'), 'Familienkalender einrichten')))],
     footer: [
-      h('button', { class: 'btn left', onclick: () => { modal.close(); openWeatherPageSettings(); }, disabled: !current.tokenSet }, 'Wetterseite einrichten'),
       h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
       h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
   });

@@ -469,6 +469,11 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .entity-grid input { font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; }
 input.invalid { border-color: color-mix(in srgb, var(--down) 70%, transparent); }
 
+/* Home-Assistant-Seiten im Verbindungsdialog */
+.ha-pages { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ha-pages-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.small-btn .svg-icon { width: 13px; height: 13px; }
+
 /* Kalender */
 .group.calendar { padding-bottom: 14px; }
 .cal-nav { display: flex; align-items: center; gap: 4px; }

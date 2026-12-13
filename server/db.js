@@ -17,7 +17,8 @@ export const DEFAULT_SETTINGS = {
   showClock: true,
   searchUrl: 'https://duckduckgo.com/?q=',
   newTab: false,
-  weatherPage: WEATHER_PAGE_DEFAULTS
+  weatherPage: WEATHER_PAGE_DEFAULTS,
+  familyCalendar: { entity: '' }
 };
 
 export function openDb(dataDir) {

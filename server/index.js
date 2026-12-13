@@ -36,7 +36,7 @@ const integrations = await loadIntegrations();
 const ha = createHomeAssistant(db, key);
 const WIDGETS = ['calendar'];
 const CAL_COLORS = /^#[0-9a-f]{6}$/i;
-const TOOLS = ['password', 'subnet'];
+const TOOLS = ['password', 'subnet', 'familycal'];
 const KINDS = ['service', 'bookmark', 'tool'];
 const MONITORS = ['none', 'http', 'ping'];
 
@@ -315,6 +315,61 @@ app.get('/api/calendar/:groupId', requireView, async (req, res) => {
   res.json(result);
 });
 
+// Familienkalender (calendar-popup.js): nur der eingestellte Kalender und die Wetter-Entität
+function familyConfig() {
+  const s = getSettings(db);
+  return {
+    entity: s.familyCalendar.entity,
+    weather: s.weatherPage.enabled ? s.weatherPage.weather_entity : ''
+  };
+}
+
+app.get('/api/ha/family/states', requireView, async (req, res) => {
+  const cfg = familyConfig();
+  if (!cfg.entity) return fail(res, 404, 'Familienkalender ist noch nicht eingerichtet');
+  try {
+    const st = await ha.states([cfg.entity, cfg.weather].filter(Boolean));
+    // Ohne Anmeldung nur lesen: Funktionen zum Anlegen/Ändern/Löschen ausblenden
+    if (!auth.isLoggedIn(req) && st[cfg.entity]) {
+      st[cfg.entity] = { ...st[cfg.entity], attributes: { ...st[cfg.entity].attributes, supported_features: 0 } };
+    }
+    res.json(st);
+  } catch (err) {
+    fail(res, 502, err.message);
+  }
+});
+
+app.get('/api/ha/family/events', requireView, async (req, res) => {
+  const cfg = familyConfig();
+  if (!cfg.entity) return fail(res, 404, 'Familienkalender ist noch nicht eingerichtet');
+  const start = new Date(String(req.query.start || ''));
+  const end = new Date(String(req.query.end || ''));
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start || end - start > 900 * 86400000) {
+    return fail(res, 400, 'Ungültiger Zeitraum');
+  }
+  try {
+    res.json(await ha.rawEvents(cfg.entity, start.toISOString(), end.toISOString()));
+  } catch (err) {
+    fail(res, 502, err.message);
+  }
+});
+
+app.post('/api/ha/family/ws', requireView, async (req, res) => {
+  const cfg = familyConfig();
+  const msg = req.body?.msg;
+  try {
+    if (msg?.type === 'call_service') {
+      if (!cfg.weather) throw new Error('Keine Wetter-Entität eingestellt');
+      return res.json(await ha.weatherWs(msg, new Set(), cfg.weather));
+    }
+    if (!auth.isLoggedIn(req)) return fail(res, 401, 'Zum Ändern von Terminen bitte in Leitstand anmelden');
+    if (!cfg.entity) throw new Error('Familienkalender ist noch nicht eingerichtet');
+    res.json(await ha.calendarWrite(msg, cfg.entity));
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
+});
+
 // ---------- Anmeldung ----------
 
 let failedLogins = 0;
@@ -366,6 +421,13 @@ app.put('/api/weatherpage', requireAuth, (req, res) => {
   if (!/^weather\.[a-z0-9_]+$/.test(weatherEntity)) return fail(res, 400, 'Wetter-Entität muss mit „weather.“ beginnen');
   saveSettings(db, { weatherPage: { enabled: !!b.enabled, name: str(b.name, 60) || 'Garten', weather_entity: weatherEntity, entities } });
   weatherCache.clear();
+  res.json(getSettings(db));
+});
+
+app.put('/api/familycalendar', requireAuth, (req, res) => {
+  const entity = str(req.body?.entity, 120);
+  if (entity && !/^calendar\.[a-z0-9_]+$/.test(entity)) return fail(res, 400, 'Kalender muss mit „calendar.“ beginnen');
+  saveSettings(db, { familyCalendar: { entity } });
   res.json(getSettings(db));
 });
 

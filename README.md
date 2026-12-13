@@ -42,6 +42,8 @@ leitstand/
     ├── ui.js
     ├── tools.js
     ├── wetter-core.js  (Wetterseite, aus shield-launcher)
+    ├── calendar-popup.js (Familienkalender, aus Home Assistant)
+    ├── ha-icon.js
     └── weather/        (17 Wetter-Icons, SVG)
 ```
 
@@ -132,6 +134,19 @@ Die Symbole sind die eigenen animierten HA-Wetter-Icons in `public/weather/`
 | SABnzbd | API-Key |
 | Speedtest Tracker | API-Token (ab v1) |
 | Eigene JSON-API | frei konfigurierbar |
+
+## Familienkalender
+
+Der Familienkalender aus Home Assistant („Kalender Familie“) läuft unverändert als `public/calendar-popup.js`
+(Kopie der HA-Ressource `/local/calendar-popup.js`; bei Änderungen dort die Datei hierher kopieren).
+`public/ha-icon.js` ersetzt das HA-Element `<ha-icon>`.
+
+Einrichten: **Home Assistant → Familienkalender einrichten** → Kalender wählen.
+Öffnen: Knopf **„Familie“** in einer Kalendergruppe oder als Kachel (Typ „Tool“ → Familienkalender).
+
+- Lesen geht ohne Anmeldung, **Anlegen, Ändern und Löschen nur angemeldet** (sonst ist der Kalender schreibgeschützt).
+- Der Server reicht nur Termine dieses einen Kalenders und die Wettervorhersage weiter.
+- Die Erinnerungsfenster (sensor.kalender_erinnerung) bleiben dem Tablet und TV vorbehalten.
 
 ## Überwachung
 

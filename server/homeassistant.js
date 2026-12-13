@@ -136,6 +136,36 @@ export function createHomeAssistant(db, key) {
     }));
   }
 
+  // Termine unverändert (für den Familienkalender, der das HA-Format selbst auswertet)
+  async function rawEvents(entity, startIso, endIso) {
+    if (!/^calendar\.[a-z0-9_]+$/.test(entity)) throw new Error('Ungültiger Kalender');
+    const id = `ev|${entity}|${startIso.slice(0, 16)}|${endIso.slice(0, 16)}`;
+    return cached(id, 60_000, () => call(`/api/calendars/${entity}?start=${encodeURIComponent(startIso)}&end=${encodeURIComponent(endIso)}`));
+  }
+
+  // Termin anlegen, ändern, löschen – nur bekannte Felder werden weitergegeben
+  const EVENT_KEYS = ['summary', 'dtstart', 'dtend', 'rrule', 'description', 'location'];
+  async function calendarWrite(msg, entity) {
+    if (!['calendar/event/create', 'calendar/event/update', 'calendar/event/delete'].includes(msg?.type)) throw new Error('Aufruf nicht erlaubt');
+    if (msg.entity_id !== entity) throw new Error('Kalender nicht freigegeben');
+    const clean = { type: msg.type, entity_id: entity };
+    if (msg.type !== 'calendar/event/create') {
+      if (typeof msg.uid !== 'string' || !msg.uid) throw new Error('Termin fehlt');
+      clean.uid = msg.uid;
+      if (typeof msg.recurrence_id === 'string') clean.recurrence_id = msg.recurrence_id;
+      if (msg.recurrence_range === 'THISANDFUTURE') clean.recurrence_range = 'THISANDFUTURE';
+    }
+    if (msg.type !== 'calendar/event/delete') {
+      const ev = msg.event || {};
+      clean.event = Object.fromEntries(EVENT_KEYS.filter(k => typeof ev[k] === 'string' && ev[k] !== '').map(k => [k, ev[k].slice(0, 4000)]));
+      if (!clean.event.summary || !clean.event.dtstart || !clean.event.dtend) throw new Error('Titel, Beginn und Ende sind nötig');
+    }
+    const result = await ws(clean);
+    // gespeicherte Termine verwerfen, damit die Änderung sofort sichtbar ist
+    for (const k of [...cache.keys()]) if (k.startsWith(`ev|${entity}|`)) cache.delete(k);
+    return result;
+  }
+
   // Test mit noch nicht gespeicherten Eingaben (leeres Token = gespeichertes verwenden)
   async function test({ url, token, insecure }) {
     const current = load();
@@ -189,7 +219,7 @@ export function createHomeAssistant(db, key) {
     throw new Error('Aufruf nicht erlaubt');
   }
 
-  return { publicConfig, isConfigured, save, listCalendars, events, test, states, missing, weatherWs };
+  return { publicConfig, isConfigured, save, listCalendars, events, rawEvents, calendarWrite, test, states, missing, weatherWs };
 }
 
 export function isEntityId(v) {
