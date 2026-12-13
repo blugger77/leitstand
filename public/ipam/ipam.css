@@ -59,6 +59,8 @@
 .ipam-tree:focus .ipam-row.sel { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
 .ipam-row.hit .ipam-label { color: var(--accent); }
 .ipam-row .ipam-label { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 13px; }
+/* Netzadressen gleich breit, Namen bündig in einer Spalte über alle Ebenen */
+.ipam-row.k-net .ipam-label { flex: none; width: calc(var(--lw, 15) * 1ch + (var(--maxd, 2) - var(--d)) * 18px); }
 .ipam-row.k-space .ipam-label, .ipam-row.k-fam .ipam-label { font-family: inherit; font-size: 13.5px; }
 .ipam-row.k-space .ipam-label { font-weight: 500; }
 .ipam-label.strong { font-weight: 600; }
@@ -79,6 +81,7 @@
   border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
 }
 .pfx.container { background: transparent; border-style: dashed; }
+.ipam-row .pfx { width: 28px; min-width: 28px; }
 .pfx.big { min-width: 34px; height: 26px; font-size: 14px; border-radius: 7px; }
 .pfx.gap { --c: var(--muted); background: transparent; border-style: dotted; }
 .st-free { --c: var(--st-free); }
@@ -135,7 +138,7 @@
 }
 .ipam-table td { padding: 6px 12px; border-top: 1px solid var(--faint); vertical-align: middle; }
 .ipam-table td:first-child { white-space: nowrap; }
-.ipam-table td:first-child .pfx { margin-right: 10px; }
+.ipam-table td .pfx { margin-right: 10px; }
 .ipam-table tbody tr:hover { background: var(--faint); }
 .ipam-table.addr tbody tr { cursor: pointer; }
 .ipam-table tr.picked { background: color-mix(in srgb, var(--accent) 13%, transparent); }
@@ -145,12 +148,25 @@
 .ipam-table td.open-net:hover .net-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 
 /* Direkt bearbeitbare Zellen */
-.ipam-table td.ed { cursor: text; border-radius: 6px; }
+/* Feste Spaltenbreiten, damit beim Bearbeiten nichts springt */
+.ipam-table.fixed { table-layout: fixed; }
+.ipam-table.fixed td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ipam-table.fixed td:has(.usage), .ipam-table.fixed td:has(.status-sel) { overflow: visible; }
+.ipam-table col.c-pick { width: 40px; }
+.ipam-table col.c-net { width: 13%; }
+.ipam-table col.c-name { width: 19%; }
+.ipam-table col.c-status { width: 140px; }
+.ipam-table col.c-vid { width: 90px; }
+.ipam-table col.c-vname { width: 13%; }
+.ipam-table col.c-loc { width: 13%; }
+.ipam-table col.c-size { width: 90px; }
+.ipam-table col.c-use { width: 210px; }
+.ipam-table td.ed { cursor: text; position: relative; }
 .ipam-table td.ed:hover { box-shadow: inset 0 0 0 1px var(--line); }
-.ipam-table td.ed.editing { padding: 2px 4px; }
 .cell-input {
-  width: 100%; min-width: 80px; padding: 4px 8px; font-size: 13px; border-radius: 7px;
-  border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: rgba(0, 0, 0, 0.3);
+  position: absolute; inset: 3px 4px; width: calc(100% - 8px); height: calc(100% - 6px);
+  padding: 0 8px; font-size: 13px; border-radius: 7px;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: rgba(14, 17, 22, 0.95);
 }
 
 /* Leiste für Sammeländerungen */
@@ -165,7 +181,7 @@
 .bulk-bar select { flex: 0 1 170px; }
 .bulk-count { font-size: 13px; font-weight: 500; white-space: nowrap; margin-right: 4px; }
 .bulk-bar .icon-btn { width: 28px; height: 28px; }
-.ipam-table tr.net.st-assigned td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--st-assigned) 70%, transparent); }
+.ipam-table tr.net.st-assigned td.pick { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--st-assigned) 70%, transparent); }
 .ipam-table tr.gap { cursor: default; }
 .ipam-table tr.gap td { color: var(--muted); font-style: italic; }
 .ipam-table tr.gap .btn { font-style: normal; }
@@ -223,6 +239,7 @@
 /* Dialoge */
 .ipam-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .ipam-two.indent { margin-left: 26px; }
+.ipam-two.mask-right { grid-template-columns: 1fr 1.35fr; }
 .static { padding: 9px 0; }
 .help.good { color: var(--up); }
 .help.bad { color: var(--down); }

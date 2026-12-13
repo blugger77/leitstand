@@ -338,6 +338,10 @@ function createView(host, opts) {
       }
     }
     if (m && !out.length) out.push(h('div', { class: 'ipam-empty muted' }, `Nichts gefunden für „${query}“`));
+    // Namen bündig in einer Spalte: breiteste sichtbare Adresse und tiefste Ebene bestimmen die Spalte
+    const shownNets = visible.filter(n => n.kind === 'net');
+    tree.style.setProperty('--lw', String(Math.min(26, Math.max(11, ...shownNets.map(n => n.network.length)))));
+    tree.style.setProperty('--maxd', String(Math.max(0, ...shownNets.map(n => n.depth + 2))));
     tree.replaceChildren(...out);
     clearBtn.hidden = !query;
   }
@@ -650,7 +654,8 @@ function createView(host, opts) {
       wrap.replaceChildren(...[
         bar,
         h('div', { class: 'ipam-table-wrap' },
-          h('table', { class: 'ipam-table' },
+          h('table', { class: 'ipam-table fixed' },
+            h('colgroup', {}, ['pick', 'net', 'name', 'status', 'vid', 'vname', 'loc', 'size', 'use'].map(c => h('col', { class: `c-${c}` }))),
             h('thead', {}, h('tr', {},
               h('th', { class: 'pick' }, allBox),
               ['Netz', 'Name', 'Status', 'VLAN-ID', 'VLAN-Name', 'Standort'].map(t => h('th', {}, t)),
@@ -1103,9 +1108,9 @@ function createView(host, opts) {
   function mergeDialog(node, preset = []) {
     const { fam } = node;
     const kids = node.children;
-    const minChild = Math.min(...kids.map(k => k.prefix));
-    if (minChild - 1 < node.prefix + 1) return toast('Die Unternetze lassen sich nicht weiter zusammenfassen', 'error');
-    const maxP = minChild - 1;
+    // Längste Maske = eins kürzer als die kleinsten Unternetze; ob ein Ziel passt, prüft paint() je Auswahl
+    const maxP = Math.max(...kids.map(k => k.prefix)) - 1;
+    if (maxP < node.prefix + 1) return toast('Die Unternetze lassen sich nicht weiter zusammenfassen', 'error');
     const clampP = p => Math.min(maxP, Math.max(node.prefix + 1, p));
 
     // Kleinstes Netz, das alle angegebenen Netze umfasst (ein einzelnes Netz: mit seinem Nachbarn).
@@ -1122,7 +1127,7 @@ function createView(host, opts) {
     let anchor = first;
     const startIn = input(first.network, { class: 'mono' });
     const prefixSel = selectEl(prefixOptions(fam, node.prefix + 1, maxP),
-      String((preset.length && coverPrefix(preset)) || clampP(minChild - 2)));
+      String((preset.length && coverPrefix(preset)) || clampP(first.prefix - 1)));
     const preserve = h('input', { type: 'checkbox', checked: true });
     const name = input('', { placeholder: 'Name des neuen Netzes' });
     const statusSel = selectEl(Object.entries(NET_STATUS), 'free');
@@ -1153,7 +1158,17 @@ function createView(host, opts) {
         const inside = kids.filter(k => k.n >= net && k.last <= last);
         const clash = kids.find(k => k.prefix <= p && contains(k, net));
         target = { cidr: cidrText(fam, net, p), net, last };
-        if (clash) { result.textContent = `${target.cidr} liegt innerhalb von ${clash.network}/${clash.prefix} – größere Maske wählen`; result.classList.add('bad'); target = null; }
+        if (clash) {
+          result.textContent = clash.prefix === p && clash.n === net
+            ? `${target.cidr} gibt es bereits – andere Maske wählen`
+            : `${target.cidr} liegt innerhalb von ${clash.network}/${clash.prefix} – kürzere Maske wählen`;
+          result.classList.add('bad');
+          target = null;
+        } else if (!inside.length) {
+          result.textContent = `${target.cidr} enthält keine Unternetze`;
+          result.classList.add('bad');
+          target = null;
+        }
         else { result.textContent = `Neues Netz ${target.cidr} fasst ${inside.length} Unternetze zusammen`; result.classList.add('good'); }
       }
       list.replaceChildren(...kids.map(k => h('div', {
@@ -1175,7 +1190,7 @@ function createView(host, opts) {
       title: `Zusammenführen in ${node.network}/${node.prefix}`, wide: true,
       body: h('div', { class: 'form-grid' },
         h('div', { class: 'form-col' },
-          h('div', { class: 'ipam-two' }, field('Startnetz', startIn), field('Maske', prefixSel)), result,
+          h('div', { class: 'ipam-two mask-right' }, field('Startnetz', startIn), field('Maske', prefixSel)), result,
           field('Name', name), field('Status', statusSel),
           h('label', { class: 'check' }, preserve, h('span', {}, 'Unternetze behalten (unter dem neuen Netz einordnen)'))),
         h('div', { class: 'form-col' },
