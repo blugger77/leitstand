@@ -140,7 +140,9 @@ export function legacyToIntegration(w) {
     case 'plex': return { integration: 'plex', config: { ...base, token: w.key } };
     case 'portainer': return { integration: 'portainer', config: { ...base, apiKey: w.key, env: String(w.env || 1) } };
     case 'sabnzbd': return { integration: 'sabnzbd', config: { ...base, apiKey: w.key } };
-    case 'paperlessngx': return w.key ? { integration: 'paperless', config: { ...base, token: w.key } } : null;
+    case 'paperlessngx': return (w.key || w.username)
+      ? { integration: 'paperless', config: { ...base, token: w.key || '', username: w.username || '', password: w.password || '' } }
+      : null;
     case 'speedtest': return { integration: 'speedtest-tracker', config: { ...base, token: w.key || '' } };
     case 'unifi': return w.username ? { integration: 'unifi', config: { ...base, username: w.username, password: w.password, site: w.site || '' } } : null;
     case 'opnsense': return { integration: 'opnsense', config: { ...base, key: w.username, secret: w.password, wan: w.wan || 'wan' } };
