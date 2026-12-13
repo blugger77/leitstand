@@ -456,6 +456,32 @@ async function reorder(kind, parentId, container) {
 
 // ---------- Suche / Schnellstart ----------
 
+// Treffer gewichten: Name vor Beschreibung vor Adresse. Bei der Adresse zählt nur Host und Pfad
+// (ohne "https://"), sonst passt fast jede Eingabe auf jede Kachel.
+function rankTiles(tiles, q) {
+  const words = q.split(/\s+/).filter(Boolean);
+  const hostPath = url => String(url || '').toLowerCase().replace(/^https?:\/\//, '');
+  const scoreOne = (t, w) => {
+    const name = (t.name || '').toLowerCase();
+    const desc = (t.description || '').toLowerCase();
+    if (name.startsWith(w)) return 100;
+    if (name.split(/[\s\-_./]+/).some(part => part.startsWith(w))) return 80;
+    if (w.length >= 2 && name.includes(w)) return 60;
+    if (desc.split(/[\s\-_./]+/).some(part => part.startsWith(w))) return 40;
+    if (w.length >= 3 && desc.includes(w)) return 30;
+    if (w.length >= 3 && hostPath(t.url).includes(w)) return 20;
+    return 0;
+  };
+  return tiles
+    .map(t => {
+      const scores = words.map(w => scoreOne(t, w));
+      return { t, score: scores.every(x => x > 0) ? scores.reduce((a, b) => a + b, 0) : 0 };
+    })
+    .filter(x => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.t.name.localeCompare(b.t.name, 'de'))
+    .map(x => x.t);
+}
+
 function initSearch() {
   const input = document.getElementById('search');
   const results = document.getElementById('search-results');
@@ -496,7 +522,7 @@ function initSearch() {
 
   input.addEventListener('input', () => {
     const q = input.value.trim().toLowerCase();
-    matches = q ? allTiles().filter(t => [t.name, t.description, t.url].some(v => (v || '').toLowerCase().includes(q))).slice(0, 7) : [];
+    matches = q ? rankTiles(allTiles(), q).slice(0, 7) : [];
     selected = 0;
     paint();
   });
