@@ -140,7 +140,6 @@
 .ipam-table td:first-child { white-space: nowrap; }
 .ipam-table td .pfx { margin-right: 10px; }
 .ipam-table tbody tr:hover { background: var(--faint); }
-.ipam-table.addr tbody tr { cursor: pointer; }
 .ipam-table tr.picked { background: color-mix(in srgb, var(--accent) 13%, transparent); }
 .ipam-table th.pick, .ipam-table td.pick { width: 34px; padding-right: 0; cursor: pointer; }
 .ipam-table .pick input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
@@ -151,7 +150,6 @@
 /* Feste Spaltenbreiten, damit beim Bearbeiten nichts springt */
 .ipam-table.fixed { table-layout: fixed; }
 .ipam-table.fixed td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ipam-table.fixed td:has(.usage), .ipam-table.fixed td:has(.status-sel) { overflow: visible; }
 .ipam-table col.c-pick { width: 40px; }
 .ipam-table col.c-net { width: 13%; }
 .ipam-table col.c-name { width: 19%; }
@@ -161,6 +159,14 @@
 .ipam-table col.c-loc { width: 13%; }
 .ipam-table col.c-size { width: 90px; }
 .ipam-table col.c-use { width: 210px; }
+.ipam-table col.c-addr { width: 190px; }
+.ipam-table col.c-host { width: 24%; }
+.ipam-table col.c-mac { width: 170px; }
+.ipam-table col.c-desc { width: auto; }
+.ipam-table col.c-astatus { width: 140px; }
+.as-used { --c: var(--a-used); }
+.as-reserved { --c: var(--a-reserved); }
+.as-dhcp { --c: var(--a-dhcp); }
 .ipam-table td.ed { cursor: text; position: relative; }
 .ipam-table td.ed:hover { box-shadow: inset 0 0 0 1px var(--line); }
 .cell-input {
@@ -283,3 +289,22 @@
 .split-row.pickable { cursor: pointer; }
 .split-row.pickable:hover { background: var(--faint); }
 .split-row.pickable.on:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+
+/* Sammelleiste: gemeinsame / unterschiedliche Werte, geänderte Felder */
+.bulk-bar .mixed::placeholder { font-style: italic; opacity: 0.75; }
+.bulk-bar select.mixed { font-style: italic; color: var(--muted); }
+.bulk-bar .dirty { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 12%, rgba(0, 0, 0, 0.25)); }
+
+/* Angeklickte Zeile (Ziel für Strg+C / Strg+V) */
+.ipam-table tr.active td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.ipam-table tr.active td.pick { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 80%, transparent); }
+
+/* Einfügen-Dialog */
+.paste-dialog { display: flex; flex-direction: column; gap: 4px; min-width: 360px; }
+.paste-dialog p { margin: 0 0 8px; }
+.paste-row { display: grid; grid-template-columns: 20px 110px 1fr; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+.paste-row:hover { background: var(--faint); }
+.paste-row input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.paste-label { color: var(--muted); }
+.paste-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paste-quick { display: flex; gap: 6px; margin-top: 8px; }

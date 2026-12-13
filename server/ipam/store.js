@@ -350,20 +350,55 @@ export function createStore(db) {
     return { created, skipped: values.length - created };
   }
 
-  function updateAddress(id, body) {
+  function requireAddress(id) {
     const cur = q.address.get(Number(id));
     if (!cur) fail('Adresse nicht gefunden');
+    return cur;
+  }
+
+  function applyAddress(cur, body) {
     const a = addrAttrs(body, cur);
     db.prepare('UPDATE addresses SET hostname = ?, mac = ?, description = ?, status = ?, updated_at = ? WHERE id = ?').run(a.hostname, a.mac, a.description, a.status, now(), cur.id);
-    log('Adresse geändert', `${cur.address}${a.hostname ? ` (${a.hostname})` : ''}`);
+    return { ...cur, ...a };
+  }
+
+  const addrLabel = a => `${a.address}${a.hostname ? ` (${a.hostname})` : ''}`;
+
+  function updateAddress(id, body) {
+    const cur = requireAddress(id);
+    log('Adresse geändert', addrLabel(applyAddress(cur, body)));
     return q.address.get(cur.id);
   }
 
+  // Mehrere Adressen auf einmal: items = [{ id, hostname?, mac?, … }] – alles oder nichts
+  function updateAddresses(items) {
+    if (!Array.isArray(items) || !items.length) fail('Keine Adressen ausgewählt');
+    if (items.length > MAX_SPLIT) fail(`Höchstens ${MAX_SPLIT} Adressen auf einmal`);
+    const changed = transaction(db, () => items.map(item => {
+      const cur = requireAddress(item?.id);
+      try {
+        return applyAddress(cur, item);
+      } catch (err) {
+        if (err instanceof IpamError) fail(`${cur.address}: ${err.message}`);
+        throw err;
+      }
+    }));
+    log('Adressen geändert', `${changed.length}: ${changed.slice(0, 5).map(addrLabel).join(', ')}${changed.length > 5 ? ' …' : ''}`);
+    return { updated: changed.length, addresses: changed.map(a => q.address.get(a.id)) };
+  }
+
   function removeAddress(id) {
-    const cur = q.address.get(Number(id));
-    if (!cur) fail('Adresse nicht gefunden');
+    const cur = requireAddress(id);
     db.prepare('DELETE FROM addresses WHERE id = ?').run(cur.id);
     log('Adresse gelöscht', cur.address);
+  }
+
+  function removeAddresses(ids) {
+    if (!Array.isArray(ids) || !ids.length) fail('Keine Adressen ausgewählt');
+    const list = ids.map(requireAddress);
+    transaction(db, () => { for (const a of list) db.prepare('DELETE FROM addresses WHERE id = ?').run(a.id); });
+    log('Adressen gelöscht', `${list.length}: ${list.slice(0, 5).map(a => a.address).join(', ')}${list.length > 5 ? ' …' : ''}`);
+    return { deleted: list.length };
   }
 
   // ---------- Import / Export ----------
@@ -517,7 +552,7 @@ export function createStore(db) {
     dump, logList,
     createSpace, updateSpace, removeSpace,
     createNet, updateNet, updateMany, removeNet, removeMany, removeChildren, split, merge,
-    createAddress, addAddresses, updateAddress, removeAddress,
+    createAddress, addAddresses, updateAddress, updateAddresses, removeAddress, removeAddresses,
     importCsv, exportCsv,
     isUserError: e => e instanceof IpamError
   };
