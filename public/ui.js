@@ -68,7 +68,7 @@ export async function copyText(text) {
 
 // ---------- Fenster ----------
 
-export function openModal({ title, body, footer, wide = false, onClose }) {
+export function openModal({ title, body, footer, wide = false, onClose, seeThrough = false }) {
   const root = document.getElementById('modals');
   let closed = false;
   const close = () => {
@@ -80,7 +80,7 @@ export function openModal({ title, body, footer, wide = false, onClose }) {
     onClose?.();
   };
   const onKey = e => { if (e.key === 'Escape' && root.lastElementChild === overlay) close(); };
-  const overlay = h('div', { class: 'overlay', onmousedown: e => { if (e.target === overlay) close(); } },
+  const overlay = h('div', { class: `overlay${seeThrough ? ' see-through' : ''}`, onmousedown: e => { if (e.target === overlay) close(); } },
     h('div', { class: `modal glass${wide ? ' wide' : ''}`, role: 'dialog' },
       h('div', { class: 'modal-head' },
         h('h3', {}, title),

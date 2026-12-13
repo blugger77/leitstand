@@ -391,20 +391,51 @@ app.post('/api/auth/logout', (req, res) => {
 
 // ---------- Bearbeiten (nur angemeldet) ----------
 
-app.put('/api/settings', requireAuth, (req, res) => {
-  const b = req.body || {};
+// Wertebereiche und erlaubte Werte der Design-Einstellungen (sonst 0–100 bzw. freier Text)
+const RANGES = { minColumn: [200, 520], gap: [0, 48], radius: [0, 32], tileScale: [70, 150], uiScale: [70, 150], textOutline: [0, 2], clockScale: [60, 200], bgSaturation: [0, 200], bgRotate: [0, 1440] };
+const ENUMS = {
+  pageWidth: ['normal', 'wide', 'full'],
+  columnsMode: ['tab', 'auto'],
+  tileStyle: ['list', 'cards', 'icons'],
+  hoverFx: ['none', 'lift', 'glow', 'zoom'],
+  accent: ['slate', 'sage', 'sand', 'rose', 'steel', 'lavender']
+};
+const DESIGN_KEYS = ['accent', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
+  'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
+  'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'bgSaturation', 'bgRotate'];
+
+function cleanSettings(b) {
   const values = {};
   for (const [k, def] of Object.entries(DEFAULT_SETTINGS)) {
     if (!(k in b) || typeof def === 'object') continue;
     if (typeof def === 'boolean') values[k] = !!b[k];
-    else if (typeof def === 'number') values[k] = int(b[k], def, 0, 100);
+    else if (typeof def === 'number') values[k] = int(b[k], def, ...(RANGES[k] || [0, 100]));
+    else if (ENUMS[k]) values[k] = ENUMS[k].includes(b[k]) ? b[k] : def;
     else values[k] = str(b[k], 300);
   }
+  return values;
+}
+
+app.put('/api/settings', requireAuth, (req, res) => {
+  const values = cleanSettings(req.body || {});
   if (values.searchUrl && !isHttpUrl(values.searchUrl)) return fail(res, 400, 'Such-URL muss mit http(s) beginnen');
   if (values.background && !isHttpUrl(values.background) && !values.background.startsWith('/backgrounds/')) {
     return fail(res, 400, 'Ungültiger Hintergrund');
   }
   saveSettings(db, values);
+  res.json(getSettings(db));
+});
+
+// Design-Profile: benannte Sammlungen von Design-Einstellungen
+app.put('/api/designprofiles', requireAuth, (req, res) => {
+  const list = Array.isArray(req.body?.profiles) ? req.body.profiles.slice(0, 30) : [];
+  const profiles = list.map(p => {
+    const values = cleanSettings(p?.values || {});
+    for (const k of Object.keys(values)) if (!DESIGN_KEYS.includes(k)) delete values[k];
+    if (values.background && !isHttpUrl(values.background) && !values.background.startsWith('/backgrounds/')) delete values.background;
+    return { name: str(p?.name, 40) || 'Profil', values };
+  });
+  saveSettings(db, { designProfiles: profiles });
   res.json(getSettings(db));
 });
 

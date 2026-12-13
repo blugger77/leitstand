@@ -101,6 +101,17 @@ Weitere Möglichkeiten:
 - Simple Icons: `si-ubiquiti`
 - Eigene URL: `https://…/icon.png`
 
+## Design
+
+Bearbeitungsmodus → **Design** (Änderungen sind sofort dahinter sichtbar, erst „Speichern“ übernimmt sie):
+
+- **Farbe & Hintergrund:** Akzentfarbe, Bild/Video, Abdunklung, Unschärfe, Sättigung, Diashow (wechselt zufällig durch alle hochgeladenen Hintergründe)
+- **Layout:** Seitenbreite (begrenzt, breit, ganze Bildschirmbreite), Spalten wie im Tab oder automatisch die Breite füllend, Mindestbreite, Abstand, Milchglas, Deckkraft, Schatten
+- **Kacheln:** Darstellung (Liste, Karten, nur Symbole), Ecken, Effekt beim Darüberfahren, Größe, Beschreibung an/aus
+- **Schrift & Uhr:** Größe der Oberfläche, dunkler Schriftrand für helle Hintergründe, Uhr mit/ohne Sekunden und Größe
+- **Profile:** aktuelles Aussehen unter einem Namen speichern, laden, überschreiben, löschen
+- **Allgemein:** Titel, Links im neuen Tab, Wetter-Ort, Websuche
+
 ## Wetter
 
 **Widget in der Kopfzeile:** Ist Home Assistant verbunden und die Wetterseite aktiv, kommen Temperatur

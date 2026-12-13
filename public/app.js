@@ -70,6 +70,8 @@ async function refreshWeather() {
 
 // ---------- Darstellung ----------
 
+const PAGE_WIDTHS = { normal: '1880px', wide: '2560px', full: 'none' };
+
 function applyTheme() {
   const s = state.settings;
   const root = document.documentElement.style;
@@ -79,24 +81,61 @@ function applyTheme() {
   root.setProperty('--shadow-alpha', String(s.shadow / 100 * 0.55));
   root.setProperty('--bg-dim', String(s.backgroundDim / 100));
   root.setProperty('--bg-blur', `${s.backgroundBlur}px`);
+  root.setProperty('--bg-sat', String(s.bgSaturation / 100));
+  root.setProperty('--page-max', PAGE_WIDTHS[s.pageWidth] || PAGE_WIDTHS.normal);
+  root.setProperty('--gap', `${s.gap}px`);
+  root.setProperty('--radius', `${s.radius}px`);
+  root.setProperty('--radius-sm', `${Math.round(s.radius * 0.7)}px`);
+  root.setProperty('--tile-scale', String(s.tileScale / 100));
+  root.setProperty('--ui-scale', String(s.uiScale / 100));
+  root.setProperty('--clock-scale', String(s.clockScale / 100));
+  const body = document.body.classList;
+  ['list', 'cards', 'icons'].forEach(v => body.toggle(`tiles-${v}`, s.tileStyle === v));
+  ['none', 'lift', 'glow', 'zoom'].forEach(v => body.toggle(`fx-${v}`, s.hoverFx === v));
+  body.toggle('no-desc', !s.showDescriptions);
+  body.toggle('outline-1', s.textOutline === 1);
+  body.toggle('outline-2', s.textOutline === 2);
 }
 
+// Hintergrund: ein Bild/Video oder Diashow durch alle hochgeladenen Hintergründe
 let currentBackground = null;
-function renderBackground() {
-  const bg = state.settings.background || '';
+let slideTimer = null;
+let slideList = [];
+
+function showBackground(bg) {
   if (bg === currentBackground) return;
   currentBackground = bg;
   const media = document.getElementById('bg-media');
-  media.replaceChildren();
-  if (!bg) return;
+  const old = [...media.children];
+  if (!bg) return media.replaceChildren();
+  let layer;
   if (/\.(mp4|webm)(\?|$)/i.test(bg)) {
-    const video = h('video', { autoplay: true, muted: true, loop: true, playsInline: true, src: bg });
-    video.muted = true;
-    media.append(video);
-    video.play().catch(() => {});
+    layer = h('video', { autoplay: true, muted: true, loop: true, playsInline: true, src: bg });
+    layer.muted = true;
+    layer.play().catch(() => {});
   } else {
-    media.append(h('div', { class: 'bg-image', style: { backgroundImage: `url("${bg.replace(/"/g, '%22')}")` } }));
+    layer = h('div', { class: 'bg-image', style: { backgroundImage: `url("${bg.replace(/"/g, '%22')}")` } });
   }
+  layer.classList.add('bg-layer');
+  media.append(layer);
+  // weich überblenden, danach die alte Ebene entfernen
+  requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.add('show')));
+  setTimeout(() => old.forEach(el => el.remove()), 1600);
+}
+
+async function renderBackground() {
+  const s = state.settings;
+  clearInterval(slideTimer);
+  slideTimer = null;
+  if (!(s.bgRotate > 0)) return showBackground(s.background || '');
+  slideList = await api('GET', '/api/backgrounds').catch(() => []);
+  if (!slideList.length) return showBackground(s.background || '');
+  const next = () => {
+    const others = slideList.filter(b => b !== currentBackground);
+    showBackground(others.length ? others[Math.floor(Math.random() * others.length)] : slideList[0]);
+  };
+  if (!slideList.includes(currentBackground)) showBackground(slideList.includes(s.background) ? s.background : slideList[0]);
+  slideTimer = setInterval(() => { if (!document.hidden) next(); }, s.bgRotate * 60_000);
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -117,22 +156,22 @@ function render() {
 }
 
 // Uhr
-let lastMinute = '';
+let lastClock = '';
 function renderClock(force = false) {
   const el = document.getElementById('clock');
   if (!state.settings.showClock) {
     el.classList.add('hidden-widget');
     el.replaceChildren();
-    lastMinute = '';
+    lastClock = '';
     return;
   }
   el.classList.remove('hidden-widget');
   const now = new Date();
-  const minute = now.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' });
-  if (!force && minute === lastMinute) return;
-  lastMinute = minute;
+  const time = now.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit', ...(state.settings.clockSeconds ? { second: '2-digit' } : {}) });
+  if (!force && time === lastClock) return;
+  lastClock = time;
   el.replaceChildren(
-    h('div', { class: 'clock-time' }, minute),
+    h('div', { class: 'clock-time' }, time),
     h('div', { class: 'clock-date' }, now.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })));
 }
 
@@ -450,9 +489,16 @@ function currentTab() {
   return state.tabs.find(t => t.id === state.tabId);
 }
 
+// Spalten: laut Tab (höchstens so viele, wie hineinpassen) oder automatisch die ganze Breite füllen
 function effectiveColumns(tab) {
-  const fit = Math.max(1, Math.floor((window.innerWidth - 64) / 300));
-  return Math.min(tab?.columns || 4, fit);
+  const s = state.settings;
+  const grid = document.getElementById('grid');
+  const width = (grid?.clientWidth || window.innerWidth - 64) / (s.uiScale / 100);
+  const fit = Math.max(1, Math.floor((width + s.gap) / (s.minColumn + s.gap)));
+  if (s.columnsMode !== 'auto') return Math.min(tab?.columns || 4, fit);
+  // Automatisch: nicht mehr Spalten als Gruppen – so füllen sie die ganze Breite ohne leere Lücke
+  const groups = (tab?.groups || []).filter(g => g.layout !== 'row' && g.widget !== 'calendar').length;
+  return Math.max(1, Math.min(fit, groups || fit));
 }
 
 // Gruppen und Kacheln
@@ -1355,28 +1401,54 @@ function conversionRows(c) {
   ];
 }
 
-// Design-Einstellungen mit Live-Vorschau
+// Design-Einstellungen mit Live-Vorschau, in Bereiche gegliedert (wie die TV-App)
+const DESIGN_KEYS = ['accent', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
+  'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
+  'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'bgSaturation', 'bgRotate'];
+
 async function openSettings() {
-  const original = { ...state.settings };
+  const original = JSON.parse(JSON.stringify(state.settings));
   const s = state.settings;
   let saved = false;
-  const preview = () => { applyTheme(); renderBackground(); renderClock(true); };
+  let bgChanged = false;
+  const preview = () => {
+    applyTheme();
+    if (bgChanged) { bgChanged = false; renderBackground(); }
+    renderClock(true);
+    renderGrid();
+    paintLive();
+  };
 
-  const title = textInput(s.title);
+  // --- Bausteine ---
+  const slider = (key, label, min, max, unit = '', step = 1) => {
+    const value = h('span', { class: 'range-value' }, `${s[key]}${unit}`);
+    const input = h('input', { type: 'range', min, max, step, value: s[key], oninput: e => { s[key] = Number(e.target.value); value.textContent = `${s[key]}${unit}`; preview(); } });
+    return h('div', { class: 'field' }, h('label', {}, label, ' ', value), input);
+  };
+  // Auswahl als Segmente (wie die Listen der TV-App)
+  const choice = (key, label, options, onChange) => {
+    const row = h('div', { class: 'seg' });
+    const paint = () => row.replaceChildren(...options.map(([v, text]) =>
+      h('button', { class: s[key] === v ? 'on' : '', onclick: () => { s[key] = v; paint(); onChange?.(); preview(); } }, text)));
+    paint();
+    return field(label, row);
+  };
+  const toggle = (key, label) => {
+    const c = checkInput(label, s[key]);
+    c.input.addEventListener('change', () => { s[key] = c.input.checked; preview(); });
+    return c.el;
+  };
+
+  // --- Farbe & Hintergrund ---
   const accentRow = h('div', { class: 'swatches' });
   const paintSwatches = () => accentRow.replaceChildren(...Object.entries(ACCENTS).map(([id, a]) =>
     h('button', { class: `swatch${s.accent === id ? ' active' : ''}`, title: a.label, style: { background: a.color }, onclick: () => { s.accent = id; paintSwatches(); preview(); } })));
   paintSwatches();
 
-  const slider = (key, label, min, max, unit = '') => {
-    const value = h('span', { class: 'range-value' }, `${s[key]}${unit}`);
-    const input = h('input', { type: 'range', min, max, value: s[key], oninput: e => { s[key] = Number(e.target.value); value.textContent = `${s[key]}${unit}`; preview(); } });
-    return h('div', { class: 'field' }, h('label', {}, label, ' ', value), input);
-  };
-
   const bgList = h('div', { class: 'bg-list' });
   const bgUrl = textInput(/^https?:/.test(s.background) ? s.background : '', { placeholder: 'oder Bild-/Video-URL (https://…)' });
-  bgUrl.addEventListener('change', () => { s.background = bgUrl.value.trim(); preview(); paintBackgrounds(); });
+  bgUrl.addEventListener('change', () => { s.background = bgUrl.value.trim(); bgChanged = true; preview(); paintBackgrounds(); });
+  const setBg = p => { s.background = p; bgChanged = true; preview(); paintBackgrounds(); };
 
   async function paintBackgrounds() {
     const list = await api('GET', '/api/backgrounds').catch(() => []);
@@ -1384,8 +1456,8 @@ async function openSettings() {
       ? h('video', { src: path, muted: true, preload: 'metadata' })
       : h('img', { src: path, alt: '', loading: 'lazy' });
     bgList.replaceChildren(
-      h('button', { class: `bg-item none${!s.background ? ' active' : ''}`, onclick: () => { s.background = ''; preview(); paintBackgrounds(); } }, 'Kein Hintergrund'),
-      ...list.map(p => h('div', { class: `bg-item${s.background === p ? ' active' : ''}`, onclick: () => { s.background = p; bgUrl.value = ''; preview(); paintBackgrounds(); } },
+      h('button', { class: `bg-item none${!s.background ? ' active' : ''}`, onclick: () => { bgUrl.value = ''; setBg(''); } }, 'Kein Hintergrund'),
+      ...list.map(p => h('div', { class: `bg-item${s.background === p ? ' active' : ''}`, onclick: () => { bgUrl.value = ''; setBg(p); } },
         thumb(p),
         /\.(mp4|webm)$/i.test(p) ? h('span', { class: 'bg-tag' }, 'Video') : null,
         h('button', {
@@ -1394,14 +1466,13 @@ async function openSettings() {
             e.stopPropagation();
             if (!await confirmDialog({ message: 'Diesen Hintergrund löschen?' })) return;
             await api('DELETE', `/api/backgrounds/${encodeURIComponent(p.split('/').pop())}`);
-            if (s.background === p) { s.background = ''; preview(); }
-            paintBackgrounds();
+            if (s.background === p) setBg('');
+            else paintBackgrounds();
           }
         }, svgIcon('trash')))),
       h('label', { class: 'bg-item upload' }, svgIcon('upload'), 'Hochladen',
         h('input', { type: 'file', accept: 'image/*,video/mp4,video/webm', hidden: true, onchange: upload })));
   }
-
   async function upload(e) {
     const file = e.target.files[0];
     if (!file) return;
@@ -1410,20 +1481,102 @@ async function openSettings() {
       const res = await fetch('/api/backgrounds', { method: 'POST', credentials: 'same-origin', headers: { 'X-Filename': file.name, 'Content-Type': 'application/octet-stream' }, body: file });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Upload fehlgeschlagen');
-      s.background = data.path;
-      preview();
-      paintBackgrounds();
+      setBg(data.path);
     } catch (err) { toast(err.message, 'error'); }
   }
   paintBackgrounds();
 
-  const showClock = checkInput('Uhr und Datum anzeigen', s.showClock);
-  showClock.input.addEventListener('change', () => { s.showClock = showClock.input.checked; preview(); });
+  // --- Allgemein ---
+  const title = textInput(s.title);
   const newTab = checkInput('Links standardmäßig in neuem Tab öffnen', s.newTab);
   const weatherName = textInput(s.weatherName, { placeholder: 'z. B. Bad Hofgastein' });
   const weatherLat = textInput(s.weatherLat, { placeholder: '47.17' });
   const weatherLon = textInput(s.weatherLon, { placeholder: '13.10' });
   const searchUrl = textInput(s.searchUrl);
+
+  // --- Profile ---
+  const profileBox = h('div', { class: 'profiles' });
+  const designValues = () => Object.fromEntries(DESIGN_KEYS.map(k => [k, s[k]]));
+  const saveProfiles = async profiles => {
+    const fresh = await api('PUT', '/api/designprofiles', { profiles });
+    s.designProfiles = fresh.designProfiles;
+    original.designProfiles = fresh.designProfiles;
+    paintProfiles();
+  };
+  const paintProfiles = () => {
+    const list = s.designProfiles || [];
+    const nameIn = textInput('', { placeholder: `Profil ${list.length + 1}` });
+    profileBox.replaceChildren(...[
+      ...list.map((p, i) => h('div', { class: 'profile-row' },
+        h('span', { class: 'profile-name' }, p.name),
+        h('button', { class: 'btn small-btn', onclick: () => { Object.assign(s, p.values); bgChanged = true; paintSwatches(); preview(); toast(`„${p.name}“ geladen – Speichern nicht vergessen`); } }, 'Laden'),
+        h('button', { class: 'btn small-btn', onclick: async () => {
+          if (!await confirmDialog({ message: `„${p.name}“ mit dem aktuellen Aussehen überschreiben?`, confirmText: 'Überschreiben', danger: false })) return;
+          saveProfiles(list.map((q, j) => (j === i ? { ...q, values: designValues() } : q)));
+        } }, 'Überschreiben'),
+        h('button', { class: 'icon-btn', title: 'Löschen', onclick: async () => {
+          if (!await confirmDialog({ message: `Profil „${p.name}“ löschen?` })) return;
+          saveProfiles(list.filter((_, j) => j !== i));
+        } }, svgIcon('trash')))),
+      list.length ? null : h('p', { class: 'help' }, 'Noch keine Profile gespeichert.'),
+      h('div', { class: 'input-row profile-new' }, nameIn,
+        h('button', { class: 'btn', onclick: () => saveProfiles([...list, { name: nameIn.value.trim() || `Profil ${list.length + 1}`, values: designValues() }]).then(() => toast('Profil gespeichert')) }, svgIcon('plus'), 'Aktuelles Aussehen speichern'))
+    ].filter(Boolean));
+  };
+  paintProfiles();
+
+  // --- Bereiche ---
+  const sections = [
+    ['Farbe & Hintergrund', [
+      field('Akzentfarbe', accentRow),
+      field('Hintergrund', bgList),
+      h('div', { class: 'field' }, bgUrl),
+      h('div', { class: 'two-col' },
+        slider('backgroundDim', 'Abdunklung', 0, 95, ' %'),
+        slider('backgroundBlur', 'Unschärfe', 0, 30, ' px'),
+        slider('bgSaturation', 'Sättigung', 0, 200, ' %', 5),
+        slider('bgRotate', 'Diashow: wechseln alle', 0, 120, ' Min.')),
+      h('p', { class: 'help' }, 'Diashow 0 = aus. Sonst wechselt der Hintergrund zufällig durch alle hochgeladenen Bilder und Videos.')]],
+    ['Layout', [
+      choice('pageWidth', 'Breite der Seite', [['normal', 'Begrenzt'], ['wide', 'Breit'], ['full', 'Ganze Bildschirmbreite']]),
+      choice('columnsMode', 'Spalten', [['tab', 'Wie beim Tab eingestellt'], ['auto', 'Automatisch – Breite füllen']]),
+      h('div', { class: 'two-col' },
+        slider('minColumn', 'Mindestbreite einer Spalte', 200, 520, ' px', 10),
+        slider('gap', 'Abstand', 0, 48, ' px')),
+      h('div', { class: 'two-col' },
+        slider('glassBlur', 'Milchglas-Effekt', 0, 40, ' px'),
+        slider('cardOpacity', 'Deckkraft der Karten', 0, 90, ' %')),
+      slider('shadow', 'Schatten', 0, 100, ' %')]],
+    ['Kacheln', [
+      choice('tileStyle', 'Darstellung', [['list', 'Liste'], ['cards', 'Karten'], ['icons', 'Nur Symbole']]),
+      choice('radius', 'Ecken', [[0, 'Eckig'], [6, 'Leicht gerundet'], [12, 'Gerundet'], [16, 'Rund'], [24, 'Sehr rund']]),
+      choice('hoverFx', 'Effekt beim Darüberfahren', [['none', 'Keiner'], ['lift', 'Anheben'], ['glow', 'Leuchten'], ['zoom', 'Vergrößern']]),
+      slider('tileScale', 'Größe der Kacheln', 70, 150, ' %', 5),
+      toggle('showDescriptions', 'Beschreibung unter dem Namen anzeigen')]],
+    ['Schrift & Uhr', [
+      slider('uiScale', 'Größe der ganzen Oberfläche', 70, 150, ' %', 5),
+      choice('textOutline', 'Schrift mit dunklem Rand (für helle Hintergründe)', [[0, 'Aus'], [1, 'Leicht'], [2, 'Stark']]),
+      toggle('showClock', 'Uhr und Datum anzeigen'),
+      toggle('clockSeconds', 'Sekunden anzeigen'),
+      slider('clockScale', 'Größe der Uhr', 60, 200, ' %', 5)]],
+    ['Profile', [
+      h('p', { class: 'help' }, 'Ein Profil merkt sich das komplette Aussehen (Farben, Hintergrund, Layout, Kacheln, Schrift).'),
+      profileBox]],
+    ['Allgemein', [
+      field('Titel', title),
+      newTab.el,
+      h('div', { class: 'field-row' }, field('Wetter: Ort', weatherName), field('Breite', weatherLat), field('Länge', weatherLon)),
+      field('Websuche', searchUrl, 'Suchbegriff wird angehängt, z. B. https://www.google.com/search?q=')]]
+  ];
+
+  let active = 0;
+  const nav = h('div', { class: 'settings-nav' });
+  const pane = h('div', { class: 'settings-pane' });
+  const paintSection = () => {
+    nav.replaceChildren(...sections.map(([name], i) => h('button', { class: i === active ? 'on' : '', onclick: () => { active = i; paintSection(); } }, name)));
+    pane.replaceChildren(...sections[active][1]);
+  };
+  paintSection();
 
   const save = async () => {
     try {
@@ -1446,28 +1599,14 @@ async function openSettings() {
   const modal = openModal({
     title: 'Design & Einstellungen',
     wide: true,
+    seeThrough: true, // Live-Vorschau dahinter sichtbar lassen
     onClose: () => {
       if (saved) return;
       state.settings = original;
       currentBackground = null;
       render();
     },
-    body: h('div', { class: 'form-grid' },
-      h('div', { class: 'form-col' },
-        field('Titel', title),
-        field('Akzentfarbe', accentRow),
-        field('Hintergrund', bgList),
-        h('div', { class: 'field' }, bgUrl),
-        slider('backgroundDim', 'Abdunklung', 0, 95, ' %'),
-        slider('backgroundBlur', 'Hintergrund-Unschärfe', 0, 30, ' px')),
-      h('div', { class: 'form-col' },
-        slider('glassBlur', 'Milchglas-Effekt', 0, 40, ' px'),
-        slider('cardOpacity', 'Deckkraft der Karten', 0, 90, ' %'),
-        slider('shadow', 'Schatten', 0, 100, ' %'),
-        showClock.el,
-        newTab.el,
-        h('div', { class: 'field-row' }, field('Wetter: Ort', weatherName), field('Breite', weatherLat), field('Länge', weatherLon)),
-        field('Websuche', searchUrl, 'Suchbegriff wird angehängt, z. B. https://www.google.com/search?q='))),
+    body: h('div', { class: 'settings-layout' }, nav, pane),
     footer: [
       h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
       h('button', { class: 'btn primary', onclick: save }, 'Speichern')]

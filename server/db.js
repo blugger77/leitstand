@@ -17,6 +17,26 @@ export const DEFAULT_SETTINGS = {
   showClock: true,
   searchUrl: 'https://duckduckgo.com/?q=',
   newTab: false,
+  // Layout
+  pageWidth: 'normal',       // normal | wide | full
+  columnsMode: 'tab',        // tab = Spalten laut Tab, auto = Bildschirmbreite füllen
+  minColumn: 300,
+  gap: 20,
+  // Kacheln
+  tileStyle: 'list',         // list | cards | icons
+  radius: 16,
+  tileScale: 100,
+  showDescriptions: true,
+  hoverFx: 'lift',           // none | lift | glow | zoom
+  // Schrift & Uhr
+  uiScale: 100,
+  textOutline: 0,
+  clockSeconds: false,
+  clockScale: 100,
+  // Hintergrund
+  bgSaturation: 100,
+  bgRotate: 0,               // Minuten, 0 = keine Diashow
+  designProfiles: [],
   weatherPage: WEATHER_PAGE_DEFAULTS,
   familyCalendar: { entity: '' }
 };
@@ -98,7 +118,7 @@ export function getSettings(db) {
     try {
       const value = JSON.parse(row.value);
       const def = DEFAULT_SETTINGS[row.key];
-      out[row.key] = def && typeof def === 'object' && value && typeof value === 'object'
+      out[row.key] = def && typeof def === 'object' && !Array.isArray(def) && value && typeof value === 'object'
         ? { ...def, ...value, ...(def.entities ? { entities: { ...def.entities, ...value.entities } } : {}) }
         : value;
     } catch { /* ungültiger Eintrag wird ignoriert */ }
