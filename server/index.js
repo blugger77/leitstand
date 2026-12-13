@@ -14,6 +14,8 @@ import { importHomepage } from './importer.js';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(root, 'data');
 const BG_DIR = path.join(DATA_DIR, 'backgrounds');
+const ICON_DIR = path.join(DATA_DIR, 'icons');
+const ICON_EXT = /\.(png|jpe?g|svg|webp|gif|ico|avif)$/i;
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_VIEW = (process.env.PUBLIC_VIEW ?? 'true') !== 'false';
 const SECURE_COOKIE = process.env.SECURE_COOKIE === 'true';
@@ -24,6 +26,7 @@ if (!process.env.ADMIN_PASSWORD) {
 }
 
 fs.mkdirSync(BG_DIR, { recursive: true });
+fs.mkdirSync(ICON_DIR, { recursive: true });
 const db = openDb(DATA_DIR);
 const key = loadKey(DATA_DIR);
 const auth = createAuth(process.env.ADMIN_PASSWORD);
@@ -45,6 +48,33 @@ const int = (v, def, min, max) => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
 };
 const fail = (res, status, message) => res.status(status).json({ error: message });
+
+// Eigene Icons: /data/icons (auch Unterordner), erreichbar unter /icons/…
+function listIcons(dir = ICON_DIR, prefix = '') {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory() && prefix.split('/').length < 3) out.push(...listIcons(path.join(dir, entry.name), rel));
+    else if (entry.isFile() && ICON_EXT.test(entry.name)) out.push(rel);
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'de'));
+}
+
+// Relativen Icon-Pfad prüfen: nur einfache Ordner-/Dateinamen, kein ".."
+function safeIconPath(rel) {
+  const parts = String(rel || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length || parts.length > 3) return null;
+  if (parts.some(p => p.startsWith('.') || !/^[\w .()+-]+$/.test(p))) return null;
+  if (!ICON_EXT.test(parts[parts.length - 1])) return null;
+  return parts.join('/');
+}
+
+// Hochgeladene Dateien nie als ausführbare Seite ausliefern (z. B. SVG mit Skript)
+const mediaHeaders = res => {
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; sandbox");
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+};
 
 function requireAuth(req, res, next) {
   if (auth.isLoggedIn(req)) return next();
@@ -168,6 +198,7 @@ app.get('/api/board', requireView, (req, res) => {
   res.json({
     settings: getSettings(db),
     tabs: loadBoard(),
+    icons: listIcons(),
     loggedIn: auth.isLoggedIn(req)
   });
 });
@@ -230,7 +261,10 @@ app.get('/api/backgrounds', requireView, (req, res) => {
   res.json(files.map(f => `/backgrounds/${f}`));
 });
 
-app.use('/backgrounds', requireView, express.static(BG_DIR, { maxAge: '7d' }));
+app.use('/backgrounds', requireView, express.static(BG_DIR, { maxAge: '7d', dotfiles: 'deny', setHeaders: mediaHeaders }));
+app.use('/icons', requireView, express.static(ICON_DIR, { maxAge: '1d', dotfiles: 'deny', setHeaders: mediaHeaders }));
+
+app.get('/api/icons', requireView, (req, res) => res.json(listIcons()));
 
 // ---------- Anmeldung ----------
 
@@ -287,6 +321,24 @@ app.delete('/api/backgrounds/:name', requireAuth, (req, res) => {
   if (fs.existsSync(file)) fs.unlinkSync(file);
   const settings = getSettings(db);
   if (settings.background === `/backgrounds/${name}`) saveSettings(db, { background: '' });
+  res.json({ ok: true });
+});
+
+app.post('/api/icons', requireAuth, express.raw({ type: '*/*', limit: '10mb' }), (req, res) => {
+  const rel = safeIconPath(decodeURIComponent(String(req.headers['x-filename'] || '')));
+  if (!rel) return fail(res, 400, 'Erlaubt: PNG, JPG, SVG, WebP, GIF, ICO, AVIF');
+  if (!req.body?.length) return fail(res, 400, 'Leere Datei');
+  const target = path.join(ICON_DIR, rel);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, req.body);
+  res.json({ path: `/icons/${rel}` });
+});
+
+app.delete('/api/icons', requireAuth, (req, res) => {
+  const rel = safeIconPath(req.query.path);
+  if (!rel) return fail(res, 400, 'Ungültiger Pfad');
+  const file = path.join(ICON_DIR, rel);
+  if (fs.existsSync(file)) fs.unlinkSync(file);
   res.json({ ok: true });
 });
 

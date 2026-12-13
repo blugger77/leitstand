@@ -34,7 +34,8 @@ leitstand/
     ├── style.css
     ├── app.js
     ├── ui.js
-    └── tools.js
+    ├── tools.js
+    └── weather/        (17 Wetter-Icons, SVG)
 ```
 
 ## Start
@@ -74,10 +75,24 @@ Ohne `data/secret.key` lassen sich gespeicherte API-Keys nicht mehr entschlüsse
 
 ## Icons
 
+**Eigene Icons** liegen in `./data/icons` (Unterordner erlaubt). Am einfachsten im Bearbeitungsmodus:
+Kachel öffnen → „Eigene Icons“ → **Ordner** hochladen (z. B. den bisherigen `icons`-Ordner von GetHomepage).
+Alternativ die Dateien direkt nach `./data/icons` kopieren.
+
+Eigene Icons haben Vorrang: Steht bei einer Kachel `adguard.png` und es gibt `data/icons/adguard.png`,
+wird das eigene Icon verwendet. Pfade aus GetHomepage wie `/icons/adguard.png` funktionieren unverändert.
+
+Weitere Möglichkeiten:
 - Name aus den Dashboard-Icons: `proxmox`, `plex.png`, `pi-hole`
 - Material Design Icons: `mdi-router-wireless`
 - Simple Icons: `si-ubiquiti`
 - Eigene URL: `https://…/icon.png`
+
+## Wetter
+
+Daten von Open-Meteo (ohne API-Key), Ort und Koordinaten unter **Design**.
+Die Symbole sind die eigenen animierten HA-Wetter-Icons in `public/weather/`
+(Dateinamen = Home-Assistant-Zustände, nachts werden `*-night.svg` bevorzugt).
 
 ## Überwachung
 

@@ -1,4 +1,4 @@
-import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, weatherIcon, weatherInfo } from './ui.js';
+import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, weatherIcon, weatherInfo, setLocalIcons } from './ui.js';
 import { TOOLS } from './tools.js';
 
 const ACCENTS = {
@@ -13,6 +13,7 @@ const ACCENTS = {
 const state = {
   settings: {},
   tabs: [],
+  icons: [],
   loggedIn: false,
   edit: false,
   tabId: null,
@@ -34,6 +35,8 @@ async function loadBoard() {
     const board = await api('GET', '/api/board');
     state.settings = board.settings;
     state.tabs = board.tabs;
+    state.icons = board.icons || [];
+    setLocalIcons(state.icons);
     state.loggedIn = board.loggedIn;
     if (!state.loggedIn) state.edit = false;
     if (!state.tabs.some(t => t.id === state.tabId)) {
@@ -146,10 +149,11 @@ function renderWeather() {
   const temp = v => `${Math.round(v)}°`;
   el.replaceChildren(
     h('div', { class: 'weather-now' },
-      weatherIcon(w.current.code, w.current.isDay),
+      weatherIcon(w.current.code, w.current.isDay, w.current.wind),
       h('div', {},
         h('div', { class: 'weather-temp' }, temp(w.current.temp)),
-        h('div', { class: 'weather-text' }, [w.name, weatherInfo(w.current.code).text].filter(Boolean).join(' · ')))),
+        h('div', { class: 'weather-text' }, weatherInfo(w.current.code, w.current.wind).text),
+        w.name ? h('div', { class: 'weather-place' }, w.name) : null)),
     h('div', { class: 'weather-days' }, w.days.map(d =>
       h('div', { class: 'weather-day', title: d.rain !== null && d.rain !== undefined ? `Niederschlag ${d.rain} %` : '' },
         h('div', { class: 'wd-name' }, new Date(d.date).toLocaleDateString('de-AT', { weekday: 'short' }).replace('.', '')),
@@ -696,7 +700,9 @@ async function openTileForm(tileId, groupId) {
         h('div', { class: 'name-row' }, iconPreview, field('Name', name)),
         field('Beschreibung', description),
         ...linkFields,
-        field('Icon', icon, 'Name aus den Dashboard-Icons (z. B. proxmox), mdi-… (Material Design), si-… (Simple Icons) oder eine Bild-URL')),
+        field('Icon', h('div', { class: 'input-row' }, icon,
+          h('button', { class: 'btn', onclick: () => openIconPicker(value => { icon.value = value; paintIcon(); }) }, svgIcon('grid'), 'Eigene Icons')),
+          'Eigenes Icon auswählen, oder: Name aus den Dashboard-Icons (z. B. proxmox), mdi-… (Material Design), si-… (Simple Icons), Bild-URL')),
       h('div', { class: 'form-col' },
         legacyNote,
         monitorField, monitorFields,
@@ -709,6 +715,75 @@ async function openTileForm(tileId, groupId) {
   renderConfig();
   sync();
   setTimeout(() => name.focus(), 50);
+}
+
+// Eigene Icons: auswählen, hochladen (Dateien oder ganzer Ordner), löschen
+function openIconPicker(onPick) {
+  const search = h('input', { type: 'text', placeholder: 'Icons durchsuchen …' });
+  const grid = h('div', { class: 'icon-grid' });
+  const count = h('span', { class: 'muted small' });
+
+  const refresh = async () => {
+    state.icons = await api('GET', '/api/icons').catch(() => state.icons);
+    setLocalIcons(state.icons);
+    paint();
+  };
+
+  const paint = () => {
+    const q = search.value.trim().toLowerCase();
+    const list = state.icons.filter(p => p.toLowerCase().includes(q));
+    count.textContent = `${list.length} von ${state.icons.length} Icons`;
+    grid.replaceChildren(...list.map(p => h('div', {
+      class: 'icon-cell',
+      title: p,
+      onclick: () => { onPick(`/icons/${p}`); modal.close(); }
+    },
+    h('div', { class: 'icon-thumb' }, h('img', { src: `/icons/${encodeURI(p)}`, alt: '', loading: 'lazy' })),
+    h('div', { class: 'icon-name' }, p.replace(/\.[^.]+$/, '')),
+    h('button', {
+      class: 'icon-del', title: 'Löschen',
+      onclick: async e => {
+        e.stopPropagation();
+        if (!await confirmDialog({ message: `Icon „${p}“ löschen? Kacheln, die es verwenden, zeigen danach ihr Kürzel.` })) return;
+        await api('DELETE', `/api/icons?path=${encodeURIComponent(p)}`);
+        refresh();
+      }
+    }, svgIcon('trash')))));
+    if (!list.length) grid.append(h('div', { class: 'muted icon-empty' }, state.icons.length ? 'Kein Treffer' : 'Noch keine eigenen Icons – lade einzelne Dateien oder einen ganzen Ordner hoch.'));
+  };
+
+  const upload = async (files, fromFolder) => {
+    const list = [...files].filter(f => /\.(png|jpe?g|svg|webp|gif|ico|avif)$/i.test(f.name));
+    if (!list.length) return toast('Keine Bilddateien gefunden', 'error');
+    let ok = 0;
+    for (const f of list) {
+      // Bei Ordner-Upload den ausgewählten Ordnernamen weglassen, Unterordner behalten
+      const rel = fromFolder && f.webkitRelativePath ? f.webkitRelativePath.split('/').slice(1).join('/') : f.name;
+      try {
+        const res = await fetch('/api/icons', { method: 'POST', credentials: 'same-origin', headers: { 'X-Filename': encodeURIComponent(rel), 'Content-Type': 'application/octet-stream' }, body: f });
+        if (res.ok) ok++;
+      } catch { /* einzelne Fehler zählen unten */ }
+    }
+    toast(ok === list.length ? `${ok} Icons hochgeladen` : `${ok} von ${list.length} Icons hochgeladen`, ok === list.length ? 'info' : 'error');
+    refresh();
+  };
+
+  search.addEventListener('input', paint);
+  const modal = openModal({
+    title: 'Eigene Icons',
+    wide: true,
+    body: [
+      h('div', { class: 'icon-toolbar' },
+        search,
+        h('label', { class: 'btn' }, svgIcon('upload'), 'Dateien',
+          h('input', { type: 'file', multiple: true, accept: 'image/*,.ico', hidden: true, onchange: e => upload(e.target.files, false) })),
+        h('label', { class: 'btn' }, svgIcon('upload'), 'Ordner',
+          h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: e => upload(e.target.files, true) }))),
+      count,
+      grid]
+  });
+  paint();
+  setTimeout(() => search.focus(), 50);
 }
 
 // Import

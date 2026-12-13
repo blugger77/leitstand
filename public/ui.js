@@ -107,7 +107,12 @@ export function confirmDialog({ title = 'Bitte bestätigen', message, confirmTex
 
 const CDN = 'https://cdn.jsdelivr.net';
 
-// Unterstützt: Dashboard-Icons-Namen (proxmox, plex.png), mdi-…, si-…, vollständige URLs
+// Eigene Icons aus /data/icons (relative Pfade wie "adguard.png" oder "countries/austria.png")
+let localIcons = new Set();
+export function setLocalIcons(list) { localIcons = new Set(list || []); }
+
+// Unterstützt: eigene Icons (/icons/… oder Dateiname), Dashboard-Icons-Namen (proxmox, plex.png),
+// mdi-…, si-…, vollständige URLs
 export function iconEl(icon, name, size = 'md') {
   const wrap = h('div', { class: `ticon ${size}` });
   const monogram = () => {
@@ -126,7 +131,8 @@ export function iconEl(icon, name, size = 'md') {
   }
 
   let sources;
-  if (/^https?:\/\//.test(value) || value.startsWith('/backgrounds/')) sources = [value];
+  if (/^https?:\/\//.test(value) || value.startsWith('/icons/') || value.startsWith('/backgrounds/')) sources = [value];
+  else if (localIcons.has(value)) sources = [`/icons/${value}`];
   else {
     const base = value.replace(/\.(png|svg|webp)$/i, '').toLowerCase();
     sources = ['svg', 'png', 'webp'].map(ext => `${CDN}/gh/homarr-labs/dashboard-icons/${ext}/${base}.${ext}`);
@@ -168,39 +174,39 @@ export function svgIcon(name) {
 }
 
 // ---------- Wetter ----------
+// Open-Meteo-Wettercodes -> Home-Assistant-Zustände (Dateinamen der eigenen Icons in /weather/)
 
 const WEATHER = [
-  [[0], 'Klar', 'clear'],
-  [[1, 2], 'Teils bewölkt', 'partly'],
-  [[3], 'Bedeckt', 'cloud'],
+  [[0], 'Klar', 'sunny'],
+  [[1, 2], 'Teils bewölkt', 'partlycloudy'],
+  [[3], 'Bedeckt', 'cloudy'],
   [[45, 48], 'Nebel', 'fog'],
-  [[51, 53, 55, 56, 57], 'Nieselregen', 'rain'],
-  [[61, 63, 65, 66, 67, 80, 81, 82], 'Regen', 'rain'],
-  [[71, 73, 75, 77, 85, 86], 'Schnee', 'snow'],
-  [[95, 96, 99], 'Gewitter', 'storm']
+  [[51, 53, 55], 'Nieselregen', 'rainy'],
+  [[61, 63, 80, 81], 'Regen', 'rainy'],
+  [[65, 82], 'Starkregen', 'pouring'],
+  [[56, 57, 66, 67], 'Schneeregen', 'snowy-rainy'],
+  [[71, 73, 75, 77, 85, 86], 'Schnee', 'snowy'],
+  [[95], 'Gewitter', 'lightning-rainy'],
+  [[96, 99], 'Gewitter mit Hagel', 'hail']
 ];
 
-export function weatherInfo(code) {
+// Nachtvarianten, die als eigene Datei vorhanden sind
+const NIGHT = { sunny: 'clear-night', partlycloudy: 'partlycloudy-night', 'lightning-rainy': 'lightning-rainy-night' };
+
+export function weatherInfo(code, wind = 0) {
   const hit = WEATHER.find(([codes]) => codes.includes(Number(code)));
-  return hit ? { text: hit[1], kind: hit[2] } : { text: '–', kind: 'cloud' };
+  let state = hit ? hit[2] : 'exceptional';
+  let text = hit ? hit[1] : '–';
+  // Sturm ohne Niederschlag: Wind-Icons wie in HA
+  if (Number(wind) >= 50 && ['sunny', 'partlycloudy', 'cloudy'].includes(state)) {
+    state = state === 'cloudy' ? 'windy-variant' : 'windy';
+    text = 'Stürmisch';
+  }
+  return { text, state };
 }
 
-const WEATHER_SVG = {
-  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
-  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
-  cloud: '<path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 11 3.5 3.5 0 0 0 7 18z"/>',
-  partlyDay: '<path d="M8 3v1.5M3.5 8H2M4.8 4.8l1 1M12 6a4 4 0 0 0-6.9 2.7"/><path d="M9 20h8a3.5 3.5 0 0 0 .5-7 5 5 0 0 0-9.6 1A3 3 0 0 0 9 20z"/>',
-  partlyNight: '<path d="M10 4.5A4.5 4.5 0 0 0 4 9a4.5 4.5 0 0 0 2 1"/><path d="M9 20h8a3.5 3.5 0 0 0 .5-7 5 5 0 0 0-9.6 1A3 3 0 0 0 9 20z"/>',
-  fog: '<path d="M4 9h16M3 13h18M5 17h14"/>',
-  rain: '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 8 3.5 3.5 0 0 0 7 15z"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/>',
-  snow: '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 8 3.5 3.5 0 0 0 7 15z"/><path d="M8 19h.01M12 21h.01M16 19h.01M10 17h.01M14 17h.01"/>',
-  storm: '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 8 3.5 3.5 0 0 0 7 15z"/><path d="M12 15l-2 4h3l-2 4"/>'
-};
-
-export function weatherIcon(code, isDay = true) {
-  const { kind } = weatherInfo(code);
-  const key = kind === 'clear' ? (isDay ? 'sun' : 'moon') : kind === 'partly' ? (isDay ? 'partlyDay' : 'partlyNight') : kind;
-  const span = h('span', { class: `wicon w-${kind}` });
-  span.innerHTML = `<svg viewBox="0 0 24 24">${WEATHER_SVG[key]}</svg>`; // feste, eigene SVGs
-  return span;
+export function weatherIcon(code, isDay = true, wind = 0) {
+  const { state, text } = weatherInfo(code, wind);
+  const file = !isDay && NIGHT[state] ? NIGHT[state] : state;
+  return h('img', { class: 'wicon', src: `/weather/${file}.svg`, alt: text, title: text });
 }

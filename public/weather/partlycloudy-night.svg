@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<defs><radialGradient id="pm-mh"><stop offset="0" stop-color="#D7E2F2" stop-opacity=".42"/><stop offset=".45" stop-color="#AFC2DD" stop-opacity=".12"/><stop offset="1" stop-color="#AFC2DD" stop-opacity="0"/></radialGradient>
+<radialGradient id="pm-md" cx=".36" cy=".32" r=".78"><stop offset="0" stop-color="#FBFCFD"/><stop offset=".45" stop-color="#DCE1E7"/><stop offset=".85" stop-color="#AEB6C1"/><stop offset="1" stop-color="#8E98A5"/></radialGradient>
+<radialGradient id="pm-cr" cx=".62" cy=".62" r=".7"><stop offset="0" stop-color="#D3D8DF"/><stop offset=".6" stop-color="#B9C0C9"/><stop offset="1" stop-color="#9EA7B2"/></radialGradient>
+<radialGradient id="pm-st"><stop offset="0" stop-color="#FFF6D8"/><stop offset=".35" stop-color="#FFE8A8" stop-opacity=".6"/><stop offset="1" stop-color="#FFE8A8" stop-opacity="0"/></radialGradient>
+<filter id="pm-mb" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="1.32"/></filter><path id="pn-cl" d="M14 44a9 9 0 0 1 1-17.9a13 13 0 0 1 24.5-6a10 10 0 0 1 15 8.4a8 8 0 0 1-1.5 15.5Z"/>
+<clipPath id="pn-clip"><use href="#pn-cl"/></clipPath>
+<linearGradient id="pn-f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F1F4F8"/><stop offset=".55" stop-color="#C3CCD7"/><stop offset="1" stop-color="#8996A5"/></linearGradient>
+<linearGradient id="pn-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A6B1BE"/><stop offset="1" stop-color="#5F6B7A"/></linearGradient>
+<radialGradient id="pn-puff" cx=".42" cy=".38" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".6"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="pn-shade" x1="0" y1="0" x2="0" y2="1"><stop offset=".55" stop-color="#0B1220" stop-opacity="0"/><stop offset="1" stop-color="#0B1220" stop-opacity=".35"/></linearGradient>
+<filter id="pn-sh" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="1.6" stdDeviation="1.6" flood-color="#000" flood-opacity=".4"/></filter><linearGradient id="pn-rim" x1="1" y1="0" x2=".3" y2=".7"><stop offset="0" stop-color="#CFE0F7" stop-opacity=".95"/><stop offset="1" stop-color="#CFE0F7" stop-opacity="0"/></linearGradient></defs>
+<style>.halo{animation:halo 6s ease-in-out infinite}
+.glow{animation:glow 6s ease-in-out infinite}
+.tw{animation:tw 4s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes halo{0%,100%{transform:scale(.93);opacity:.8}50%{transform:scale(1.05);opacity:1}}
+@keyframes glow{0%,100%{opacity:.25}50%{opacity:.55}}
+@keyframes tw{0%,100%{opacity:.25;transform:scale(.6)}50%{opacity:1;transform:scale(1)}}
+.d1{animation:drift 9s ease-in-out infinite}
+.d2{animation:drift 12s ease-in-out infinite reverse}
+@keyframes drift{0%,100%{transform:translateX(-1.6px)}50%{transform:translateX(1.6px)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<g class="tw" style="animation-delay:-0.9s"><circle cx="10" cy="10" r="2.7" fill="url(#pm-st)"/><path d="M10 6.9L10.43 9.57L13.1 10L10.43 10.43L10 13.1L9.57 10.43L6.9 10L9.57 9.57Z" fill="#FFF3CF"/></g><g class="tw" style="animation-delay:-2.2s"><circle cx="59" cy="44" r="2.2" fill="url(#pm-st)"/><path d="M59 41.5L59.35 43.65L61.5 44L59.35 44.35L59 46.5L58.65 44.35L56.5 44L58.65 43.65Z" fill="#FFF3CF"/></g><circle class="halo" style="transform-origin:41px 20px" cx="41" cy="20" r="19.0" fill="url(#pm-mh)"/><circle class="glow" cx="41" cy="20" r="11.8" fill="#DCE6F4" filter="url(#pm-mb)"/><circle cx="41" cy="20" r="11" fill="url(#pm-md)"/><circle cx="37.3" cy="16.3" r="2.6" fill="url(#pm-cr)" opacity=".85"/><circle cx="44.7" cy="22.9" r="3.2" fill="url(#pm-cr)" opacity=".85"/><circle cx="45.4" cy="15.6" r="1.5" fill="url(#pm-cr)" opacity=".85"/><circle cx="36.6" cy="24.4" r="1.6" fill="url(#pm-cr)" opacity=".85"/><circle cx="41.0" cy="20.0" r="1.0" fill="url(#pm-cr)" opacity=".85"/><circle cx="40.3" cy="27.3" r="1.2" fill="url(#pm-cr)" opacity=".85"/><g class="d1"><g transform="translate(1 12) scale(.9)" filter="url(#pn-sh)"><use href="#pn-cl" fill="url(#pn-rim)"/><g transform="translate(-1 1)"><use href="#pn-cl" fill="url(#pn-f)"/><g clip-path="url(#pn-clip)"><circle cx="13" cy="31" r="9" fill="url(#pn-puff)"/><circle cx="26" cy="18" r="13" fill="url(#pn-puff)"/><circle cx="46" cy="25" r="10" fill="url(#pn-puff)"/><circle cx="55" cy="34" r="7" fill="url(#pn-puff)"/><rect x="0" y="0" width="70" height="46" fill="url(#pn-shade)"/></g></g></g></g>
+</svg>
