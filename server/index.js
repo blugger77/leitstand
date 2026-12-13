@@ -12,6 +12,7 @@ import { loadIntegrations, describe } from './integrations/index.js';
 import { importHomepage, convertLegacy } from './importer.js';
 import { createHomeAssistant, isEntityId } from './homeassistant.js';
 import { fromHomeAssistant, fromOpenMeteo, weatherEntities, WEATHER_PAGE_DEFAULTS } from './weather.js';
+import { createOui, extractMacs, parsePrefix } from './oui.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(root, 'data');
@@ -34,9 +35,14 @@ const key = loadKey(DATA_DIR);
 const auth = createAuth(process.env.ADMIN_PASSWORD);
 const integrations = await loadIntegrations();
 const ha = createHomeAssistant(db, key);
+const oui = createOui({
+  dataDir: DATA_DIR,
+  bundledFile: process.env.OUI_FILE || path.join(root, 'oui.tsv'),
+  autoUpdate: process.env.OUI_AUTO_UPDATE !== 'false'
+});
 const WIDGETS = ['calendar'];
 const CAL_COLORS = /^#[0-9a-f]{6}$/i;
-const TOOLS = ['password', 'subnet', 'familycal'];
+const TOOLS = ['password', 'subnet', 'mac', 'familycal'];
 const KINDS = ['service', 'bookmark', 'tool'];
 const MONITORS = ['none', 'http', 'ping'];
 
@@ -780,6 +786,33 @@ app.post('/api/import', requireAuth, (req, res) => {
     res.json(report);
   } catch (err) {
     fail(res, 400, err.message);
+  }
+});
+
+// ---------- Netzwerk-Tools ----------
+
+// MAC-Adressen (auch ganze ARP-/MAC-Tabellen), OUI-Präfix oder Herstellername auflösen
+app.post('/api/tools/mac', requireView, (req, res) => {
+  const q = String(req.body?.q ?? '').slice(0, 200000);
+  const status = oui.status();
+  const macs = extractMacs(q);
+  if (macs.length) {
+    return res.json({ mode: 'macs', status, items: macs.map(m => ({ ...oui.describe(m.hex), count: m.count })) });
+  }
+  const prefix = parsePrefix(q);
+  if (prefix) return res.json({ mode: 'prefix', status, items: [oui.describe(prefix)] });
+  const text = q.trim();
+  if (text.length >= 2) return res.json({ mode: 'vendor', status, ...oui.search(text.slice(0, 100)) });
+  res.json({ mode: 'empty', status, items: [] });
+});
+
+app.get('/api/tools/oui', requireView, (req, res) => res.json(oui.status()));
+
+app.post('/api/tools/oui/update', requireAuth, async (req, res) => {
+  try {
+    res.json(await oui.update());
+  } catch (err) {
+    fail(res, 502, err.message);
   }
 });
 

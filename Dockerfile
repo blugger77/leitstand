@@ -11,6 +11,10 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY server ./server
 COPY public ./public
 
+# Aktuelle MAC-Herstellerliste mitliefern (wird zur Laufzeit monatlich aktualisiert).
+# Schlägt der Download fehl, wird der Build trotzdem fertig – der Server lädt die Liste dann selbst.
+RUN node server/oui.js /app/oui.tsv || echo "OUI-Liste nicht geladen"
+
 VOLUME /data
 EXPOSE 3000
 

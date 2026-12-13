@@ -41,6 +41,7 @@ leitstand/
     ├── app.js
     ├── ui.js
     ├── tools.js
+    ├── nettools.js
     ├── wetter-core.js  (Wetterseite, aus shield-launcher)
     ├── calendar-popup.js (Familienkalender, aus Home Assistant)
     ├── ha-icon.js
@@ -158,6 +159,21 @@ Einrichten: **Home Assistant → Familienkalender einrichten** → Kalender wäh
 - Lesen geht ohne Anmeldung, **Anlegen, Ändern und Löschen nur angemeldet** (sonst ist der Kalender schreibgeschützt).
 - Der Server reicht nur Termine dieses einen Kalenders und die Wettervorhersage weiter.
 - Die Erinnerungsfenster (sensor.kalender_erinnerung) bleiben dem Tablet und TV vorbehalten.
+
+## Netzwerk-Tools
+
+Erreichbar als Kachel (Typ „Tool“) oder direkt über die Suche: Eine Adresse oder ein Netz (`10.20.30.40/22`)
+öffnet den Subnetz-Rechner, eine MAC-Adresse oder ein OUI-Präfix die Hersteller-Suche.
+
+- **Subnetz-Rechner** (IPv4 + IPv6): Netz, Maske, Wildcard, Broadcast, Hostbereich, Klasse/Adresstyp,
+  Reverse-Zone, Binär-/Hex-Darstellung, „Adresse im Netz?“, Blättern zum Nachbarnetz, Aufteilen in kleinere Netze.
+  Eingaben: `/24`, `255.255.255.0`, Wildcard `0.0.0.255`. Pfeiltasten ↑/↓ im Eingabefeld ändern das Präfix.
+  Reiter **Zusammenfassen** (Routen-Aggregation, auch Bereiche `a - b`) und **Maskentabelle**.
+- **MAC-Hersteller**: alle Schreibweisen, auch ganze `arp -a`- oder `show mac address-table`-Ausgaben;
+  erkennt MA-L/MA-M/MA-S, lokal verwaltete (zufällige) Adressen, Multicast, VRRP/HSRP, Docker, KVM;
+  Suche nach Herstellername liefert dessen Präfixe.
+  Die Herstellerliste (Wireshark/IEEE) ist im Image enthalten und wird alle 35 Tage nach `/data/oui.tsv`
+  aktualisiert (abschalten mit `OUI_AUTO_UPDATE=false`), angemeldet auch per Knopf „Aktualisieren“.
 
 ## Überwachung
 

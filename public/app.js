@@ -1,5 +1,6 @@
 import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, weatherIcon, weatherText, setLocalIcons } from './ui.js';
 import { TOOLS } from './tools.js';
+import { looksLikeMac, looksLikeNetwork } from './nettools.js';
 import { mountClock } from './clock.js';
 
 const ACCENTS = {
@@ -794,7 +795,7 @@ function initSearch() {
   const allTiles = () => state.tabs.flatMap(tab => tab.groups.flatMap(g => g.tiles.map(t => ({ ...t, tabName: tab.name, groupName: g.name }))));
 
   const open = item => {
-    if (item.kind === 'tool') return openTool(item.tool, item.name);
+    if (item.kind === 'tool') return openTool(item.tool, item.title || item.name, item.arg);
     if (!item.url) return;
     if (item.newTab ?? state.settings.newTab) window.open(item.url, '_blank', 'noopener');
     else location.href = item.url;
@@ -823,9 +824,23 @@ function initSearch() {
 
   const clear = () => { input.value = ''; matches = []; paint(); input.blur(); };
 
+  // Eingebaute Tools sind auch ohne eigene Kachel über die Suche erreichbar;
+  // Adressen/Netze und MAC-Adressen öffnen direkt das passende Netzwerk-Tool.
+  const toolHits = raw => {
+    const hits = [];
+    const tool = (id, name, arg) => ({ kind: 'tool', tool: id, name, title: TOOLS[id].name, arg, icon: TOOLS[id].icon, tabName: 'Werkzeug', groupName: TOOLS[id].name });
+    if (looksLikeMac(raw)) hits.push(tool('mac', `Hersteller zu ${raw}`, raw));
+    else if (looksLikeNetwork(raw)) hits.push(tool('subnet', `Subnetz ${raw} berechnen`, raw));
+    const tiles = new Set(allTiles().filter(t => t.kind === 'tool').map(t => t.tool));
+    const builtin = Object.entries(TOOLS).filter(([id]) => !tiles.has(id))
+      .map(([id, t]) => ({ ...tool(id, t.name), tabName: 'Werkzeug', groupName: 'eingebaut', description: id === 'mac' ? 'mac oui vendor' : id === 'subnet' ? 'ip cidr netz maske' : '' }));
+    return [...hits, ...rankTiles(builtin, raw.toLowerCase())];
+  };
+
   input.addEventListener('input', () => {
-    const q = input.value.trim().toLowerCase();
-    matches = q ? rankTiles(allTiles(), q).slice(0, 7) : [];
+    const raw = input.value.trim();
+    const q = raw.toLowerCase();
+    matches = q ? [...toolHits(raw), ...rankTiles(allTiles(), q)].slice(0, 7) : [];
     selected = 0;
     paint();
   });
@@ -852,13 +867,13 @@ function initSearch() {
 
 // ---------- Tools ----------
 
-function openTool(id, title) {
+function openTool(id, title, arg) {
   const tool = TOOLS[id];
   if (!tool) return toast('Tool nicht gefunden', 'error');
   if (id === 'familycal') return openFamilyCalendar();
   const body = h('div', { class: 'tool' });
-  openModal({ title: title || tool.name, body });
-  tool.render(body);
+  openModal({ title: title || tool.name, body, wide: tool.wide });
+  tool.render(body, { arg, loggedIn: state.loggedIn });
 }
 
 // ---------- Bearbeitungsmodus ----------

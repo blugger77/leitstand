@@ -1,6 +1,8 @@
-// Eingebaute Tools. Jedes Tool rendert sich in ein Fenster (Container-Element).
+// Eingebaute Tools. Jedes Tool rendert sich in ein Fenster: render(container, { arg, loggedIn }).
+// Netzwerk-Tools (Subnetz, MAC) liegen in nettools.js.
 // Neues Tool: Eintrag in TOOLS ergänzen und die id serverseitig in TOOLS (server/index.js) freigeben.
 import { h, copyText, toast } from './ui.js';
+import { NET_TOOLS } from './nettools.js';
 
 // ---------- Passwort-Generator ----------
 
@@ -73,77 +75,9 @@ function renderPassword(root) {
   regenerate();
 }
 
-// ---------- Subnetz-Rechner (IPv4) ----------
-
-const ipToInt = ip => ip.split('.').reduce((acc, o) => (acc << 8) + Number(o), 0) >>> 0;
-const intToIp = n => [24, 16, 8, 0].map(s => (n >>> s) & 255).join('.');
-const validIp = ip => /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every(o => Number(o) <= 255);
-
-function maskToPrefix(mask) {
-  const n = ipToInt(mask);
-  const prefix = n.toString(2).replace(/0+$/, '').length;
-  const check = prefix === 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) >>> 0;
-  return check === n ? prefix : null;
-}
-
-function calcSubnet(input) {
-  const text = input.trim();
-  let ip, prefix;
-  let m = /^([\d.]+)\s*\/\s*(\d{1,2})$/.exec(text);
-  if (m) { ip = m[1]; prefix = Number(m[2]); }
-  else if ((m = /^([\d.]+)\s+([\d.]+)$/.exec(text))) { ip = m[1]; prefix = validIp(m[2]) ? maskToPrefix(m[2]) : null; }
-  else if (validIp(text)) { ip = text; prefix = 24; }
-  if (!ip || !validIp(ip)) throw new Error('Ungültige IP-Adresse');
-  if (prefix === null || prefix === undefined || prefix > 32) throw new Error('Ungültige Netzmaske');
-
-  const addr = ipToInt(ip);
-  const mask = prefix === 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) >>> 0;
-  const network = (addr & mask) >>> 0;
-  const broadcast = (network | (~mask >>> 0)) >>> 0;
-  const total = 2 ** (32 - prefix);
-  const hosts = prefix >= 31 ? total : total - 2;
-  const first = prefix >= 31 ? network : network + 1;
-  const last = prefix >= 31 ? broadcast : broadcast - 1;
-  const o1 = addr >>> 24;
-  const o2 = (addr >>> 16) & 255;
-  const isPrivate = o1 === 10 || (o1 === 172 && o2 >= 16 && o2 <= 31) || (o1 === 192 && o2 === 168);
-  const binMask = intToIp(mask).split('.').map(o => Number(o).toString(2).padStart(8, '0')).join('.');
-
-  return [
-    ['Netzwerk', `${intToIp(network)}/${prefix}`],
-    ['Netzmaske', intToIp(mask)],
-    ['Wildcard', intToIp(~mask >>> 0)],
-    ['Broadcast', intToIp(broadcast)],
-    ['Erster Host', intToIp(first)],
-    ['Letzter Host', intToIp(last)],
-    ['Nutzbare Hosts', hosts.toLocaleString('de-AT')],
-    ['Bereich', o1 === 127 ? 'Loopback' : isPrivate ? 'Privat (RFC 1918)' : (o1 === 169 && o2 === 254) ? 'Link-Local' : 'Öffentlich'],
-    ['Maske binär', binMask]
-  ];
-}
-
-function renderSubnet(root) {
-  const input = h('input', { class: 'tool-output mono', value: '192.168.1.0/24', placeholder: '192.168.1.10/24 oder 192.168.1.10 255.255.255.0' });
-  const result = h('div', { class: 'kv' });
-  const update = () => {
-    result.replaceChildren();
-    try {
-      for (const [k, v] of calcSubnet(input.value)) {
-        result.append(h('div', { class: 'kv-key' }, k), h('div', { class: 'kv-val mono', title: 'Klicken zum Kopieren', onclick: async () => { await copyText(v); toast(`${k} kopiert`); } }, v));
-      }
-    } catch (err) {
-      result.append(h('div', { class: 'kv-error' }, err.message));
-    }
-  };
-  input.addEventListener('input', update);
-  root.append(h('div', { class: 'tool-row' }, input), result);
-  update();
-  setTimeout(() => input.focus(), 50);
-}
-
 export const TOOLS = {
   password: { name: 'Passwort-Generator', icon: 'mdi-form-textbox-password', render: renderPassword },
-  subnet: { name: 'Subnetz-Rechner', icon: 'mdi-ip-network', render: renderSubnet },
+  ...NET_TOOLS,
   // öffnet den Familienkalender (calendar-popup.js) statt eines Fensters – siehe app.js
   familycal: { name: 'Familienkalender', icon: 'mdi-calendar-heart', fullscreen: true }
 };
