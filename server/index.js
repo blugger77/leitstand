@@ -240,15 +240,16 @@ app.get('/api/weather', requireView, async (req, res) => {
   const useHa = page.enabled && ha.isConfigured();
   if (!useHa && !hasCoords) return res.json(null);
 
-  const cacheKey = useHa ? `ha|${page.weather_entity}` : `om|${lat},${lon}`;
+  const count = s.weatherDays;
+  const cacheKey = useHa ? `ha|${page.weather_entity}|${count}` : `om|${lat},${lon}|${count}`;
   const result = await cached(weatherCache, cacheKey, (useHa ? 5 : 15) * 60_000, async () => {
     const name = s.weatherName || page.name;
     const errors = [];
     if (useHa) {
-      try { return await fromHomeAssistant(ha, page, name); } catch (err) { errors.push(`Home Assistant: ${err.message}`); }
+      try { return await fromHomeAssistant(ha, page, name, count); } catch (err) { errors.push(`Home Assistant: ${err.message}`); }
     }
     if (hasCoords) {
-      try { return { ...(await fromOpenMeteo(lat, lon, name)), warning: errors[0] }; } catch (err) { errors.push(`Open-Meteo: ${err.message}`); }
+      try { return { ...(await fromOpenMeteo(lat, lon, name, count)), warning: errors[0] }; } catch (err) { errors.push(`Open-Meteo: ${err.message}`); }
     }
     return { error: errors.join(' · ') };
   });
@@ -392,17 +393,18 @@ app.post('/api/auth/logout', (req, res) => {
 // ---------- Bearbeiten (nur angemeldet) ----------
 
 // Wertebereiche und erlaubte Werte der Design-Einstellungen (sonst 0–100 bzw. freier Text)
-const RANGES = { minColumn: [200, 520], gap: [0, 48], radius: [0, 32], tileScale: [70, 150], uiScale: [70, 150], textOutline: [0, 2], clockScale: [60, 200], bgSaturation: [0, 200], bgRotate: [0, 1440] };
+const RANGES = { weatherDays: [3, 5], minColumn: [200, 520], gap: [0, 48], radius: [0, 32], tileScale: [70, 150], uiScale: [70, 150], textOutline: [0, 2], clockScale: [60, 200], bgSaturation: [0, 200], bgRotate: [0, 1440] };
 const ENUMS = {
   pageWidth: ['normal', 'wide', 'full'],
   columnsMode: ['tab', 'auto'],
   tileStyle: ['list', 'cards', 'icons'],
   hoverFx: ['none', 'lift', 'glow', 'zoom'],
+  clockStyle: ['simple', 'flip', 'analog', 'both'],
   accent: ['slate', 'sage', 'sand', 'rose', 'steel', 'lavender']
 };
 const DESIGN_KEYS = ['accent', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
   'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
-  'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'bgSaturation', 'bgRotate'];
+  'uiScale', 'textOutline', 'clockStyle', 'clockSeconds', 'clockScale', 'bgSaturation', 'bgRotate'];
 
 function cleanSettings(b) {
   const values = {};

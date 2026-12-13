@@ -1,5 +1,6 @@
 import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, weatherIcon, weatherText, setLocalIcons } from './ui.js';
 import { TOOLS } from './tools.js';
+import { mountClock } from './clock.js';
 
 const ACCENTS = {
   slate: { label: 'Schieferblau', color: '#8ea3c0' },
@@ -89,6 +90,8 @@ function applyTheme() {
   root.setProperty('--tile-scale', String(s.tileScale / 100));
   root.setProperty('--ui-scale', String(s.uiScale / 100));
   root.setProperty('--clock-scale', String(s.clockScale / 100));
+  // mehr Vorhersage-Tage: beide Seiten gleich breiter, damit die Suche mittig bleibt
+  root.setProperty('--side-width', `${380 + (s.weatherDays - 3) * 56}px`);
   const body = document.body.classList;
   ['list', 'cards', 'icons'].forEach(v => body.toggle(`tiles-${v}`, s.tileStyle === v));
   ['none', 'lift', 'glow', 'zoom'].forEach(v => body.toggle(`fx-${v}`, s.hoverFx === v));
@@ -147,7 +150,7 @@ document.addEventListener('visibilitychange', () => {
 function render() {
   applyTheme();
   renderBackground();
-  renderClock(true);
+  renderClock();
   renderWeather();
   renderTabs();
   renderGrid();
@@ -155,24 +158,20 @@ function render() {
   paintLive();
 }
 
-// Uhr
-let lastClock = '';
-function renderClock(force = false) {
+// Uhr (Aufbau nur, wenn sich Art oder Sekunden ändern – sonst läuft sie selbst weiter)
+let clockKey = '';
+let unmountClock = null;
+function renderClock() {
   const el = document.getElementById('clock');
-  if (!state.settings.showClock) {
-    el.classList.add('hidden-widget');
-    el.replaceChildren();
-    lastClock = '';
-    return;
-  }
-  el.classList.remove('hidden-widget');
-  const now = new Date();
-  const time = now.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit', ...(state.settings.clockSeconds ? { second: '2-digit' } : {}) });
-  if (!force && time === lastClock) return;
-  lastClock = time;
-  el.replaceChildren(
-    h('div', { class: 'clock-time' }, time),
-    h('div', { class: 'clock-date' }, now.toLocaleDateString('de-AT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })));
+  const s = state.settings;
+  const key = s.showClock ? `${s.clockStyle}|${s.clockSeconds}` : '';
+  if (key === clockKey) return;
+  clockKey = key;
+  unmountClock?.();
+  unmountClock = null;
+  el.classList.toggle('hidden-widget', !s.showClock);
+  if (!s.showClock) return el.replaceChildren();
+  unmountClock = mountClock(el, { style: s.clockStyle, seconds: s.clockSeconds });
 }
 
 // Wetter
@@ -204,7 +203,7 @@ function renderWeather() {
         h('div', { class: 'weather-temp' }, temp(w.current.temp)),
         h('div', { class: 'weather-text' }, weatherText(w.current.state)),
         w.name ? h('div', { class: 'weather-place' }, w.name) : null)),
-    h('div', { class: 'weather-days' }, (w.days || []).map(d =>
+    h('div', { class: 'weather-days', style: { gridTemplateColumns: `repeat(${(w.days || []).length || 1}, 48px)` } }, (w.days || []).map(d =>
       h('div', { class: 'weather-day', title: d.rain !== null && d.rain !== undefined ? `Niederschlag ${d.rain} %` : '' },
         h('div', { class: 'wd-name' }, new Date(`${d.date}T12:00:00`).toLocaleDateString('de-AT', { weekday: 'short' }).replace('.', '')),
         weatherIcon(d.state, true),
@@ -568,29 +567,33 @@ function groupEl(group, cols) {
 // ---------- Kalender (aus Home Assistant) ----------
 
 const DAY = 86_400_000;
-const calendarView = {}; // groupId -> { start: 'YYYY-MM-DD', data }
+// groupId -> { start: 'YYYY-MM-DD', follow: true = beginnt immer mit heute, data }
+const calendarView = {};
 
 const isoDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-function mondayOf(date) {
-  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  return d;
-}
 // Ganztägige Termine kommen als "YYYY-MM-DD" (lokales Datum), andere mit Uhrzeit und Zeitzone
 const parseWhen = v => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00`) : new Date(v));
 
 function calendarGroupEl(group) {
-  const view = calendarView[group.id] ||= { start: isoDate(mondayOf(new Date())), data: null };
+  const view = calendarView[group.id] ||= { start: isoDate(new Date()), follow: true, data: null };
   const body = h('div', { class: 'cal-body' });
   const title = h('div', { class: 'cal-range' });
+  const todayBtn = h('button', { class: 'btn small-btn' }, 'Heute');
 
-  const shift = days => {
-    const d = new Date(`${view.start}T00:00:00`);
-    d.setDate(d.getDate() + days);
-    view.start = isoDate(d);
+  const go = start => {
+    view.start = start;
+    view.follow = start === isoDate(new Date());
     view.data = null;
+    todayBtn.classList.toggle('active', view.follow);
     loadCalendar(group, body, title);
   };
+  const shift = n => {
+    const d = new Date(`${view.start}T00:00:00`);
+    d.setDate(d.getDate() + n);
+    go(isoDate(d));
+  };
+  todayBtn.addEventListener('click', () => go(isoDate(new Date())));
+  todayBtn.classList.toggle('active', view.follow);
   const days = group.widgetConfig?.days || 7;
 
   const el = h('section', { class: 'group glass span-all calendar', dataset: { id: group.id } },
@@ -599,7 +602,7 @@ function calendarGroupEl(group) {
       h('div', { class: 'cal-nav' },
         title,
         h('button', { class: 'icon-btn', title: 'Zurück', onclick: () => shift(-days) }, svgIcon('left')),
-        h('button', { class: 'btn small-btn', onclick: () => { view.start = isoDate(mondayOf(new Date())); view.data = null; loadCalendar(group, body, title); } }, 'Heute'),
+        todayBtn,
         h('button', { class: 'icon-btn', title: 'Weiter', onclick: () => shift(days) }, svgIcon('right')),
         state.settings.familyCalendar?.entity ? h('button', { class: 'btn small-btn', title: 'Familienkalender öffnen', onclick: openFamilyCalendar }, svgIcon('calendar'), 'Familie') : null,
         state.edit ? h('button', { class: 'icon-btn', title: 'Kalender bearbeiten', onclick: () => openGroupForm(group) }, svgIcon('pencil')) : null)),
@@ -611,6 +614,11 @@ function calendarGroupEl(group) {
 async function loadCalendar(group, body, title) {
   const view = calendarView[group.id];
   const days = group.widgetConfig?.days || 7;
+  // Nach Mitternacht rückt die Ansicht mit, solange sie bei "heute" steht
+  if (view.follow && view.start !== isoDate(new Date())) {
+    view.start = isoDate(new Date());
+    view.data = null;
+  }
   const start = new Date(`${view.start}T00:00:00`);
   const end = new Date(start.getTime() + (days - 1) * DAY);
   const fmt = (d, opts) => d.toLocaleDateString('de-AT', opts);
@@ -638,6 +646,7 @@ function paintCalendar(group, body) {
   const days = group.widgetConfig?.days || 7;
   const start = new Date(`${view.start}T00:00:00`);
   const today = isoDate(new Date());
+  const tomorrow = isoDate(new Date(Date.now() + DAY));
   const time = d => d.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' });
 
   const columns = [];
@@ -649,10 +658,15 @@ function paintCalendar(group, body) {
     const items = events.filter(e => parseWhen(e.start) < dayEnd && parseWhen(e.end || e.start) > dayStart
       || (!e.end && parseWhen(e.start) >= dayStart && parseWhen(e.start) < dayEnd));
     const isToday = isoDate(dayStart) === today;
-    columns.push(h('div', { class: `cal-day${isToday ? ' today' : ''}${dayStart.getDay() % 6 === 0 ? ' weekend' : ''}` },
+    const isTomorrow = isoDate(dayStart) === tomorrow;
+    const weekday = dayStart.toLocaleDateString('de-AT', { weekday: 'short' }).replace('.', '');
+    const weekend = dayStart.getDay() % 6 === 0;
+    columns.push(h('div', { class: `cal-day${isToday ? ' today' : ''}${weekend ? ' weekend' : ''}${dayStart.getDay() === 1 && i > 0 ? ' week-start' : ''}` },
       h('div', { class: 'cal-day-head' },
-        h('span', { class: 'cal-wd' }, dayStart.toLocaleDateString('de-AT', { weekday: 'short' }).replace('.', '')),
-        h('span', { class: 'cal-dn' }, String(dayStart.getDate()))),
+        h('span', { class: 'cal-wd' }, isToday ? 'Heute' : isTomorrow ? 'Morgen' : weekday,
+          isToday || isTomorrow ? h('span', { class: 'cal-wd-sub' }, weekday) : null),
+        h('span', { class: 'cal-dn' }, String(dayStart.getDate()),
+          dayStart.getDate() === 1 || i === 0 ? h('span', { class: 'cal-mon' }, dayStart.toLocaleDateString('de-AT', { month: 'short' }).replace('.', '')) : null)),
       h('div', { class: 'cal-events' }, items.map(e => {
         const cal = calendars[e.cal] || {};
         const s = parseWhen(e.start);
@@ -1414,7 +1428,7 @@ async function openSettings() {
   const preview = () => {
     applyTheme();
     if (bgChanged) { bgChanged = false; renderBackground(); }
-    renderClock(true);
+    renderClock();
     renderGrid();
     paintLive();
   };
@@ -1557,6 +1571,7 @@ async function openSettings() {
       slider('uiScale', 'Größe der ganzen Oberfläche', 70, 150, ' %', 5),
       choice('textOutline', 'Schrift mit dunklem Rand (für helle Hintergründe)', [[0, 'Aus'], [1, 'Leicht'], [2, 'Stark']]),
       toggle('showClock', 'Uhr und Datum anzeigen'),
+      choice('clockStyle', 'Uhr', [['simple', 'Schlicht'], ['flip', 'Flip (digital)'], ['analog', 'Analog'], ['both', 'Analog + Flip']]),
       toggle('clockSeconds', 'Sekunden anzeigen'),
       slider('clockScale', 'Größe der Uhr', 60, 200, ' %', 5)]],
     ['Profile', [
@@ -1566,6 +1581,7 @@ async function openSettings() {
       field('Titel', title),
       newTab.el,
       h('div', { class: 'field-row' }, field('Wetter: Ort', weatherName), field('Breite', weatherLat), field('Länge', weatherLon)),
+      choice('weatherDays', 'Vorhersage in der Kopfzeile', [[3, '3 Tage'], [4, '4 Tage'], [5, '5 Tage']]),
       field('Websuche', searchUrl, 'Suchbegriff wird angehängt, z. B. https://www.google.com/search?q=')]]
   ];
 
@@ -1621,7 +1637,6 @@ loadBoard().then(() => {
   refreshLive();
   refreshWeather();
 });
-setInterval(() => renderClock(), 1000);
 setInterval(() => { if (!document.hidden) refreshLive(); }, 15_000);
 setInterval(() => { if (!document.hidden) refreshWeather(); }, 15 * 60_000);
 setInterval(() => {

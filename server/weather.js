@@ -60,18 +60,18 @@ function codeToState(code, wind = 0, isDay = true) {
   return state;
 }
 
-export async function fromOpenMeteo(lat, lon, name) {
+export async function fromOpenMeteo(lat, lon, name, count = 3) {
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
     + '&current=temperature_2m,weather_code,is_day,wind_speed_10m'
     + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
-    + '&timezone=auto&forecast_days=4';
+    + `&timezone=auto&forecast_days=${count + 1}`;
   const d = await requestJson(url, { timeout: 8000 });
   const isDay = !!d.current?.is_day;
   return {
     source: 'open-meteo',
     name,
     current: { temp: d.current?.temperature_2m, state: codeToState(d.current?.weather_code, d.current?.wind_speed_10m, isDay), isDay },
-    days: (d.daily?.time || []).slice(1, 4).map((date, i) => ({
+    days: (d.daily?.time || []).slice(1, count + 1).map((date, i) => ({
       date,
       state: codeToState(d.daily.weather_code[i + 1]),
       max: d.daily.temperature_2m_max[i + 1],
@@ -81,7 +81,7 @@ export async function fromOpenMeteo(lat, lon, name) {
   };
 }
 
-export async function fromHomeAssistant(ha, page, name) {
+export async function fromHomeAssistant(ha, page, name, count = 3) {
   const ids = [page.weather_entity, page.entities?.temperature, 'sun.sun'].filter(Boolean);
   const st = await ha.states(ids);
   const weather = st[page.weather_entity];
@@ -102,7 +102,7 @@ export async function fromHomeAssistant(ha, page, name) {
   const days = list
     .map(f => ({ date: localDate(f.datetime), state: f.condition, max: f.temperature, min: f.templow, rain: f.precipitation_probability }))
     .filter(f => f.date > today)
-    .slice(0, 3);
+    .slice(0, count);
 
   return {
     source: 'homeassistant',

@@ -83,7 +83,7 @@ Ohne `data/secret.key` lassen sich gespeicherte API-Keys nicht mehr entschlüsse
   Für frühere Importe: Import → „Gemerkte Widgets übernehmen“. Werte mit `{{HOMEPAGE_VAR_…}}` müssen in der Kachel eingetragen werden.
 - **Home Assistant**: Bearbeitungsleiste → „Home Assistant“ → Adresse und Long-Lived Access Token (verschlüsselt gespeichert).
 - **Kalender**: Gruppe anlegen → Inhalt „Kalender (Home Assistant)“ → Kalender auswählen und Farben vergeben.
-  Zeigt eine oder zwei Wochen, mit Blättern und „Heute“.
+  Beginnt links immer mit heute (rückt um Mitternacht weiter), zeigt eine oder zwei Wochen; Wochenende getönt.
 - **Suche**: einfach lostippen, Pfeiltasten und Enter. Ohne Treffer → Websuche.
 
 ## Icons
@@ -108,9 +108,9 @@ Bearbeitungsmodus → **Design** (Änderungen sind sofort dahinter sichtbar, ers
 - **Farbe & Hintergrund:** Akzentfarbe, Bild/Video, Abdunklung, Unschärfe, Sättigung, Diashow (wechselt zufällig durch alle hochgeladenen Hintergründe)
 - **Layout:** Seitenbreite (begrenzt, breit, ganze Bildschirmbreite), Spalten wie im Tab oder automatisch die Breite füllend, Mindestbreite, Abstand, Milchglas, Deckkraft, Schatten
 - **Kacheln:** Darstellung (Liste, Karten, nur Symbole), Ecken, Effekt beim Darüberfahren, Größe, Beschreibung an/aus
-- **Schrift & Uhr:** Größe der Oberfläche, dunkler Schriftrand für helle Hintergründe, Uhr mit/ohne Sekunden und Größe
+- **Schrift & Uhr:** Größe der Oberfläche, dunkler Schriftrand für helle Hintergründe; Uhr schlicht, Flip (Klappzahlen), analog oder analog + Flip, mit/ohne Sekunden, Größe
 - **Profile:** aktuelles Aussehen unter einem Namen speichern, laden, überschreiben, löschen
-- **Allgemein:** Titel, Links im neuen Tab, Wetter-Ort, Websuche
+- **Allgemein:** Titel, Links im neuen Tab, Wetter-Ort, Vorhersage 3/4/5 Tage, Websuche
 
 ## Wetter
 

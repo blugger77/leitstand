@@ -14,6 +14,7 @@ export const DEFAULT_SETTINGS = {
   weatherLat: '',
   weatherLon: '',
   weatherName: '',
+  weatherDays: 3,
   showClock: true,
   searchUrl: 'https://duckduckgo.com/?q=',
   newTab: false,
@@ -31,6 +32,7 @@ export const DEFAULT_SETTINGS = {
   // Schrift & Uhr
   uiScale: 100,
   textOutline: 0,
+  clockStyle: 'both',        // simple | flip | analog | both
   clockSeconds: false,
   clockScale: 100,
   // Hintergrund
