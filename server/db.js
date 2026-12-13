@@ -29,6 +29,12 @@ export function openDb(dataDir) {
       value TEXT NOT NULL
     );
 
+    -- Verschlüsselte Zugangsdaten (z. B. Home-Assistant-Token), nie an den Browser
+    CREATE TABLE IF NOT EXISTS secrets (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS tabs (
       id      INTEGER PRIMARY KEY AUTOINCREMENT,
       name    TEXT NOT NULL,
@@ -37,12 +43,14 @@ export function openDb(dataDir) {
     );
 
     CREATE TABLE IF NOT EXISTS groups (
-      id      INTEGER PRIMARY KEY AUTOINCREMENT,
-      tab_id  INTEGER NOT NULL REFERENCES tabs(id) ON DELETE CASCADE,
-      name    TEXT NOT NULL,
-      sort    INTEGER NOT NULL DEFAULT 0,
-      layout  TEXT NOT NULL DEFAULT 'column',
-      columns INTEGER NOT NULL DEFAULT 4
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      tab_id        INTEGER NOT NULL REFERENCES tabs(id) ON DELETE CASCADE,
+      name          TEXT NOT NULL,
+      sort          INTEGER NOT NULL DEFAULT 0,
+      layout        TEXT NOT NULL DEFAULT 'column',
+      columns       INTEGER NOT NULL DEFAULT 4,
+      widget        TEXT,
+      widget_config TEXT
     );
 
     CREATE TABLE IF NOT EXISTS tiles (
@@ -66,12 +74,24 @@ export function openDb(dataDir) {
       legacy_enc   TEXT
     );
   `);
+  migrate(db);
   return db;
+}
+
+// Spalten nachrüsten, die in früheren Versionen noch fehlten
+function migrate(db) {
+  const addColumn = (table, column, definition) => {
+    const exists = db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === column);
+    if (!exists) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  };
+  addColumn('groups', 'widget', 'TEXT');
+  addColumn('groups', 'widget_config', 'TEXT');
 }
 
 export function getSettings(db) {
   const out = { ...DEFAULT_SETTINGS };
   for (const row of db.prepare('SELECT key, value FROM settings').all()) {
+    if (!(row.key in DEFAULT_SETTINGS)) continue;
     try { out[row.key] = JSON.parse(row.value); } catch { /* ungültiger Eintrag wird ignoriert */ }
   }
   return out;
@@ -82,6 +102,14 @@ export function saveSettings(db, values) {
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
     if (key in values) stmt.run(key, JSON.stringify(values[key]));
   }
+}
+
+export function getSecret(db, key) {
+  return db.prepare('SELECT value FROM secrets WHERE key = ?').get(key)?.value ?? null;
+}
+
+export function setSecret(db, key, value) {
+  db.prepare('INSERT INTO secrets (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 }
 
 export function transaction(db, fn) {

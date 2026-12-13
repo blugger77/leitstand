@@ -9,7 +9,8 @@ import { request, requestJson, joinUrl } from './http.js';
 import * as format from './format.js';
 import { checkTile } from './monitor.js';
 import { loadIntegrations, describe } from './integrations/index.js';
-import { importHomepage } from './importer.js';
+import { importHomepage, convertLegacy } from './importer.js';
+import { createHomeAssistant } from './homeassistant.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(root, 'data');
@@ -31,6 +32,9 @@ const db = openDb(DATA_DIR);
 const key = loadKey(DATA_DIR);
 const auth = createAuth(process.env.ADMIN_PASSWORD);
 const integrations = await loadIntegrations();
+const ha = createHomeAssistant(db, key);
+const WIDGETS = ['calendar'];
+const CAL_COLORS = /^#[0-9a-f]{6}$/i;
 const TOOLS = ['password', 'subnet'];
 const KINDS = ['service', 'bookmark', 'tool'];
 const MONITORS = ['none', 'http', 'ping'];
@@ -116,9 +120,15 @@ function loadBoard() {
       name: g.name,
       layout: g.layout,
       columns: g.columns,
+      widget: g.widget,
+      widgetConfig: parseJson(g.widget_config),
       tiles: tiles.filter(t => t.group_id === g.id).map(publicTile)
     }))
   }));
+}
+
+function parseJson(text) {
+  try { return text ? JSON.parse(text) : null; } catch { return null; }
 }
 
 function nextSort(table, column, parentId) {
@@ -266,6 +276,34 @@ app.use('/icons', requireView, express.static(ICON_DIR, { maxAge: '1d', dotfiles
 
 app.get('/api/icons', requireView, (req, res) => res.json(listIcons()));
 
+// Kalender aus Home Assistant für eine Kalender-Gruppe, 5 Minuten zwischengespeichert
+const calendarCache = new Map();
+app.get('/api/calendar/:groupId', requireView, async (req, res) => {
+  const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(int(req.params.groupId, 0, 0, 1e9));
+  const config = parseJson(group?.widget_config);
+  if (!group || group.widget !== 'calendar' || !config) return fail(res, 404, 'Kalender nicht gefunden');
+  const startDate = /^\d{4}-\d{2}-\d{2}$/.test(req.query.start) ? req.query.start : new Date().toISOString().slice(0, 10);
+  const start = new Date(`${startDate}T00:00:00`);
+  const end = new Date(start);
+  end.setDate(end.getDate() + config.days);
+  const cacheKey = `${group.id}|${startDate}|${group.widget_config}`;
+  const result = await cached(calendarCache, cacheKey, 5 * 60_000, async () => {
+    const events = [];
+    const errors = [];
+    await Promise.all(config.calendars.map(async (cal, idx) => {
+      try {
+        for (const e of await ha.events(cal.entity, start.toISOString(), end.toISOString())) events.push({ ...e, cal: idx });
+      } catch (err) {
+        errors.push(`${cal.name}: ${err.message}`);
+      }
+    }));
+    events.sort((a, b) => (b.allDay - a.allDay) || String(a.start).localeCompare(String(b.start)));
+    return { calendars: config.calendars, events, errors };
+  });
+  if (result.errors.length) calendarCache.delete(cacheKey);
+  res.json(result);
+});
+
 // ---------- Anmeldung ----------
 
 let failedLogins = 0;
@@ -342,6 +380,34 @@ app.delete('/api/icons', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
+// Home Assistant
+app.get('/api/homeassistant', requireAuth, (req, res) => res.json(ha.publicConfig()));
+
+app.put('/api/homeassistant', requireAuth, (req, res) => {
+  try {
+    res.json(ha.save(req.body || {}));
+    calendarCache.clear();
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
+});
+
+app.post('/api/homeassistant/test', requireAuth, async (req, res) => {
+  try {
+    res.json(await ha.test(req.body || {}));
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
+});
+
+app.get('/api/homeassistant/calendars', requireAuth, async (req, res) => {
+  try {
+    res.json(await ha.listCalendars());
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
+});
+
 // Tabs
 app.post('/api/tabs', requireAuth, (req, res) => {
   const name = str(req.body?.name, 80);
@@ -365,10 +431,24 @@ app.delete('/api/tabs/:id', requireAuth, (req, res) => {
 
 // Gruppen
 function groupValues(b) {
+  const widget = WIDGETS.includes(b?.widget) ? b.widget : null;
+  let widgetConfig = null;
+  if (widget === 'calendar') {
+    const cals = Array.isArray(b?.widgetConfig?.calendars) ? b.widgetConfig.calendars : [];
+    widgetConfig = {
+      days: [7, 14].includes(Number(b?.widgetConfig?.days)) ? Number(b.widgetConfig.days) : 7,
+      calendars: cals
+        .filter(c => /^calendar\.[\w]+$/.test(c?.entity))
+        .slice(0, 20)
+        .map(c => ({ entity: c.entity, name: str(c.name, 60) || c.entity, color: CAL_COLORS.test(c.color) ? c.color : '#8ea3c0' }))
+    };
+  }
   return {
     name: str(b?.name, 80),
-    layout: b?.layout === 'row' ? 'row' : 'column',
-    columns: int(b?.columns, 4, 1, 8)
+    layout: widget ? 'row' : (b?.layout === 'row' ? 'row' : 'column'),
+    columns: int(b?.columns, 4, 1, 8),
+    widget,
+    widget_config: widgetConfig ? JSON.stringify(widgetConfig) : null
   };
 }
 
@@ -377,8 +457,8 @@ app.post('/api/groups', requireAuth, (req, res) => {
   const tabId = int(req.body?.tabId, 0, 0, 1e9);
   if (!v.name) return fail(res, 400, 'Name fehlt');
   if (!db.prepare('SELECT id FROM tabs WHERE id = ?').get(tabId)) return fail(res, 400, 'Tab nicht gefunden');
-  const id = db.prepare('INSERT INTO groups (tab_id, name, sort, layout, columns) VALUES (?, ?, ?, ?, ?)')
-    .run(tabId, v.name, nextSort('groups', 'tab_id', tabId), v.layout, v.columns).lastInsertRowid;
+  const id = db.prepare('INSERT INTO groups (tab_id, name, sort, layout, columns, widget, widget_config) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(tabId, v.name, nextSort('groups', 'tab_id', tabId), v.layout, v.columns, v.widget, v.widget_config).lastInsertRowid;
   res.json({ id: Number(id) });
 });
 
@@ -395,8 +475,9 @@ app.put('/api/groups/:id', requireAuth, (req, res) => {
     tabId = wantedTab;
     sort = nextSort('groups', 'tab_id', wantedTab);
   }
-  db.prepare('UPDATE groups SET name = ?, layout = ?, columns = ?, tab_id = ?, sort = ? WHERE id = ?')
-    .run(v.name, v.layout, v.columns, tabId, sort, id);
+  db.prepare('UPDATE groups SET name = ?, layout = ?, columns = ?, tab_id = ?, sort = ?, widget = ?, widget_config = ? WHERE id = ?')
+    .run(v.name, v.layout, v.columns, tabId, sort, v.widget, v.widget_config, id);
+  calendarCache.clear();
   res.json({ ok: true });
 });
 
@@ -528,6 +609,13 @@ app.post('/api/integrations/test', requireAuth, async (req, res) => {
   }
 });
 
+// Gemerkte GetHomepage-Widgets nachträglich in Integrationen umwandeln
+app.post('/api/import/convert', requireAuth, (req, res) => {
+  const report = convertLegacy(db, key, integrations);
+  dataCache.clear();
+  res.json(report);
+});
+
 // Reihenfolge per Drag & Drop
 app.post('/api/reorder', requireAuth, (req, res) => {
   const { kind, parentId, ids } = req.body || {};
@@ -553,6 +641,7 @@ app.post('/api/reorder', requireAuth, (req, res) => {
 app.post('/api/import', requireAuth, (req, res) => {
   try {
     const report = importHomepage(db, key, req.body || {}, { replace: !!req.body?.replace });
+    report.conversion = convertLegacy(db, key, integrations);
     statusCache.clear();
     dataCache.clear();
     res.json(report);

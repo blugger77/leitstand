@@ -239,6 +239,7 @@ function renderGrid() {
 }
 
 function groupEl(group, cols) {
+  if (group.widget === 'calendar') return calendarGroupEl(group);
   const isRow = group.layout === 'row';
   const list = h('div', {
     class: `tile-list${isRow ? ' row' : ''}`,
@@ -266,6 +267,114 @@ function groupEl(group, cols) {
         h('button', { class: 'icon-btn', title: 'Kachel hinzufügen', onclick: () => openTileForm(null, group.id) }, svgIcon('plus')),
         h('button', { class: 'icon-btn', title: 'Gruppe bearbeiten', onclick: () => openGroupForm(group) }, svgIcon('pencil'))) : null),
     list);
+}
+
+// ---------- Kalender (aus Home Assistant) ----------
+
+const DAY = 86_400_000;
+const calendarView = {}; // groupId -> { start: 'YYYY-MM-DD', data }
+
+const isoDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function mondayOf(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+// Ganztägige Termine kommen als "YYYY-MM-DD" (lokales Datum), andere mit Uhrzeit und Zeitzone
+const parseWhen = v => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00`) : new Date(v));
+
+function calendarGroupEl(group) {
+  const view = calendarView[group.id] ||= { start: isoDate(mondayOf(new Date())), data: null };
+  const body = h('div', { class: 'cal-body' });
+  const title = h('div', { class: 'cal-range' });
+
+  const shift = days => {
+    const d = new Date(`${view.start}T00:00:00`);
+    d.setDate(d.getDate() + days);
+    view.start = isoDate(d);
+    view.data = null;
+    loadCalendar(group, body, title);
+  };
+  const days = group.widgetConfig?.days || 7;
+
+  const el = h('section', { class: 'group glass span-all calendar', dataset: { id: group.id } },
+    h('div', { class: 'group-head' },
+      h('h2', {}, group.name),
+      h('div', { class: 'cal-nav' },
+        title,
+        h('button', { class: 'icon-btn', title: 'Zurück', onclick: () => shift(-days) }, svgIcon('left')),
+        h('button', { class: 'btn small-btn', onclick: () => { view.start = isoDate(mondayOf(new Date())); view.data = null; loadCalendar(group, body, title); } }, 'Heute'),
+        h('button', { class: 'icon-btn', title: 'Weiter', onclick: () => shift(days) }, svgIcon('right')),
+        state.edit ? h('button', { class: 'icon-btn', title: 'Kalender bearbeiten', onclick: () => openGroupForm(group) }, svgIcon('pencil')) : null)),
+    body);
+  loadCalendar(group, body, title);
+  return el;
+}
+
+async function loadCalendar(group, body, title) {
+  const view = calendarView[group.id];
+  const days = group.widgetConfig?.days || 7;
+  const start = new Date(`${view.start}T00:00:00`);
+  const end = new Date(start.getTime() + (days - 1) * DAY);
+  const fmt = (d, opts) => d.toLocaleDateString('de-AT', opts);
+  title.textContent = start.getMonth() === end.getMonth()
+    ? `${fmt(start, { day: 'numeric' })}. – ${fmt(end, { day: 'numeric', month: 'long', year: 'numeric' })}`
+    : `${fmt(start, { day: 'numeric', month: 'short' })} – ${fmt(end, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+
+  if (!group.widgetConfig?.calendars?.length) {
+    body.replaceChildren(h('div', { class: 'cal-empty muted' }, 'Noch keine Kalender ausgewählt – im Bearbeitungsmodus über den Stift einrichten.'));
+    return;
+  }
+  if (view.data) return paintCalendar(group, body);
+  if (!body.children.length) body.append(h('div', { class: 'cal-empty muted' }, 'Lade Termine …'));
+  try {
+    view.data = await api('GET', `/api/calendar/${group.id}?start=${view.start}`);
+    paintCalendar(group, body);
+  } catch (err) {
+    body.replaceChildren(h('div', { class: 'cal-empty error-text' }, err.message));
+  }
+}
+
+function paintCalendar(group, body) {
+  const view = calendarView[group.id];
+  const { calendars, events, errors } = view.data;
+  const days = group.widgetConfig?.days || 7;
+  const start = new Date(`${view.start}T00:00:00`);
+  const today = isoDate(new Date());
+  const time = d => d.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' });
+
+  const columns = [];
+  for (let i = 0; i < days; i++) {
+    const dayStart = new Date(start);
+    dayStart.setDate(start.getDate() + i);
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayStart.getDate() + 1);
+    const items = events.filter(e => parseWhen(e.start) < dayEnd && parseWhen(e.end || e.start) > dayStart
+      || (!e.end && parseWhen(e.start) >= dayStart && parseWhen(e.start) < dayEnd));
+    const isToday = isoDate(dayStart) === today;
+    columns.push(h('div', { class: `cal-day${isToday ? ' today' : ''}${dayStart.getDay() % 6 === 0 ? ' weekend' : ''}` },
+      h('div', { class: 'cal-day-head' },
+        h('span', { class: 'cal-wd' }, dayStart.toLocaleDateString('de-AT', { weekday: 'short' }).replace('.', '')),
+        h('span', { class: 'cal-dn' }, String(dayStart.getDate()))),
+      h('div', { class: 'cal-events' }, items.map(e => {
+        const cal = calendars[e.cal] || {};
+        const s = parseWhen(e.start);
+        const startsBefore = !e.allDay && s < dayStart;
+        return h('div', {
+          class: `cal-event${e.allDay ? ' allday' : ''}`,
+          style: { '--cal': cal.color || '#8ea3c0' },
+          title: [e.title, cal.name, e.location].filter(Boolean).join(' · ')
+        },
+        !e.allDay ? h('span', { class: 'cal-time' }, startsBefore ? '…' : time(s)) : null,
+        h('span', { class: 'cal-title' }, e.title));
+      }))));
+  }
+
+  body.replaceChildren(
+    h('div', { class: 'cal-grid', style: { gridTemplateColumns: `repeat(${days}, minmax(0, 1fr))` } }, columns),
+    h('div', { class: 'cal-legend' },
+      calendars.map(c => h('span', { class: 'cal-key', style: { '--cal': c.color } }, c.name)),
+      errors?.length ? h('span', { class: 'error-text small', title: errors.join('\n') }, `${errors.length} Kalender nicht erreichbar`) : null));
 }
 
 function tileEl(t) {
@@ -461,6 +570,7 @@ function renderEditBar() {
     h('button', { class: 'btn', onclick: () => openGroupForm(null), disabled: !state.tabs.length }, svgIcon('plus'), 'Gruppe'),
     h('button', { class: 'btn', onclick: openImport }, svgIcon('import'), 'Import'),
     h('button', { class: 'btn', onclick: openSettings }, svgIcon('palette'), 'Design'),
+    h('button', { class: 'btn', onclick: () => openHomeAssistant() }, svgIcon('home'), 'Home Assistant'),
     h('button', { class: 'btn', title: 'Abmelden', onclick: logout }, svgIcon('logout')),
     h('button', { class: 'btn primary', onclick: () => { state.edit = false; render(); } }, svgIcon('check'), 'Fertig'));
 }
@@ -518,40 +628,138 @@ function openTabForm(tab) {
 }
 
 // Gruppe
-function openGroupForm(group) {
+const CAL_PALETTE = ['#8ea3c0', '#93ab9b', '#bfa98a', '#b8959a', '#a59cc0', '#7fa9a8', '#c2a07f', '#98a4b0'];
+
+async function openGroupForm(group) {
   const name = textInput(group?.name, { placeholder: 'z. B. Netzwerk' });
   const tabSel = selectInput(state.tabs.map(t => [String(t.id), t.name]), String(state.tabId));
+  const content = selectInput([['', 'Kacheln'], ['calendar', 'Kalender (Home Assistant)']], group?.widget || '');
   const layout = selectInput([['column', 'Liste (untereinander)'], ['row', 'Zeile (volle Breite)']], group?.layout || 'column');
   const cols = selectInput([2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} Spalten`]), String(group?.columns || 4));
+  const layoutField = field('Darstellung', layout);
   const colsField = field('Spalten in der Zeile', cols);
-  const syncLayout = () => { colsField.style.display = layout.value === 'row' ? '' : 'none'; };
-  layout.addEventListener('change', syncLayout);
-  syncLayout();
+
+  // Kalender-Einstellungen
+  const calConfig = group?.widgetConfig || { days: 7, calendars: [] };
+  const daysSel = selectInput([['7', '1 Woche'], ['14', '2 Wochen']], String(calConfig.days || 7));
+  const calList = h('div', { class: 'cal-pick' });
+  const calBox = h('div', { class: 'sub' }, field('Zeitraum', daysSel), field('Kalender', calList));
+  const picks = new Map(calConfig.calendars.map(c => [c.entity, { ...c }]));
+
+  const loadCalendars = async () => {
+    calList.replaceChildren(h('span', { class: 'muted small' }, 'Lade Kalender aus Home Assistant …'));
+    try {
+      const list = await api('GET', '/api/homeassistant/calendars');
+      calList.replaceChildren(...list.map((c, i) => {
+        const pick = picks.get(c.entity);
+        const check = h('input', { type: 'checkbox', checked: !!pick });
+        let color = pick?.color || CAL_PALETTE[i % CAL_PALETTE.length];
+        const swatches = h('div', { class: 'mini-swatches' });
+        const paintSwatches = () => swatches.replaceChildren(...CAL_PALETTE.map(col =>
+          h('button', { class: `mini-swatch${col === color ? ' active' : ''}`, style: { background: col }, onclick: () => { color = col; if (picks.has(c.entity)) picks.get(c.entity).color = col; paintSwatches(); } })));
+        paintSwatches();
+        check.addEventListener('change', () => {
+          if (check.checked) picks.set(c.entity, { entity: c.entity, name: c.name, color });
+          else picks.delete(c.entity);
+        });
+        return h('div', { class: 'cal-pick-row' }, h('label', { class: 'check' }, check, h('span', {}, c.name)), swatches);
+      }));
+      if (!list.length) calList.replaceChildren(h('span', { class: 'muted small' }, 'Home Assistant meldet keine Kalender.'));
+    } catch (err) {
+      calList.replaceChildren(h('div', { class: 'note' },
+        h('div', {}, err.message),
+        h('button', { class: 'btn', style: { marginTop: '8px' }, onclick: () => openHomeAssistant(loadCalendars) }, svgIcon('home'), 'Home Assistant verbinden')));
+    }
+  };
+
+  let calendarsLoaded = false;
+  const sync = () => {
+    const isCal = content.value === 'calendar';
+    calBox.style.display = isCal ? '' : 'none';
+    layoutField.style.display = isCal ? 'none' : '';
+    colsField.style.display = !isCal && layout.value === 'row' ? '' : 'none';
+    if (isCal && !calendarsLoaded) { calendarsLoaded = true; loadCalendars(); }
+    if (isCal && !name.value) name.value = 'Kalender';
+  };
+  layout.addEventListener('change', sync);
+  content.addEventListener('change', sync);
 
   const save = async () => {
     try {
-      const body = { name: name.value, layout: layout.value, columns: Number(cols.value), tabId: Number(tabSel.value) };
+      const isCal = content.value === 'calendar';
+      const body = {
+        name: name.value,
+        layout: layout.value,
+        columns: Number(cols.value),
+        tabId: Number(tabSel.value),
+        widget: isCal ? 'calendar' : null,
+        widgetConfig: isCal ? { days: Number(daysSel.value), calendars: [...picks.values()] } : null
+      };
       if (group) await api('PUT', `/api/groups/${group.id}`, body);
       else await api('POST', '/api/groups', body);
+      if (group) delete calendarView[group.id];
       modal.close();
       await loadBoard();
     } catch (err) { toast(err.message, 'error'); }
   };
   const remove = async () => {
-    if (!await confirmDialog({ message: `Gruppe „${group.name}“ mit allen Kacheln löschen?` })) return;
+    const what = group.widget === 'calendar' ? `Kalender „${group.name}“` : `Gruppe „${group.name}“ mit allen Kacheln`;
+    if (!await confirmDialog({ message: `${what} löschen?` })) return;
     await api('DELETE', `/api/groups/${group.id}`);
     modal.close();
     await loadBoard();
   };
   const modal = openModal({
     title: group ? 'Gruppe bearbeiten' : 'Neue Gruppe',
-    body: [field('Name', name), field('Tab', tabSel), field('Darstellung', layout), colsField],
+    body: [field('Name', name), field('Tab', tabSel), field('Inhalt', content), layoutField, colsField, calBox],
     footer: [
       group ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
       h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
       h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
   });
+  sync();
   setTimeout(() => name.focus(), 50);
+}
+
+// Home-Assistant-Verbindung
+async function openHomeAssistant(after) {
+  const current = await api('GET', '/api/homeassistant').catch(() => ({ url: '', tokenSet: false, insecure: false }));
+  const url = textInput(current.url, { placeholder: 'http://192.168.1.125:8123' });
+  const token = h('input', { type: 'password', autocomplete: 'off', placeholder: current.tokenSet ? 'gespeichert – leer lassen zum Beibehalten' : 'Long-Lived Access Token' });
+  const insecure = checkInput('Zertifikat nicht prüfen (selbst signiert)', current.insecure);
+  const result = h('div', { class: 'test-result' });
+  const values = () => ({ url: url.value, token: token.value, insecure: insecure.input.checked });
+
+  const test = async () => {
+    result.replaceChildren(h('span', { class: 'muted' }, 'Teste …'));
+    try {
+      const r = await api('POST', '/api/homeassistant/test', values());
+      result.replaceChildren(h('span', { class: 'ok-text' }, `Verbunden – ${r.calendars} Kalender gefunden`));
+    } catch (err) {
+      result.replaceChildren(h('span', { class: 'error-text' }, err.message));
+    }
+  };
+  const save = async () => {
+    try {
+      await api('PUT', '/api/homeassistant', values());
+      Object.keys(calendarView).forEach(k => delete calendarView[k]);
+      modal.close();
+      toast('Home-Assistant-Verbindung gespeichert');
+      if (after) after(); else render();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  const modal = openModal({
+    title: 'Home Assistant verbinden',
+    body: [
+      field('Adresse', url),
+      field('Token', token, 'In Home Assistant: Profil → Sicherheit → Langlebige Zugangstoken → Token erstellen. Wird verschlüsselt gespeichert.'),
+      insecure.el,
+      h('div', { class: 'test-row' }, h('button', { class: 'btn', onclick: test }, 'Verbindung testen'), result)],
+    footer: [
+      h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
+  });
+  setTimeout(() => url.focus(), 50);
 }
 
 // Kachel
@@ -820,8 +1028,19 @@ function openImport() {
           h('div', { class: 'kv-key' }, 'Gruppen'), h('div', { class: 'kv-val' }, String(r.groups)),
           h('div', { class: 'kv-key' }, 'Dienste'), h('div', { class: 'kv-val' }, String(r.services)),
           h('div', { class: 'kv-key' }, 'Lesezeichen'), h('div', { class: 'kv-val' }, String(r.bookmarks)),
-          h('div', { class: 'kv-key' }, 'Widgets gemerkt'), h('div', { class: 'kv-val' }, widgets || '–'))
+          h('div', { class: 'kv-key' }, 'Widgets gemerkt'), h('div', { class: 'kv-val' }, widgets || '–'),
+          ...conversionRows(r.conversion))
       });
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  const convert = async () => {
+    try {
+      const r = await api('POST', '/api/import/convert');
+      modal.close();
+      await loadBoard();
+      refreshLive();
+      openModal({ title: 'Widgets übernommen', body: h('div', { class: 'kv' }, ...conversionRows(r)) });
     } catch (err) { toast(err.message, 'error'); }
   };
 
@@ -834,9 +1053,22 @@ function openImport() {
       picker('bookmarks', 'bookmarks.yaml'),
       replace.el],
     footer: [
+      h('button', { class: 'btn left', onclick: convert, title: 'Bereits importierte Widgets mit den jetzt verfügbaren Integrationen verbinden' }, 'Gemerkte Widgets übernehmen'),
       h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
       h('button', { class: 'btn primary', onclick: run }, svgIcon('import'), 'Importieren')]
   });
+}
+
+function conversionRows(c) {
+  if (!c) return [];
+  const unsupported = Object.entries(c.unsupported || {}).map(([k, v]) => `${k} (${v})`).join(', ');
+  return [
+    h('div', { class: 'kv-key' }, 'Als Integration übernommen'), h('div', { class: 'kv-val' }, String(c.converted)),
+    c.placeholders ? h('div', { class: 'kv-key' }, 'Mit Platzhaltern ({{HOMEPAGE_VAR…}})') : null,
+    c.placeholders ? h('div', { class: 'kv-val' }, `${c.placeholders} – Zugangsdaten bitte in der Kachel eintragen`) : null,
+    unsupported ? h('div', { class: 'kv-key' }, 'Noch ohne Integration') : null,
+    unsupported ? h('div', { class: 'kv-val' }, unsupported) : null
+  ];
 }
 
 // Design-Einstellungen mit Live-Vorschau
@@ -969,3 +1201,9 @@ loadBoard().then(() => {
 setInterval(() => renderClock(), 1000);
 setInterval(() => { if (!document.hidden) refreshLive(); }, 15_000);
 setInterval(() => { if (!document.hidden) refreshWeather(); }, 15 * 60_000);
+setInterval(() => {
+  if (document.hidden) return;
+  Object.values(calendarView).forEach(v => { v.data = null; });
+  renderGrid();
+  paintLive();
+}, 5 * 60_000);

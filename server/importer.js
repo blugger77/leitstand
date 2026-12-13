@@ -1,6 +1,6 @@
 import YAML from 'yaml';
 import { transaction } from './db.js';
-import { encrypt } from './security.js';
+import { encrypt, decrypt } from './security.js';
 
 // Übernimmt eine bestehende GetHomepage-Konfiguration (settings.yaml, services.yaml, bookmarks.yaml).
 // Widgets werden verschlüsselt als "Altkonfiguration" gespeichert, damit sie später
@@ -110,7 +110,6 @@ export function importHomepage(db, key, files, { replace = false } = {}) {
         const widget = item.widget || (Array.isArray(item.widgets) ? item.widgets[0] : null);
         const legacyType = widget?.type ? clean(widget.type) : null;
         if (legacyType) report.widgets[legacyType] = (report.widgets[legacyType] || 0) + 1;
-        // GetHomepage prüft Zertifikate beim siteMonitor nicht – gleiches Verhalten übernehmen
         const newTab = item.target ? (item.target === '_blank' ? 1 : 0) : null;
         insertTile.run(
           groupId, g.kind, item.name || '–', clean(item.description), url, clean(item.icon),
@@ -122,5 +121,54 @@ export function importHomepage(db, key, files, { replace = false } = {}) {
     }
   });
 
+  return report;
+}
+
+// ---------- GetHomepage-Widgets in Leitstand-Integrationen umwandeln ----------
+
+const isPlaceholder = v => typeof v === 'string' && v.includes('{{HOMEPAGE_');
+const https = u => /^https:/i.test(String(u || ''));
+
+// Liefert { integration, config } oder null, wenn es (noch) keine passende Integration gibt
+export function legacyToIntegration(w) {
+  if (!w?.type) return null;
+  const url = clean(w.url);
+  const base = { url, insecure: https(url) }; // GetHomepage prüft Zertifikate ebenfalls nicht
+  switch (w.type) {
+    case 'proxmox': return { integration: 'proxmox', config: { ...base, tokenId: w.username, secret: w.password, node: w.node || '' } };
+    case 'pihole': return { integration: 'pihole', config: { ...base, version: String(w.version || '5') === '6' ? '6' : '5', password: w.key } };
+    case 'plex': return { integration: 'plex', config: { ...base, token: w.key } };
+    case 'portainer': return { integration: 'portainer', config: { ...base, apiKey: w.key, env: String(w.env || 1) } };
+    case 'sabnzbd': return { integration: 'sabnzbd', config: { ...base, apiKey: w.key } };
+    case 'paperlessngx': return w.key ? { integration: 'paperless', config: { ...base, token: w.key } } : null;
+    case 'speedtest': return { integration: 'speedtest-tracker', config: { ...base, token: w.key || '' } };
+    case 'unifi': return w.username ? { integration: 'unifi', config: { ...base, username: w.username, password: w.password, site: w.site || '' } } : null;
+    case 'opnsense': return { integration: 'opnsense', config: { ...base, key: w.username, secret: w.password, wan: w.wan || 'wan' } };
+    case 'diskstation': return { integration: 'synology', config: { ...base, username: w.username, password: w.password, volume: w.volume || '' } };
+    default: return null;
+  }
+}
+
+// Alle Kacheln mit gemerktem Widget und noch ohne Integration umwandeln
+export function convertLegacy(db, key, integrations) {
+  const report = { converted: 0, placeholders: 0, unsupported: {} };
+  const rows = db.prepare('SELECT id, legacy_enc, legacy_type FROM tiles WHERE legacy_enc IS NOT NULL AND integration IS NULL').all();
+  const update = db.prepare('UPDATE tiles SET integration = ?, config_enc = ? WHERE id = ?');
+  transaction(db, () => {
+    for (const row of rows) {
+      let widget;
+      try { widget = decrypt(key, row.legacy_enc); } catch { continue; }
+      const mapped = legacyToIntegration(widget);
+      if (!mapped || !integrations.has(mapped.integration)) {
+        report.unsupported[row.legacy_type] = (report.unsupported[row.legacy_type] || 0) + 1;
+        continue;
+      }
+      if (Object.values(mapped.config).some(isPlaceholder)) { report.placeholders++; continue; }
+      // Leere Felder weglassen -> Integration nimmt Standardwerte bzw. den Link der Kachel
+      const config = Object.fromEntries(Object.entries(mapped.config).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+      update.run(mapped.integration, encrypt(key, config), row.id);
+      report.converted++;
+    }
+  });
   return report;
 }

@@ -20,15 +20,20 @@ leitstand/
 │   ├── format.js
 │   ├── monitor.js
 │   ├── importer.js
+│   ├── homeassistant.js
 │   └── integrations/
 │       ├── index.js
 │       ├── json-api.js
-│       ├── proxmox.js
+│       ├── opnsense.js
+│       ├── paperless.js
+│       ├── pihole.js
 │       ├── plex.js
 │       ├── portainer.js
+│       ├── proxmox.js
 │       ├── sabnzbd.js
-│       ├── paperless.js
-│       └── speedtest-tracker.js
+│       ├── speedtest-tracker.js
+│       ├── synology.js
+│       └── unifi.js
 └── public/
     ├── index.html
     ├── style.css
@@ -70,7 +75,11 @@ Ohne `data/secret.key` lassen sich gespeicherte API-Keys nicht mehr entschlüsse
 - Kachel anklicken (im Bearbeitungsmodus) → Name, Link, Icon, Überwachung, Integration
 - **Design**: Akzentfarbe, Hintergrund (Bild/MP4/WebM hochladen), Abdunklung, Milchglas, Deckkraft, Schatten, Wetter-Ort
 - **Import**: `settings.yaml`, `services.yaml`, `bookmarks.yaml` aus GetHomepage. Widgets werden verschlüsselt gemerkt
-  und bei der Kachel angezeigt, bis die passende Integration zugeordnet ist.
+  und – wo es eine passende Integration gibt – samt Zugangsdaten automatisch übernommen.
+  Für frühere Importe: Import → „Gemerkte Widgets übernehmen“. Werte mit `{{HOMEPAGE_VAR_…}}` müssen in der Kachel eingetragen werden.
+- **Home Assistant**: Bearbeitungsleiste → „Home Assistant“ → Adresse und Long-Lived Access Token (verschlüsselt gespeichert).
+- **Kalender**: Gruppe anlegen → Inhalt „Kalender (Home Assistant)“ → Kalender auswählen und Farben vergeben.
+  Zeigt eine oder zwei Wochen, mit Blättern und „Heute“.
 - **Suche**: einfach lostippen, Pfeiltasten und Enter. Ohne Treffer → Websuche.
 
 ## Icons
@@ -93,6 +102,22 @@ Weitere Möglichkeiten:
 Daten von Open-Meteo (ohne API-Key), Ort und Koordinaten unter **Design**.
 Die Symbole sind die eigenen animierten HA-Wetter-Icons in `public/weather/`
 (Dateinamen = Home-Assistant-Zustände, nachts werden `*-night.svg` bevorzugt).
+
+## Integrationen
+
+| Integration | Zugang |
+|---|---|
+| OPNsense | API-Key + Secret |
+| Pi-hole | v5: API-Token, v6: App-Passwort |
+| UniFi Network | lokaler Benutzer (UniFi OS oder klassischer Controller) |
+| Proxmox VE | API-Token (PVEAuditor reicht) |
+| Synology DSM | Benutzer ohne 2FA, für Volumes mit Adminrechten |
+| Plex | X-Plex-Token |
+| Portainer | Access Token |
+| Paperless-ngx | API-Token |
+| SABnzbd | API-Key |
+| Speedtest Tracker | API-Token (ab v1) |
+| Eigene JSON-API | frei konfigurierbar |
 
 ## Überwachung
 
