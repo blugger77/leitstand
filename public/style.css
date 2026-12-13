@@ -449,6 +449,26 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .bg-item:hover .bg-del { display: grid; }
 .bg-del .svg-icon { width: 13px; height: 13px; }
 
+/* Wetterseite */
+#weather.clickable { cursor: pointer; transition: border-color 0.2s; }
+#weather.clickable:hover { border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.wx-overlay {
+  position: fixed; inset: 0; z-index: 45;
+  display: grid; place-items: center;
+  background: rgba(8, 10, 14, 0.35);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  opacity: 0; transition: opacity 0.2s;
+}
+.wx-overlay.show { opacity: 1; }
+.wx-frame { border-radius: 22px; overflow: hidden; background: rgba(18, 22, 28, max(var(--card-alpha), 0.55)); }
+.wx-host { width: 100%; height: 100%; }
+/* Kacheln der Wetterseite im Milchglas-Stil von Leitstand */
+.wx-host .wx2 .w-tile { background: rgba(22, 27, 33, 0.5); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.field-row.two { grid-template-columns: 1fr 1fr; }
+.entity-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 14px; }
+.entity-grid input { font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; }
+input.invalid { border-color: color-mix(in srgb, var(--down) 70%, transparent); }
+
 /* Kalender */
 .group.calendar { padding-bottom: 14px; }
 .cal-nav { display: flex; align-items: center; gap: 4px; }

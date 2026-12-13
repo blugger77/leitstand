@@ -184,39 +184,22 @@ export function svgIcon(name) {
 }
 
 // ---------- Wetter ----------
-// Open-Meteo-Wettercodes -> Home-Assistant-Zustände (Dateinamen der eigenen Icons in /weather/)
+// Zustände wie in Home Assistant = Dateinamen der eigenen Icons in /weather/
 
-const WEATHER = [
-  [[0], 'Klar', 'sunny'],
-  [[1, 2], 'Teils bewölkt', 'partlycloudy'],
-  [[3], 'Bedeckt', 'cloudy'],
-  [[45, 48], 'Nebel', 'fog'],
-  [[51, 53, 55], 'Nieselregen', 'rainy'],
-  [[61, 63, 80, 81], 'Regen', 'rainy'],
-  [[65, 82], 'Starkregen', 'pouring'],
-  [[56, 57, 66, 67], 'Schneeregen', 'snowy-rainy'],
-  [[71, 73, 75, 77, 85, 86], 'Schnee', 'snowy'],
-  [[95], 'Gewitter', 'lightning-rainy'],
-  [[96, 99], 'Gewitter mit Hagel', 'hail']
-];
+const WEATHER_TEXT = {
+  sunny: 'Sonnig', 'clear-night': 'Klar', partlycloudy: 'Teils bewölkt', cloudy: 'Bewölkt', fog: 'Nebel',
+  rainy: 'Regen', pouring: 'Starkregen', 'snowy-rainy': 'Schneeregen', snowy: 'Schnee', hail: 'Hagel',
+  lightning: 'Gewitter', 'lightning-rainy': 'Gewitter mit Regen', windy: 'Windig', 'windy-variant': 'Windig und bewölkt',
+  exceptional: 'Unwetter'
+};
 
 // Nachtvarianten, die als eigene Datei vorhanden sind
 const NIGHT = { sunny: 'clear-night', partlycloudy: 'partlycloudy-night', 'lightning-rainy': 'lightning-rainy-night' };
 
-export function weatherInfo(code, wind = 0) {
-  const hit = WEATHER.find(([codes]) => codes.includes(Number(code)));
-  let state = hit ? hit[2] : 'exceptional';
-  let text = hit ? hit[1] : '–';
-  // Sturm ohne Niederschlag: Wind-Icons wie in HA
-  if (Number(wind) >= 50 && ['sunny', 'partlycloudy', 'cloudy'].includes(state)) {
-    state = state === 'cloudy' ? 'windy-variant' : 'windy';
-    text = 'Stürmisch';
-  }
-  return { text, state };
-}
+export const weatherText = state => WEATHER_TEXT[state] || state || '–';
 
-export function weatherIcon(code, isDay = true, wind = 0) {
-  const { state, text } = weatherInfo(code, wind);
-  const file = !isDay && NIGHT[state] ? NIGHT[state] : state;
-  return h('img', { class: 'wicon', src: `/weather/${file}.svg`, alt: text, title: text });
+export function weatherIcon(state, isDay = true) {
+  const known = WEATHER_TEXT[state] ? state : 'exceptional';
+  const file = !isDay && NIGHT[known] ? NIGHT[known] : known;
+  return h('img', { class: 'wicon', src: `/weather/${file}.svg`, alt: weatherText(state), title: weatherText(state) });
 }

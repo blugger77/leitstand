@@ -21,6 +21,7 @@ leitstand/
 │   ├── monitor.js
 │   ├── importer.js
 │   ├── homeassistant.js
+│   ├── weather.js
 │   └── integrations/
 │       ├── index.js
 │       ├── json-api.js
@@ -40,6 +41,7 @@ leitstand/
     ├── app.js
     ├── ui.js
     ├── tools.js
+    ├── wetter-core.js  (Wetterseite, aus shield-launcher)
     └── weather/        (17 Wetter-Icons, SVG)
 ```
 
@@ -99,7 +101,19 @@ Weitere Möglichkeiten:
 
 ## Wetter
 
-Daten von Open-Meteo (ohne API-Key), Ort und Koordinaten unter **Design**.
+**Widget in der Kopfzeile:** Ist Home Assistant verbunden und die Wetterseite aktiv, kommen Temperatur
+(Wetterstation), Zustand und Vorhersage aus HA. Sonst – oder wenn HA nicht antwortet – von Open-Meteo
+(Ort und Koordinaten unter **Design**).
+
+**Wetterseite:** Klick aufs Widget öffnet Übersicht, Messwerte und Sonne als Vollbild
+(Pfeiltasten wechseln die Seite, Esc schließt). Es läuft `public/wetter-core.js` – eine unveränderte Kopie aus
+`shield-launcher/app/src/main/assets/www/wetter-core.js`, also derselbe Code wie am TV und Tablet.
+Bei Änderungen dort die Datei hierher kopieren.
+
+Die Entitäten stellst du unter **Home Assistant → Wetterseite einrichten** ein (voreingestellt wie in der
+weather-page-card, mit Prüfung gegen HA). Der Server gibt nur diese Entitäten und nur die nötigen Aufrufe
+(Statistik, Vorhersage) weiter – der Rest von Home Assistant bleibt vom Browser aus unerreichbar.
+
 Die Symbole sind die eigenen animierten HA-Wetter-Icons in `public/weather/`
 (Dateinamen = Home-Assistant-Zustände, nachts werden `*-night.svg` bevorzugt).
 

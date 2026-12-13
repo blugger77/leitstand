@@ -1,4 +1,4 @@
-import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, weatherIcon, weatherInfo, setLocalIcons } from './ui.js';
+import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, weatherIcon, weatherText, setLocalIcons } from './ui.js';
 import { TOOLS } from './tools.js';
 
 const ACCENTS = {
@@ -140,8 +140,11 @@ function renderClock(force = false) {
 function renderWeather() {
   const el = document.getElementById('weather');
   const w = state.weather;
+  el.classList.toggle('clickable', !!w?.page);
+  el.title = w?.page ? 'Wetterseite öffnen' : '';
+  el.onclick = w?.page ? openWeatherPage : null;
   if (w?.error) {
-    // Ort ist eingestellt, aber die Abfrage scheitert -> Grund anzeigen statt still ausblenden
+    // Ort bzw. Home Assistant ist eingestellt, aber die Abfrage scheitert -> Grund anzeigen
     el.classList.remove('hidden-widget');
     el.replaceChildren(h('div', { class: 'weather-error' },
       h('div', {}, 'Wetter nicht verfügbar'),
@@ -154,19 +157,167 @@ function renderWeather() {
     return;
   }
   el.classList.remove('hidden-widget');
-  const temp = v => `${Math.round(v)}°`;
+  const temp = v => (v === null || v === undefined || Number.isNaN(Number(v)) ? '–' : `${Math.round(v)}°`);
   el.replaceChildren(
     h('div', { class: 'weather-now' },
-      weatherIcon(w.current.code, w.current.isDay, w.current.wind),
+      weatherIcon(w.current.state, w.current.isDay),
       h('div', {},
         h('div', { class: 'weather-temp' }, temp(w.current.temp)),
-        h('div', { class: 'weather-text' }, weatherInfo(w.current.code, w.current.wind).text),
+        h('div', { class: 'weather-text' }, weatherText(w.current.state)),
         w.name ? h('div', { class: 'weather-place' }, w.name) : null)),
-    h('div', { class: 'weather-days' }, w.days.map(d =>
+    h('div', { class: 'weather-days' }, (w.days || []).map(d =>
       h('div', { class: 'weather-day', title: d.rain !== null && d.rain !== undefined ? `Niederschlag ${d.rain} %` : '' },
-        h('div', { class: 'wd-name' }, new Date(d.date).toLocaleDateString('de-AT', { weekday: 'short' }).replace('.', '')),
-        weatherIcon(d.code, true),
+        h('div', { class: 'wd-name' }, new Date(`${d.date}T12:00:00`).toLocaleDateString('de-AT', { weekday: 'short' }).replace('.', '')),
+        weatherIcon(d.state, true),
         h('div', { class: 'wd-temp' }, `${temp(d.max)} / ${temp(d.min)}`)))));
+}
+
+// ---------- Wetterseite (derselbe wetter-core.js wie TV-App und Tablet) ----------
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`script[data-src="${src}"]`)) return resolve();
+    const s = h('script', { src, dataset: { src } });
+    s.onload = resolve;
+    s.onerror = () => reject(new Error(`${src} konnte nicht geladen werden`));
+    document.head.append(s);
+  });
+}
+
+let weatherOpen = false;
+async function openWeatherPage() {
+  const page = state.settings.weatherPage;
+  if (weatherOpen || !page?.enabled) return;
+  weatherOpen = true;
+  let states = {};
+  try {
+    await loadScript('/wetter-core.js');
+    states = await api('GET', '/api/ha/weather/states');
+  } catch (err) {
+    weatherOpen = false;
+    return toast(err.message, 'error');
+  }
+
+  const host = h('div', { class: 'wx-host' });
+  const frame = h('div', { class: 'wx-frame glass' }, host);
+  const overlay = h('div', { class: 'wx-overlay', onmousedown: e => { if (e.target === overlay) close(); } }, frame);
+  document.body.append(overlay);
+
+  const ctl = window.WetterCore.create(host, {
+    api: {
+      state: eid => states[eid],
+      ws: msg => api('POST', '/api/ha/weather/ws', { msg })
+    },
+    cfg: { entity: page.weather_entity, name: page.name, ...page.entities },
+    icon: cond => `/weather/${cond}.svg`,
+    tv: false,
+    back: () => close(),
+    page: 1,
+    styleRoot: document.head
+  });
+
+  // Seite in einem Seitenverhältnis wie am Tablet, damit nichts gequetscht wird
+  const layout = () => {
+    const w = Math.min(window.innerWidth - 48, (window.innerHeight - 48) * 1.75);
+    const hgt = Math.min(window.innerHeight - 48, w / 1.45);
+    frame.style.width = `${w}px`;
+    frame.style.height = `${hgt}px`;
+    ctl.layout(host.clientWidth, host.clientHeight);
+  };
+  layout();
+  requestAnimationFrame(() => overlay.classList.add('show'));
+
+  // Zustände nachladen und nur geänderte melden
+  const poll = setInterval(async () => {
+    if (document.hidden) return;
+    try {
+      const next = await api('GET', '/api/ha/weather/states');
+      for (const [eid, st] of Object.entries(next)) {
+        const prev = states[eid];
+        states[eid] = st;
+        if (!prev || prev.last_updated !== st.last_updated || prev.state !== st.state) ctl.onState(eid);
+      }
+    } catch { /* nächster Versuch beim nächsten Intervall */ }
+  }, 30_000);
+
+  const onKey = e => {
+    if (e.key === 'Escape' && !ctl.back()) close();
+    else if (e.key === 'ArrowLeft' && ctl.page > 1) ctl.setPage(ctl.page - 1);
+    else if (e.key === 'ArrowRight' && ctl.page < 3) ctl.setPage(ctl.page + 1);
+  };
+  window.addEventListener('resize', layout);
+  document.addEventListener('keydown', onKey, true);
+
+  function close() {
+    clearInterval(poll);
+    window.removeEventListener('resize', layout);
+    document.removeEventListener('keydown', onKey, true);
+    ctl.destroy();
+    overlay.classList.remove('show');
+    setTimeout(() => overlay.remove(), 200);
+    weatherOpen = false;
+  }
+}
+
+const WEATHER_FIELDS = [
+  ['temperature', 'Temperatur'], ['feels_like', 'Gefühlt'], ['humidity', 'Luftfeuchte'], ['dewpoint', 'Taupunkt'],
+  ['wind', 'Wind'], ['gust', 'Böen'], ['direction', 'Windrichtung'], ['pressure', 'Luftdruck'],
+  ['rain_today', 'Regen heute'], ['raining', 'Regensensor'], ['uv', 'UV-Index'], ['lux', 'Helligkeit'],
+  ['temperature_wp', 'Außenfühler Wärmepumpe'], ['warnings', 'Unwetterwarnungen'],
+  ['sun', 'Sonne am Haus'], ['sunshine_today', 'Sonnenschein heute'],
+  ['pv_east_power', 'PV Ost Leistung'], ['pv_west_power', 'PV West Leistung'],
+  ['pv_east_energy', 'PV Ost Energie'], ['pv_west_energy', 'PV West Energie'], ['pv_today', 'PV Ertrag heute']
+];
+
+function openWeatherPageSettings() {
+  const page = state.settings.weatherPage;
+  const enabled = checkInput('Wetterseite aus Home Assistant verwenden (Klick aufs Wetter)', page.enabled);
+  const name = textInput(page.name, { placeholder: 'Garten' });
+  const weatherEntity = textInput(page.weather_entity, { placeholder: 'weather.forecast_home' });
+  const inputs = Object.fromEntries(WEATHER_FIELDS.map(([k]) => [k, textInput(page.entities?.[k], { placeholder: 'sensor.…' })]));
+  const result = h('div', { class: 'test-result' });
+  const values = () => ({
+    enabled: enabled.input.checked,
+    name: name.value,
+    weather_entity: weatherEntity.value.trim(),
+    entities: Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]))
+  });
+
+  const check = async () => {
+    result.replaceChildren(h('span', { class: 'muted' }, 'Prüfe …'));
+    Object.values(inputs).concat(weatherEntity).forEach(el => el.classList.remove('invalid'));
+    try {
+      const r = await api('POST', '/api/weatherpage/check', values());
+      r.missing.forEach(id => Object.values(inputs).concat(weatherEntity).filter(el => el.value.trim() === id).forEach(el => el.classList.add('invalid')));
+      result.replaceChildren(r.missing.length
+        ? h('span', { class: 'error-text' }, `${r.missing.length} von ${r.checked} Entitäten nicht gefunden (rot markiert)`)
+        : h('span', { class: 'ok-text' }, `Alle ${r.checked} Entitäten gefunden`));
+    } catch (err) {
+      result.replaceChildren(h('span', { class: 'error-text' }, err.message));
+    }
+  };
+  const save = async () => {
+    try {
+      state.settings = await api('PUT', '/api/weatherpage', values());
+      modal.close();
+      toast('Wetterseite gespeichert');
+      refreshWeather();
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  const modal = openModal({
+    title: 'Wetterseite',
+    wide: true,
+    body: [
+      enabled.el,
+      h('div', { class: 'field-row two' }, field('Name der Station', name), field('Wetter-Entität (Vorhersage)', weatherEntity)),
+      h('p', { class: 'help' }, 'Voreingestellt sind die Entitäten deiner weather-page-card. Leere Felder werden ausgelassen.'),
+      h('div', { class: 'entity-grid' }, WEATHER_FIELDS.map(([k, label]) => field(label, inputs[k]))),
+      h('div', { class: 'test-row' }, h('button', { class: 'btn', onclick: check }, 'In Home Assistant prüfen'), result)],
+    footer: [
+      h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
+      h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
+  });
 }
 
 // Tabs
@@ -540,7 +691,7 @@ function initSearch() {
   // Einfach lostippen: Tastatureingaben landen automatisch in der Suche
   document.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
-    if (document.getElementById('modals').children.length) return;
+    if (document.getElementById('modals').children.length || weatherOpen) return;
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
     input.focus();
   });
@@ -790,6 +941,7 @@ async function openHomeAssistant(after) {
       insecure.el,
       h('div', { class: 'test-row' }, h('button', { class: 'btn', onclick: test }, 'Verbindung testen'), result)],
     footer: [
+      h('button', { class: 'btn left', onclick: () => { modal.close(); openWeatherPageSettings(); }, disabled: !current.tokenSet }, 'Wetterseite einrichten'),
       h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
       h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
   });

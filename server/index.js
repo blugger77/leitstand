@@ -10,7 +10,8 @@ import * as format from './format.js';
 import { checkTile } from './monitor.js';
 import { loadIntegrations, describe } from './integrations/index.js';
 import { importHomepage, convertLegacy } from './importer.js';
-import { createHomeAssistant } from './homeassistant.js';
+import { createHomeAssistant, isEntityId } from './homeassistant.js';
+import { fromHomeAssistant, fromOpenMeteo, weatherEntities, WEATHER_PAGE_DEFAULTS } from './weather.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(root, 'data');
@@ -227,43 +228,53 @@ app.get('/api/data', requireView, async (req, res) => {
 
 app.get('/api/integrations', requireView, (req, res) => res.json(describe(integrations)));
 
-// Wetter über Open-Meteo (ohne API-Key), 15 Minuten zwischengespeichert
+// Wetter für die Kopfzeile: aus Home Assistant (wenn Wetterseite aktiv und HA verbunden),
+// sonst Open-Meteo. 5 bzw. 15 Minuten zwischengespeichert.
 const weatherCache = new Map();
 app.get('/api/weather', requireView, async (req, res) => {
   const s = getSettings(db);
+  const page = s.weatherPage;
   const lat = Number(String(s.weatherLat).replace(',', '.'));
   const lon = Number(String(s.weatherLon).replace(',', '.'));
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || (!s.weatherLat && !s.weatherLon)) return res.json(null);
-  const result = await cached(weatherCache, `${lat},${lon}`, 15 * 60_000, async () => {
-    try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
-        + '&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m'
-        + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
-        + '&timezone=auto&forecast_days=4';
-      const d = await requestJson(url, { timeout: 8000 });
-      return {
-        name: s.weatherName,
-        current: {
-          temp: d.current?.temperature_2m,
-          feels: d.current?.apparent_temperature,
-          code: d.current?.weather_code,
-          isDay: !!d.current?.is_day,
-          wind: d.current?.wind_speed_10m
-        },
-        days: (d.daily?.time || []).slice(1, 4).map((date, i) => ({
-          date,
-          code: d.daily.weather_code[i + 1],
-          max: d.daily.temperature_2m_max[i + 1],
-          min: d.daily.temperature_2m_min[i + 1],
-          rain: d.daily.precipitation_probability_max?.[i + 1]
-        }))
-      };
-    } catch (err) {
-      return { error: err.message };
+  const hasCoords = s.weatherLat !== '' && s.weatherLon !== '' && Number.isFinite(lat) && Number.isFinite(lon);
+  const useHa = page.enabled && ha.isConfigured();
+  if (!useHa && !hasCoords) return res.json(null);
+
+  const cacheKey = useHa ? `ha|${page.weather_entity}` : `om|${lat},${lon}`;
+  const result = await cached(weatherCache, cacheKey, (useHa ? 5 : 15) * 60_000, async () => {
+    const name = s.weatherName || page.name;
+    const errors = [];
+    if (useHa) {
+      try { return await fromHomeAssistant(ha, page, name); } catch (err) { errors.push(`Home Assistant: ${err.message}`); }
     }
+    if (hasCoords) {
+      try { return { ...(await fromOpenMeteo(lat, lon, name)), warning: errors[0] }; } catch (err) { errors.push(`Open-Meteo: ${err.message}`); }
+    }
+    return { error: errors.join(' · ') };
   });
-  if (result?.error) weatherCache.delete(`${lat},${lon}`);
-  res.json(result);
+  if (result?.error || result?.warning) weatherCache.delete(cacheKey);
+  res.json({ ...result, page: useHa });
+});
+
+// Wetterseite: Zustände und Verlauf aus Home Assistant – nur für die freigegebenen Entitäten
+app.get('/api/ha/weather/states', requireView, async (req, res) => {
+  const page = getSettings(db).weatherPage;
+  if (!page.enabled) return fail(res, 404, 'Wetterseite ist ausgeschaltet');
+  try {
+    res.json(await ha.states(weatherEntities(page)));
+  } catch (err) {
+    fail(res, 502, err.message);
+  }
+});
+
+app.post('/api/ha/weather/ws', requireView, async (req, res) => {
+  const page = getSettings(db).weatherPage;
+  if (!page.enabled) return fail(res, 404, 'Wetterseite ist ausgeschaltet');
+  try {
+    res.json(await ha.weatherWs(req.body?.msg, new Set(weatherEntities(page)), page.weather_entity));
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
 });
 
 app.get('/api/backgrounds', requireView, (req, res) => {
@@ -329,7 +340,7 @@ app.put('/api/settings', requireAuth, (req, res) => {
   const b = req.body || {};
   const values = {};
   for (const [k, def] of Object.entries(DEFAULT_SETTINGS)) {
-    if (!(k in b)) continue;
+    if (!(k in b) || typeof def === 'object') continue;
     if (typeof def === 'boolean') values[k] = !!b[k];
     else if (typeof def === 'number') values[k] = int(b[k], def, 0, 100);
     else values[k] = str(b[k], 300);
@@ -340,6 +351,33 @@ app.put('/api/settings', requireAuth, (req, res) => {
   }
   saveSettings(db, values);
   res.json(getSettings(db));
+});
+
+// Wetterseite: welche Home-Assistant-Entitäten verwendet werden
+app.put('/api/weatherpage', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const entities = {};
+  for (const k of Object.keys(WEATHER_PAGE_DEFAULTS.entities)) {
+    const v = str(b.entities?.[k], 120);
+    if (v && !isEntityId(v)) return fail(res, 400, `Ungültige Entität: ${v}`);
+    entities[k] = v;
+  }
+  const weatherEntity = str(b.weather_entity, 120);
+  if (!/^weather\.[a-z0-9_]+$/.test(weatherEntity)) return fail(res, 400, 'Wetter-Entität muss mit „weather.“ beginnen');
+  saveSettings(db, { weatherPage: { enabled: !!b.enabled, name: str(b.name, 60) || 'Garten', weather_entity: weatherEntity, entities } });
+  weatherCache.clear();
+  res.json(getSettings(db));
+});
+
+// Prüfen, welche der eingetragenen Entitäten es in Home Assistant nicht gibt
+app.post('/api/weatherpage/check', requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const ids = [b.weather_entity, ...Object.values(b.entities || {})].filter(isEntityId);
+    res.json({ missing: await ha.missing(ids), checked: ids.length });
+  } catch (err) {
+    fail(res, 400, err.message);
+  }
 });
 
 app.post('/api/backgrounds', requireAuth, express.raw({ type: '*/*', limit: '300mb' }), (req, res) => {

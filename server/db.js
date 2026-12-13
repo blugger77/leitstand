@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
+import { WEATHER_PAGE_DEFAULTS } from './weather.js';
 
 export const DEFAULT_SETTINGS = {
   title: 'Leitstand',
@@ -15,7 +16,8 @@ export const DEFAULT_SETTINGS = {
   weatherName: '',
   showClock: true,
   searchUrl: 'https://duckduckgo.com/?q=',
-  newTab: false
+  newTab: false,
+  weatherPage: WEATHER_PAGE_DEFAULTS
 };
 
 export function openDb(dataDir) {
@@ -92,7 +94,13 @@ export function getSettings(db) {
   const out = { ...DEFAULT_SETTINGS };
   for (const row of db.prepare('SELECT key, value FROM settings').all()) {
     if (!(row.key in DEFAULT_SETTINGS)) continue;
-    try { out[row.key] = JSON.parse(row.value); } catch { /* ungültiger Eintrag wird ignoriert */ }
+    try {
+      const value = JSON.parse(row.value);
+      const def = DEFAULT_SETTINGS[row.key];
+      out[row.key] = def && typeof def === 'object' && value && typeof value === 'object'
+        ? { ...def, ...value, ...(def.entities ? { entities: { ...def.entities, ...value.entities } } : {}) }
+        : value;
+    } catch { /* ungültiger Eintrag wird ignoriert */ }
   }
   return out;
 }
