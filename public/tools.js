@@ -78,6 +78,7 @@ function renderPassword(root) {
 export const TOOLS = {
   password: { name: 'Passwort-Generator', icon: 'mdi-form-textbox-password', render: renderPassword },
   ...NET_TOOLS,
-  // öffnet den Familienkalender (calendar-popup.js) statt eines Fensters – siehe app.js
+  // Vollbild-Tools: öffnen eine eigene Seite statt eines Fensters – siehe openTool in app.js
+  ipam: { name: 'Netzplan', icon: 'mdi-lan', fullscreen: true, login: true },
   familycal: { name: 'Familienkalender', icon: 'mdi-calendar-heart', fullscreen: true }
 };

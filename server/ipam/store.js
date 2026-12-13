@@ -1,0 +1,488 @@
+// Netzplan (IPAM) – Datenhaltung: Bereiche, Netze und Adressen.
+// Die Baumstruktur entsteht im Browser aus dem Enthaltensein der Netze (keine parent_id),
+// dadurch funktionieren Einfügen, Entfernen und Zusammenführen ohne Umhängen.
+import {
+  FAM, parseCidr, parseAddr, parseNetwork, keyOf, lastOf, cidrText, fmt, maskOf
+} from '../../public/ipcore.js';
+
+function transaction(db, fn) {
+  db.exec('BEGIN');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export const NET_STATUS = ['free', 'planned', 'reserved', 'assigned'];
+export const ADDR_STATUS = ['used', 'reserved', 'dhcp'];
+const MAX_SPLIT = 4096;
+
+const str = (v, max = 200) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
+const text = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
+const now = () => new Date().toISOString();
+
+class IpamError extends Error {}
+const fail = msg => { throw new IpamError(msg); };
+
+function vlanOf(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 4094) fail('VLAN-ID muss zwischen 1 und 4094 liegen');
+  return n;
+}
+
+function statusOf(v, list, fallback) {
+  const s = String(v ?? '').toLowerCase();
+  return list.includes(s) ? s : fallback;
+}
+
+// Status aus fremden Exporten (EasyIP: "Free", "Assigned" …)
+function importStatus(v) {
+  const s = String(v ?? '').toLowerCase().trim();
+  if (!s) return null;
+  if (/assign|used|belegt|zugewiesen|in betrieb|aktiv/.test(s)) return 'assigned';
+  if (/reserv/.test(s)) return 'reserved';
+  if (/plan/.test(s)) return 'planned';
+  if (/free|frei/.test(s)) return 'free';
+  return null;
+}
+
+export function createStore(db) {
+  const q = {
+    spaces: db.prepare('SELECT id, name, description, sort FROM spaces ORDER BY sort, id'),
+    space: db.prepare('SELECT * FROM spaces WHERE id = ?'),
+    nets: db.prepare('SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_name, location, gateway, updated_at FROM nets ORDER BY space_id, family, skey, prefix'),
+    net: db.prepare('SELECT * FROM nets WHERE id = ?'),
+    netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
+    inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
+    addresses: db.prepare('SELECT id, space_id, family, address, hostname, mac, description, status, updated_at FROM addresses ORDER BY space_id, family, skey'),
+    address: db.prepare('SELECT * FROM addresses WHERE id = ?'),
+    insertNet: db.prepare(`INSERT INTO nets (space_id, family, network, prefix, skey, ekey, name, description, status, vlan_id, vlan_name, location, gateway, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    log: db.prepare('INSERT INTO log (at, action, detail) VALUES (?, ?, ?)'),
+    logList: db.prepare('SELECT at, action, detail FROM log ORDER BY id DESC LIMIT ?'),
+    logTrim: db.prepare('DELETE FROM log WHERE id < (SELECT MIN(id) FROM (SELECT id FROM log ORDER BY id DESC LIMIT 5000))')
+  };
+
+  const log = (action, detail) => q.log.run(now(), action, detail);
+  const label = n => `${n.network}/${n.prefix}${n.name ? ` (${n.name})` : ''}`;
+
+  function requireSpace(id) {
+    const space = q.space.get(Number(id));
+    if (!space) fail('Bereich nicht gefunden');
+    return space;
+  }
+
+  function requireNet(id) {
+    const net = q.net.get(Number(id));
+    if (!net) fail('Netz nicht gefunden');
+    return net;
+  }
+
+  const famOf = net => FAM[net.family];
+  const bigOf = net => parseAddr(net.network).value;
+
+  // Netz-Attribute aus einer Anfrage (ohne das Netz selbst, das ist unveränderlich)
+  function netAttrs(body, fam, network, prefix, current = {}) {
+    const attrs = {
+      name: 'name' in body ? str(body.name) : current.name ?? '',
+      description: 'description' in body ? text(body.description) : current.description ?? '',
+      status: 'status' in body ? statusOf(body.status, NET_STATUS, 'free') : current.status ?? 'free',
+      vlan_id: 'vlan_id' in body ? vlanOf(body.vlan_id) : current.vlan_id ?? null,
+      vlan_name: 'vlan_name' in body ? str(body.vlan_name, 100) : current.vlan_name ?? '',
+      location: 'location' in body ? str(body.location) : current.location ?? '',
+      gateway: 'gateway' in body ? str(body.gateway, 60) : current.gateway ?? ''
+    };
+    if (attrs.gateway) {
+      const gw = parseAddr(attrs.gateway);
+      if (!gw || gw.fam !== fam || (gw.value & maskOf(fam, prefix)) !== network) fail('Gateway muss eine Adresse in diesem Netz sein');
+      attrs.gateway = fmt(fam, gw.value);
+    }
+    return attrs;
+  }
+
+  function insertNet(spaceId, fam, network, prefix, attrs) {
+    if (q.netByKey.get(spaceId, fam.v, keyOf(network), prefix)) fail(`${cidrText(fam, network, prefix)} ist bereits angelegt`);
+    const info = q.insertNet.run(spaceId, fam.v, fmt(fam, network), prefix, keyOf(network), keyOf(lastOf(fam, network, prefix)),
+      attrs.name, attrs.description, attrs.status, attrs.vlan_id, attrs.vlan_name, attrs.location, attrs.gateway, now());
+    return q.net.get(Number(info.lastInsertRowid));
+  }
+
+  const insideOf = net => q.inside.all(net.space_id, net.family, net.skey, net.ekey, net.prefix);
+
+  // ---------- Bereiche ----------
+
+  function createSpace(body) {
+    const name = str(body.name);
+    if (!name) fail('Name fehlt');
+    const sort = (db.prepare('SELECT MAX(sort) AS m FROM spaces').get().m ?? 0) + 1;
+    const info = db.prepare('INSERT INTO spaces (name, description, sort) VALUES (?, ?, ?)').run(name, text(body.description), sort);
+    log('Bereich angelegt', name);
+    return q.space.get(Number(info.lastInsertRowid));
+  }
+
+  function updateSpace(id, body) {
+    const space = requireSpace(id);
+    const name = 'name' in body ? str(body.name) : space.name;
+    if (!name) fail('Name fehlt');
+    db.prepare('UPDATE spaces SET name = ?, description = ? WHERE id = ?').run(name, 'description' in body ? text(body.description) : space.description, space.id);
+    if (name !== space.name) log('Bereich umbenannt', `${space.name} → ${name}`);
+    return q.space.get(space.id);
+  }
+
+  function removeSpace(id) {
+    const space = requireSpace(id);
+    db.prepare('DELETE FROM spaces WHERE id = ?').run(space.id);
+    log('Bereich gelöscht', space.name);
+  }
+
+  // ---------- Netze ----------
+
+  function createNet(body) {
+    const space = requireSpace(body.space_id);
+    const c = parseCidr(String(body.cidr ?? ''));
+    if (c.error) fail(c.error);
+    const net = insertNet(space.id, c.fam, c.network, c.prefix, netAttrs(body, c.fam, c.network, c.prefix));
+    log('Netz angelegt', `${label(net)} in ${space.name}`);
+    return net;
+  }
+
+  function updateNet(id, body) {
+    const net = requireNet(id);
+    const fam = famOf(net);
+    const a = netAttrs(body, fam, bigOf(net), net.prefix, net);
+    db.prepare(`UPDATE nets SET name = ?, description = ?, status = ?, vlan_id = ?, vlan_name = ?, location = ?, gateway = ?, updated_at = ? WHERE id = ?`)
+      .run(a.name, a.description, a.status, a.vlan_id, a.vlan_name, a.location, a.gateway, now(), net.id);
+    log('Netz geändert', label({ ...net, ...a }));
+    return q.net.get(net.id);
+  }
+
+  // mode: 'net' = nur dieses Netz (Unternetze rücken nach oben), 'all' = samt Unternetzen und Adressen
+  function removeNet(id, mode = 'net') {
+    const net = requireNet(id);
+    transaction(db, () => {
+      if (mode === 'all') {
+        db.prepare('DELETE FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ?').run(net.space_id, net.family, net.skey, net.ekey, net.prefix);
+        db.prepare('DELETE FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ?').run(net.space_id, net.family, net.skey, net.ekey);
+      }
+      db.prepare('DELETE FROM nets WHERE id = ?').run(net.id);
+    });
+    log(mode === 'all' ? 'Netz samt Inhalt gelöscht' : 'Netz entfernt', label(net));
+  }
+
+  function removeChildren(id) {
+    const net = requireNet(id);
+    const info = db.prepare('DELETE FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ?').run(net.space_id, net.family, net.skey, net.ekey, net.prefix);
+    log('Unternetze gelöscht', `${info.changes} in ${label(net)}`);
+    return { deleted: info.changes };
+  }
+
+  // Unternetze anlegen: mode 'all' = alle Netze der neuen Länge, 'list' = ausgewählte/eingegebene
+  function split(id, body) {
+    const parent = requireNet(id);
+    const fam = famOf(parent);
+    const base = bigOf(parent);
+    const status = statusOf(body.status, NET_STATUS, 'free');
+    let targets = [];
+    if (body.mode === 'list') {
+      for (const item of (Array.isArray(body.list) ? body.list : []).slice(0, MAX_SPLIT)) {
+        const c = parseCidr(String(item));
+        if (c.error) fail(`${item}: ${c.error}`);
+        if (c.fam !== fam || c.prefix <= parent.prefix || (c.network & maskOf(fam, parent.prefix)) !== base) fail(`${item} liegt nicht in ${parent.network}/${parent.prefix}`);
+        targets.push([c.network, c.prefix]);
+      }
+    } else {
+      const prefix = Number(body.prefix);
+      if (!Number.isInteger(prefix) || prefix <= parent.prefix || prefix > fam.bits) fail('Ungültige Präfixlänge');
+      if (prefix - parent.prefix > 12) fail(`Höchstens ${MAX_SPLIT} Unternetze auf einmal`);
+      const size = 1n << BigInt(fam.bits - prefix);
+      const count = 1 << (prefix - parent.prefix);
+      for (let i = 0; i < count; i++) targets.push([base + BigInt(i) * size, prefix]);
+    }
+    if (!targets.length) fail('Keine Unternetze ausgewählt');
+    let created = 0;
+    const skipped = [];
+    transaction(db, () => {
+      for (const [network, prefix] of targets) {
+        if (q.netByKey.get(parent.space_id, fam.v, keyOf(network), prefix)) { skipped.push(cidrText(fam, network, prefix)); continue; }
+        insertNet(parent.space_id, fam, network, prefix, { name: '', description: '', status, vlan_id: null, vlan_name: '', location: '', gateway: '' });
+        created++;
+      }
+    });
+    log('Unternetze angelegt', `${created} in ${label(parent)}`);
+    return { created, skipped };
+  }
+
+  // Unternetze zu einem neuen Netz zusammenfassen (preserve: Unternetze bleiben darunter erhalten)
+  function merge(id, body) {
+    const parent = requireNet(id);
+    const fam = famOf(parent);
+    const c = parseCidr(String(body.cidr ?? ''));
+    if (c.error) fail(c.error);
+    if (c.fam !== fam || c.prefix <= parent.prefix || (c.network & maskOf(fam, parent.prefix)) !== bigOf(parent)) fail(`${body.cidr} liegt nicht in ${parent.network}/${parent.prefix}`);
+    let net;
+    let removed = 0;
+    transaction(db, () => {
+      const probe = { space_id: parent.space_id, family: fam.v, skey: keyOf(c.network), ekey: keyOf(lastOf(fam, c.network, c.prefix)), prefix: c.prefix };
+      const contained = insideOf(probe);
+      if (!body.preserve) {
+        for (const n of contained) db.prepare('DELETE FROM nets WHERE id = ?').run(n.id);
+        removed = contained.length;
+      }
+      net = insertNet(parent.space_id, fam, c.network, c.prefix, netAttrs(body, fam, c.network, c.prefix));
+    });
+    log('Unternetze zusammengeführt', `${label(net)}${body.preserve ? ' (Unternetze behalten)' : ` (${removed} ersetzt)`}`);
+    return net;
+  }
+
+  // ---------- Adressen ----------
+
+  function addrAttrs(body, current = {}) {
+    const a = {
+      hostname: 'hostname' in body ? str(body.hostname, 253) : current.hostname ?? '',
+      mac: 'mac' in body ? str(body.mac, 40) : current.mac ?? '',
+      description: 'description' in body ? text(body.description) : current.description ?? '',
+      status: 'status' in body ? statusOf(body.status, ADDR_STATUS, 'used') : current.status ?? 'used'
+    };
+    if (a.mac) {
+      const hex = a.mac.replace(/[^0-9a-f]/gi, '');
+      if (hex.length !== 12) fail('Ungültige MAC-Adresse');
+      a.mac = hex.toLowerCase().match(/../g).join(':');
+    }
+    return a;
+  }
+
+  function createAddress(body) {
+    const space = requireSpace(body.space_id);
+    const ad = parseAddr(String(body.address ?? ''));
+    if (!ad) fail('Ungültige IP-Adresse');
+    const a = addrAttrs(body);
+    if (db.prepare('SELECT id FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value))) fail(`${fmt(ad.fam, ad.value)} ist bereits eingetragen`);
+    const info = db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, mac, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(space.id, ad.fam.v, fmt(ad.fam, ad.value), keyOf(ad.value), a.hostname, a.mac, a.description, a.status, now());
+    log('Adresse eingetragen', `${fmt(ad.fam, ad.value)}${a.hostname ? ` (${a.hostname})` : ''}`);
+    return q.address.get(Number(info.lastInsertRowid));
+  }
+
+  // Mehrere Adressen eines Netzes auf einmal: mode 'all' (alle fehlenden), 'range' (low–high), 'list'
+  function addAddresses(netId, body) {
+    const net = requireNet(netId);
+    const fam = famOf(net);
+    const base = bigOf(net);
+    const last = lastOf(fam, base, net.prefix);
+    const hostLow = fam.v === 4 && net.prefix < 31 ? base + 1n : base;
+    const hostHigh = fam.v === 4 && net.prefix < 31 ? last - 1n : last;
+    const inNet = v => v >= base && v <= last;
+    let values = [];
+    if (body.mode === 'list') {
+      for (const item of (Array.isArray(body.list) ? body.list : []).slice(0, MAX_SPLIT)) {
+        const ad = parseAddr(String(item));
+        if (!ad || ad.fam !== fam || !inNet(ad.value)) fail(`${item} liegt nicht in ${net.network}/${net.prefix}`);
+        values.push(ad.value);
+      }
+    } else {
+      let low = hostLow;
+      let high = hostHigh;
+      if (body.mode === 'range') {
+        const a = parseAddr(String(body.low ?? ''));
+        const b = parseAddr(String(body.high ?? ''));
+        if (!a || !b || a.fam !== fam || b.fam !== fam || !inNet(a.value) || !inNet(b.value)) fail('Bereich muss im Netz liegen');
+        if (b.value < a.value) fail('Ende liegt vor dem Anfang');
+        low = a.value;
+        high = b.value;
+      }
+      if (high - low + 1n > BigInt(MAX_SPLIT)) fail(`Höchstens ${MAX_SPLIT} Adressen auf einmal`);
+      for (let v = low; v <= high; v++) values.push(v);
+    }
+    if (!values.length) fail('Keine Adressen ausgewählt');
+    const status = statusOf(body.status, ADDR_STATUS, 'used');
+    const exists = db.prepare('SELECT id FROM addresses WHERE space_id = ? AND family = ? AND skey = ?');
+    const insert = db.prepare('INSERT INTO addresses (space_id, family, address, skey, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+    let created = 0;
+    transaction(db, () => {
+      for (const v of new Set(values)) {
+        if (exists.get(net.space_id, fam.v, keyOf(v))) continue;
+        insert.run(net.space_id, fam.v, fmt(fam, v), keyOf(v), status, now());
+        created++;
+      }
+    });
+    log('Adressen eingetragen', `${created} in ${label(net)}`);
+    return { created, skipped: values.length - created };
+  }
+
+  function updateAddress(id, body) {
+    const cur = q.address.get(Number(id));
+    if (!cur) fail('Adresse nicht gefunden');
+    const a = addrAttrs(body, cur);
+    db.prepare('UPDATE addresses SET hostname = ?, mac = ?, description = ?, status = ?, updated_at = ? WHERE id = ?').run(a.hostname, a.mac, a.description, a.status, now(), cur.id);
+    log('Adresse geändert', `${cur.address}${a.hostname ? ` (${a.hostname})` : ''}`);
+    return q.address.get(cur.id);
+  }
+
+  function removeAddress(id) {
+    const cur = q.address.get(Number(id));
+    if (!cur) fail('Adresse nicht gefunden');
+    db.prepare('DELETE FROM addresses WHERE id = ?').run(cur.id);
+    log('Adresse gelöscht', cur.address);
+  }
+
+  // ---------- Import / Export ----------
+
+  function parseTable(input) {
+    const lines = input.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
+    if (!lines.length) return [];
+    const first = lines[0];
+    const delim = [';', '\t', ','].map(d => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+    return lines.map(line => {
+      const out = [];
+      let cur = '';
+      let quoted = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (quoted) {
+          if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+          else if (ch === '"') quoted = false;
+          else cur += ch;
+        } else if (ch === '"') quoted = true;
+        else if (ch === delim) { out.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+      out.push(cur.trim());
+      return out;
+    });
+  }
+
+  const COLUMNS = {
+    net: /^(subnet|netz|netzwerk|network|cidr|prefix ?list|ip ?subnet)$/,
+    mask: /^(mask|maske|netmask|netzmaske|subnet ?mask|prefix|präfix|cidr ?länge)$/,
+    name: /^(name|bezeichnung|netzname|title)$/,
+    description: /^(description|beschreibung|comment|kommentar|notiz|notes?)$/,
+    status: /^(status|type|typ|subnet ?type)$/,
+    vlan_id: /^(vlan|vlan ?id|vlan-id)$/,
+    vlan_name: /^(vlan ?name|vlan-name)$/,
+    location: /^(location|standort|interface|ort|site)$/,
+    gateway: /^(gateway|gw|router)$/,
+    address: /^(ip|ip ?address|ip-adresse|adresse|address|host ?ip)$/,
+    hostname: /^(hostname|host|dns ?name|fqdn)$/,
+    mac: /^(mac|mac ?address|mac-adresse)$/
+  };
+
+  function importCsv(spaceId, input) {
+    const space = requireSpace(spaceId);
+    const rows = parseTable(String(input || '').slice(0, 5 * 1024 * 1024));
+    if (!rows.length) fail('Keine Daten');
+    const head = rows[0].map(h => h.toLowerCase().replace(/[_]+/g, ' ').trim());
+    const col = {};
+    head.forEach((hname, i) => {
+      for (const [key, re] of Object.entries(COLUMNS)) if (col[key] === undefined && re.test(hname)) { col[key] = i; break; }
+    });
+    // EasyIP führt den Netznamen in „Comment“ – ohne eigene Namensspalte wird er zum Namen
+    if (col.name === undefined && col.description !== undefined) { col.name = col.description; delete col.description; }
+    const hasHeader = Object.keys(col).length > 0;
+    if (!hasHeader) Object.assign(col, { net: 0, name: 1, description: 2 });
+    const data = hasHeader ? rows.slice(1) : rows;
+    const addressMode = col.net === undefined && col.address !== undefined;
+    const result = { nets: 0, updated: 0, addresses: 0, errors: [] };
+    const err = (row, msg) => { if (result.errors.length < 25) result.errors.push(`Zeile ${row}: ${msg}`); };
+    const val = (r, key) => (col[key] !== undefined ? r[col[key]] ?? '' : undefined);
+
+    transaction(db, () => {
+      data.forEach((r, i) => {
+        const rowNo = i + (hasHeader ? 2 : 1);
+        try {
+          if (addressMode) {
+            const ad = parseAddr(val(r, 'address') || '');
+            if (!ad) return err(rowNo, 'keine gültige Adresse');
+            const body = { hostname: val(r, 'hostname'), mac: val(r, 'mac'), description: val(r, 'description') };
+            for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
+            const existing = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value));
+            if (existing) updateAddress(existing.id, body);
+            else createAddress({ ...body, space_id: space.id, address: fmt(ad.fam, ad.value) });
+            result.addresses++;
+            return;
+          }
+          let raw = String(val(r, 'net') || '').trim();
+          const mask = String(val(r, 'mask') || '').trim().replace(/^\//, '').replace(/\s*\[.*\]$/, '');
+          if (!raw) return;
+          if (!raw.includes('/') && mask) raw = `${raw}/${mask}`;
+          const n = parseNetwork(raw);
+          if (!n || n.error || !n.given) return err(rowNo, `„${raw}“ ist kein Netz mit Präfix`);
+          const network = n.addr & maskOf(n.fam, n.prefix);
+          const body = {};
+          for (const key of ['name', 'description', 'vlan_name', 'location', 'gateway']) {
+            const v = val(r, key);
+            if (v !== undefined && v !== '') body[key] = v;
+          }
+          const vlan = val(r, 'vlan_id');
+          if (vlan !== undefined && vlan !== '') body.vlan_id = vlan;
+          const st = importStatus(val(r, 'status'));
+          if (st) body.status = st;
+          const existing = q.netByKey.get(space.id, n.fam.v, keyOf(network), n.prefix);
+          if (existing) {
+            const a = netAttrs(body, n.fam, network, n.prefix, existing);
+            db.prepare('UPDATE nets SET name = ?, description = ?, status = ?, vlan_id = ?, vlan_name = ?, location = ?, gateway = ?, updated_at = ? WHERE id = ?')
+              .run(a.name, a.description, a.status, a.vlan_id, a.vlan_name, a.location, a.gateway, now(), existing.id);
+            result.updated++;
+          } else {
+            insertNet(space.id, n.fam, network, n.prefix, netAttrs(body, n.fam, network, n.prefix));
+            result.nets++;
+          }
+        } catch (e) {
+          if (!(e instanceof IpamError)) throw e;
+          err(rowNo, e.message);
+        }
+      });
+    });
+    log('Import', `${space.name}: ${result.nets} neu, ${result.updated} aktualisiert, ${result.addresses} Adressen`);
+    return result;
+  }
+
+  const csvCell = v => {
+    const s = String(v ?? '');
+    return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+
+  function exportCsv(spaceId, what = 'nets') {
+    const spaces = new Map(q.spaces.all().map(s => [s.id, s.name]));
+    const filter = r => !spaceId || r.space_id === Number(spaceId);
+    let rows;
+    if (what === 'addresses') {
+      rows = [['Bereich', 'Adresse', 'Hostname', 'MAC', 'Beschreibung', 'Status'],
+        ...q.addresses.all().filter(filter).map(a => [spaces.get(a.space_id), a.address, a.hostname, a.mac, a.description, a.status])];
+    } else {
+      rows = [['Bereich', 'Netz', 'Name', 'Beschreibung', 'Status', 'VLAN-ID', 'VLAN-Name', 'Standort', 'Gateway'],
+        ...q.nets.all().filter(filter).map(n => [spaces.get(n.space_id), `${n.network}/${n.prefix}`, n.name, n.description, n.status, n.vlan_id ?? '', n.vlan_name, n.location, n.gateway])];
+    }
+    return `﻿${rows.map(r => r.map(csvCell).join(';')).join('\r\n')}\r\n`;
+  }
+
+  // ---------- Gesamtstand ----------
+
+  function dump() {
+    const spaces = q.spaces.all();
+    if (!spaces.length) {
+      // Erster Aufruf: ein leerer Bereich zum Loslegen
+      createSpace({ name: 'Mein Netz' });
+      return dump();
+    }
+    return { spaces, nets: q.nets.all(), addresses: q.addresses.all(), statuses: NET_STATUS, addressStatuses: ADDR_STATUS };
+  }
+
+  function logList(limit = 300) {
+    q.logTrim.run();
+    return q.logList.all(Math.min(1000, Math.max(1, Number(limit) || 300)));
+  }
+
+  return {
+    dump, logList,
+    createSpace, updateSpace, removeSpace,
+    createNet, updateNet, removeNet, removeChildren, split, merge,
+    createAddress, addAddresses, updateAddress, removeAddress,
+    importCsv, exportCsv,
+    isUserError: e => e instanceof IpamError
+  };
+}

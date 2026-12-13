@@ -1,4 +1,4 @@
-import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, weatherIcon, weatherText, setLocalIcons } from './ui.js';
+import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, copyText, weatherIcon, weatherText, setLocalIcons } from './ui.js';
 import { TOOLS } from './tools.js';
 import { looksLikeMac, looksLikeNetwork } from './nettools.js';
 import { mountClock } from './clock.js';
@@ -830,7 +830,10 @@ function initSearch() {
     const hits = [];
     const tool = (id, name, arg) => ({ kind: 'tool', tool: id, name, title: TOOLS[id].name, arg, icon: TOOLS[id].icon, tabName: 'Werkzeug', groupName: TOOLS[id].name });
     if (looksLikeMac(raw)) hits.push(tool('mac', `Hersteller zu ${raw}`, raw));
-    else if (looksLikeNetwork(raw)) hits.push(tool('subnet', `Subnetz ${raw} berechnen`, raw));
+    else if (looksLikeNetwork(raw)) {
+      hits.push(tool('subnet', `Subnetz ${raw} berechnen`, raw));
+      if (state.loggedIn) hits.push(tool('ipam', `${raw} im Netzplan suchen`, raw));
+    }
     const tiles = new Set(allTiles().filter(t => t.kind === 'tool').map(t => t.tool));
     const builtin = Object.entries(TOOLS).filter(([id]) => !tiles.has(id))
       .map(([id, t]) => ({ ...tool(id, t.name), tabName: 'Werkzeug', groupName: 'eingebaut', description: id === 'mac' ? 'mac oui vendor' : id === 'subnet' ? 'ip cidr netz maske' : '' }));
@@ -870,10 +873,23 @@ function initSearch() {
 function openTool(id, title, arg) {
   const tool = TOOLS[id];
   if (!tool) return toast('Tool nicht gefunden', 'error');
+  if (tool.login && !state.loggedIn) return showLogin(true, () => openTool(id, title, arg));
   if (id === 'familycal') return openFamilyCalendar();
+  if (id === 'ipam') return openNetPlan(arg);
   const body = h('div', { class: 'tool' });
   openModal({ title: title || tool.name, body, wide: tool.wide });
   tool.render(body, { arg, loggedIn: state.loggedIn });
+}
+
+// Netzplan (IPAM) ist ein eigenständiges Modul (public/ipam/) und wird erst bei Bedarf geladen.
+// Es bekommt nur diese Schnittstelle, damit Fenster und Bestätigungen überall gleich sind.
+async function openNetPlan(query) {
+  try {
+    const { openIpam } = await import('./ipam/ipam.js');
+    openIpam({ h, api, toast, openModal, confirmDialog, icon: iconEl, svgIcon, copyText }, { query });
+  } catch (err) {
+    toast(`Netzplan konnte nicht geladen werden: ${err.message}`, 'error');
+  }
 }
 
 // ---------- Bearbeitungsmodus ----------

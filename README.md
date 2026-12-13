@@ -41,7 +41,9 @@ leitstand/
     ├── app.js
     ├── ui.js
     ├── tools.js
-    ├── nettools.js
+    ├── nettools.js     (Subnetz-Rechner, MAC-Hersteller)
+    ├── ipcore.js       (IP-Rechnung IPv4/IPv6, auch vom Server genutzt)
+    ├── ipam/           (Netzplan-Oberfläche, eigenständiges Modul)
     ├── wetter-core.js  (Wetterseite, aus shield-launcher)
     ├── calendar-popup.js (Familienkalender, aus Home Assistant)
     ├── ha-icon.js
@@ -174,6 +176,30 @@ Erreichbar als Kachel (Typ „Tool“) oder direkt über die Suche: Eine Adresse
   Suche nach Herstellername liefert dessen Präfixe.
   Die Herstellerliste (Wireshark/IEEE) ist im Image enthalten und wird alle 35 Tage nach `/data/oui.tsv`
   aktualisiert (abschalten mit `OUI_AUTO_UPDATE=false`), angemeldet auch per Knopf „Aktualisieren“.
+
+## Netzplan (IPAM)
+
+Netze planen und dokumentieren wie in EasyIP: links der aufklappbare Baum (Bereich › IPv4/IPv6 › Netze),
+rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
+Öffnen als Kachel (Typ „Tool“ → Netzplan) oder über die Suche („10.0.0.0/8 im Netzplan suchen“).
+**Nur angemeldet sichtbar** – auch wenn `PUBLIC_VIEW` die Startseite öffentlich macht.
+
+- **Bereiche** = eigenständige Adressräume (wie „Autonomous Network“), Netze dürfen sich zwischen Bereichen überschneiden
+- **Netz anlegen**, **Aufteilen** (alle / ausgewählte / eingegebene Unternetze, jede Zeile wird geprüft),
+  **Freie Bereiche anlegen** (Lücken als Netze erfassen), **Zusammenführen** (mit „Unternetze behalten“)
+- **Löschen**: nur das Netz (Unternetze rücken nach oben), nur die Unternetze oder alles samt Adressen
+- Attribute: Name, Beschreibung, Status (Frei/Geplant/Reserviert/Zugewiesen), VLAN-ID/-Name, Standort/Interface, Gateway
+- **Adressen**: einzeln, als Bereich, alle fehlenden oder als Liste; Hostname, MAC, Status (Belegt/Reserviert/DHCP); „Nächste freie Adresse“
+- Suche nach Adresse (zeigt das umschließende Netz), Netz, Name, VLAN; Kontextmenü (Rechtsklick), Tastatur ↑↓←→, F2, Entf, Einfg
+- **CSV-Import** (auch EasyIP-Export: „Subnet“, „Subnet Mask“, „Subnet Type“, „Comment“, „Vlan ID“ …), **CSV-Export**, **Protokoll** aller Änderungen
+
+Aufbau – bewusst vom Rest getrennt, damit man es später herauslösen kann:
+
+| Teil | Ort | Kopplung an Leitstand |
+|---|---|---|
+| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`) | eine Zeile `app.use('/api/ipam', requireAuth, …)` |
+| Oberfläche | `public/ipam/` (eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
+| Rechnen | `public/ipcore.js` | gemeinsam mit dem Subnetz-Rechner |
 
 ## Überwachung
 

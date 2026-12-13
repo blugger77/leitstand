@@ -1,0 +1,238 @@
+/* Netzplan (IPAM) – eigenes Stylesheet des Moduls.
+   Nutzt die Design-Variablen des Gastgebers (--accent, --text, --muted, --line, --faint, --radius …). */
+
+/* Statusfarben global, weil die Dialoge (Gastgeber-Fenster) außerhalb der Netzplan-Seite liegen */
+:root {
+  --st-free: #8a9bb3;
+  --st-planned: #c2ad83;
+  --st-reserved: #a99abf;
+  --st-assigned: #86ad92;
+  --a-used: #86ad92;
+  --a-reserved: #a99abf;
+  --a-dhcp: #8a9bb3;
+}
+
+.ipam-overlay {
+  position: fixed; inset: 0; z-index: 44;
+  display: grid; place-items: stretch;
+  padding: 22px;
+  background: rgba(8, 10, 14, 0.55);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  opacity: 0; transition: opacity 0.2s;
+}
+.ipam-overlay.show { opacity: 1; }
+.ipam {
+  display: flex; flex-direction: column; min-height: 0;
+  border-radius: 20px; overflow: hidden;
+  background: rgba(20, 24, 31, max(var(--card-alpha, 0.5), 0.9));
+}
+
+/* Kopfzeile mit Werkzeugleiste */
+.ipam-head { display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 20px; border-bottom: 1px solid var(--line); }
+.ipam-title { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 500; white-space: nowrap; }
+.ipam-toolbar { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; }
+.ipam-tb {
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  padding: 7px 11px; border: 1px solid transparent; border-radius: var(--radius-sm, 10px);
+  background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+}
+.ipam-tb:hover:not(:disabled) { background: var(--faint); border-color: var(--line); }
+.ipam-tb:disabled { opacity: 0.35; cursor: default; }
+.tb-sep { width: 1px; height: 22px; background: var(--line); margin: 0 6px; flex: none; }
+.tb-space { flex: 1; }
+
+/* Hauptbereich: Baum links, Details rechts */
+.ipam-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); }
+.ipam-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+.ipam-search-wrap { position: relative; padding: 12px 12px 8px; }
+.ipam-search-wrap .ipam-search { padding-right: 34px; }
+.ipam-clear { position: absolute; right: 18px; top: 18px; width: 24px; height: 24px; }
+.ipam-tree { flex: 1; overflow: auto; padding: 4px 6px 16px; outline: none; }
+
+.ipam-row {
+  display: flex; align-items: center; gap: 7px; height: 28px;
+  padding-left: calc(6px + var(--d) * 18px); padding-right: 8px;
+  border-radius: 8px; cursor: default; white-space: nowrap; user-select: none;
+}
+.ipam-row:hover { background: var(--faint); }
+.ipam-row.sel { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.ipam-tree:focus .ipam-row.sel { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.ipam-row.hit .ipam-label { color: var(--accent); }
+.ipam-row .ipam-label { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 13px; }
+.ipam-row.k-space .ipam-label, .ipam-row.k-fam .ipam-label { font-family: inherit; font-size: 13.5px; }
+.ipam-row.k-space .ipam-label { font-weight: 500; }
+.ipam-label.strong { font-weight: 600; }
+.ipam-sub { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.caret { width: 14px; height: 14px; flex: none; display: grid; place-items: center; cursor: pointer; color: var(--muted); }
+.caret::before { content: ''; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s; }
+.caret.open::before { transform: rotate(45deg); margin-top: -3px; }
+.caret.none { cursor: default; }
+.caret.none::before { display: none; }
+
+/* Präfix-Abzeichen, Farbe nach Status; Netze mit Unternetzen nur umrandet */
+.pfx {
+  --c: var(--st-free);
+  display: inline-grid; place-items: center; flex: none;
+  min-width: 24px; height: 18px; padding: 0 4px; border-radius: 5px;
+  font: 600 11px/1 "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  color: var(--c); background: color-mix(in srgb, var(--c) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+}
+.pfx.container { background: transparent; border-style: dashed; }
+.pfx.big { min-width: 34px; height: 26px; font-size: 14px; border-radius: 7px; }
+.pfx.gap { --c: var(--muted); background: transparent; border-style: dotted; }
+.st-free { --c: var(--st-free); }
+.st-planned { --c: var(--st-planned); }
+.st-reserved { --c: var(--st-reserved); }
+.st-assigned { --c: var(--st-assigned); }
+
+/* Details */
+.ipam-detail { min-width: 0; min-height: 0; overflow: auto; padding: 16px 24px 24px; display: flex; flex-direction: column; gap: 14px; }
+.ipam-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12.5px; }
+.crumb { border: 0; background: none; color: var(--muted); padding: 2px 4px; border-radius: 6px; cursor: pointer; font: inherit; }
+.crumb:hover { color: var(--text); background: var(--faint); }
+.crumb-sep { color: var(--muted); opacity: 0.6; }
+.ipam-dhead { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.ipam-dtitle { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.dt-net { font-size: 24px; font-weight: 300; }
+.dt-name { font-size: 17px; color: var(--muted); }
+.ipam-desc { margin: -4px 0 0; color: var(--muted); white-space: pre-wrap; }
+.ipam .chip.st-free, .ipam .chip.st-planned, .ipam .chip.st-reserved, .ipam .chip.st-assigned,
+.ipam-overlay .chip[class*=" a-"] {
+  color: var(--c); border-color: color-mix(in srgb, var(--c) 40%, transparent); background: color-mix(in srgb, var(--c) 12%, transparent);
+}
+.chip.a-used { --c: var(--a-used); }
+.chip.a-reserved { --c: var(--a-reserved); }
+.chip.a-dhcp { --c: var(--a-dhcp); }
+.chip.tiny { font-size: 10.5px; padding: 1px 7px; margin-left: 8px; }
+
+.ipam-info {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px 20px;
+  padding: 12px 16px; border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.18); border: 1px solid var(--line);
+}
+.info-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.info-key { font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.info-val { font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+
+.ipam-usage-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.usage { display: flex; align-items: center; gap: 10px; min-width: 140px; }
+.usage-bar { flex: 1; min-width: 70px; height: 6px; border-radius: 3px; background: var(--faint); overflow: hidden; }
+.usage-bar > div { height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--accent) 70%, transparent); }
+.usage-text { font-size: 12px; color: var(--muted); white-space: nowrap; min-width: 74px; text-align: right; }
+.ipam-usage-row .usage { width: 320px; }
+
+.ipam-tabbar { display: flex; align-items: center; gap: 8px; }
+.ipam-tabs { flex: none; }
+
+/* Tabellen */
+.ipam-table-wrap { border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); overflow: auto; }
+.ipam-table-wrap.tall { max-height: 60vh; }
+.ipam-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ipam-table th {
+  position: sticky; top: 0; z-index: 1; text-align: left; white-space: nowrap;
+  font-weight: 500; font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted);
+  padding: 9px 12px; background: rgba(26, 30, 38, 0.98);
+}
+.ipam-table td { padding: 6px 12px; border-top: 1px solid var(--faint); vertical-align: middle; }
+.ipam-table td:first-child { white-space: nowrap; }
+.ipam-table td:first-child .pfx { margin-right: 10px; }
+.ipam-table tbody tr { cursor: pointer; }
+.ipam-table tbody tr:hover { background: var(--faint); }
+.ipam-table tr.net.st-assigned td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--st-assigned) 70%, transparent); }
+.ipam-table tr.gap { cursor: default; }
+.ipam-table tr.gap td { color: var(--muted); font-style: italic; }
+.ipam-table tr.gap .btn { font-style: normal; }
+.ipam-table .num { text-align: right; white-space: nowrap; }
+.ipam-table .nowrap { white-space: nowrap; }
+.ipam-table .strong { font-weight: 600; }
+.ipam-table .icon-btn { width: 26px; height: 26px; opacity: 0.55; }
+.ipam-table tr:hover .icon-btn { opacity: 1; }
+.status-sel {
+  width: auto; padding: 3px 8px; font-size: 12px; border-radius: 7px;
+  color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+}
+.status-sel option { color: var(--text); background: #1c2028; }
+
+/* Belegungsraster */
+.ipam-addr { display: flex; flex-direction: column; gap: 14px; }
+.addr-map { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.18); border: 1px solid var(--line); }
+.map-row { display: flex; align-items: center; gap: 3px; }
+.map-label { width: 40px; font-size: 11px; color: var(--muted); }
+.addr-map .cell, .map-legend .cell {
+  width: 15px; height: 15px; border-radius: 3px; flex: none;
+  background: var(--faint); border: 1px solid var(--line); cursor: pointer;
+}
+.addr-map .cell:hover { border-color: var(--accent); }
+.cell.a-used { background: color-mix(in srgb, var(--a-used) 55%, transparent); border-color: transparent; }
+.cell.a-reserved { background: color-mix(in srgb, var(--a-reserved) 55%, transparent); border-color: transparent; }
+.cell.a-dhcp { background: color-mix(in srgb, var(--a-dhcp) 45%, transparent); border-color: transparent; }
+.cell.edge { background: rgba(0, 0, 0, 0.35); border-color: transparent; cursor: default; }
+.cell.gw { box-shadow: inset 0 0 0 2px var(--accent); }
+.map-legend { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.map-legend .cell { width: 12px; height: 12px; cursor: default; margin-left: 10px; }
+.map-legend .cell:first-child { margin-left: 0; }
+
+/* Kontextmenü */
+.ipam-menu {
+  position: fixed; z-index: 2; min-width: 240px; padding: 6px;
+  border-radius: 12px; background: rgba(28, 32, 40, 0.97); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  display: flex; flex-direction: column;
+}
+.menu-item {
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 0; border-radius: 8px;
+  background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.menu-item:hover:not(:disabled) { background: var(--faint); }
+.menu-item:disabled { opacity: 0.35; cursor: default; }
+.menu-item.danger { color: var(--down); }
+.menu-label { flex: 1; }
+.menu-key { font-size: 11px; color: var(--muted); }
+.menu-ico { width: 18px; }
+.menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }
+
+.ipam-empty { padding: 24px; text-align: center; }
+
+/* Dialoge */
+.ipam-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ipam-two.indent { margin-left: 26px; }
+.static { padding: 9px 0; }
+.help.good { color: var(--up); }
+.help.bad { color: var(--down); }
+.split-dialog { display: flex; flex-direction: column; gap: 12px; }
+.split-controls { display: grid; grid-template-columns: 1.2fr 1.2fr 1fr; gap: 12px; }
+.split-controls .field { margin-bottom: 0; }
+.split-list {
+  height: 300px; overflow: auto; padding: 8px 10px;
+  border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.2); border: 1px solid var(--line);
+}
+.split-list.short { height: 240px; }
+.split-row { display: flex; align-items: center; gap: 8px; height: 26px; font-size: 13px; border-radius: 6px; padding: 0 6px; }
+.split-row .indent { width: 18px; }
+.split-row.exists { opacity: 0.45; }
+.split-row.on { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.split-row.on .mono { font-weight: 600; }
+.split-row input { width: auto; margin: 0; }
+.enter-wrap { display: grid; grid-template-columns: 96px 1fr; height: 100%; }
+.enter-gutter { overflow: hidden; padding: 9px 10px 9px 0; text-align: right; font-size: 12px; line-height: 20px; color: var(--muted); border-right: 1px solid var(--line); }
+.enter-gutter .bad { color: var(--down); }
+.enter-gutter .good { color: var(--up); }
+.enter-area { height: 100%; resize: none; border: 0; background: transparent; line-height: 20px; font-size: 13px; padding: 9px 12px; white-space: pre; }
+.split-list:has(.enter-wrap) { padding: 0; }
+.subnet-info { padding: 10px 14px; border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.18); border: 1px solid var(--line); }
+.si-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 20px; margin-top: 6px; font-size: 13px; }
+.si-grid b { font-weight: 500; color: var(--muted); }
+.gap-list { max-height: 220px; overflow: auto; margin-bottom: 14px; padding: 8px 12px; border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.2); border: 1px solid var(--line); font-size: 13px; }
+.add-addr { display: flex; flex-direction: column; gap: 10px; }
+.add-addr .field { margin-bottom: 0; }
+.radio-line { display: flex; align-items: center; gap: 24px; }
+.modal-foot .tb-space { flex: 1; }
+
+@media (max-width: 900px) {
+  .ipam-overlay { padding: 0; }
+  .ipam { border-radius: 0; }
+  .ipam-main { grid-template-columns: 1fr; grid-template-rows: 40% 60%; }
+  .ipam-side { border-right: 0; border-bottom: 1px solid var(--line); }
+  .ipam-tb span { display: none; }
+}
+.modal .help.good, .modal .help.bad { margin: -6px 0 14px; }

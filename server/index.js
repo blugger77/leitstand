@@ -13,6 +13,7 @@ import { importHomepage, convertLegacy } from './importer.js';
 import { createHomeAssistant, isEntityId } from './homeassistant.js';
 import { fromHomeAssistant, fromOpenMeteo, weatherEntities, WEATHER_PAGE_DEFAULTS } from './weather.js';
 import { createOui, extractMacs, parsePrefix } from './oui.js';
+import { createIpamModule } from './ipam/index.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(root, 'data');
@@ -35,6 +36,7 @@ const key = loadKey(DATA_DIR);
 const auth = createAuth(process.env.ADMIN_PASSWORD);
 const integrations = await loadIntegrations();
 const ha = createHomeAssistant(db, key);
+const ipam = createIpamModule({ dataDir: DATA_DIR });
 const oui = createOui({
   dataDir: DATA_DIR,
   bundledFile: process.env.OUI_FILE || path.join(root, 'oui.tsv'),
@@ -42,7 +44,7 @@ const oui = createOui({
 });
 const WIDGETS = ['calendar'];
 const CAL_COLORS = /^#[0-9a-f]{6}$/i;
-const TOOLS = ['password', 'subnet', 'mac', 'familycal'];
+const TOOLS = ['password', 'subnet', 'mac', 'ipam', 'familycal'];
 const KINDS = ['service', 'bookmark', 'tool'];
 const MONITORS = ['none', 'http', 'ping'];
 
@@ -815,6 +817,10 @@ app.post('/api/tools/oui/update', requireAuth, async (req, res) => {
     fail(res, 502, err.message);
   }
 });
+
+// ---------- Netzplan (IPAM): eigenständiges Modul, nur angemeldet (auch lesend) ----------
+
+app.use('/api/ipam', requireAuth, ipam.router);
 
 // ---------- Oberfläche ----------
 

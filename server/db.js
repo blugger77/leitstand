@@ -98,6 +98,7 @@ export function openDb(dataDir) {
       legacy_type  TEXT,
       legacy_enc   TEXT
     );
+
   `);
   migrate(db);
   return db;
