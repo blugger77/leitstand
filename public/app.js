@@ -140,7 +140,15 @@ function renderClock(force = false) {
 function renderWeather() {
   const el = document.getElementById('weather');
   const w = state.weather;
-  if (!w || w.error || !w.current) {
+  if (w?.error) {
+    // Ort ist eingestellt, aber die Abfrage scheitert -> Grund anzeigen statt still ausblenden
+    el.classList.remove('hidden-widget');
+    el.replaceChildren(h('div', { class: 'weather-error' },
+      h('div', {}, 'Wetter nicht verfügbar'),
+      h('div', { class: 'error-text small', title: w.error }, w.error)));
+    return;
+  }
+  if (!w || !w.current) {
     el.classList.add('hidden-widget');
     el.replaceChildren();
     return;

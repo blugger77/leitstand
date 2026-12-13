@@ -98,6 +98,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .clock-date { color: var(--muted); margin-top: 4px; }
 
 #weather { flex-direction: row; align-items: center; justify-content: space-between; gap: 14px; }
+.weather-error { min-width: 0; font-size: 13px; }
+.weather-error .error-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
 .weather-now { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
 .weather-now > div { min-width: 0; }
 .weather-temp { font-size: 30px; font-weight: 300; line-height: 1.1; }
