@@ -1285,5 +1285,12 @@ export default {
   'Nur für Admins': 'Admins only',
   'Dazwischen liegen Änderungen in Bereichen ohne deine Schreibrechte': 'There are changes in between in areas you cannot write to',
   'Diese Einträge wurden danach von jemand anderem geändert – Rückgängig nicht möglich': 'These entries were changed by someone else afterwards – cannot undo',
-  'Diese Einträge wurden inzwischen geändert – Wiederholen nicht möglich': 'These entries have changed since – cannot redo'
+  'Diese Einträge wurden inzwischen geändert – Wiederholen nicht möglich': 'These entries have changed since – cannot redo',
+  'Anordnen: ein AS am Kasten ziehen. Peering-Gruppen liegen beisammen, ab drei als Dreieck oder Vieleck; Linien führen um andere ASNs herum.': 'Arrange: drag an AS by its box. Peering groups stay together, three or more as a triangle or polygon; lines route around other ASNs.',
+  'Selbst verschobene ASNs wieder automatisch anordnen': 'Arrange manually moved ASNs automatically again',
+  'Automatisch angeordnet': 'Arranged automatically',
+  'Automatisch anordnen': 'Auto-arrange',
+  'ASN-Plan angeordnet': 'ASN plan arranged',
+  'ASN-Plan automatisch angeordnet': 'ASN plan arranged automatically',
+  'In der Vorlage und in Variablenwerten: {name} = Name dieses Netzes, {parent} = Name des Netzes darüber. Ändert sich ein Name, ziehen die Unternetze nach.': 'In the template and in variable values: {name} = name of this network, {parent} = name of the network above. If a name changes, the subnets follow.'
 };

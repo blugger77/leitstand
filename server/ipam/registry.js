@@ -331,6 +331,21 @@ export function createRegistry(db, store) {
     return { updated: changed.length };
   }
 
+  // Plan-Anordnung: eigene Positionen der ASNs (null = automatisch). reset leert alle übergebenen.
+  function setAsnLayout(body) {
+    const items = Array.isArray(body?.positions) ? body.positions.slice(0, 2000) : [];
+    if (!items.length) fail(T('Keine ASNs ausgewählt'));
+    const num = v => (v === null || v === undefined || v === '' ? null : Number.isFinite(Number(v)) ? Math.round(Number(v)) : null);
+    transaction(db, () => items.forEach(it => {
+      const a = requireAsn(it?.id);
+      const x = body.reset ? null : num(it.x);
+      const y = body.reset ? null : num(it.y);
+      if (a.plan_x !== x || a.plan_y !== y) db.prepare('UPDATE asns SET plan_x = ?, plan_y = ? WHERE id = ?').run(x, y, a.id);
+    }));
+    log(body.reset ? 'ASN-Plan automatisch angeordnet' : 'ASN-Plan angeordnet', items.length === 1 ? asnLabel(requireAsn(items[0].id)) : `${items.length} ASNs`);
+    return { ok: true };
+  }
+
   function removeAsns(ids) {
     if (!Array.isArray(ids) || !ids.length) fail(T('Keine ASNs ausgewählt'));
     const list = ids.map(requireAsn);
@@ -868,7 +883,7 @@ export function createRegistry(db, store) {
     dump,
     createGroup, updateGroup, removeGroup,
     createVlan, createVlans, updateVlan, updateVlans, removeVlans,
-    createAsn, updateAsn, updateAsns, removeAsns, linkAsn, updateLink, unlinkAsn,
+    createAsn, updateAsn, updateAsns, removeAsns, linkAsn, updateLink, unlinkAsn, setAsnLayout,
     createSite, updateSite, updateSites, removeSites,
     createLocation, updateLocation, updateLocations, removeLocations,
     createVrf, updateVrf, updateVrfs, removeVrfs,

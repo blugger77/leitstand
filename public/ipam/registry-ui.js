@@ -389,13 +389,58 @@ export function createRegistryUI(ctx) {
     ]);
   }
 
-  // ---------- grafischer Plan: Ebenen nach Transit-Beziehungen ----------
+  // ---------- grafischer Plan ----------
+  // Ebenen nach Transit-Beziehungen (Upstream oben). Peering-Gruppen innerhalb einer Ebene liegen beisammen:
+  // zwei nebeneinander, ab drei als Dreieck/Vieleck. Selbst verschobene ASNs behalten ihre Position (plan_x/plan_y).
+
+  const PLAN = { W: 176, H: 66, GX: 44, GY: 96, PAD: 36 };
+
+  // Anordnung einer Peering-Gruppe: Mittelpunkte relativ zur Gruppe, dazu Breite/Höhe
+  function groupShape(members, peerAdj) {
+    const { W, H, GX, GY } = PLAN;
+    const n = members.length;
+    if (n === 1) return { pts: new Map([[members[0].id, { x: 0, y: H / 2 }]]), w: W, h: H };
+    if (n === 2) return { pts: new Map([[members[0].id, { x: -(W + GX) / 2, y: H / 2 }], [members[1].id, { x: (W + GX) / 2, y: H / 2 }]]), w: 2 * W + GX, h: H };
+    // Reihenfolge rund um das Vieleck: Ketten bleiben benachbart (weniger Kreuzungen)
+    const byId = new Map(members.map(a => [a.id, a]));
+    const deg = a => (peerAdj.get(a.id) || []).filter(id => byId.has(id)).length;
+    const order = [];
+    const seen = new Set();
+    const visit = a => {
+      if (seen.has(a.id)) return;
+      seen.add(a.id);
+      order.push(a);
+      for (const id of (peerAdj.get(a.id) || []).filter(x => byId.has(x)).sort((x, y) => byId.get(x).asn - byId.get(y).asn)) visit(byId.get(id));
+    };
+    [...members].sort((a, b) => deg(a) - deg(b) || a.asn - b.asn).forEach(visit);
+    const k = n >= 5 ? 1 + (n - 4) * 0.12 : 1;
+    const sin = Math.sin(Math.PI / n);
+    const rx = (k * (W + GX)) / (2 * sin);
+    const ry = (k * (H + GY * 0.45)) / (2 * sin);
+    const raw = order.map((a, i) => {
+      const ang = -Math.PI / 2 + (2 * Math.PI * i) / n;
+      return [a.id, { x: rx * Math.cos(ang), y: ry * Math.sin(ang) }];
+    });
+    const minY = Math.min(...raw.map(([, p]) => p.y));
+    const maxY = Math.max(...raw.map(([, p]) => p.y));
+    const minX = Math.min(...raw.map(([, p]) => p.x));
+    const maxX = Math.max(...raw.map(([, p]) => p.x));
+    const pts = new Map(raw.map(([id, p]) => [id, { x: p.x - (minX + maxX) / 2, y: p.y - minY + H / 2 }]));
+    return { pts, w: maxX - minX + W, h: maxY - minY + H };
+  }
 
   function layout(asns) {
+    const { W, H, GX, GY, PAD } = PLAN;
     asns = [...asns].sort((a, b) => a.asn - b.asn || a.name.localeCompare(b.name));
     const ids = new Set(asns.map(a => a.id));
     const transit = linksOf().filter(l => l.kind === 'transit' && ids.has(l.asn_id) && ids.has(l.upstream_id));
+    const peering = linksOf().filter(l => l.kind === 'peering' && ids.has(l.asn_id) && ids.has(l.upstream_id));
     const ups = new Map(asns.map(a => [a.id, transit.filter(l => l.asn_id === a.id).map(l => l.upstream_id)]));
+    const peerAdj = new Map();
+    for (const l of peering) {
+      (peerAdj.get(l.asn_id) || peerAdj.set(l.asn_id, []).get(l.asn_id)).push(l.upstream_id);
+      (peerAdj.get(l.upstream_id) || peerAdj.set(l.upstream_id, []).get(l.upstream_id)).push(l.asn_id);
+    }
     const level = new Map();
     const levelOf = (id, guard = new Set()) => {
       if (level.has(id)) return level.get(id);
@@ -407,38 +452,105 @@ export function createRegistryUI(ctx) {
       return lv;
     };
     asns.forEach(a => levelOf(a.id));
+    // Peering-Gruppen je Ebene (verbundene Komponenten)
+    const root = new Map(asns.map(a => [a.id, a.id]));
+    const find = x => { while (root.get(x) !== x) x = root.get(x); return x; };
+    for (const l of peering) if (level.get(l.asn_id) === level.get(l.upstream_id)) root.set(find(l.asn_id), find(l.upstream_id));
     const rows = [];
-    for (const a of asns) (rows[level.get(a.id)] ||= []).push(a);
-    const W = 176; const H = 66; const GX = 40; const GY = 110; const PAD = 30;
-    const pos = new Map();
+    for (const a of asns) {
+      const row = (rows[level.get(a.id)] ||= new Map());
+      const r = find(a.id);
+      (row.get(r) || row.set(r, []).get(r)).push(a);
+    }
+    // Automatische Lage (Mittelpunkte, Ebene um x = 0 zentriert)
+    const auto = new Map();
+    let y = 0;
     rows.forEach((row, li) => {
-      // Reihenfolge: Mittelwert der Upstream-Positionen (weniger Kreuzungen)
-      if (li > 0) {
-        const bary = a => { const ps = (ups.get(a.id) || []).map(p => pos.get(p)?.cx).filter(x => x !== undefined); return ps.length ? ps.reduce((s, x) => s + x, 0) / ps.length : Infinity; };
-        row.sort((a, b) => bary(a) - bary(b) || a.asn - b.asn);
+      if (!row) return;
+      const groups = [...row.values()].map(members => ({ members, ...groupShape(members, peerAdj) }));
+      const bary = g => {
+        const xs = g.members.flatMap(a => (ups.get(a.id) || []).map(p => auto.get(p)?.cx)).filter(x => x !== undefined);
+        return xs.length ? xs.reduce((sum, x) => sum + x, 0) / xs.length : Infinity;
+      };
+      if (li > 0) groups.sort((a, b) => bary(a) - bary(b) || a.members[0].asn - b.members[0].asn);
+      const total = groups.reduce((sum, g) => sum + g.w, 0) + Math.max(0, groups.length - 1) * GX * 1.4;
+      let x = -total / 2;
+      const bandH = Math.max(...groups.map(g => g.h));
+      for (const g of groups) {
+        const gx = x + g.w / 2;
+        const gy = y + (bandH - g.h) / 2;
+        for (const [id, p] of g.pts) auto.set(id, { cx: gx + p.x, cy: gy + p.y, li });
+        x += g.w + GX * 1.4;
       }
-      row.forEach((a, i) => pos.set(a.id, { i, li }));
-      row.forEach((a, i) => { pos.get(a.id).cx = i * (W + GX); });
+      y += bandH + GY;
     });
-    const maxCount = Math.max(1, ...rows.map(r => r?.length || 0));
-    const width = PAD * 2 + maxCount * W + (maxCount - 1) * GX;
-    rows.forEach(row => {
-      const rowW = row.length * W + (row.length - 1) * GX;
-      const x0 = (width - rowW) / 2;
-      row.forEach((a, i) => {
-        const p = pos.get(a.id);
-        p.x = x0 + i * (W + GX);
-        p.y = PAD + p.li * (H + GY);
-        p.cx = p.x + W / 2;
-      });
-    });
-    return { asns, pos, W, H, width, height: PAD * 2 + rows.length * H + Math.max(0, rows.length - 1) * GY };
+    // Eigene Positionen haben Vorrang (gespeichert als linke obere Ecke)
+    const world = new Map(asns.map(a => {
+      const p = a.plan_x !== null && a.plan_x !== undefined && a.plan_y !== null && a.plan_y !== undefined
+        ? { x: a.plan_x, y: a.plan_y, manual: true }
+        : { x: auto.get(a.id).cx - W / 2, y: auto.get(a.id).cy - H / 2, manual: false };
+      return [a.id, { ...p, li: auto.get(a.id).li }];
+    }));
+    const all = [...world.values()];
+    const ox = PAD - Math.min(...all.map(p => p.x));
+    const oy = PAD - Math.min(...all.map(p => p.y));
+    const pos = new Map([...world].map(([id, p]) => {
+      const q = { ...p, x: p.x + ox, y: p.y + oy };
+      q.cx = q.x + W / 2;
+      q.cy = q.y + H / 2;
+      return [id, q];
+    }));
+    const width = Math.max(...[...pos.values()].map(p => p.x + W)) + PAD;
+    const height = Math.max(...[...pos.values()].map(p => p.y + H)) + PAD;
+    return { asns, pos, W, H, width, height, ox, oy, manual: all.some(p => p.manual) };
+  }
+
+  // Linie zwischen zwei ASNs, die um alle anderen herumführt: gerade, sonst immer stärker gebogen
+  function routeEdge(a, b, boxes, skipStraight) {
+    const { W, H } = PLAN;
+    const M = 10;
+    const others = boxes.filter(r => r !== a && r !== b);
+    const inside = p => others.some(r => p.x > r.x - M && p.x < r.x + W + M && p.y > r.y - M && p.y < r.y + H + M);
+    // Schnittpunkt der Linie vom Mittelpunkt Richtung „toward“ mit dem Rand des Kastens
+    const clip = (box, toward, gap) => {
+      const dx = toward.x - box.cx;
+      const dy = toward.y - box.cy;
+      const len = Math.hypot(dx, dy) || 1;
+      const tt = Math.min(dx ? (W / 2) / Math.abs(dx) : Infinity, dy ? (H / 2) / Math.abs(dy) : Infinity);
+      return { x: box.cx + dx * tt + (dx / len) * gap, y: box.cy + dy * tt + (dy / len) * gap };
+    };
+    const dx = b.cx - a.cx;
+    const dy = b.cy - a.cy;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const mx = (a.cx + b.cx) / 2;
+    const my = (a.cy + b.cy) / 2;
+    const offsets = [0, 46, -46, 90, -90, 140, -140, 200, -200, 270, -270, 350, -350].filter(o => !(skipStraight && o === 0));
+    let best = null;
+    for (const off of offsets) {
+      const c = { x: mx + nx * off, y: my + ny * off };
+      const p0 = clip(a, off ? c : { x: b.cx, y: b.cy }, 1);
+      const p2 = clip(b, off ? c : { x: a.cx, y: a.cy }, 3);
+      let clean = true;
+      for (let i = 1; i < 48 && clean; i++) {
+        const t = i / 48;
+        const u = 1 - t;
+        if (inside({ x: u * u * p0.x + 2 * u * t * c.x + t * t * p2.x, y: u * u * p0.y + 2 * u * t * c.y + t * t * p2.y })) clean = false;
+      }
+      const cand = { d: off ? `M${p0.x},${p0.y} Q${c.x},${c.y} ${p2.x},${p2.y}` : `M${p0.x},${p0.y} L${p2.x},${p2.y}`,
+        mx: 0.25 * p0.x + 0.5 * c.x + 0.25 * p2.x, my: 0.25 * p0.y + 0.5 * c.y + 0.25 * p2.y };
+      if (!off) { cand.mx = (p0.x + p2.x) / 2; cand.my = (p0.y + p2.y) / 2; }
+      best ||= cand;
+      if (clean) return cand;
+    }
+    return best;
   }
 
   let pendingFrom = null; // Klick-Verbinden: erster Punkt gewählt
 
   function planSvg(list, matches, onSelect, onOpen) {
-    const { asns, pos, W, H, width, height } = layout(list);
+    const { asns, pos, W, H, width, height, ox, oy } = layout(list);
     const NS = 'http://www.w3.org/2000/svg';
     const el = (tag, attrs = {}, ...kids) => {
       const n = document.createElementNS(NS, tag);
@@ -461,41 +573,49 @@ export function createRegistryUI(ctx) {
     const edgeLayer = el('g', {});
     const labelLayer = el('g', {});
     svg.append(edgeLayer, labelLayer);
-    // Verbindungen (mit Routing/Filter als Beschriftung)
-    for (const l of linksOf()) {
-      const a = pos.get(l.upstream_id);
-      const b = pos.get(l.asn_id);
-      if (!a || !b) continue;
-      const hi = selLinks.has(l.id);
-      const dim = asnSel && !hi;
-      let d; let mx; let my;
-      if (l.kind === 'transit') {
-        const x1 = a.cx; const y1 = a.y + H; const x2 = b.cx; const y2 = b.y - 2;
-        d = `M${x1},${y1} C${x1},${y1 + 50} ${x2},${y2 - 50} ${x2},${y2}`;
-        mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
-      } else {
-        const left = a.cx <= b.cx ? a : b;
-        const right = left === a ? b : a;
-        const x1 = left.x + W; const y1 = left.y + H / 2; const x2 = right.x; const y2 = right.y + H / 2;
-        const lift = left.li === right.li ? -34 : 0;
-        d = `M${x1},${y1} C${x1 + 30},${y1 + lift} ${x2 - 30},${y2 + lift} ${x2},${y2}`;
-        mx = (x1 + x2) / 2; my = (y1 + y2) / 2 + lift * 0.75;
-      }
-      const tip = t('AS{0} {1} AS{2}{3}', asnById(l.asn_id)?.asn, l.kind === 'transit' ? t('liegt hinter') : t('peert mit'), asnById(l.upstream_id)?.asn,
-        [linkSummary(l), l.note].filter(Boolean).map(x => ` · ${x}`).join(''));
-      const path = el('path', { d, class: `edge ${l.kind}${hi ? ' hi' : ''}${dim ? ' dim' : ''}`, 'marker-end': l.kind === 'transit' ? (hi ? 'url(#asn-arrow-hi)' : 'url(#asn-arrow)') : null });
-      const hit = el('path', { d, class: 'edge-hit' }, el('title', {}, `${tip}\n${t('Klick: Routing/Filter bearbeiten')}`));
-      hit.addEventListener('click', e => { e.stopPropagation(); linkEditDialog(l); });
-      edgeLayer.append(path, hit);
-      const sum = [l.proto ? PROTOS()[l.proto] : '', l.routes ? ROUTES_SHORT()[l.routes] : '', l.policy_in || l.policy_out ? '⛉' : ''].filter(Boolean).join(' · ');
-      if (sum) {
-        const g = el('g', { class: `edge-label${dim ? ' dim' : ''}`, transform: `translate(${mx},${my})` });
-        const txt = el('text', { 'text-anchor': 'middle', y: 4 }, sum);
-        g.append(el('rect', { x: -(sum.length * 3.4 + 8), y: -9, width: sum.length * 6.8 + 16, height: 18, rx: 9 }), txt, el('title', {}, tip));
-        g.addEventListener('click', e => { e.stopPropagation(); linkEditDialog(l); });
-        labelLayer.append(g);
+    // Verbindungen (mit Routing/Filter als Beschriftung) – führen nie durch andere ASNs
+    function drawEdges() {
+      edgeLayer.replaceChildren();
+      labelLayer.replaceChildren();
+      const boxes = [...pos.values()];
+      const pairs = new Map();
+      // Beschriftungen dürfen sich nicht überdecken: bei Bedarf nach oben/unten ausweichen
+      const placed = [];
+      const freeSpot = (x, y, w) => {
+        for (const dy of [0, 20, -20, 40, -40, 60, -60, 80, -80]) {
+          const r = { x1: x - w / 2 - 3, x2: x + w / 2 + 3, y1: y + dy - 11, y2: y + dy + 11 };
+          if (!placed.some(q => r.x1 < q.x2 && r.x2 > q.x1 && r.y1 < q.y2 && r.y2 > q.y1)) { placed.push(r); return y + dy; }
+        }
+        return y;
+      };
+      for (const l of linksOf()) {
+        const a = pos.get(l.upstream_id);
+        const b = pos.get(l.asn_id);
+        if (!a || !b) continue;
+        const pairKey = [l.asn_id, l.upstream_id].sort((x, y) => x - y).join('-');
+        const n = pairs.get(pairKey) || 0;
+        pairs.set(pairKey, n + 1);
+        const hi = selLinks.has(l.id);
+        const dim = asnSel && !hi;
+        const { d, mx, my } = routeEdge(a, b, boxes, n > 0);
+        const tip = t('AS{0} {1} AS{2}{3}', asnById(l.asn_id)?.asn, l.kind === 'transit' ? t('liegt hinter') : t('peert mit'), asnById(l.upstream_id)?.asn,
+          [linkSummary(l), l.note].filter(Boolean).map(x => ` · ${x}`).join(''));
+        const path = el('path', { d, class: `edge ${l.kind}${hi ? ' hi' : ''}${dim ? ' dim' : ''}`, 'marker-end': l.kind === 'transit' ? (hi ? 'url(#asn-arrow-hi)' : 'url(#asn-arrow)') : null });
+        const hit = el('path', { d, class: 'edge-hit' }, el('title', {}, `${tip}\n${t('Klick: Routing/Filter bearbeiten')}`));
+        hit.addEventListener('click', e => { e.stopPropagation(); linkEditDialog(l); });
+        edgeLayer.append(path, hit);
+        const sum = [l.proto ? PROTOS()[l.proto] : '', l.routes ? ROUTES_SHORT()[l.routes] : '', l.policy_in || l.policy_out ? '⛉' : ''].filter(Boolean).join(' · ');
+        if (sum) {
+          const ly = freeSpot(mx, my, sum.length * 6.8 + 16);
+          const g = el('g', { class: `edge-label${dim ? ' dim' : ''}`, transform: `translate(${mx},${ly})` });
+          const txt = el('text', { 'text-anchor': 'middle', y: 4 }, sum);
+          g.append(el('rect', { x: -(sum.length * 3.4 + 8), y: -9, width: sum.length * 6.8 + 16, height: 18, rx: 9 }), txt, el('title', {}, tip));
+          g.addEventListener('click', e => { e.stopPropagation(); linkEditDialog(l); });
+          labelLayer.append(g);
+        }
       }
     }
+    drawEdges();
     // Ziehen zum Verbinden: Linie vom Punkt unter dem AS bis zur Maus
     const ghost = el('path', { class: 'edge ghost', d: '' });
     svg.append(ghost);
@@ -550,7 +670,41 @@ export function createRegistryUI(ctx) {
         window.addEventListener('pointerup', () => window.removeEventListener('pointermove', mv), { once: true });
       });
       g.append(handle);
+      // Verschieben: AS ziehen (Raster 8 px); Linien folgen sofort, gespeichert wird beim Loslassen
+      const movable = !ctx.canWriteT || ctx.canWriteT(a.tenant_id ?? null);
+      let moved = false;
+      if (movable) {
+        g.classList.add('movable');
+        g.addEventListener('pointerdown', e => {
+          if (e.button !== 0 || e.target === handle) return;
+          const start = svgPoint(e);
+          const from = { x: p.x, y: p.y };
+          moved = false;
+          g.setPointerCapture(e.pointerId);
+          const mv = ev => {
+            const q = svgPoint(ev);
+            if (!moved && Math.abs(q.x - start.x) + Math.abs(q.y - start.y) < 5) return;
+            moved = true;
+            g.classList.add('dragging');
+            p.x = Math.round((from.x + q.x - start.x) / 8) * 8;
+            p.y = Math.round((from.y + q.y - start.y) / 8) * 8;
+            p.cx = p.x + W / 2;
+            p.cy = p.y + H / 2;
+            g.setAttribute('transform', `translate(${p.x},${p.y})`);
+            drawEdges();
+          };
+          const up = async () => {
+            g.removeEventListener('pointermove', mv);
+            g.classList.remove('dragging');
+            if (!moved) return;
+            await act(() => api('PUT', `${API}/asns/layout`, { positions: [{ id: a.id, x: p.x - ox, y: p.y - oy }] }), null);
+          };
+          g.addEventListener('pointermove', mv);
+          g.addEventListener('pointerup', up, { once: true });
+        });
+      }
       g.addEventListener('click', e => {
+        if (moved) { moved = false; return; }
         if (pendingFrom && pendingFrom.id !== a.id) { const from = pendingFrom; pendingFrom = null; connectMenu(e.clientX, e.clientY, from, a); return; }
         onSelect(a);
       });
@@ -566,6 +720,7 @@ export function createRegistryUI(ctx) {
         h('div', { class: 'section-title' }, t('ASN-Plan')),
         h('p', {}, t('Ein AS anklicken zeigt seine Upstreams, die ASNs dahinter und Peers. Doppelklick bearbeitet es.')),
         h('p', {}, t('Verbinden: am Punkt unter einem AS ziehen und auf einem anderen AS loslassen – oder den Punkt anklicken und danach das Ziel. Klick auf eine Verbindung bearbeitet Routing und Filter.')),
+        h('p', {}, t('Anordnen: ein AS am Kasten ziehen. Peering-Gruppen liegen beisammen, ab drei als Dreieck oder Vieleck; Linien führen um andere ASNs herum.')),
         h('div', { class: 'asn-legend' },
           h('div', {}, h('span', { class: 'lg-line transit' }), t('Transit – Pfeil vom Upstream zum AS dahinter')),
           h('div', {}, h('span', { class: 'lg-line peering' }), t('Peering – gleichrangig')),
@@ -714,6 +869,10 @@ export function createRegistryUI(ctx) {
       matches && asnView === 'plan' ? h('span', { class: 'muted small' }, matches.size === 1 ? t('1 Treffer') : t('{0} Treffer', matches.size)) : null,
       pendingFrom ? h('span', { class: 'chip warn' }, t('Verbinden: Ziel für {0} anklicken (Esc bricht ab)', asLabel(pendingFrom))) : null,
       h('span', { class: 'tb-space' }),
+      asnView === 'plan' && asns.some(a => a.plan_x !== null && a.plan_x !== undefined) ? h('button', {
+        class: 'btn small-btn', title: t('Selbst verschobene ASNs wieder automatisch anordnen'),
+        onclick: () => act(() => api('PUT', `${API}/asns/layout`, { reset: true, positions: asns.filter(a => a.plan_x !== null && a.plan_x !== undefined).map(a => ({ id: a.id })) }), t('Automatisch angeordnet'))
+      }, t('Automatisch anordnen')) : null,
       h('button', { class: 'btn small-btn', onclick: () => asnDialog() }, t('ASN anlegen …')),
       h('button', { class: 'btn small-btn', onclick: () => linkDialog(asnSel ? { asn_id: asnSel } : {}) }, t('Verbindung anlegen …')),
       asnView === 'list' ? h('button', { class: 'icon-btn', title: t('Spalten anpassen'), onclick: () => customizeColumns('asns') }, icon('mdi-table-cog', 'Spalten', 'sm')) : null);

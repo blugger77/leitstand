@@ -211,6 +211,7 @@ Ergebnis: Hostname `ESMADESSW01RB`, VLANs 200 und 210.
 - Jede spätere Änderung an der Vorlage oder an den Variablen wirkt **sofort auf alle verknüpften Netze**.
 - Gesteuert werden nur Felder, die die Vorlage ausfüllt – eigene Einträge im Zielnetz bleiben.
 - Außer Variablen gehen `{o3}`, `{o4}` (auch `{o3+100}`) und `{net}`.
+- `{name}` setzt den Namen des Netzes ein, auf das die Vorlage angewendet ist, `{parent}` den Namen des Netzes darüber. Beispiel: Zielnetz 10.168.0.0/20 heißt „XXYYYZZ“, in der Vorlage steht als Name `{name}_LAN_NET` → `XXYYYZZ_LAN_NET`. Ändert sich der Name später, ziehen alle Unternetze automatisch nach. Das geht auch als Variablenwert, z. B. `hostname = {name}`.
 - Eine VLAN-ID muss am Ende zwischen 1 und 4094 liegen, sonst gibt es einen Hinweis und das Feld bleibt leer.
 - **Lösen** trennt ein Netz von der Vorlage (wahlweise mit oder ohne die erzeugten Einträge).
 
@@ -231,6 +232,7 @@ Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt,
 - **Verbinden im Plan:** Mit der Maus über ein AS fahren, am **Punkt** unten ziehen und auf einem anderen AS loslassen – oder den Punkt anklicken und danach das Ziel. Dann die Art wählen (A hinter B, B hinter A oder Peering). Esc bricht ab.
 - **Routing und Filter:** Klick auf eine Verbindung (oder ✎ im Seitenbereich) – Protokoll (eBGP, iBGP, statisch, OSPF), **gelernte Routen** (volle Tabelle, nur Default, Teil-Tabelle, Kundennetze) und **Filter** eingehend/ausgehend (Prefix-Liste, Route-Map). Im Plan steht das als Beschriftung an der Linie, z. B. „eBGP · Default · ⛉“ (⛉ = Filter gesetzt).
 - **Liste:** In den Spalten **Upstreams** und **Peers** einfach klicken und die AS-Nummern mit Komma eintragen, z. B. `3320, 1299`. Mehrfach vergebene ASNs als `65100:Name`. Unbekannte Nummern, Doppelte ohne Namen oder Verbindungen mit sich selbst werden schon beim Tippen gemeldet.
+- **Anordnung im Plan:** Upstreams stehen oben, die ASNs dahinter darunter. Peerings innerhalb einer Ebene liegen beisammen – zwei nebeneinander, ab drei als Dreieck bzw. Vieleck. Linien führen immer um andere ASNs herum. Ein AS lässt sich am Kasten **verschieben** (für alle gespeichert, Rückgängig möglich); **Automatisch anordnen** setzt verschobene ASNs zurück.
 - **Suche:** Im Plan hebt das Suchfeld passende ASNs hervor (Enter wählt den ersten Treffer), in der Liste filtert die Filterzeile.
 - **Klick** auf ein AS zeigt rechts Upstreams, Dahinterliegende, Peers (mit Routing/Filter) und zugeordnete Netze. **Doppelklick** bearbeitet das AS.
 - Netze bekommen ihr ASN im Netz oder Bereich (siehe „Vererbung“).

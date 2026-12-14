@@ -579,7 +579,21 @@ function createView(host, opts) {
       node.kind === 'net' || node.kind === 'space' ? treeTags(node) : null);
   }
 
+  // Zonen-Marken im Baum einheitlich breit: so breit wie der längste (gekürzte) Zonenname
+  let zoneWKey = '';
+  function zoneTagWidth() {
+    const names = [...(model.zones?.values() || [])].map(z => z.name.slice(0, 8));
+    const key = names.join('|');
+    if (key === zoneWKey) return;
+    zoneWKey = key;
+    const c = document.createElement('canvas').getContext('2d');
+    c.font = `500 10.5px ${getComputedStyle(tree).fontFamily}`;
+    const w = Math.ceil(Math.max(20, ...names.map(n => c.measureText(n).width)));
+    tree.style.setProperty('--zone-w', `${w + 14}px`);
+  }
+
   function renderTree() {
+    zoneTagWidth();
     const hits = new Set(hitList.map(n => n.id));
     visible = [];
     const out = [];
@@ -967,7 +981,8 @@ function createView(host, opts) {
     model: () => model, act, reload, gridTable, editCell, statusCell, footer, field, input, selectEl, menuAt, showMenu, goToNet,
     customizeColumns: kind => customizeColumns(kind), inherited, effLocation, goToSpace, refName, refOptions, locText, fromLabel, zoneDot, setMode: m => setMode(m),
     visibleTenant, viewTenantId, tenantOptions, tenantNameOf, fits, tenantCell: (item, kind) => tenantCell(item, kind), spaceVisible: sp => spaceVisible(sp),
-    templateSpaceIds: () => new Set(model.spaces.filter(sp => sp.is_template).map(sp => sp.id))
+    templateSpaceIds: () => new Set(model.spaces.filter(sp => sp.is_template).map(sp => sp.id)),
+    canWriteT: tid => canWriteT(tid)
   }));
 
   // ---------- Struktur kopieren (Baum: Strg+C / Strg+V) ----------
@@ -1087,7 +1102,8 @@ function createView(host, opts) {
       r => t('Vorlage angewendet: {0} Netze, {1} Adressen{2}', r.nets, r.addresses, r.warnings?.length ? t(' – Achtung: {0}{1}', r.warnings[0], r.warnings.length > 1 ? t(' (+{0} weitere, siehe Protokoll)', r.warnings.length - 1) : '') : ''), () => { modal.close(); expanded.add(node.key); return { type: 'net', id: node.id }; });
     const modal = openModal({
       title: t('Vorlage anwenden auf {0}/{1}', node.network, node.prefix), wide: true,
-      body: h('div', { class: 'tpl-apply' }, field(t('Vorlage'), tplSel), varBox)
+      body: h('div', { class: 'tpl-apply' }, field(t('Vorlage'), tplSel), varBox,
+        h('div', { class: 'help' }, t('In der Vorlage und in Variablenwerten: {name} = Name dieses Netzes, {parent} = Name des Netzes darüber. Ändert sich ein Name, ziehen die Unternetze nach.')))
     });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Anwenden'), save)));
   }

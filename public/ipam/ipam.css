@@ -692,7 +692,7 @@ details.more-fields > summary { cursor: pointer; font-size: 12.5px; color: var(-
 
 /* Sicherheitszonen */
 .zone-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
-.tree-tag.k-zone { border: 1px solid currentColor; background: transparent; }
+.tree-tag.k-zone { border: 1px solid currentColor; background: transparent; width: var(--zone-w, 52px); box-sizing: border-box; padding: 0 4px; }
 .swatches { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .swatch { width: 24px; height: 24px; border-radius: 7px; border: 2px solid transparent; cursor: pointer; padding: 0; }
 .swatch.on { border-color: var(--text); }
@@ -806,3 +806,6 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .ipam-overlay.readonly .ipam-table td select,
 .ipam-overlay.readonly .ipam-table td input:not([type=checkbox]) { pointer-events: none; }
 .ipam-overlay.readonly .ipam-table td select { appearance: none; background-image: none; }
+.asn-plan .node.movable { cursor: grab; touch-action: none; }
+.asn-plan .node.dragging { cursor: grabbing; }
+.asn-plan .node.dragging .box { stroke-width: 2; }

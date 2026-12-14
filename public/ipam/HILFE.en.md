@@ -211,6 +211,7 @@ Result: hostname `ESMADESSW01RB`, VLANs 200 and 210.
 - Every later change to the template or the variables applies **immediately to all linked networks**.
 - Only fields the template fills in are controlled – your own entries in the target network stay.
 - Besides variables, `{o3}`, `{o4}` (also `{o3+100}`) and `{net}` work.
+- `{name}` inserts the name of the network the template is applied to, `{parent}` the name of the network above it. Example: target 10.168.0.0/20 is named “XXYYYZZ”, the template uses the name `{name}_LAN_NET` → `XXYYYZZ_LAN_NET`. If the name changes later, all subnets follow automatically. This also works as a variable value, e.g. `hostname = {name}`.
 - A VLAN ID must end up between 1 and 4094, otherwise there is a note and the field stays empty.
 - **Unlink** separates a network from the template (with or without the generated entries).
 
@@ -231,6 +232,7 @@ The ASN view helps with backbone planning: which AS lies behind which, who peers
 - **Connect in the plan:** hover over an AS, drag from the **dot** at the bottom and drop it on another AS – or click the dot and then the target. Then choose the type (A behind B, B behind A or peering). Esc cancels.
 - **Routing and filters:** click a link (or ✎ in the side panel) – protocol (eBGP, iBGP, static, OSPF), **routes learned** (full table, default only, partial table, customer routes) and **filters** in/out (prefix list, route map). The plan shows this as a label on the line, e.g. “eBGP · Default · ⛉” (⛉ = filter set).
 - **List:** click the **Upstreams** or **Peers** column and enter AS numbers separated by commas, e.g. `3320, 1299`. Duplicate ASNs as `65100:Name`. Unknown numbers, duplicates without a name or links to itself are reported while typing.
+- **Plan layout:** upstreams at the top, the ASNs behind them below. Peerings within a level stay together – two side by side, three or more as a triangle or polygon. Lines always route around other ASNs. **Drag** an AS by its box to move it (saved for everyone, undoable); **Auto-arrange** resets moved ASNs.
 - **Search:** in the plan the search field highlights matching ASNs (Enter selects the first match); in the list the filter row filters.
 - **Click** an AS to see its upstreams, the ASNs behind it, peers (with routing/filters) and assigned networks on the right. **Double-click** edits the AS.
 - Networks get their ASN in the network or space (see “Inheritance”).

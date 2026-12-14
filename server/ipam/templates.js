@@ -1,7 +1,8 @@
 // Vorlagen für den Netzplan.
 // Eine Vorlage ist ein Netz im Bereich „Vorlagen“ – samt Unternetzen und Adressen, bearbeitbar wie jedes Netz.
 // Angewendet auf ein gleich großes Netz entstehen dort die Unternetze und Adressen, um den Abstand verschoben.
-// Texte dürfen Variablen <name> enthalten (Werte pro Zielnetz) und Platzhalter {o1}–{o4}, {net}.
+// Texte dürfen Variablen <name> enthalten (Werte pro Zielnetz) und Platzhalter {o1}–{o4}, {net},
+// {name} (Name des Netzes, auf das die Vorlage angewendet ist) und {parent} (Name des Netzes darüber).
 // Nur Felder, die die Vorlage ausfüllt, werden gesteuert; alles andere bleibt am Zielnetz frei.
 import { parseAddr, keyOf, fmt } from '../../public/ipcore.js';
 import { transaction } from './tx.js';
@@ -27,8 +28,9 @@ export function createTemplates(db, store) {
   }
 
   // Variablen und Platzhalter ersetzen. Unbekannte Variablen bleiben sichtbar stehen.
-  function render(textValue, vars, address, fam) {
+  function render(textValue, vars, address, fam, names = {}) {
     let out = String(textValue ?? '').replace(VAR_RE, (m, key) => (Object.hasOwn(vars, key) && vars[key] !== '' ? String(vars[key]) : m));
+    out = out.replace(/\{(name|parent)\}/g, (m, key) => names[key] ?? '');
     out = out.replace(/\{(o1|o2|o3|o4|net)([+-]\d+)?\}/g, (m, key, offset) => {
       if (key === 'net') return address;
       if (fam.v !== 4) return m;
@@ -161,6 +163,13 @@ export function createTemplates(db, store) {
     return { ok: true };
   }
 
+  // Namen für {name} und {parent}: Zielnetz und das nächstgrößere Netz darüber
+  function namesOf(target) {
+    const parent = db.prepare('SELECT name FROM nets WHERE space_id = ? AND family = ? AND skey <= ? AND ekey >= ? AND prefix < ? ORDER BY prefix DESC LIMIT 1')
+      .get(target.space_id, target.family, target.skey, target.ekey, target.prefix);
+    return { name: target.name || '', parent: parent?.name || '' };
+  }
+
   // Zielnetz an seine Vorlage angleichen
   function syncLink(netId) {
     const link = linkOf(netId);
@@ -169,6 +178,8 @@ export function createTemplates(db, store) {
     const tpl = db.prepare('SELECT * FROM nets WHERE id = ?').get(link.tpl_id);
     if (!target || !tpl || target.family !== tpl.family || target.prefix !== tpl.prefix) return { nets: 0, addresses: 0 };
     const fam = famOf(tpl);
+    const names = namesOf(target);
+    db.prepare('UPDATE tpl_links SET names = ? WHERE net_id = ? AND names IS NOT ?').run(JSON.stringify(names), link.net_id, JSON.stringify(names));
     const delta = bigOf(target) - bigOf(tpl);
     const shift = t => { const a = t ? parseAddr(t) : null; return a ? fmt(fam, a.value + delta) : ''; };
     const seenNets = new Set();
@@ -179,9 +190,9 @@ export function createTemplates(db, store) {
         const network = bigOf(k) + delta;
         const address = fmt(fam, network);
         const managed = {};
-        for (const f of TEXT_NET) if (f !== 'vlan_tpl' && k[f]) managed[f] = render(k[f], link.vars, address, fam);
+        for (const f of TEXT_NET) if (f !== 'vlan_tpl' && k[f]) managed[f] = render(k[f], link.vars, address, fam, names);
         if (k.vlan_tpl) {
-          const vid = vlanFrom(render(k.vlan_tpl, link.vars, address, fam));
+          const vid = vlanFrom(render(k.vlan_tpl, link.vars, address, fam, names));
           if (vid.ok) managed.vlan_id = vid.value;
           else warnings.push(`${address}/${k.prefix}: VLAN „${k.vlan_tpl}“ → ${vid.error}`);
         } else if (k.vlan_id !== null && k.vlan_id !== undefined) managed.vlan_id = k.vlan_id;
@@ -198,7 +209,7 @@ export function createTemplates(db, store) {
         const value = parseAddr(a.address).value + delta;
         const address = fmt(fam, value);
         const managed = {};
-        for (const f of TEXT_ADDR) if (a[f]) managed[f] = render(a[f], link.vars, address, fam);
+        for (const f of TEXT_ADDR) if (a[f]) managed[f] = render(a[f], link.vars, address, fam, names);
         if (a.status) managed.status = a.status;
         let row = db.prepare('SELECT * FROM addresses WHERE tpl_link = ? AND tpl_src = ?').get(link.net_id, a.id)
           || db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(target.space_id, fam.v, keyOf(value));
@@ -219,9 +230,14 @@ export function createTemplates(db, store) {
   }
 
   // Nach jeder Änderung: betraf sie den Vorlagen-Bereich, alle verknüpften Netze angleichen
+  // Außerdem: hat sich der Name eines Zielnetzes oder des Netzes darüber geändert, {name}/{parent} nachziehen
   function afterWrite(touchedSpaceIds) {
     const tplSpaces = new Set(db.prepare('SELECT id FROM spaces WHERE is_template = 1').all().map(r => r.id));
-    if (![...touchedSpaceIds].some(id => tplSpaces.has(id))) return;
+    const touched = [...touchedSpaceIds];
+    for (const l of db.prepare(`SELECT l.net_id, l.names, n.* FROM tpl_links l JOIN nets n ON n.id = l.net_id WHERE n.space_id IN (${touched.map(() => '?').join(',') || 'NULL'})`).all(...touched)) {
+      if (JSON.stringify(namesOf(l)) !== l.names) syncLink(l.net_id);
+    }
+    if (!touched.some(id => tplSpaces.has(id))) return;
     const links = db.prepare('SELECT net_id FROM tpl_links').all();
     const warnings = links.flatMap(l => syncLink(l.net_id).warnings);
     if (warnings.length) log('Vorlage: Hinweise', warnings.slice(0, 10).join('; '));

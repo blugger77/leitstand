@@ -85,7 +85,8 @@ const COLUMNS = {
   nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
     location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", vrf_id: 'INTEGER', custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER',
     edges_usable: 'INTEGER NOT NULL DEFAULT 0', zone_id: 'INTEGER', tenant_id: 'INTEGER' },
-  asns: { stages: "TEXT NOT NULL DEFAULT ''", tenant_id: 'INTEGER' },
+  asns: { stages: "TEXT NOT NULL DEFAULT ''", tenant_id: 'INTEGER', plan_x: 'REAL', plan_y: 'REAL' },
+  tpl_links: { names: 'TEXT' },
   asn_links: { proto: "TEXT NOT NULL DEFAULT ''", routes: "TEXT NOT NULL DEFAULT ''", policy_in: "TEXT NOT NULL DEFAULT ''", policy_out: "TEXT NOT NULL DEFAULT ''" },
   log: { user: "TEXT NOT NULL DEFAULT ''" },
   addresses: {
@@ -286,6 +287,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/asns', route(req => registry.createAsn(body(req))));
   router.post('/asns/bulk', route(req => registry.updateAsns(body(req).items)));
   router.post('/asns/bulk-delete', route(req => registry.removeAsns(body(req).ids)));
+  router.put('/asns/layout', route(req => registry.setAsnLayout(body(req))));
   router.put('/asns/:id', route(req => registry.updateAsn(req.params.id, body(req))));
   router.post('/ad-sites', route(req => registry.createSite(body(req))));
   router.post('/ad-sites/bulk', route(req => registry.updateSites(body(req).items)));
