@@ -352,7 +352,7 @@ In the network, a **DHCP box** shows pool, utilization (“37/101 · 37 % · pea
 A reservation is a property of the address (IP + MAC + hostname), tag **RES** in the address list.
 
 - On hover **RES +** next to the address, right-click → **As DHCP reservation …**, selected rows → **Reserve …**, the “DHCP reservation” checkbox in the address dialog, or **Reserve** on a finding in Sync.
-- Not possible without a MAC. If the IP is inside the dynamic pool, the dialog asks: **keep as is** or **move to a free address outside the pool** (the next free one).
+- Not possible without a MAC. The dialog offers: **this address** (the current IP), **to this address:** (enter the fixed IP yourself, checked against network, gateway and usage) and – if the IP is inside the dynamic pool – **move to a free address outside the pool** (the next free one, also for several at once).
 - Warning for locally administered (random) MACs – phones/laptops often change them per Wi-Fi.
 - Status “DHCP” stays for dynamic leases.
 

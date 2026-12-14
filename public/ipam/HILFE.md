@@ -357,7 +357,7 @@ Im Netz zeigt ein **DHCP-Kasten** Pool, Belegung („37/101 · 37 % · Spitze 24
 Eine Reservierung ist eine Eigenschaft der Adresse (IP + MAC + Hostname), Marke **RES** in der Adressliste.
 
 - Beim Darüberfahren **RES +** neben der Adresse, Rechtsklick → **Als DHCP-Reservierung …**, markierte Zeilen → **Reservieren …**, im Adress-Dialog das Häkchen „DHCP-Reservierung“ oder im Abgleich bei einer Abweichung **Reservieren**.
-- Ohne MAC nicht möglich. Liegt die IP im dynamischen Pool, fragt der Dialog: **so behalten** oder **auf freie Adresse außerhalb des Pools** (nächste freie).
+- Ohne MAC nicht möglich. Der Dialog bietet: **diese Adresse** (die jetzige IP), **auf diese Adresse:** (fixe IP selbst eintragen, mit Prüfung auf Netz, Gateway und Belegung) und – wenn die IP im dynamischen Pool liegt – **auf freie Adresse außerhalb des Pools** (nächste freie, auch für mehrere auf einmal).
 - Warnung bei lokal vergebenen (zufälligen) MACs – Handys/Laptops wechseln sie oft je WLAN.
 - Status „DHCP“ bleibt für dynamische Leases.
 

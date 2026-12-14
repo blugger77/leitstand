@@ -192,24 +192,37 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       const pools = poolsOf(scope);
       const dupe = db.prepare('SELECT address FROM addresses WHERE space_id = ? AND id != ? AND dhcp_res = 1 AND mac = ?').get(a.space_id, a.id, a.mac);
       if (dupe) fail(T('MAC {0} ist schon für {1} reserviert', raw(a.mac), raw(dupe.address)));
-      if (body.mode === 'move' && inPools(pools, v4(a.address).value)) {
-        const net = netRow(scope.net_id);
-        const hr = hostRange(net);
+      // Ziel: so behalten, nächste freie Adresse außerhalb der Pools (move) oder eine gewählte Adresse (to, nur einzeln)
+      const net = netRow(scope.net_id);
+      const hr = hostRange(net);
+      const gw = v4(scope.gateway || net.gateway)?.value;
+      let target = null;
+      if (body.mode === 'to') {
+        if (ids.length !== 1) fail(T('Eine bestimmte Adresse geht nur für eine einzelne Reservierung'));
+        const want = v4(body.ip) || fail(T('{0}: keine gültige IPv4-Adresse', raw(body.ip || '')));
+        if (want.value < hr.first || want.value > hr.last) fail(T('{0} „{1}“ liegt nicht im Netz {2}', T('Adresse'), raw(body.ip), raw(netLabel(net))));
+        if (want.value === gw) fail(T('{0} ist das Gateway', raw(body.ip)));
+        const other = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = 4 AND address = ?').get(a.space_id, fmt(want.fam, want.value));
+        if (other && other.id !== a.id && other.status !== 'free' && other.mac && other.mac.toLowerCase() !== a.mac.toLowerCase()) {
+          fail(T('{0} ist schon belegt ({1})', raw(other.address), raw(other.hostname || other.mac)));
+        }
+        if (want.value !== v4(a.address).value) target = want.value;
+      } else if (body.mode === 'move' && inPools(pools, v4(a.address).value)) {
         const used = new Set(db.prepare("SELECT address FROM addresses WHERE space_id = ? AND family = 4 AND skey >= ? AND skey <= ? AND status != 'free'")
           .all(net.space_id, net.skey, net.ekey).map(r => v4(r.address).value));
-        const gw = v4(scope.gateway || net.gateway)?.value;
-        let target = null;
         for (let v = hr.first; v <= hr.last; v++) {
           if (used.has(v) || plannedTaken.has(v) || v === gw || inPools(pools, v)) continue;
           target = v;
           break;
         }
         if (target === null) fail(T('{0}: keine freie Adresse außerhalb der Pools', raw(netLabel(net))));
+      }
+      if (target !== null) {
         plannedTaken.add(target);
         const ip = fmt(v4(a.address).fam, target);
         const existing = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = 4 AND address = ?').get(a.space_id, ip);
         if (existing) {
-          store.internal.applyAddress(existing, { hostname: a.hostname, mac: a.mac, description: a.description, status: 'used' });
+          store.internal.applyAddress(existing, { hostname: a.hostname, mac: a.mac, description: a.description || existing.description, status: 'used' });
           db.prepare('UPDATE addresses SET dhcp_res = 1 WHERE id = ?').run(existing.id);
         } else {
           const n = store.createAddress({ space_id: a.space_id, address: ip, hostname: a.hostname, mac: a.mac, description: a.description, status: 'used' });

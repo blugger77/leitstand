@@ -358,24 +358,71 @@ export function createDhcpUI(ctx) {
     if (!ok.length) return toast(noMac.length ? t('Ohne MAC-Adresse keine Reservierung möglich') : noScope.length ? t('Das Netz hat keinen DHCP-Scope') : t('Schon reserviert'), 'error');
     const inPool = ok.filter(x => inPools(x.s.pools, Number(x.a.v)));
     const random = ok.filter(x => localMac(x.a.mac));
+    const single = ok.length === 1 ? ok[0] : null;
     const keep = h('input', { type: 'radio', name: 'resmode', checked: true });
     const move = h('input', { type: 'radio', name: 'resmode' });
+    const pick = h('input', { type: 'radio', name: 'resmode' });
+    // Eigene Ziel-Adresse (nur bei einer einzelnen Reservierung)
+    const target = input('', { class: 'mono res-target', placeholder: single ? nextFreeOutside(single) : '' });
+    const targetMsg = h('div', { class: 'dhcp-msg' });
+    const checkTarget = () => {
+      if (!single) return true;
+      const ip = (target.value || target.placeholder).trim();
+      const v = parseV4(ip);
+      const net = model().nets.get(single.s.net_id);
+      const msgs = [];
+      let err = false;
+      if (v === null) { msgs.push(t('Keine gültige IPv4-Adresse')); err = true; }
+      else if (v <= Number(net.n) || v >= Number(net.last)) { msgs.push(t('Liegt nicht im Netz {0}/{1}', net.network, net.prefix)); err = true; }
+      else if (ip === single.s.gateway) { msgs.push(t('Das ist das Gateway')); err = true; }
+      else {
+        const other = net.space.addrs.find(x => x.family === 4 && Number(x.v) === v && x.id !== single.a.id);
+        if (other && other.status !== 'free' && other.mac && other.mac.toLowerCase() !== single.a.mac.toLowerCase()) { msgs.push(t('Schon belegt: {0}', other.hostname || other.mac)); err = true; }
+        else if (inPools(single.s.pools, v)) msgs.push(t('Liegt im dynamischen Pool – geht, besser ist eine Adresse außerhalb'));
+        else msgs.push(other ? t('Eintrag vorhanden – bekommt MAC und Hostname') : t('Frei'));
+      }
+      targetMsg.className = `dhcp-msg ${err ? 'err' : 'ok'}`;
+      targetMsg.textContent = msgs.join(' ');
+      return !err;
+    };
+    target.addEventListener('input', () => { pick.checked = true; checkTarget(); });
+    target.addEventListener('focus', () => { pick.checked = true; checkTarget(); });
+    if (single) checkTarget();
+    const opt = (radio, title, help, extra = null) => h('label', { class: 'check-row radio' }, radio, h('span', {}, h('b', {}, title), extra, h('br'), h('span', { class: 'muted small' }, help)));
     const body = h('div', {},
-      h('p', {}, ok.length === 1
-        ? t('{0} ({1}{2}) als DHCP-Reservierung eintragen?', ok[0].a.address, ok[0].a.mac, ok[0].a.hostname ? ` · ${ok[0].a.hostname}` : '')
+      h('p', {}, single
+        ? t('{0} ({1}{2}) als DHCP-Reservierung eintragen?', single.a.address, single.a.mac, single.a.hostname ? ` · ${single.a.hostname}` : '')
         : t('{0} Adressen als DHCP-Reservierung eintragen (IP, MAC und Hostname)?', ok.length)),
-      inPool.length ? h('div', {},
-        h('p', {}, t('{0} davon im dynamischen Pool ({1}):', inPool.length, inPool.slice(0, 6).map(x => x.a.address).join(', ') + (inPool.length > 6 ? ' …' : ''))),
-        h('label', { class: 'check-row radio' }, keep, h('span', {}, h('b', {}, t('So behalten')), h('br'), h('span', { class: 'muted small' }, t('Die Reservierung gilt für die jetzige IP – Kea vergibt sie dann nur an dieses Gerät.')))),
-        h('label', { class: 'check-row radio' }, move, h('span', {}, h('b', {}, t('Auf freie Adresse außerhalb des Pools')), h('br'), h('span', { class: 'muted small' }, t('Nimmt jeweils die nächste freie Adresse außerhalb der Pools; das Gerät bekommt sie beim nächsten Lease.'))))) : null,
+      inPool.length && !single ? h('p', {}, t('{0} davon im dynamischen Pool ({1}):', inPool.length, inPool.slice(0, 6).map(x => x.a.address).join(', ') + (inPool.length > 6 ? ' …' : ''))) : null,
+      single && inPool.length ? h('p', { class: 'muted small' }, t('{0} liegt im dynamischen Pool.', single.a.address)) : null,
+      single || inPool.length ? h('div', {},
+        opt(keep, single ? t('Diese Adresse: {0}', single.a.address) : t('So behalten'), t('Die Reservierung gilt für die jetzige IP – Kea vergibt sie dann nur an dieses Gerät.')),
+        inPool.length ? opt(move, t('Auf freie Adresse außerhalb des Pools'), t('Nimmt jeweils die nächste freie Adresse außerhalb der Pools; das Gerät bekommt sie beim nächsten Lease.')) : null,
+        single ? h('div', {}, opt(pick, t('Auf diese Adresse:'), t('Fixe IP selbst wählen (leer = Vorschlag). Das Gerät bekommt sie beim nächsten Lease bzw. nach Trennen/Verbinden.'), target), targetMsg) : null) : null,
       random.length ? h('div', { class: 'dhcp-msg warn' }, t('{0} mit lokal vergebener (meist zufälliger) MAC – Handys/Laptops wechseln diese oft je WLAN; dann greift die Reservierung nicht. Im Gerät für dieses WLAN „feste/Geräte-MAC“ einstellen.', random.map(x => x.a.address).join(', '))) : null,
       noMac.length ? h('div', { class: 'dhcp-msg muted' }, t('{0} ohne MAC werden übersprungen.', noMac.length)) : null,
       noScope.length ? h('div', { class: 'dhcp-msg muted' }, t('{0} in Netzen ohne DHCP-Scope werden übersprungen.', noScope.length)) : null,
       h('div', { class: 'help' }, t('Übertragen zum DHCP-Server: DHCP → Server → Vorschau.')));
-    modal(t('DHCP-Reservierung'), body, t('Reservieren'), m => act(
-      () => api('POST', `${API}/dhcp/reserve`, { ids: ok.map(x => x.a.id), mode: inPool.length && move.checked ? 'move' : 'keep' }),
-      r => (r.moved.length ? t('{0} reserviert, {1} auf neue Adresse: {2}', r.reserved, r.moved.length, r.moved.map(x => `${x.from} → ${x.to}`).join(', ')) : t('{0} reserviert', r.reserved)),
-      () => { m.close(); return null; }));
+    modal(t('DHCP-Reservierung'), body, t('Reservieren'), m => {
+      const mode = single && pick.checked ? 'to' : inPool.length && move.checked ? 'move' : 'keep';
+      if (mode === 'to' && !checkTarget()) return;
+      act(
+        () => api('POST', `${API}/dhcp/reserve`, { ids: ok.map(x => x.a.id), mode, ...(mode === 'to' ? { ip: (target.value || target.placeholder).trim() } : {}) }),
+        r => (r.moved.length ? t('{0} reserviert, {1} auf neue Adresse: {2}', r.reserved, r.moved.length, r.moved.map(x => `${x.from} → ${x.to}`).join(', ')) : t('{0} reserviert', r.reserved)),
+        () => { m.close(); return null; });
+    });
+  }
+
+  // Vorschlag: nächste freie Adresse außerhalb der Pools (ohne Gateway)
+  function nextFreeOutside({ a, s }) {
+    const net = model().nets.get(s.net_id);
+    if (!net) return '';
+    const taken = new Set(net.space.addrs.filter(x => x.family === 4 && x.status !== 'free').map(x => Number(x.v)));
+    const gw = parseV4(s.gateway);
+    for (let v = Number(net.n) + 1; v < Number(net.last); v++) {
+      if (!taken.has(v) && v !== gw && !inPools(s.pools, v)) return fmtV4(v);
+    }
+    return a.address;
   }
 
   function unreserve(addrs) {

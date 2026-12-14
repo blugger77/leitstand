@@ -1651,5 +1651,18 @@ export default {
   'DHCP mit Kea verwalten (Scopes und Reservierungen aus dem Netzplan übertragen – braucht Schreibrechte für „Services: Kea DHCP“)': 'Manage DHCP with Kea (push scopes and reservations from the network plan – needs write access to “Services: Kea DHCP”)',
   'Der API-Benutzer braucht nur Leserechte (DHCP-Leases, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll.': 'The API user only needs read access (DHCP leases, diagnostics: ARP/NDP, interfaces) – write access to Kea only if the network plan should manage DHCP.',
   'nur auf dem Server – löschen oder in den Plan übernehmen': 'only on the server – delete or import into the plan',
-  '{0} übertragen, dann abgelehnt: {1}': '{0} pushed, then rejected: {1}'
+  '{0} übertragen, dann abgelehnt: {1}': '{0} pushed, then rejected: {1}',
+  'Eine bestimmte Adresse geht nur für eine einzelne Reservierung': 'A specific address only works for a single reservation',
+  '{0} ist das Gateway': '{0} is the gateway',
+  '{0} ist schon belegt ({1})': '{0} is already in use ({1})',
+  'Keine gültige IPv4-Adresse': 'Not a valid IPv4 address',
+  'Liegt nicht im Netz {0}/{1}': 'Not inside network {0}/{1}',
+  'Das ist das Gateway': 'That is the gateway',
+  'Schon belegt: {0}': 'Already in use: {0}',
+  'Liegt im dynamischen Pool – geht, besser ist eine Adresse außerhalb': 'Inside the dynamic pool – works, but an address outside is better',
+  'Eintrag vorhanden – bekommt MAC und Hostname': 'Entry exists – gets MAC and hostname',
+  '{0} liegt im dynamischen Pool.': '{0} is inside the dynamic pool.',
+  'Diese Adresse: {0}': 'This address: {0}',
+  'Auf diese Adresse:': 'To this address:',
+  'Fixe IP selbst wählen (leer = Vorschlag). Das Gerät bekommt sie beim nächsten Lease bzw. nach Trennen/Verbinden.': 'Choose the fixed IP yourself (empty = suggestion). The device gets it with its next lease or after reconnecting.'
 };

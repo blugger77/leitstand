@@ -983,3 +983,4 @@ tr:hover .res-add { visibility: visible; }
 .dhcp-warn-row { display: flex; align-items: center; gap: 18px; }
 .dhcp-warn-row > input { width: 90px; flex: none; }
 .ipam-tabbar .dhcp-search { width: 240px; flex: none; }
+.check-row .res-target { display: inline-block; width: 150px; margin-left: 10px; padding: 3px 8px; vertical-align: middle; }
