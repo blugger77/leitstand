@@ -31,6 +31,8 @@ export function createSyncUI(ctx) {
 
   async function load() {
     data = await api('GET', `${API}/sync`);
+    // Mandanten-Ansicht: nur Integrationen, die in Bereiche dieses Mandanten schreiben
+    data.integrations = data.integrations.filter(i => ctx.spaceVisible(i.space_id));
     ctx.setOpen(data.integrations.reduce((n, i) => n + i.open, 0));
   }
 
@@ -38,9 +40,9 @@ export function createSyncUI(ctx) {
 
   function integrationDialog(row = null) {
     const kind = data.kinds.find(k => k.id === (row?.kind || 'opnsense')) || data.kinds[0];
-    const spaces = model().spaces.filter(sp => !sp.is_template);
+    const spaces = model().spaces.filter(sp => !sp.is_template && (ctx.spaceVisible(sp.id) || sp.id === row?.space_id));
     const name = input(row?.name || kind.name, { placeholder: t('z. B. OPNsense Zuhause') });
-    const space = selectEl(spaces.map(sp => [String(sp.id), sp.name]), String(row?.space_id || spaces[0]?.id || ''));
+    const space = selectEl(spaces.map(sp => [String(sp.id), sp.tenant ? `${sp.tenant.name} / ${sp.name}` : sp.name]), String(row?.space_id || spaces[0]?.id || ''));
     const cfg = {};
     const cfgFields = kind.fields.map(f => {
       let el;

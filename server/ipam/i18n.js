@@ -16,6 +16,10 @@ export class Msg extends String {
 
 export const T = (key, ...args) => new Msg(key, args);
 
+// Werte des Benutzers (Namen …) nie übersetzen – sonst würde z. B. ein Mandant „Privat“ zu „Private“
+export class Raw extends String {}
+export const raw = v => new Raw(v ?? '');
+
 // Fertige Texte ohne Schlüssel (z. B. aus der gemeinsamen Netzberechnung) über die Muster mit {0} … erkennen
 let patterns = null;
 function byPattern(text) {
@@ -31,7 +35,7 @@ function byPattern(text) {
 
 export function translate(msg, lang) {
   if (lang !== 'en') return String(msg);
-  const tr = v => (v instanceof Msg ? fill(EN[v.key] ?? v.key, v.args.map(tr)) : typeof v === 'string' ? EN[v] ?? byPattern(v) : v);
+  const tr = v => (v instanceof Msg ? fill(EN[v.key] ?? v.key, v.args.map(tr)) : v instanceof Raw ? String(v) : typeof v === 'string' ? EN[v] ?? byPattern(v) : v);
   return String(tr(msg));
 }
 

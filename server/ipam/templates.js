@@ -13,7 +13,7 @@ const TEXT_ADDR = ['hostname', 'description'];
 const MAX_SEARCH = 200000;
 
 export function createTemplates(db, store) {
-  const { fail, log, requireNet, famOf, bigOf, insertNet, insideOf, applyUpdate, applyAddress, now } = store.internal;
+  const { fail, log, requireNet, famOf, bigOf, insertNet, insideOf, applyUpdate, applyAddress, now, tenancy } = store.internal;
 
   const templateSpace = () => db.prepare('SELECT * FROM spaces WHERE is_template = 1 ORDER BY id LIMIT 1').get();
   const isTemplateNet = net => !!db.prepare('SELECT 1 FROM spaces WHERE id = ? AND is_template = 1').get(net.space_id);
@@ -84,6 +84,10 @@ export function createTemplates(db, store) {
     let root;
     transaction(db, () => {
       root = insertNet(space.id, fam, base, src.prefix, { ...attrsOf(src), name: String(body.name || src.name || 'Vorlage').slice(0, 200) });
+      // Mandant der Vorlage: wie gewählt, sonst der des Quell-Bereichs (leer = für alle Mandanten)
+      const tenant = 'tenant_id' in body ? tenancy.tenantRef(body.tenant_id) : tenancy.spaceTenant(src.space_id);
+      db.prepare('UPDATE nets SET tenant_id = ? WHERE id = ?').run(tenant, root.id);
+      root = { ...root, tenant_id: tenant };
       for (const k of insideOf(src)) insertNet(space.id, fam, bigOf(k) + delta, k.prefix, attrsOf(k));
       const ins = db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
       for (const a of addressesIn(src)) {
@@ -116,6 +120,7 @@ export function createTemplates(db, store) {
     if (!isTemplateNet(tpl)) fail(T('Das gewählte Netz ist keine Vorlage'));
     if (isTemplateNet(target)) fail(T('Vorlagen lassen sich nicht auf Vorlagen anwenden'));
     if (tpl.family !== target.family || tpl.prefix !== target.prefix) fail(T('Die Vorlage passt nur auf /{0}-Netze', tpl.prefix));
+    if (!tenancy.compatible(tenancy.spaceTenant(target.space_id), tpl.tenant_id ?? null)) fail(T('Die Vorlage gehört zu Mandant „{0}“', tenancy.tenantName(tpl.tenant_id)));
     const vars = cleanVars(body.vars);
     const existing = linkOf(target.id);
     if (existing) db.prepare('UPDATE tpl_links SET tpl_id = ?, vars = ? WHERE net_id = ?').run(tpl.id, JSON.stringify(vars), target.id);
@@ -231,7 +236,7 @@ export function createTemplates(db, store) {
     return db.prepare(`SELECT * FROM nets n WHERE space_id = ? AND NOT EXISTS (
         SELECT 1 FROM nets p WHERE p.space_id = n.space_id AND p.family = n.family AND p.prefix < n.prefix AND p.skey <= n.skey AND p.ekey >= n.ekey)
       ORDER BY family, skey, prefix`).all(space.id).map(n => ({
-      id: n.id, network: n.network, prefix: n.prefix, family: n.family, name: n.name,
+      id: n.id, network: n.network, prefix: n.prefix, family: n.family, name: n.name, tenant_id: n.tenant_id ?? null,
       variables: variablesOf(n),
       used: db.prepare('SELECT COUNT(*) AS c FROM tpl_links WHERE tpl_id = ?').get(n.id).c
     }));

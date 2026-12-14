@@ -20,10 +20,21 @@ const asdot = asn => (asn > 65535 ? `${Math.floor(asn / 65536)}.${asn % 65536}` 
 export function createRegistryUI(ctx) {
   const { h, api, toast, openModal, confirmDialog, icon, copyText, API, REG_STATUS, REG_STATUS_CLASS,
     act, gridTable, editCell, statusCell, footer, field, input, selectEl, showMenu, goToNet, goToSpace, customizeColumns, inherited,
-    effLocation, refName, refOptions, zoneDot } = ctx;
+    effLocation, refName, refOptions, zoneDot, visibleTenant, viewTenantId, tenantOptions, tenantNameOf, fits, tenantCell } = ctx;
   const model = () => ctx.model();
   const load = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
+
+  // Mandant: nur Einträge der gewählten Mandanten-Ansicht und gemeinsame; Auswahlfeld für Dialoge; Spalte „Mandant“
+  const vis = list => list.filter(x => visibleTenant(x.tenant_id));
+  function tenantField(cur, onChange) {
+    if (!model().tenants.length) return { el: null, value: () => undefined, holder: () => null };
+    const s = selectEl(tenantOptions(), String(cur ? cur.tenant_id ?? '' : viewTenantId() ?? ''));
+    if (onChange) s.addEventListener('change', onChange);
+    return { el: field(t('Mandant'), s, t('leer = gemeinsam für alle Mandanten')), value: () => (s.value ? Number(s.value) : null), holder: () => (s.value ? Number(s.value) : null) };
+  }
+  const withTenant = (obj, tf) => (tf.el ? { ...obj, tenant_id: tf.value() } : obj);
+  const tenantCol = kind => (model().tenants.length ? [{ head: t('Mandant'), col: 'tenant', cell: x => tenantCell(x, kind) }] : []);
 
   const modal = (title, body, okLabel, onOk, opts = {}) => {
     const m = openModal({ title, body, wide: opts.wide });
@@ -84,16 +95,18 @@ export function createRegistryUI(ctx) {
   function groupDialog(group = null) {
     const name = input(group?.name, { placeholder: t('z. B. Standort Madrid, Rechenzentrum, Campus') });
     const desc = h('textarea', { rows: 3 }, group?.description || '');
+    const tf = tenantField(group);
+    const values = () => withTenant({ name: name.value, description: desc.value }, tf);
     modal(group ? t('VLAN-Gruppe bearbeiten') : t('VLAN-Gruppe anlegen'),
-      h('div', {}, field(t('Name'), name), field(t('Beschreibung'), desc, t('Eine Gruppe ist ein eigener VLAN-Bereich (z. B. je Standort oder Switch-Domäne) – dieselbe VLAN-ID darf es in mehreren Gruppen geben.'))),
-      t('Speichern'), m => act(() => (group ? api('PUT', `${API}/vlan-groups/${group.id}`, { name: name.value, description: desc.value }) : api('POST', `${API}/vlan-groups`, { name: name.value, description: desc.value })),
+      h('div', {}, field(t('Name'), name), tf.el, field(t('Beschreibung'), desc, t('Eine Gruppe ist ein eigener VLAN-Bereich (z. B. je Standort oder Switch-Domäne) – dieselbe VLAN-ID darf es in mehreren Gruppen geben.'))),
+      t('Speichern'), m => act(() => (group ? api('PUT', `${API}/vlan-groups/${group.id}`, values()) : api('POST', `${API}/vlan-groups`, values())),
         group ? t('Gruppe gespeichert') : t('Gruppe angelegt'), r => { m.close(); groupSel = String(r.id); store(VLAN_KEY, groupSel); return null; }));
     setTimeout(() => name.focus(), 50);
   }
 
   function vlanDialog(preset = {}) {
     const m0 = model();
-    const groupOpts = [['', t('Ohne Gruppe')], ...m0.vlanGroups.map(g => [String(g.id), g.name])];
+    const groupOpts = [['', t('Ohne Gruppe')], ...vis(m0.vlanGroups).map(g => [String(g.id), g.name])];
     const group = selectEl(groupOpts, preset.group_id !== undefined ? String(preset.group_id ?? '') : (groupSel !== 'all' && groupSel !== 'none' ? groupSel : ''));
     const range = input(preset.vid ? String(preset.vid) : '', { class: 'mono', placeholder: t('z. B. 100 oder 100-110, 200, 300-305') });
     const name = input(preset.name || '', { placeholder: t('Name, auch mit {vid}, z. B. VLAN{vid}') });
@@ -117,12 +130,12 @@ export function createRegistryUI(ctx) {
   // Standorte: auch Mehrfach-Zuordnungen; VLAN-Gruppe/ASN/AD-Site: auch über Standorte
   function assignedTo(key, id) {
     const tplSpaces = ctx.templateSpaceIds();
-    const real = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id));
-    const spaces = model().spaces.filter(sp => sp[key] === id);
+    const real = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id) && ctx.spaceVisible(n.space));
+    const spaces = model().spaces.filter(sp => sp[key] === id && ctx.spaceVisible(sp));
     if (key === 'location_id') {
       const has = (item, kind) => item.location_id === id || (item.loc_mode === 'multi' && (model().locLinks.get(`${kind}:${item.id}`) || []).includes(id));
       const nets = real.filter(n => has(n, 'net'));
-      const addrs = [...model().addrs.values()].filter(a => !tplSpaces.has(a.space_id) && has(a, 'addr'));
+      const addrs = [...model().addrs.values()].filter(a => !tplSpaces.has(a.space_id) && ctx.spaceVisible(a.space) && has(a, 'addr'));
       const total = real.filter(n => { const e = effLocation(n); return e.mode === 'single' ? e.id === id : e.mode === 'multi' && e.ids.includes(id); }).length;
       return { spaces, nets, addrs, locations: [], total };
     }
@@ -147,9 +160,10 @@ export function createRegistryUI(ctx) {
 
   function renderVlans(container) {
     const m0 = model();
-    const groups = m0.vlanGroups;
+    const groups = vis(m0.vlanGroups);
     if (groupSel !== 'all' && groupSel !== 'none' && !groups.some(g => String(g.id) === groupSel)) groupSel = 'all';
-    const all = [...m0.vlans.values()];
+    // VLANs gehören über ihre Gruppe zu einem Mandanten; ohne Gruppe = gemeinsam
+    const all = [...m0.vlans.values()].filter(v => v.group_id === null || groups.some(g => g.id === v.group_id));
     const usage = vlanUsage(all);
     const inGroup = v => groupSel === 'all' || (groupSel === 'none' ? v.group_id === null : String(v.group_id) === groupSel);
     const list = all.filter(inGroup);
@@ -276,6 +290,7 @@ export function createRegistryUI(ctx) {
     const desc = h('textarea', { rows: 3 }, a?.description || '');
     const status = selectEl(Object.entries(REG_STATUS), a?.status || 'active');
     let stages = a ? stagesOf(a) : [];
+    const tf = tenantField(a);
     const stageEl = stageToggles(stages, v => { stages = v; });
     const typeInfo = h('div', { class: 'help' });
     const paintType = () => {
@@ -287,16 +302,17 @@ export function createRegistryUI(ctx) {
     };
     asn.addEventListener('input', paintType);
     paintType();
-    const others = [...model().asns.values()].filter(x => x.id !== a?.id);
+    const others = vis([...model().asns.values()]).filter(x => x.id !== a?.id);
     const up = !a ? selectEl([['', t('– keiner –')], ...others.map(x => [String(x.id), asFull(x)])], preset.upstream_id ? String(preset.upstream_id) : '') : null;
     modal(a ? t('{0} bearbeiten', asLabel(a)) : t('ASN anlegen'),
       h('div', {}, field(t('AS-Nummer'), asn, t('Dieselbe Nummer darf mehrfach vorkommen (z. B. Meraki-Areas) – dann am Namen unterscheiden.')), typeInfo,
         field(t('Name'), name), field(t('Beschreibung'), desc),
         h('div', { class: 'ipam-two' }, field(t('Status'), status), field(t('Stages'), stageEl, t('P = Produktion, Q = Qualitätssicherung, D = Entwicklung'))),
+        tf.el,
         up ? field(t('Liegt hinter (Transit-Upstream)'), up, t('Weitere Upstreams und Peerings im Plan per Ziehen verbinden oder in der Liste eintragen.')) : null),
       t('Speichern'), m => act(() => (a
-        ? api('PUT', `${API}/asns/${a.id}`, { asn: asn.value, name: name.value, description: desc.value, status: status.value, stages })
-        : api('POST', `${API}/asns`, { asn: asn.value, name: name.value, description: desc.value, status: status.value, stages, upstream_id: up.value || null })),
+        ? api('PUT', `${API}/asns/${a.id}`, withTenant({ asn: asn.value, name: name.value, description: desc.value, status: status.value, stages }, tf))
+        : api('POST', `${API}/asns`, withTenant({ asn: asn.value, name: name.value, description: desc.value, status: status.value, stages, upstream_id: up.value || null }, tf))),
       a ? t('ASN gespeichert') : t('ASN angelegt'), r => { m.close(); asnSel = r.id; return null; }));
     setTimeout(() => (a ? name : asn).focus(), 50);
   }
@@ -318,7 +334,7 @@ export function createRegistryUI(ctx) {
   }
 
   function linkDialog(preset = {}) {
-    const all = [...model().asns.values()];
+    const all = vis([...model().asns.values()]);
     if (all.length < 2) return toast(t('Es braucht mindestens zwei ASNs'), 'error');
     const opts = all.map(x => [String(x.id), asFull(x)]);
     const kind = selectEl([['transit', t('Transit – liegt hinter (Upstream oben, dahinter unten)')], ['peering', t('Peering – gleichrangig')]], preset.kind || 'transit');
@@ -654,8 +670,8 @@ export function createRegistryUI(ctx) {
 
   function renderAsns(container) {
     lastContainer = container;
-    const all = [...model().asns.values()];
-    if (asnSel && !model().asns.has(asnSel)) asnSel = null;
+    const all = vis([...model().asns.values()]);
+    if (asnSel && !all.some(a => a.id === asnSel)) asnSel = null;
     if (pendingFrom && !model().asns.has(pendingFrom.id)) pendingFrom = null;
     const sel = asnSel ? asnById(asnSel) : null;
     // Stage-Filter blendet aus, die Suche hebt hervor (Plan) bzw. filtert (Liste)
@@ -719,7 +735,8 @@ export function createRegistryUI(ctx) {
             { head: t('Upstreams'), col: 'ups', cell: a => linkListCell(a, 'ups') },
             { head: t('Peers'), col: 'peers', cell: a => linkListCell(a, 'peers') },
             { head: t('Dahinter'), col: 'behind', cell: a => h('td', { class: 'num muted' }, String(downstreamsOf(a).length)) },
-            { head: t('Netze'), col: 'anets', cell: a => h('td', {}, ...assignedChips(assignedTo('asn_id', a.id))) }
+            { head: t('Netze'), col: 'anets', cell: a => h('td', {}, ...assignedChips(assignedTo('asn_id', a.id))) },
+            ...tenantCol('asns')
           ]
         }),
         asnPanel(sel));
@@ -738,9 +755,10 @@ export function createRegistryUI(ctx) {
     const desc = input(site?.description || '', { placeholder: 'optional' });
     const loc = input(site?.location || '', { placeholder: t('Ort, Adresse, Gebäude …') });
     const status = selectEl(Object.entries(REG_STATUS), site?.status || 'active');
-    const values = () => ({ name: name.value, description: desc.value, location: loc.value, status: status.value });
+    const tf = tenantField(site);
+    const values = () => withTenant({ name: name.value, description: desc.value, location: loc.value, status: status.value }, tf);
     modal(site ? t('AD-Site bearbeiten') : t('AD-Site anlegen'),
-      h('div', {}, field(t('Name'), name, t('Wie im Active Directory: Buchstaben, Ziffern und Bindestrich.')), field(t('Beschreibung'), desc), field(t('Standort'), loc), field(t('Status'), status)),
+      h('div', {}, field(t('Name'), name, t('Wie im Active Directory: Buchstaben, Ziffern und Bindestrich.')), tf.el, field(t('Beschreibung'), desc), field(t('Standort'), loc), field(t('Status'), status)),
       t('Speichern'), m => act(() => (site ? api('PUT', `${API}/ad-sites/${site.id}`, values()) : api('POST', `${API}/ad-sites`, values())),
         site ? t('AD-Site gespeichert') : t('AD-Site angelegt'), () => { m.close(); return null; }));
     setTimeout(() => name.focus(), 50);
@@ -786,9 +804,9 @@ export function createRegistryUI(ctx) {
   }
 
   function renderSites(container) {
-    const sites = [...model().adSites.values()];
+    const sites = vis([...model().adSites.values()]);
     const tplSpaces = ctx.templateSpaceIds();
-    const realNets = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id));
+    const realNets = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id) && ctx.spaceVisible(n.space));
     const without = realNets.filter(n => !inherited(n, 'ad_site_id').id).length;
     const tableEl = gridTable({
       kind: 'sites', list: sites, ownerKey: 'sites',
@@ -803,7 +821,8 @@ export function createRegistryUI(ctx) {
         { head: t('Standort'), col: 'sloc', cell: x => editCell(x, 'location', 'sites') },
         { head: t('Status'), col: 'vstatus', cell: x => statusCell(x, 'sites') },
         { head: t('Netze'), col: 'snets', cell: x => { const a = assignedTo('ad_site_id', x.id); return a.spaces.length || a.nets.length ? h('td', {}, ...assignedChips(a)) : h('td', { class: 'muted' }, t('nicht zugeordnet')); } },
-        { head: t('Gilt für'), col: 'stotal', cls: 'num', cell: x => { const n = assignedTo('ad_site_id', x.id).total; return h('td', { class: 'num muted' }, n ? `${n} ${n === 1 ? t('Netz') : t('Netze')}` : '–'); } }
+        { head: t('Gilt für'), col: 'stotal', cls: 'num', cell: x => { const n = assignedTo('ad_site_id', x.id).total; return h('td', { class: 'num muted' }, n ? `${n} ${n === 1 ? t('Netz') : t('Netze')}` : '–'); } },
+        ...tenantCol('sites')
       ]
     });
     container.replaceChildren(h('div', { class: 'ipam-detail full' },
@@ -827,7 +846,7 @@ export function createRegistryUI(ctx) {
   // ====================================================================
 
   const refSelectCell = (item, key, endpoint) => {
-    const s = selectEl([['', '–'], ...refOptions(key)], String(item[key] ?? ''));
+    const s = selectEl([['', '–'], ...refOptions(key, item.tenant_id ?? null)], String(item[key] ?? ''));
     s.className = `ref-sel${item[key] ? '' : ' inherited'}`;
     s.addEventListener('click', e => e.stopPropagation());
     s.addEventListener('change', () => act(() => api('PUT', `${API}/${endpoint}/${item.id}`, { [key]: s.value || null })));
@@ -840,18 +859,29 @@ export function createRegistryUI(ctx) {
     const addr = input(loc?.address || '', { placeholder: t('Straße, Ort') });
     const contact = input(loc?.contact || '', { placeholder: t('Name, Telefon, E-Mail') });
     const desc = h('textarea', { rows: 2 }, loc?.description || '');
-    const sel = key => selectEl([['', '–'], ...refOptions(key)], String(loc?.[key] ?? ''));
-    const group = sel('vlan_group_id');
-    const asn = sel('asn_id');
-    const site = sel('ad_site_id');
+    // VLAN-Gruppe, ASN, AD-Site: nur gemeinsame und die des gewählten Mandanten
+    const refs = {};
+    const fill = () => {
+      for (const [key, s] of Object.entries(refs)) {
+        const cur = s.value || String(loc?.[key] ?? '');
+        const opts = [['', '–'], ...refOptions(key, tf.holder())];
+        s.replaceChildren(...opts.map(([v, l]) => h('option', { value: v }, l)));
+        s.value = opts.some(([v]) => v === cur) ? cur : '';
+      }
+    };
+    const tf = tenantField(loc, () => fill());
+    const group = refs.vlan_group_id = selectEl([], '');
+    const asn = refs.asn_id = selectEl([], '');
+    const site = refs.ad_site_id = selectEl([], '');
+    fill();
     const status = selectEl(Object.entries(REG_STATUS), loc?.status || 'active');
-    const values = () => ({
+    const values = () => withTenant({
       name: name.value, code: code.value, address: addr.value, contact: contact.value, description: desc.value, status: status.value,
       vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null
-    });
+    }, tf);
     modal(loc ? t('Standort bearbeiten') : t('Standort anlegen'), h('div', {},
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Kürzel'), code, t('Erscheint im Baum'))),
-      field(t('Adresse'), addr), field(t('Kontakt'), contact), field(t('Beschreibung'), desc),
+      field(t('Adresse'), addr), field(t('Kontakt'), contact), tf.el, field(t('Beschreibung'), desc),
       h('div', { class: 'section-title' }, t('Gilt für alle Netze dieses Standorts')),
       h('div', { class: 'ipam-two' }, field(t('VLAN-Gruppe'), group), field('ASN', asn)),
       h('div', { class: 'ipam-two' }, field(t('AD-Site'), site), field(t('Status'), status)),
@@ -862,9 +892,9 @@ export function createRegistryUI(ctx) {
   }
 
   function renderLocations(container) {
-    const list = [...model().locations.values()];
+    const list = vis([...model().locations.values()]);
     const tplSpaces = ctx.templateSpaceIds();
-    const real = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id));
+    const real = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id) && ctx.spaceVisible(n.space));
     const counts = { none: 0, multi: 0, unassigned: 0 };
     for (const n of real) { const e = effLocation(n); if (e.mode === 'none') counts.none++; else if (e.mode === 'multi') counts.multi++; else if (!e.mode) counts.unassigned++; }
     const tableEl = gridTable({
@@ -884,7 +914,8 @@ export function createRegistryUI(ctx) {
         { head: t('AD-Site'), col: 'site', cell: x => refSelectCell(x, 'ad_site_id', 'locations') },
         { head: t('Status'), col: 'vstatus', cell: x => statusCell(x, 'locations') },
         { head: t('Netze'), col: 'lnets', cell: x => { const a = assignedTo('location_id', x.id); return a.spaces.length || a.nets.length || a.addrs.length ? h('td', {}, ...assignedChips(a)) : h('td', { class: 'muted' }, t('nicht zugeordnet')); } },
-        { head: t('Gilt für'), col: 'ltotal', cls: 'num', cell: x => { const n = assignedTo('location_id', x.id).total; return h('td', { class: 'num muted' }, n ? `${n} ${n === 1 ? t('Netz') : t('Netze')}` : '–'); } }
+        { head: t('Gilt für'), col: 'ltotal', cls: 'num', cell: x => { const n = assignedTo('location_id', x.id).total; return h('td', { class: 'num muted' }, n ? `${n} ${n === 1 ? t('Netz') : t('Netze')}` : '–'); } },
+        ...tenantCol('locations')
       ]
     });
     container.replaceChildren(h('div', { class: 'ipam-detail full' },
@@ -913,7 +944,10 @@ export function createRegistryUI(ctx) {
     const groups = new Map();
     for (const n of model().nets.values()) {
       if (tplSpaces.has(n.space_id)) continue;
-      const k = `${inherited(n, 'vrf_id').id ?? 0}:${n.family}`;
+      // Ohne VRF (global) zählen nur Überschneidungen innerhalb eines Mandanten – verschiedene Firmen dürfen dieselben Netze haben
+      const vrfId = inherited(n, 'vrf_id').id ?? 0;
+      const k = `${vrfId}:${n.family}:${vrfId ? '' : n.space.tenant_id ?? ''}`;
+      if (!vrfId && !visibleTenant(n.space.tenant_id)) continue;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(n);
     }
@@ -940,8 +974,9 @@ export function createRegistryUI(ctx) {
     const rte = input(v?.rt_export || '', { class: 'mono', placeholder: '65000:10' });
     const desc = input(v?.description || '', { placeholder: 'optional' });
     const status = selectEl(Object.entries(REG_STATUS), v?.status || 'active');
-    const values = () => ({ name: name.value, rd: rd.value, rt_import: rti.value, rt_export: rte.value, description: desc.value, status: status.value });
-    modal(v ? t('VRF bearbeiten') : t('VRF anlegen'), h('div', {},
+    const tf = tenantField(v);
+    const values = () => withTenant({ name: name.value, rd: rd.value, rt_import: rti.value, rt_export: rte.value, description: desc.value, status: status.value }, tf);
+    modal(v ? t('VRF bearbeiten') : t('VRF anlegen'), h('div', {}, tf.el,
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Route Distinguisher'), rd, t('ASN:Nummer oder IP:Nummer'))),
       h('div', { class: 'ipam-two' }, field(t('RT Import'), rti, t('mehrere mit Komma')), field(t('RT Export'), rte)),
       field(t('Beschreibung'), desc), field(t('Status'), status)),
@@ -951,7 +986,7 @@ export function createRegistryUI(ctx) {
 
   let vrfSel = null; // für die Liste der Überschneidungen: VRF-ID, 0 = global
   function renderVrfs(container) {
-    const list = [...model().vrfs.values()];
+    const list = vis([...model().vrfs.values()]);
     const conflicts = vrfConflicts();
     const conflictCell = id => {
       const c = conflicts.get(id) || [];
@@ -974,7 +1009,8 @@ export function createRegistryUI(ctx) {
         { head: t('Beschreibung'), col: 'desc', cell: x => editCell(x, 'description', 'vrfs') },
         { head: t('Status'), col: 'vstatus', cell: x => statusCell(x, 'vrfs') },
         { head: t('Netze'), col: 'vnets', cell: x => { const a = assignedTo('vrf_id', x.id); return a.spaces.length || a.nets.length ? h('td', {}, ...assignedChips(a)) : h('td', { class: 'muted' }, t('nicht zugeordnet')); } },
-        { head: t('Überschneidungen'), col: 'conf', cell: x => conflictCell(x.id) }
+        { head: t('Überschneidungen'), col: 'conf', cell: x => conflictCell(x.id) },
+        ...tenantCol('vrfs')
       ]
     });
     const global = conflicts.get(0) || [];
@@ -1022,9 +1058,10 @@ export function createRegistryUI(ctx) {
     const paint = () => { optField.hidden = type.value !== 'select'; };
     type.addEventListener('change', paint);
     paint();
-    const values = () => ({ name: name.value, target: target.value, type: type.value, options: options.value, inherit: inherit.checked });
+    const tf = tenantField(f);
+    const values = () => withTenant({ name: name.value, target: target.value, type: type.value, options: options.value, inherit: inherit.checked }, tf);
     modal(f ? t('Feld „{0}“ bearbeiten', f.name) : t('Eigenes Feld anlegen'), h('div', {},
-      field(t('Name'), name), h('div', { class: 'ipam-two' }, field(t('Gilt für'), target), field(t('Typ'), type)), optField,
+      field(t('Name'), name), h('div', { class: 'ipam-two' }, field(t('Gilt für'), target), field(t('Typ'), type)), optField, tf.el,
       h('label', { class: 'check-row' }, inherit, h('span', {}, t('Vererben – Unternetze und Adressen übernehmen den Wert, solange sie keinen eigenen haben')))),
     t('Speichern'), m => act(() => (f ? api('PUT', `${API}/fields/${f.id}`, values()) : api('POST', `${API}/fields`, values())),
       f ? t('Feld gespeichert') : t('Feld angelegt'), () => { m.close(); after?.(); return null; }));
@@ -1034,7 +1071,8 @@ export function createRegistryUI(ctx) {
   // Attribut-Verwaltung: eigene Felder mit Verwendung. Ein befülltes Feld lässt sich nur zusammen mit einer
   // Bereinigung aller Werte löschen.
   function renderFields(container) {
-    const list = model().customFields;
+    const list = vis(model().customFields);
+    const hasTenants = model().tenants.length > 0;
     const used = f => (f.usage?.nets || 0) + (f.usage?.addresses || 0);
     const clearDialog = f => modal(t('Werte von „{0}“ bereinigen', f.name),
       h('div', {}, h('p', {}, t('Entfernt den Wert von „{0}“ bei {1} Netzen und {2} Adressen. Das Feld selbst bleibt bestehen.', f.name, f.usage?.nets || 0, f.usage?.addresses || 0)),
@@ -1068,6 +1106,7 @@ export function createRegistryUI(ctx) {
         h('td', { class: 'mono muted' }, f.key),
         h('td', {}, FIELD_TYPES[f.type]),
         h('td', {}, FIELD_TARGETS[f.target]),
+        hasTenants ? h('td', {}, f.tenant_id ? tenantNameOf(f.tenant_id) : h('span', { class: 'faint' }, t('gemeinsam'))) : null,
         h('td', {}, f.inherit ? t('ja') : h('span', { class: 'faint' }, t('nein'))),
         h('td', { class: 'small' }, f.type === 'select' ? f.options : h('span', { class: 'faint' }, '–')),
         h('td', {}, n
@@ -1089,7 +1128,7 @@ export function createRegistryUI(ctx) {
         h('button', { class: 'btn small-btn', onclick: () => fieldEditDialog() }, t('Feld anlegen …'))),
       list.length
         ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table fields-table' },
-          h('thead', {}, h('tr', {}, [t('Name'), t('Schlüssel (API)'), t('Typ'), t('Gilt für'), t('Vererbt'), t('Auswahlwerte'), t('Verwendung'), ''].map(x => h('th', {}, x)))),
+          h('thead', {}, h('tr', {}, [t('Name'), t('Schlüssel (API)'), t('Typ'), t('Gilt für'), ...(hasTenants ? [t('Mandant')] : []), t('Vererbt'), t('Auswahlwerte'), t('Verwendung'), ''].map(x => h('th', {}, x)))),
           h('tbody', {}, rows)))
         : h('div', { class: 'ipam-empty muted' }, t('Noch keine eigenen Felder – „Feld anlegen …“, z. B. Verantwortlich, Ticket oder Kostenstelle.'))));
   }
@@ -1108,19 +1147,20 @@ export function createRegistryUI(ctx) {
     const paint = () => swatches.replaceChildren(...ZONE_COLORS.map(c => h('button', { type: 'button', class: `swatch${c === color ? ' on' : ''}`, style: { background: c }, onclick: () => { color = c; paint(); } })),
       h('input', { type: 'color', value: color, class: 'swatch-custom', title: t('Eigene Farbe'), oninput: e => { color = e.target.value; } }));
     paint();
+    const tf = tenantField(z);
     modal(z ? t('Zone „{0}“ bearbeiten', z.name) : t('Sicherheitszone anlegen'), h('div', {},
-      h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Stufe / Vertrauen'), level)),
+      h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Stufe / Vertrauen'), level)), tf.el,
       field(t('Farbe'), swatches),
       field(t('Beschreibung'), desc, t('Was die Zone ausmacht (Regeln, Firewall-Zone, Verantwortliche …) – wird später erweitert.'))),
-    t('Speichern'), m => act(() => (z ? api('PUT', `${API}/zones/${z.id}`, { name: name.value, level: level.value, color, description: desc.value })
-      : api('POST', `${API}/zones`, { name: name.value, level: level.value, color, description: desc.value })), z ? t('Zone gespeichert') : t('Zone angelegt'), () => { m.close(); return null; }));
+    t('Speichern'), m => act(() => (z ? api('PUT', `${API}/zones/${z.id}`, withTenant({ name: name.value, level: level.value, color, description: desc.value }, tf))
+      : api('POST', `${API}/zones`, withTenant({ name: name.value, level: level.value, color, description: desc.value }, tf))), z ? t('Zone gespeichert') : t('Zone angelegt'), () => { m.close(); return null; }));
     setTimeout(() => name.focus(), 50);
   }
 
   function renderZones(container) {
-    const list = [...model().zones.values()];
+    const list = vis([...model().zones.values()]);
     const netsOf = z => [...model().nets.values()].filter(n => n.zone_id === z.id);
-    const without = [...model().nets.values()].filter(n => !n.zone_id && !n.space.is_template).length;
+    const without = [...model().nets.values()].filter(n => !n.zone_id && !n.space.is_template && ctx.spaceVisible(n.space)).length;
     const tableEl = gridTable({
       kind: 'zones', list, ownerKey: 'zones',
       rowClass: () => 'net',
@@ -1139,7 +1179,8 @@ export function createRegistryUI(ctx) {
             return nets.length ? h('td', {}, ...nets.slice(0, 12).map(n => h('button', { class: 'chip net-chip', title: `${n.space.name}${n.name ? ` · ${n.name}` : ''}`, onclick: e => { e.stopPropagation(); goToNet(n); } }, `${n.network}/${n.prefix}`)),
               nets.length > 12 ? h('span', { class: 'muted small' }, t('+{0} weitere', nets.length - 12)) : null) : h('td', { class: 'faint' }, t('keine Netze'));
           }
-        }
+        },
+        ...tenantCol('zones')
       ]
     });
     container.replaceChildren(h('div', { class: 'ipam-detail full' },

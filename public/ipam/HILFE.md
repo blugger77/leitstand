@@ -47,6 +47,17 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - Bereiche ohne Mandant stehen im Baum darunter – Mandanten sind kein Muss.
 - **Mandant löschen:** wahlweise nur den Mandanten (die Bereiche bleiben, ohne Mandant) oder samt allen Bereichen, Netzen und Adressen.
 
+**Mandanten-Ansicht:** Oben neben der Sprache wählst du „Alle Mandanten“ oder einen Mandanten. Dann zeigen alle Ansichten – Baum, Standorte, VLANs, ASNs (auch der Plan), AD-Sites, VRFs, Zonen, Attribute, Vorlagen und Abgleich – nur dessen Einträge und die **gemeinsamen**.
+
+**Gemeinsam oder pro Mandant:** Standorte, VLAN-Gruppen (mit ihren VLANs), ASNs, AD-Sites, VRFs, Zonen, eigene Felder und Vorlagen haben einen Mandanten – oder keinen, dann sind sie **gemeinsam** für alle (z. B. ein Rechenzentrum, das mehrere Firmen nutzen, oder öffentliche Upstream-ASNs wie AS3320). Einstellbar im jeweiligen Dialog oder in der Spalte „Mandant“. Neue Einträge bekommen den Mandanten der aktuellen Ansicht.
+
+- Ein Netz von Firma A kann nur Einträge von Firma A oder gemeinsame verwenden – die Auswahlfelder bieten auch nur diese an. Bereiche ohne Mandant verwenden nur Gemeinsames.
+- Ein Eintrag lässt sich nur dann einem Mandanten zuordnen, wenn ihn keine anderen Mandanten verwenden – sonst steht in der Meldung, wer ihn noch nutzt.
+- ASNs verschiedener Mandanten lassen sich nicht verbinden; gemeinsame ASNs (Upstreams) mit allen.
+- **Bereich verschieben** (Bereich bearbeiten → Mandant): Passen Zuordnungen darin nicht zum neuen Mandanten, zeigt der Netzplan die Liste und entfernt sie auf Wunsch. Rückgängig ist möglich.
+- Ohne VRF zählen Überschneidungen nur innerhalb eines Mandanten – zwei Firmen dürfen dieselben privaten Netze haben.
+- Eine **Integration** (Abgleich) schreibt in einen Bereich und gehört damit zu dessen Mandanten.
+
 ## Baum und Suche
 
 - **Aufklappen/Zuklappen** mit dem Pfeil links oder Doppelklick auf die Zeile.

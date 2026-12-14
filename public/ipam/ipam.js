@@ -229,6 +229,23 @@ function createView(host, opts) {
   let firstLoad = !saved.expanded;
   let sel = saved.sel || null;
   let model = null;
+  // Mandanten-Ansicht: '' = alle, sonst ID – zeigt nur dessen Bereiche und dessen bzw. gemeinsame Einträge
+  const TENANT_VIEW_KEY = 'leitstand.ipam.tenant';
+  let tenantView = (() => { try { return localStorage.getItem(TENANT_VIEW_KEY) || ''; } catch { return ''; } })();
+  const viewTenantId = () => (tenantView ? Number(tenantView) : null);
+  // Gemeinsame Einträge (ohne Mandant) sind immer sichtbar
+  const visibleTenant = tid => !tenantView || tid === null || tid === undefined || tid === Number(tenantView);
+  const spaceVisible = sp => !!sp && (!tenantView || sp.is_template || sp.tenant_id === Number(tenantView));
+  // Mandant, dessen Einträge ein Bereich/Netz/Adresse verwenden darf (undefined = keine Einschränkung, z. B. Vorlagen)
+  const holderOf = node => {
+    if (!node) return null;
+    const sp = node.kind === 'space' ? node : node.space;
+    if (sp?.is_template) return undefined;
+    return sp ? sp.tenant_id ?? null : null;
+  };
+  const fits = (holder, tid) => holder === undefined || tid === null || tid === undefined || tid === holder;
+  const tenantNameOf = tid => (tid ? model.tenantById.get(tid)?.name || '?' : '');
+  const tenantOptions = () => [['', t('gemeinsam (alle Mandanten)')], ...model.tenants.map(x => [String(x.id), x.name])];
   let query = opts.query || '';
   let tab = null;
   let visible = [];
@@ -270,11 +287,35 @@ function createView(host, opts) {
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
+  const tenantPick = h('select', {
+    class: 'tenant-pick', title: t('Mandant: zeigt nur dessen Bereiche und dessen bzw. gemeinsame Einträge'),
+    onchange: e => {
+      tenantView = e.target.value;
+      try { localStorage.setItem(TENANT_VIEW_KEY, tenantView); } catch { /* egal */ }
+      const cur = resolve(sel);
+      if (cur && !nodeVisible(cur)) sel = firstVisibleSel();
+      render();
+    }
+  });
+  function paintTenantPick() {
+    const list = model?.tenants || [];
+    if (tenantView && !list.some(x => String(x.id) === tenantView)) tenantView = '';
+    tenantPick.hidden = !list.length;
+    tenantPick.replaceChildren(h('option', { value: '' }, t('Alle Mandanten')), ...list.map(x => h('option', { value: String(x.id) }, x.name)));
+    tenantPick.value = tenantView;
+    tenantPick.classList.toggle('on', !!tenantView);
+  }
+  const nodeVisible = node => (node.kind === 'tenant' ? !tenantView || node.id === Number(tenantView) : spaceVisible(node.kind === 'space' ? node : node.space));
+  const firstVisibleSel = () => {
+    const sp = model.spaces.find(x => spaceVisible(x) && !x.is_template) || model.spaces.find(spaceVisible);
+    return sp ? { type: 'space', id: sp.id } : null;
+  };
   const mainNets = h('div', { class: 'ipam-main' },
     h('div', { class: 'ipam-side' }, h('div', { class: 'ipam-search-wrap' }, h('div', { class: 'search-line' }, h('div', { class: 'search-box' }, searchInput, clearBtn), guidesBtn), searchInfo), tree),
     detail);
   const mainOther = h('div', { class: 'ipam-main other' });
   function paintModes() {
+    paintTenantPick();
     modeSeg.replaceChildren(...MODES.map(([id, label]) =>
       h('button', { class: id === mode ? 'on' : '', onclick: () => setMode(id) }, label,
         id === 'sync' && syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null)));
@@ -300,6 +341,7 @@ function createView(host, opts) {
             setTimeout(() => openIpam(host, {}), 220);
           }
         }, label))),
+        tenantPick,
         modeSeg,
         toolbar,
         h('button', { class: 'icon-btn', title: t('Schließen (Esc)'), onclick: () => close() }, svgIcon('close'))),
@@ -318,7 +360,7 @@ function createView(host, opts) {
       model.history = data.history || {};
       model.links = new Map((data.links || []).map(l => [l.net_id, l]));
       // Offene Abweichungen für die Marke am „Abgleich“ (nebenbei, blockiert nichts)
-      api('GET', `${API}/sync`).then(r => { syncOpen = r.integrations.reduce((n, i) => n + i.open, 0); paintModes(); }).catch(() => {});
+      api('GET', `${API}/sync`).then(r => { syncOpen = r.integrations.filter(i => spaceVisible(model.spaceById.get(i.space_id))).reduce((n, i) => n + i.open, 0); paintModes(); }).catch(() => {});
     } catch (err) {
       toast(err.message, 'error');
       if (!model) close();
@@ -330,7 +372,7 @@ function createView(host, opts) {
       firstLoad = false;
     }
     if (next) sel = next;
-    if (!resolve(sel)) sel = model.spaces[0] ? { type: 'space', id: model.spaces[0].id } : null;
+    if (!resolve(sel) || !nodeVisible(resolve(sel))) sel = firstVisibleSel();
     revealSel();
     render();
   }
@@ -404,7 +446,7 @@ function createView(host, opts) {
     const hits = [];
     const addr = parseAddr(q);
     const cidr = q.includes('/') ? parseCidr(q) : null;
-    for (const space of model.spaces) {
+    for (const space of model.spaces.filter(spaceVisible)) {
       if (addr) {
         const chain = chainFor(space.roots[addr.fam.v], addr.value);
         if (chain.length) hits.push(chain[chain.length - 1]);
@@ -521,16 +563,17 @@ function createView(host, opts) {
         const fam = { kind: 'fam', space, v, key: `f${space.id}-${v}`, children: roots };
         const fOpen = expanded.has(fam.key);
         out.push(row(fam, d + 1, { label: t('IPv{0}', v), sub: roots.length ? '' : t('leer'), iconName: 'mdi-folder-outline', open: fOpen }));
-        if (fOpen) walk(roots, d + 2);
+        // Vorlagen: nur die des gewählten Mandanten und gemeinsame
+        if (fOpen) walk(space.is_template ? roots.filter(r => visibleTenant(r.tenant_id)) : roots, d + 2);
       }
     };
     // Mit Mandanten: Mandant → Bereiche; Bereiche ohne Mandant (und Vorlagen) folgen darunter
-    for (const tn of model?.tenants || []) {
+    for (const tn of (model?.tenants || []).filter(x => !tenantView || x.id === Number(tenantView))) {
       const open = expanded.has(tn.key);
       out.push(row(tn, 0, { label: tn.name, sub: tn.spaces.length === 1 ? t('1 Bereich') : t('{0} Bereiche', tn.spaces.length), iconName: 'mdi-domain', open }));
       if (open) tn.spaces.forEach(sp => spaceRows(sp, 1));
     }
-    for (const space of model?.spaces || []) if (!space.tenant) spaceRows(space, 0);
+    for (const space of model?.spaces || []) if (!space.tenant && spaceVisible(space)) spaceRows(space, 0);
     // Namen bündig in einer Spalte: breiteste sichtbare Adresse und tiefste Ebene bestimmen die Spalte
     const shownNets = visible.filter(n => n.kind === 'net');
     tree.style.setProperty('--lw', String(Math.min(26, Math.max(11, ...shownNets.map(n => n.network.length)))));
@@ -666,12 +709,17 @@ function createView(host, opts) {
     const a = model.asns.get(id);
     return a ? `AS${a.asn}${long && a.name ? ` · ${a.name}` : ''}` : '?';
   }
-  const refOptions = key => (key === 'vlan_group_id'
-    ? model.vlanGroups.map(g => [String(g.id), g.name])
-    : key === 'ad_site_id' ? [...model.adSites.values()].map(x => [String(x.id), x.name])
-    : key === 'vrf_id' ? [...model.vrfs.values()].map(x => [String(x.id), `${x.name}${x.rd ? ` (${x.rd})` : ''}`])
-    : key === 'location_id' ? [...model.locations.values()].map(x => [String(x.id), x.code ? `${x.name} (${x.code})` : x.name])
-    : [...model.asns.values()].sort((a, b) => a.asn - b.asn).map(a => [String(a.id), `AS${a.asn}${a.name ? ` · ${a.name}` : ''}`]));
+  // Auswahl für Zuordnungen; holder = Mandant des Eintrags (nur dessen und gemeinsame), ohne Angabe: die aktuelle Mandanten-Ansicht
+  function refOptions(key, ...rest) {
+    const ok = x => (rest.length ? fits(rest[0], x.tenant_id ?? null) : visibleTenant(x.tenant_id));
+    const tag = x => (x.tenant_id && !tenantView ? ` · ${tenantNameOf(x.tenant_id)}` : '');
+    return key === 'vlan_group_id'
+      ? model.vlanGroups.filter(ok).map(g => [String(g.id), `${g.name}${tag(g)}`])
+      : key === 'ad_site_id' ? [...model.adSites.values()].filter(ok).map(x => [String(x.id), `${x.name}${tag(x)}`])
+      : key === 'vrf_id' ? [...model.vrfs.values()].filter(ok).map(x => [String(x.id), `${x.name}${x.rd ? ` (${x.rd})` : ''}${tag(x)}`])
+      : key === 'location_id' ? [...model.locations.values()].filter(ok).map(x => [String(x.id), `${x.code ? `${x.name} (${x.code})` : x.name}${tag(x)}`])
+      : [...model.asns.values()].filter(ok).sort((a, b) => a.asn - b.asn).map(a => [String(a.id), `AS${a.asn}${a.name ? ` · ${a.name}` : ''}${tag(a)}`]);
+  }
   const fromLabel = from => (from?.kind === 'space' ? t('Bereich {0}', from.name) : from?.kind === 'location' ? t('Standort {0}', from.name)
     : from?.kind === 'addr' ? from.address : from ? `${from.network}/${from.prefix}` : '');
   const parentOf = node => (node.kind === 'addr' ? netOfAddr(node) || node.space : node.kind === 'net' ? node.parent || node.space : null);
@@ -710,7 +758,7 @@ function createView(host, opts) {
     const cur = locValue(item);
     return [
       ['', up.mode ? t('erben: {0}', locText(up, false)) : t('nicht zugeordnet')],
-      ...refOptions('location_id'),
+      ...refOptions('location_id', holderOf(item)),
       ['none', t('kein Standort (Transit)')],
       [cur.startsWith('multi:') ? cur : 'multi', cur.startsWith('multi:') ? t('mehrere: {0}', locNames(cur.slice(6).split(',').map(Number))) : t('mehrere Standorte …')]
     ];
@@ -786,12 +834,12 @@ function createView(host, opts) {
     return tags.length ? h('span', { class: 'tree-tags' }, tags) : null;
   }
 
-  const refSelect = (node, key) => selectEl([['', node.kind === 'net' ? inheritText(node, key) : t('keine')], ...refOptions(key)], String(node[key] ?? ''));
+  const refSelect = (node, key, holder = holderOf(node)) => selectEl([['', node.kind === 'net' ? inheritText(node, key) : t('keine')], ...refOptions(key, holder)], String(node[key] ?? ''));
 
   // Auswahl direkt in der Tabellenzeile – ohne eigenen Wert wird der geerbte blass angezeigt
   function refCell(n, key) {
     const r = inherited(n, key);
-    const s = selectEl([['', r.id && !r.own ? `${refName(key, r.id)} ↑` : inheritText(n, key)], ...refOptions(key)], String(n[key] ?? ''));
+    const s = selectEl([['', r.id && !r.own ? `${refName(key, r.id)} ↑` : inheritText(n, key)], ...refOptions(key, holderOf(n))], String(n[key] ?? ''));
     const ov = overrideOf(n, key);
     s.className = `ref-sel${n[key] ? '' : ' inherited'}${ov ? ' override' : ''}`;
     s.title = ov ? t('{0} hier überschrieben (geerbt wäre {1} von {2})', REFS[key], refName(key, ov.id), fromLabel(ov.from)) : n[key] ? t('{0} direkt zugeordnet – gilt auch für die Unternetze', REFS[key]) : r.id ? t('geerbt von {0} – auswählen, um es hier festzulegen', fromLabel(r.from)) : `${REFS[key]} zuordnen`;
@@ -807,10 +855,11 @@ function createView(host, opts) {
 
   // --- Sicherheitszone (keine oder genau eine, wird nicht vererbt) ---
   const zoneOf = id => (id ? model.zones.get(id) || null : null);
-  const zoneOptions = () => [...model.zones.values()].map(z => [String(z.id), z.level ? `${z.name} (${z.level})` : z.name]);
+  const zoneOptions = (...rest) => [...model.zones.values()].filter(z => (rest.length ? fits(rest[0], z.tenant_id ?? null) : visibleTenant(z.tenant_id)))
+    .map(z => [String(z.id), `${z.level ? `${z.name} (${z.level})` : z.name}${z.tenant_id && !tenantView ? ` · ${tenantNameOf(z.tenant_id)}` : ''}`]);
   const zoneDot = z => h('span', { class: 'zone-dot', style: { background: z?.color || 'var(--muted)' } });
-  function zoneSelect(n) {
-    return selectEl([['', t('keine Zone')], ...zoneOptions()], String(n?.zone_id ?? ''));
+  function zoneSelect(n, holder = holderOf(n)) {
+    return selectEl([['', t('keine Zone')], ...zoneOptions(holder)], String(n?.zone_id ?? ''));
   }
   function zoneCell(n) {
     const z = zoneOf(n.zone_id);
@@ -828,8 +877,20 @@ function createView(host, opts) {
     return h('td', {}, s);
   }
 
+  // --- Mandant eines Verwaltungs-Eintrags (Standort, ASN …): gemeinsam oder ein Mandant ---
+  function tenantCell(item, kind) {
+    const s = selectEl(tenantOptions(), String(item.tenant_id ?? ''));
+    s.className = `ref-sel${item.tenant_id ? '' : ' inherited'}`;
+    s.title = item.tenant_id ? t('Nur für Mandant {0}', tenantNameOf(item.tenant_id)) : t('Gemeinsam – für alle Mandanten');
+    s.addEventListener('click', e => e.stopPropagation());
+    s.addEventListener('change', () => act(() => api('PUT', `${API}/${GRID[kind].endpoint}/${item.id}`, { tenant_id: s.value ? Number(s.value) : null }), t('Mandant geändert')));
+    return h('td', {}, s);
+  }
+
   // --- Eigene Felder ---
-  const cfFor = kind => model.customFields.filter(f => f.target === 'both' || f.target === kind);
+  // Eigene Felder: nur gemeinsame und die des Mandanten (holder) bzw. der aktuellen Mandanten-Ansicht
+  const cfFor = (kind, ...rest) => model.customFields.filter(f => (f.target === 'both' || f.target === kind)
+    && (rest.length ? fits(rest[0], f.tenant_id ?? null) : visibleTenant(f.tenant_id)));
   const CF_TYPE = { text: t('Text'), number: t('Zahl'), date: t('Datum'), select: t('Auswahl') };
   function cfCell(item, f, kind) {
     const td = editCell(item, `cf:${f.key}`, kind);
@@ -840,8 +901,8 @@ function createView(host, opts) {
     return td;
   }
   // Eingabefelder für Dialoge (Netz/Adresse)
-  function cfInputs(item, kind) {
-    return cfFor(kind).map(f => {
+  function cfInputs(item, kind, holder = holderOf(item)) {
+    return cfFor(kind, holder).map(f => {
       const own = item?.cf?.[f.key] ?? '';
       const r = item ? cfValue(item, f) : { value: '' };
       const ph = !own && r.value ? t('erbt: {0}', r.value) : f.type === 'date' ? t('JJJJ-MM-TT') : '';
@@ -858,7 +919,8 @@ function createView(host, opts) {
   let syncUI = null;
   const getSyncUI = () => syncUI || (syncUI = import('./sync-ui.js').then(m => m.createSyncUI({
     h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, menuAt, showMenu, goToNet,
-    model: () => model, fromLabel, when, ago, setOpen: n => { syncOpen = n; paintModes(); }
+    model: () => model, fromLabel, when, ago, setOpen: n => { syncOpen = n; paintModes(); },
+    spaceVisible: id => spaceVisible(model.spaceById.get(id))
   })));
 
   // Verwaltungsansichten (eigene Datei); bekommen die gemeinsamen Bausteine
@@ -868,6 +930,7 @@ function createView(host, opts) {
     API, REG_STATUS, REG_STATUS_CLASS,
     model: () => model, act, reload, gridTable, editCell, statusCell, footer, field, input, selectEl, menuAt, showMenu, goToNet,
     customizeColumns: kind => customizeColumns(kind), inherited, effLocation, goToSpace, refName, refOptions, locText, fromLabel, zoneDot, setMode: m => setMode(m),
+    visibleTenant, viewTenantId, tenantOptions, tenantNameOf, fits, tenantCell: (item, kind) => tenantCell(item, kind), spaceVisible: sp => spaceVisible(sp),
     templateSpaceIds: () => new Set(model.spaces.filter(sp => sp.is_template).map(sp => sp.id))
   }));
 
@@ -944,12 +1007,14 @@ function createView(host, opts) {
 
   function saveTemplateDialog(node) {
     const name = input(node.name ? t('Vorlage {0}', node.name) : t('Vorlage /{0}', node.prefix), { placeholder: t('Name der Vorlage') });
-    const save = () => act(() => api('POST', `${API}/nets/${node.id}/save-template`, { name: name.value }),
+    const tenantSel = selectEl(tenantOptions(), String(holderOf(node) ?? ''));
+    const save = () => act(() => api('POST', `${API}/nets/${node.id}/save-template`, { name: name.value, tenant_id: tenantSel.value || null }),
       r => t('Vorlage „{0}“ erstellt', r.name), r => { modal.close(); return { type: 'net', id: r.id }; });
     const modal = openModal({
       title: t('Als Vorlage speichern: {0}/{1}', node.network, node.prefix),
       body: h('div', {},
         field(t('Name'), name),
+        model.tenants.length ? field(t('Mandant'), tenantSel, t('Vorlage nur für diesen Mandanten oder gemeinsam für alle')) : null,
         h('p', { class: 'muted small' }, t('Unternetze, Attribute und Adressen (ohne MAC) werden in den Bereich „Vorlagen“ kopiert. Dort kannst du Texte durch Variablen wie <hostname> ersetzen.')))
     });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Speichern'), save)));
@@ -966,7 +1031,7 @@ function createView(host, opts) {
   }
 
   function applyTemplateDialog(node) {
-    const fitting = templateRoots().filter(r => r.family === node.family && r.prefix === node.prefix);
+    const fitting = templateRoots().filter(r => r.family === node.family && r.prefix === node.prefix && fits(holderOf(node), r.tenant_id ?? null));
     if (!fitting.length) return toast(t('Keine Vorlage für /{0}-Netze – zuerst ein Netz „Als Vorlage speichern“', node.prefix), 'error');
     const link = model.links.get(node.id);
     const tplSel = selectEl(fitting.map(r => [String(r.id), `${r.name || t('Vorlage')} (${r.network}/${r.prefix})`]), String(link?.tpl_id ?? fitting[0].id));
@@ -1002,6 +1067,13 @@ function createView(host, opts) {
           h('div', {}, root === node ? t('Vorlage') : t('Teil der Vorlage „{0}“', root.name || root.network), ' · ', uses ? t('verwendet von {0} {1}', uses, uses === 1 ? t('Netz') : t('Netzen')) : t('noch nicht verwendet')),
           h('div', { class: 'muted small' }, t('Änderungen hier wirken sofort auf alle verknüpften Netze. Variablen: '), h('span', { class: 'mono' }, '<name>'),
             root === node ? t(' – hier verwendet: {0}', variablesOf(root).map(v => `<${v}>`).join(', ') || t('keine')) : '')),
+        root === node && model.tenants.length ? (() => {
+          const ts = selectEl(tenantOptions(), String(node.tenant_id ?? ''));
+          ts.className = 'ref-sel tpl-tenant';
+          ts.title = t('Mandant der Vorlage');
+          ts.addEventListener('change', () => act(() => api('PUT', `${API}/nets/${node.id}`, { tenant_id: ts.value || null }), t('Vorlage gespeichert')));
+          return ts;
+        })() : null,
         h('button', { class: 'btn small-btn', onclick: () => templateHelp() }, t('Hilfe')));
     }
     const link = model.links.get(node.id);
@@ -1250,6 +1322,7 @@ function createView(host, opts) {
     word: [1, 'VLAN', t('VLANs')]
   };
   GRID.asns = {
+    tenant: true,
     endpoint: 'asns',
     statuses: REG_STATUS,
     edit: ['asn', 'name', 'description'],
@@ -1257,12 +1330,13 @@ function createView(host, opts) {
     fields: [['name', t('Name')], ['description', t('Beschreibung')]],
     copy: [['name', t('Name')], ['status', t('Status')], ['description', t('Beschreibung')], ['stages', t('Stages')]],
     copyDefault: ['status', 'description', 'stages'],
-    attrs: ['asn', 'name', 'description', 'status', 'stages', 'updated_at'],
+    attrs: ['asn', 'name', 'description', 'status', 'stages', 'tenant_id', 'updated_at'],
     label: a => `AS${a.asn}`,
     find: id => model.asns.get(id),
     word: [1, 'ASN', t('ASNs')]
   };
   GRID.sites = {
+    tenant: true,
     endpoint: 'ad-sites',
     statuses: REG_STATUS,
     edit: ['name', 'description', 'location'],
@@ -1270,12 +1344,13 @@ function createView(host, opts) {
     fields: [['description', t('Beschreibung')], ['location', t('Standort')]],
     copy: [['status', t('Status')], ['description', t('Beschreibung')], ['location', t('Standort')]],
     copyDefault: ['status', 'location'],
-    attrs: ['name', 'description', 'location', 'status', 'updated_at'],
+    attrs: ['name', 'description', 'location', 'status', 'tenant_id', 'updated_at'],
     label: x => x.name,
     find: id => model.adSites.get(id),
     word: [1, t('AD-Site'), t('AD-Sites')]
   };
   GRID.locations = {
+    tenant: true,
     endpoint: 'locations',
     statuses: REG_STATUS,
     edit: ['name', 'code', 'address', 'contact'],
@@ -1284,13 +1359,14 @@ function createView(host, opts) {
     moreFields: [['description', t('Beschreibung')]],
     copy: [['status', t('Status')], ['address', t('Adresse')], ['contact', t('Kontakt')], ['vlan_group_id', t('VLAN-Gruppe')], ['asn_id', 'ASN'], ['ad_site_id', t('AD-Site')]],
     copyDefault: ['vlan_group_id', 'asn_id', 'ad_site_id'],
-    attrs: ['name', 'code', 'address', 'contact', 'description', 'status', 'vlan_group_id', 'asn_id', 'ad_site_id', 'updated_at'],
+    attrs: ['name', 'code', 'address', 'contact', 'description', 'status', 'vlan_group_id', 'asn_id', 'ad_site_id', 'tenant_id', 'updated_at'],
     refs: ['vlan_group_id', 'asn_id', 'ad_site_id'],
     label: x => x.name,
     find: id => model.locations.get(id),
     word: [1, t('Standort'), t('Standorte')]
   };
   GRID.zones = {
+    tenant: true,
     endpoint: 'zones',
     statuses: {},
     edit: ['name', 'level', 'description', 'color'],
@@ -1298,12 +1374,13 @@ function createView(host, opts) {
     fields: [['level', t('Stufe')], ['description', t('Beschreibung')]],
     copy: [['level', t('Stufe')], ['color', t('Farbe')], ['description', t('Beschreibung')]],
     copyDefault: ['level', 'color'],
-    attrs: ['name', 'level', 'color', 'description', 'updated_at'],
+    attrs: ['name', 'level', 'color', 'description', 'tenant_id', 'updated_at'],
     label: x => x.name,
     find: id => model.zones.get(id),
     word: [1, t('Zone'), t('Zonen')]
   };
   GRID.vrfs = {
+    tenant: true,
     endpoint: 'vrfs',
     statuses: REG_STATUS,
     edit: ['name', 'rd', 'rt_import', 'rt_export', 'description'],
@@ -1311,7 +1388,7 @@ function createView(host, opts) {
     fields: [['rt_import', t('RT Import')], ['rt_export', t('RT Export')], ['description', t('Beschreibung')]],
     copy: [['status', t('Status')], ['rt_import', t('RT Import')], ['rt_export', t('RT Export')], ['description', t('Beschreibung')]],
     copyDefault: ['rt_import', 'rt_export'],
-    attrs: ['name', 'rd', 'rt_import', 'rt_export', 'description', 'status', 'updated_at'],
+    attrs: ['name', 'rd', 'rt_import', 'rt_export', 'description', 'status', 'tenant_id', 'updated_at'],
     label: x => x.name,
     find: id => model.vrfs.get(id),
     word: [1, 'VRF', t('VRFs')]
@@ -1427,13 +1504,13 @@ function createView(host, opts) {
   // Welche Spalte welches Feld bearbeitet (für die Bearbeitungszeile über den Spalten)
   const BULK_COLS = {
     nets: { name: 'name', status: 'status', vid: 'vlan_id', vname: 'vlan_name', locobj: 'location_ref', zone: 'zone_id', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vrf: 'vrf_id', loc: 'location' },
-    zones: { level: 'level', desc: 'description', zcolor: 'color' },
+    zones: { level: 'level', desc: 'description', zcolor: 'color', tenant: 'tenant_id' },
     addresses: { host: 'hostname', mac: 'mac', desc: 'description', astatus: 'status', aloc: 'location_ref' },
     vlans: { name: 'name', desc: 'description', vstatus: 'status' },
-    asns: { name: 'name', desc: 'description', vstatus: 'status', stages: 'stages' },
-    sites: { desc: 'description', sloc: 'location', vstatus: 'status' },
-    locations: { code: 'code', laddr: 'address', contact: 'contact', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vstatus: 'status' },
-    vrfs: { rti: 'rt_import', rte: 'rt_export', desc: 'description', vstatus: 'status' }
+    asns: { name: 'name', desc: 'description', vstatus: 'status', stages: 'stages', tenant: 'tenant_id' },
+    sites: { desc: 'description', sloc: 'location', vstatus: 'status', tenant: 'tenant_id' },
+    locations: { code: 'code', laddr: 'address', contact: 'contact', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vstatus: 'status', tenant: 'tenant_id' },
+    vrfs: { rti: 'rt_import', rte: 'rt_export', desc: 'description', vstatus: 'status', tenant: 'tenant_id' }
   };
   const bulkFieldOf = (kind, colId) => (colId.startsWith('cf-') ? `cf:${colId.slice(3)}` : BULK_COLS[kind]?.[colId]);
 
@@ -1443,6 +1520,9 @@ function createView(host, opts) {
   function bulkEditor(kind, list, picked, repaint, cols) {
     const cfg = GRID[kind];
     const chosen = list.filter(n => picked.has(n.id));
+    // Mandant der Auswahl: nur bei einheitlichem Mandanten dessen Einträge anbieten, sonst nur gemeinsame
+    const holders = new Set(chosen.map(n => (kind === 'nets' || kind === 'addresses' ? holderOf(n) : n.tenant_id ?? null)));
+    const holder = holders.size === 1 ? [...holders][0] : null;
     const common = field => {
       const vals = new Set(chosen.map(n => { const v = fieldValue(n, field); return v === null || v === undefined ? '' : String(v); }));
       return vals.size === 1 ? { same: true, value: [...vals][0] } : { same: false, value: '' };
@@ -1480,11 +1560,12 @@ function createView(host, opts) {
       controls.set('status', choice('status', Object.entries(cfg.statuses)));
       labels.set('status', t('Status'));
     }
-    if (cfg.zone) { controls.set('zone_id', choice('zone_id', [['', t('keine Zone')], ...zoneOptions()])); labels.set('zone_id', t('Zone')); }
+    if (cfg.zone) { controls.set('zone_id', choice('zone_id', [['', t('keine Zone')], ...zoneOptions(holder)])); labels.set('zone_id', t('Zone')); }
+    if (cfg.tenant) { controls.set('tenant_id', choice('tenant_id', tenantOptions())); labels.set('tenant_id', t('Mandant')); }
     for (const [f, label] of [...cfg.fields, ...(cfg.moreFields || [])]) { controls.set(f, textInput(f)); labels.set(f, label); }
-    for (const key of cfg.refs || []) { controls.set(key, choice(key, [['', t('erben / keine')], ...refOptions(key)])); labels.set(key, REFS[key]); }
+    for (const key of cfg.refs || []) { controls.set(key, choice(key, [['', t('erben / keine')], ...refOptions(key, holder)])); labels.set(key, REFS[key]); }
     if (cfg.loc) {
-      const locSel = choice('location_ref', [['', t('erben')], ...refOptions('location_id'), ['none', t('kein Standort (Transit)')], ['multi', t('mehrere Standorte …')]]);
+      const locSel = choice('location_ref', [['', t('erben')], ...refOptions('location_id', holder), ['none', t('kein Standort (Transit)')], ['multi', t('mehrere Standorte …')]]);
       locSel.addEventListener('change', () => {
         if (locSel.value !== 'multi') return;
         locSel.value = locSel.dataset.initial;
@@ -1507,7 +1588,7 @@ function createView(host, opts) {
         changes++;
         chosen.forEach((n, i) => {
           if (f === 'location_ref') Object.assign(items[i], locBody(el.value));
-          else if (f in REFS || (cfg.refs || []).includes(f) || f === 'zone_id') items[i][f] = el.value ? Number(el.value) : null;
+          else if (f in REFS || (cfg.refs || []).includes(f) || f === 'zone_id' || f === 'tenant_id') items[i][f] = el.value ? Number(el.value) : null;
           else if (el.tagName === 'SELECT') items[i][f] = el.value;
           else items[i][f] = expandPattern(el.value.trim(), n, i);
         });
@@ -1604,6 +1685,7 @@ function createView(host, opts) {
       return String(v).startsWith('multi:') ? t('mehrere: {0}', locNames(String(v).slice(6).split(',').map(Number))) : refName('location_id', Number(v));
     }
     if (f === 'zone_id') return v ? zoneOf(Number(v))?.name || '?' : t('keine Zone');
+    if (f === 'tenant_id') return v ? tenantNameOf(Number(v)) : t('gemeinsam');
     if (v === '' || v === null || v === undefined) return f in REFS ? t('erben') : t('leer');
     return f === 'status' ? GRID[kind].statuses[v] : f in REFS ? refName(f, Number(v), true) : String(v);
   };
@@ -1709,6 +1791,7 @@ function createView(host, opts) {
     if (col === 'asn' && kind === 'asns') return item.asn;
     if (col === 'locobj' || col === 'aloc') return locText(effLocation(item)) || '';
     if (col === 'zone') return zoneOf(item.zone_id)?.name || '';
+    if (col === 'tenant') return tenantNameOf(item.tenant_id);
     if (col === 'stages') return item.stages || '';
     if (col === 'ups' || col === 'peers' || col === 'behind') {
       const ls = model.asnLinks.filter(l => (col === 'ups' ? l.asn_id === item.id && l.kind === 'transit' : col === 'behind' ? l.upstream_id === item.id && l.kind === 'transit'
@@ -1990,17 +2073,17 @@ function createView(host, opts) {
       ['size', t('Größe')], ['use', t('Belegung')]],
     vlans: [['vid', t('VLAN-ID')], ['name', t('Name')], ['desc', t('Beschreibung')], ['group', t('Gruppe')], ['vstatus', t('Status')], ['vuse', t('Verwendung')]],
     asns: [['asn', 'ASN'], ['name', t('Name')], ['desc', t('Beschreibung')], ['atype', t('Typ')], ['stages', t('Stages')], ['vstatus', t('Status')], ['ups', t('Upstreams')], ['peers', t('Peers')],
-      ['behind', t('Dahinter')], ['anets', t('Netze')]],
-    sites: [['name', t('Name')], ['desc', t('Beschreibung')], ['sloc', t('Standort')], ['vstatus', t('Status')], ['snets', t('Netze')], ['stotal', t('Gilt für')]],
+      ['behind', t('Dahinter')], ['anets', t('Netze')], ['tenant', t('Mandant')]],
+    sites: [['name', t('Name')], ['desc', t('Beschreibung')], ['sloc', t('Standort')], ['vstatus', t('Status')], ['snets', t('Netze')], ['stotal', t('Gilt für')], ['tenant', t('Mandant')]],
     locations: [['name', t('Name')], ['code', t('Kürzel')], ['laddr', t('Adresse')], ['contact', t('Kontakt')], ['vgrp', t('VLAN-Gruppe')], ['asn', 'ASN'], ['site', t('AD-Site')],
-      ['vstatus', t('Status')], ['lnets', t('Netze')], ['ltotal', t('Gilt für')]],
-    zones: [['name', t('Name')], ['zcolor', t('Farbe')], ['level', t('Stufe')], ['desc', t('Beschreibung')], ['znets', t('Netze')]],
-    vrfs: [['name', t('Name')], ['rd', 'RD'], ['rti', t('RT Import')], ['rte', t('RT Export')], ['desc', t('Beschreibung')], ['vstatus', t('Status')], ['vnets', t('Netze')], ['conf', t('Überschneidungen')]],
+      ['vstatus', t('Status')], ['lnets', t('Netze')], ['ltotal', t('Gilt für')], ['tenant', t('Mandant')]],
+    zones: [['name', t('Name')], ['zcolor', t('Farbe')], ['level', t('Stufe')], ['desc', t('Beschreibung')], ['znets', t('Netze')], ['tenant', t('Mandant')]],
+    vrfs: [['name', t('Name')], ['rd', 'RD'], ['rti', t('RT Import')], ['rte', t('RT Export')], ['desc', t('Beschreibung')], ['vstatus', t('Status')], ['vnets', t('Netze')], ['conf', t('Überschneidungen')], ['tenant', t('Mandant')]],
     addresses: [['addr', t('Adresse')], ['host', t('Hostname')], ['mac', 'MAC'], ['desc', t('Beschreibung')], ['astatus', t('Status')], ['ping', t('Ping')], ['dns', t('DNS (aufgelöst)')],
       ['seen', t('Zuletzt gesehen')], ['aloc', t('Standort'), true]]
   };
   const headsOf = kind => [
-    ...COLUMN_HEADS[kind].map(([id, head, hidden]) => ({ id, head, hidden: !!hidden })),
+    ...COLUMN_HEADS[kind].filter(([id]) => id !== 'tenant' || model.tenants.length).map(([id, head, hidden]) => ({ id, head, hidden: !!hidden })),
     ...(kind === 'nets' || kind === 'addresses' ? cfFor(kind).map(f => ({ id: `cf-${f.key}`, head: f.name })) : [])
   ];
   const COLUMN_TITLES = {
@@ -2555,27 +2638,56 @@ function createView(host, opts) {
 
   function spaceDialog(space = null, preset = {}) {
     const name = input(space?.name, { placeholder: t('z. B. Zuhause, Firma, Test') });
-    const tenantSel = selectEl([['', t('– kein Mandant –')], ...model.tenants.map(x => [String(x.id), x.name])], String(space ? space.tenant_id ?? '' : preset.tenant_id ?? ''));
+    const startTenant = space ? space.tenant_id ?? '' : preset.tenant_id ?? (tenantView || '');
+    const tenantSel = selectEl([['', t('– kein Mandant –')], ...model.tenants.map(x => [String(x.id), x.name])], String(startTenant));
     const desc = h('textarea', { rows: 3 }, space?.description || '');
-    const group = refSelect(space || { kind: 'space' }, 'vlan_group_id');
-    const asn = refSelect(space || { kind: 'space' }, 'asn_id');
-    const site = refSelect(space || { kind: 'space' }, 'ad_site_id');
-    const loc = refSelect(space || { kind: 'space' }, 'location_id');
-    const vrf = refSelect(space || { kind: 'space' }, 'vrf_id');
+    // Auswahlfelder zeigen nur gemeinsame Einträge und die des gewählten Mandanten
+    const KEYS = ['vlan_group_id', 'asn_id', 'ad_site_id', 'location_id', 'vrf_id'];
+    const refs = Object.fromEntries(KEYS.map(k => [k, selectEl([], '')]));
+    const fill = () => {
+      const holder = tenantSel.value ? Number(tenantSel.value) : null;
+      for (const k of KEYS) {
+        const cur = refs[k].value || String(space?.[k] ?? '');
+        const opts = [['', t('keine')], ...refOptions(k, space?.is_template ? undefined : holder)];
+        refs[k].replaceChildren(...opts.map(([v, l]) => h('option', { value: v }, l)));
+        refs[k].value = opts.some(([v]) => v === cur) ? cur : '';
+      }
+    };
+    fill();
+    tenantSel.addEventListener('change', fill);
     const values = () => ({
-      name: name.value, description: desc.value, vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null,
-      location_id: loc.value || null, vrf_id: vrf.value || null, tenant_id: tenantSel.value || null
+      name: name.value, description: desc.value, ...Object.fromEntries(KEYS.map(k => [k, refs[k].value || null])), tenant_id: tenantSel.value || null
     });
-    const save = () => act(
-      () => (space ? api('PUT', `${API}/spaces/${space.id}`, values()) : api('POST', `${API}/spaces`, values())),
-      space ? t('Bereich gespeichert') : t('Bereich angelegt'),
-      r => { modal.close(); return { type: 'space', id: r.id }; });
+    const done = r => { modal.close(); if (r.tenant_id) expanded.add(`t${r.tenant_id}`); return { type: 'space', id: r.id }; };
+    const save = async () => {
+      if (!space) return act(() => api('POST', `${API}/spaces`, values()), t('Bereich angelegt'), done);
+      // Mandant gewechselt: Zuordnungen, die nicht zum neuen Mandanten passen, vorher zeigen
+      if (String(space.tenant_id ?? '') !== tenantSel.value) {
+        let check;
+        try { check = await api('GET', `${API}/spaces/${space.id}/tenant-check?tenant_id=${tenantSel.value}`); } catch (err) { return toast(err.message, 'error'); }
+        if (check.total) {
+          const target = tenantSel.value ? tenantNameOf(Number(tenantSel.value)) : t('ohne Mandant');
+          const ok = await confirmDialog({
+            title: t('Zuordnungen passen nicht zu „{0}“', target),
+            message: h('div', {},
+              h('p', {}, t('{0} Zuordnungen in „{1}“ gehören zu einem anderen Mandanten und werden beim Verschieben entfernt:', check.total, space.name)),
+              h('div', { class: 'conflict-list' }, check.conflicts.slice(0, 30).map(c => h('div', {}, h('span', { class: 'mono' }, c.label), ' → ', `${t(c.what)} ${c.name}`)),
+                check.total > 30 ? h('div', { class: 'muted small' }, t('… und {0} weitere', check.total - 30)) : null),
+              h('p', { class: 'muted small' }, t('Alternativ abbrechen und die Einträge (Standort, Zone …) auf „gemeinsam“ stellen. Rückgängig ist jederzeit möglich (Strg+Z).'))),
+            confirmText: t('Zuordnungen entfernen und verschieben')
+          });
+          if (!ok) return;
+          return act(() => api('PUT', `${API}/spaces/${space.id}`, { ...values(), resolve: 'clear' }), t('Bereich verschoben, {0} Zuordnungen entfernt', check.total), done);
+        }
+      }
+      return act(() => api('PUT', `${API}/spaces/${space.id}`, values()), t('Bereich gespeichert'), done);
+    };
     const modal = openModal({ title: space ? t('Bereich bearbeiten') : t('Bereich anlegen'), body: h('div', {}, field(t('Name'), name),
       space?.is_template ? null : field(t('Mandant'), tenantSel),
       field(t('Beschreibung'), desc, t('Ein Bereich ist ein eigenständiger Adressraum (wie „Autonomous Network“ in EasyIP) – Netze dürfen sich zwischen Bereichen überschneiden.')),
-      h('div', { class: 'ipam-two' }, field(t('Standort'), loc), field('VRF', vrf)),
-      h('div', { class: 'ipam-two' }, field(t('VLAN-Gruppe'), group), field('ASN', asn)),
-      field(t('AD-Site'), site),
+      h('div', { class: 'ipam-two' }, field(t('Standort'), refs.location_id), field('VRF', refs.vrf_id)),
+      h('div', { class: 'ipam-two' }, field(t('VLAN-Gruppe'), refs.vlan_group_id), field('ASN', refs.asn_id)),
+      field(t('AD-Site'), refs.ad_site_id),
       h('div', { class: 'help' }, t('Gilt für alle Netze des Bereichs, die selbst (oder über ein übergeordnetes Netz) nichts anderes haben.'))) });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Speichern'), save)));
     setTimeout(() => name.focus(), 50);
@@ -2606,8 +2718,8 @@ function createView(host, opts) {
     const vrf = refSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space }, 'vrf_id');
     let locPick = {};
     const locSel = locSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space, loc_mode: '', location_id: null }, b => { locPick = b; });
-    const cfs = cfInputs(node, 'nets');
-    const zone = zoneSelect(node);
+    const cfs = cfInputs(node, 'nets', holderOf(node || space));
+    const zone = zoneSelect(node, holderOf(node || space));
     const edges = h('input', { type: 'checkbox', checked: !!node?.edges_usable });
     // Anlegen in einem Netz: statt einem Netz gleich mehrere Unternetze (wie „Aufteilen“)
     const parentNet = !node && context?.kind === 'net' && context.prefix < context.fam.bits ? context : null;
@@ -2721,8 +2833,8 @@ function createView(host, opts) {
     const cVlan = input(pa.vlan_id || '', { type: 'number', min: 1, max: 4094, placeholder: t('z. B. 110') });
     const cStep = input('', { type: 'number', min: 0, max: 1000, placeholder: t('z. B. 10') });
     const cVname = input(pa.vlan_name || '', { placeholder: t('z. B. Clients') });
-    const cZone = zoneSelect({ zone_id: pa.zone_id ?? null });
-    const cVrf = selectEl([['', inheritText({ kind: 'net', parent: node, space: node.space }, 'vrf_id')], ...refOptions('vrf_id')], String(pa.vrf_id ?? ''));
+    const cZone = zoneSelect({ zone_id: pa.zone_id ?? null }, holderOf(node));
+    const cVrf = selectEl([['', inheritText({ kind: 'net', parent: node, space: node.space }, 'vrf_id')], ...refOptions('vrf_id', holderOf(node))], String(pa.vrf_id ?? ''));
     let cLoc = pa.location_ref !== undefined ? { location_ref: pa.location_ref, location_ids: pa.location_ids } : {};
     const cLocSel = locSelect({ kind: 'net', parent: node, space: node.space, loc_mode: '', location_id: null }, b => { cLoc = b; });
     if (pa.location_ref && !String(pa.location_ref).startsWith('multi')) cLocSel.value = String(pa.location_ref);

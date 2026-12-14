@@ -6,7 +6,8 @@ import {
 } from '../../public/ipcore.js';
 import { transaction } from './tx.js';
 import { createExtras } from './extras.js';
-import { T } from './i18n.js';
+import { createTenancy } from './tenancy.js';
+import { T, raw } from './i18n.js';
 
 export const NET_STATUS = ['free', 'planned', 'reserved', 'assigned'];
 export const ADDR_STATUS = ['used', 'reserved', 'dhcp'];
@@ -54,7 +55,7 @@ export function createStore(db, hooks = {}) {
     spaces: db.prepare('SELECT id, name, description, sort, is_template, vlan_group_id, asn_id, ad_site_id, location_id, vrf_id, tenant_id FROM spaces ORDER BY is_template, sort, id'),
     space: db.prepare('SELECT * FROM spaces WHERE id = ?'),
     nets: db.prepare(`SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway, vlan_group_id, asn_id, ad_site_id,
-      location_id, loc_mode, vrf_id, custom, origin_id, edges_usable, zone_id, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix`),
+      location_id, loc_mode, vrf_id, custom, origin_id, edges_usable, zone_id, tenant_id, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix`),
     net: db.prepare('SELECT * FROM nets WHERE id = ?'),
     netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
     inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
@@ -68,7 +69,8 @@ export function createStore(db, hooks = {}) {
     logTrim: db.prepare('DELETE FROM log WHERE id < (SELECT MIN(id) FROM (SELECT id FROM log ORDER BY id DESC LIMIT 5000))')
   };
 
-  const extras = createExtras(db, { fail });
+  const tenancy = createTenancy(db, { fail });
+  const extras = createExtras(db, { fail, tenancy });
   const log = (action, detail) => {
     q.log.run(now(), action, detail);
     hooks.onLog?.(action, detail);
@@ -135,6 +137,8 @@ export function createStore(db, hooks = {}) {
       gateway: 'gateway' in body ? str(body.gateway, 60) : current.gateway ?? '',
       ...refAttrs(body, current)
     };
+    // Mandant: nur gemeinsame oder eigene VLAN-Gruppen, ASNs, AD-Sites, VRFs (Vorlagen sind frei)
+    if (spaceId && !tenancy.isTemplateSpace(spaceId)) tenancy.checkRefs(tenancy.spaceTenant(spaceId), attrs);
     if (attrs.gateway) {
       const gw = parseAddr(attrs.gateway);
       if (!gw || gw.fam !== fam || (gw.value & maskOf(fam, prefix)) !== network) fail(T('Gateway muss eine Adresse in diesem Netz sein'));
@@ -160,20 +164,43 @@ export function createStore(db, hooks = {}) {
     if (!name) fail(T('Name fehlt'));
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM spaces').get().m ?? 0) + 1;
     const r = refAttrs(body);
+    const tenant = tenancy.tenantRef(body.tenant_id);
+    const loc = spaceLocation(body);
+    tenancy.checkRefs(tenant, { ...r, location_id: loc });
     const info = db.prepare('INSERT INTO spaces (name, description, sort, vlan_group_id, asn_id, ad_site_id, vrf_id, location_id, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(name, text(body.description), sort, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id, spaceLocation(body), refOf(body, 'tenant_id', {}, 'tenants', 'Mandant'));
+      .run(name, text(body.description), sort, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id, loc, tenant);
     log('Bereich angelegt', name);
     return q.space.get(Number(info.lastInsertRowid));
   }
 
-  function updateSpace(id, body) {
+  // Was passt nicht mehr, wenn der Bereich zu Mandant "tenantId" wechselt?
+  function tenantCheck(id, tenantId) {
     const space = requireSpace(id);
+    const to = tenancy.tenantRef(tenantId);
+    const list = (space.tenant_id ?? null) === to ? [] : tenancy.spaceConflicts(space.id, to);
+    return { conflicts: list.slice(0, 200).map(c => ({ label: String(c.label), what: c.what, name: c.name })), total: list.length };
+  }
+
+  // Mandant wechseln: unpassende Zuordnungen verhindern das, außer resolve = 'clear' (dann werden sie entfernt)
+  function updateSpace(id, body) {
+    let space = requireSpace(id);
     const name = 'name' in body ? str(body.name) : space.name;
     if (!name) fail(T('Name fehlt'));
+    const tenant = 'tenant_id' in body && !space.is_template ? tenancy.tenantRef(body.tenant_id) : space.tenant_id ?? null;
+    if (tenant !== (space.tenant_id ?? null)) {
+      const conflicts = tenancy.spaceConflicts(space.id, tenant);
+      if (conflicts.length && body.resolve !== 'clear') {
+        fail(T('{0} Zuordnungen in „{1}“ gehören zu einem anderen Mandanten (z. B. {2}) – entfernen oder vorher ändern', conflicts.length, raw(space.name), raw(conflicts.slice(0, 3).map(c => `${c.label}: ${c.ref}`).join('; '))));
+      }
+      if (conflicts.length) tenancy.clearConflicts(conflicts);
+      space = requireSpace(space.id);
+    }
     const r = refAttrs(body, space);
+    const loc = spaceLocation(body, space);
+    if (!space.is_template) tenancy.checkRefs(tenant, { ...r, location_id: loc });
     db.prepare('UPDATE spaces SET name = ?, description = ?, vlan_group_id = ?, asn_id = ?, ad_site_id = ?, vrf_id = ?, location_id = ?, tenant_id = ? WHERE id = ?')
       .run(name, 'description' in body ? text(body.description) : space.description, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id,
-        spaceLocation(body, space), refOf(body, 'tenant_id', space, 'tenants', 'Mandant'), space.id);
+        loc, tenant, space.id);
     if (Number.isInteger(body.sort)) db.prepare('UPDATE spaces SET sort = ? WHERE id = ?').run(body.sort, space.id);
     log(name !== space.name ? 'Bereich umbenannt' : 'Bereich geändert', name !== space.name ? `${space.name} → ${name}` : name);
     return q.space.get(space.id);
@@ -688,9 +715,9 @@ export function createStore(db, hooks = {}) {
 
   return {
     // Bausteine für Erweiterungen (Vorlagen, Prüfungen)
-    internal: { fail, log, requireNet, requireAddress, famOf, bigOf, insertNet, insideOf, applyUpdate, applyAddress, netAttrs, now },
+    internal: { fail, log, tenancy, requireNet, requireAddress, famOf, bigOf, insertNet, insideOf, applyUpdate, applyAddress, netAttrs, now },
     dump, logList, note: log,
-    createSpace, updateSpace, removeSpace,
+    createSpace, updateSpace, tenantCheck, removeSpace,
     createNet, updateNet, updateMany, removeNet, removeMany, removeChildren, split, merge, copyStructure,
     createAddress, addAddresses, updateAddress, updateAddresses, removeAddress, removeAddresses,
     importCsv, exportCsv,

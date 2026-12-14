@@ -657,7 +657,7 @@ details.more-fields > summary { cursor: pointer; font-size: 12.5px; color: var(-
 .seg.lang-seg button { padding: 4px 8px; font-size: 11.5px; letter-spacing: 0.04em; }
 
 /* Tabellen: fixierte Spaltenköpfe (relativ zum scrollenden Detailbereich), Filter, Sortierung, Seiten */
-.ipam-table-wrap { overflow: visible; overflow-x: clip; }
+.ipam-table-wrap { overflow: visible; }
 .ipam-detail .ipam-table th { top: -16px; }
 .ipam-detail .ipam-table tr.bulk-row td { position: sticky; top: 17px; z-index: 1; background: color-mix(in srgb, var(--accent) 14%, var(--ipam-solid, #151920)); }
 .ipam-table th.sortable { cursor: pointer; user-select: none; }
@@ -776,3 +776,11 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .ipam-overlay.narrow .ipam-toolbar.tight .ipam-tb { padding: 6px 5px; }
 .ipam-overlay.narrow .ipam-title > span { display: none; }
 .ipam-overlay.narrow .ipam-head { gap: 8px; }
+
+/* Mandanten-Ansicht oben */
+.tenant-pick { width: auto; max-width: 190px; flex: none; padding: 6px 28px 6px 10px; font-size: 13px; border-radius: 10px; }
+.tenant-pick.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background-color: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ipam-overlay.narrow .tenant-pick { max-width: 130px; }
+.conflict-list { max-height: 260px; overflow: auto; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.2); }
+.tpl-tenant { width: auto; margin-right: 8px; }
+.ipam-table col.c-tenant { width: 170px; }

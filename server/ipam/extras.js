@@ -11,7 +11,7 @@ import { T } from './i18n.js';
 
 const LOC_MODES = ['', 'none', 'multi'];
 
-export function createExtras(db, { fail }) {
+export function createExtras(db, { fail, tenancy }) {
   const fields = () => db.prepare('SELECT * FROM custom_fields ORDER BY sort, id').all();
   const requireLocation = id => db.prepare('SELECT * FROM locations WHERE id = ?').get(Number(id)) || fail(T('Standort nicht gefunden'));
 
@@ -45,10 +45,17 @@ export function createExtras(db, { fail }) {
   }
 
   // "cf:<key>"-Werte in das vorhandene JSON übernehmen
-  function customOf(body, cur, target) {
+  function customOf(body, cur, target, holderTenant) {
     const keys = Object.keys(body).filter(k => k.startsWith('cf:'));
     if (!keys.length) return null;
     const defs = new Map(fields().filter(f => f.target === target || f.target === 'both').map(f => [f.key, f]));
+    // Felder eines Mandanten gelten nur in dessen Bereichen
+    for (const k of keys) {
+      const def = defs.get(k.slice(3));
+      if (def && holderTenant !== undefined && String(body[k] ?? '').trim() !== '' && !tenancy.compatible(holderTenant, def.tenant_id ?? null)) {
+        fail(T('Feld „{0}“ gehört zu Mandant „{1}“', def.name, tenancy.tenantName(def.tenant_id)));
+      }
+    }
     let data = {};
     try { data = JSON.parse(cur.custom || '{}') || {}; } catch { data = {}; }
     for (const k of keys) {
@@ -63,8 +70,11 @@ export function createExtras(db, { fail }) {
   // tbl: 'nets' | 'addresses'. userEdit: Änderung durch den Benutzer -> Eintrag gehört nicht mehr der Integration
   function write(tbl, cur, body, { userEdit = true } = {}) {
     const kind = tbl === 'nets' ? 'net' : 'addr';
+    const template = tenancy.isTemplateSpace(cur.space_id);
+    const holder = template ? undefined : tenancy.spaceTenant(cur.space_id);
     const loc = locationOf(body);
-    const custom = customOf(body, cur, tbl);
+    if (loc && holder !== undefined) for (const id of [loc.location_id, ...loc.links].filter(Boolean)) tenancy.checkRef(holder, 'locations', id);
+    const custom = customOf(body, cur, tbl, holder);
     const sets = [];
     const vals = [];
     if (loc) {
@@ -80,8 +90,11 @@ export function createExtras(db, { fail }) {
     if (tbl === 'nets' && 'zone_id' in body) {
       const z = body.zone_id === null || body.zone_id === '' || body.zone_id === undefined ? null : Number(body.zone_id);
       if (z !== null && !db.prepare('SELECT 1 FROM zones WHERE id = ?').get(z)) fail(T('Sicherheitszone nicht gefunden'));
+      if (holder !== undefined) tenancy.checkRef(holder, 'zones', z);
       sets.push('zone_id = ?'); vals.push(z);
     }
+    // Vorlagen: Mandant der Vorlage (leer = für alle Mandanten)
+    if (tbl === 'nets' && template && 'tenant_id' in body) { sets.push('tenant_id = ?'); vals.push(tenancy.tenantRef(body.tenant_id)); }
     if (userEdit && cur.origin_id) sets.push('origin_id = NULL');
     if (sets.length) db.prepare(`UPDATE ${tbl} SET ${sets.join(', ')} WHERE id = ?`).run(...vals, cur.id);
   }

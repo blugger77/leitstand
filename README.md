@@ -185,6 +185,9 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 **Nur angemeldet sichtbar** – auch wenn `PUBLIC_VIEW` die Startseite öffentlich macht.
 
 - **Mandanten** (z. B. Firma A, Privat, Produktion) fassen Bereiche zusammen – im Baum Mandant › Bereich › IPv4/IPv6 › Netze; optional
+  - Mandanten-Ansicht oben: alle Ansichten zeigen nur den gewählten Mandanten plus gemeinsame Einträge
+  - Standorte, VLAN-Gruppen, ASNs, AD-Sites, VRFs, Zonen, eigene Felder und Vorlagen: pro Mandant oder gemeinsam (`tenant_id`, leer = gemeinsam);
+    der Server prüft, dass nur eigene oder gemeinsame Einträge verwendet werden, und listet beim Verschieben eines Bereichs unpassende Zuordnungen
 - **Bereiche** = eigenständige Adressräume (wie „Autonomous Network“), Netze dürfen sich zwischen Bereichen überschneiden
 - **Netz anlegen**, **Aufteilen** (alle / ausgewählte / eingegebene Unternetze, jede Zeile wird geprüft),
   **Freie Bereiche anlegen** (Lücken als Netze erfassen), **Zusammenführen** (mit „Unternetze behalten“)
@@ -268,7 +271,7 @@ Aufbau – bewusst vom Rest getrennt, damit man es später herauslösen kann:
 
 | Teil | Ort | Kopplung an Leitstand |
 |---|---|---|
-| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `registry.js` Mandanten/Zonen/VLANs/ASNs/AD-Sites/Standorte/VRFs/Felder, `extras.js` Standort-Zuordnung/Zone/eigene Felder, `sync/` Integrationen + Zeitpläne) | `createIpamModule({ dataDir, secrets, http })` + eine Zeile `app.use('/api/ipam', requireAuth, …)`; `secrets` (verschlüsseln) und `http` (requestJson) stellt der Gastgeber bereit |
+| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `tenancy.js` Mandanten-Regeln, `registry.js` Mandanten/Zonen/VLANs/ASNs/AD-Sites/Standorte/VRFs/Felder, `extras.js` Standort-Zuordnung/Zone/eigene Felder, `sync/` Integrationen + Zeitpläne) | `createIpamModule({ dataDir, secrets, http })` + eine Zeile `app.use('/api/ipam', requireAuth, …)`; `secrets` (verschlüsseln) und `http` (requestJson) stellt der Gastgeber bereit |
 | Oberfläche | `public/ipam/` (`ipam.js` Netze, `registry-ui.js` Verwaltungen, `sync-ui.js` Abgleich, `help.js` + `HILFE.md` Anleitung, eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
 | Rechnen | `public/ipcore.js` | gemeinsam mit dem Subnetz-Rechner |
 

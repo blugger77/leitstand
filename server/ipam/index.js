@@ -78,10 +78,12 @@ const SCHEMA = `
 // Spalten, die nach der ersten Version dazugekommen sind
 const COLUMNS = {
   spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER', tenant_id: 'INTEGER' },
+  vlan_groups: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER' }, vrfs: { tenant_id: 'INTEGER' },
+  zones: { tenant_id: 'INTEGER' }, custom_fields: { tenant_id: 'INTEGER' },
   nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
     location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", vrf_id: 'INTEGER', custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER',
-    edges_usable: 'INTEGER NOT NULL DEFAULT 0', zone_id: 'INTEGER' },
-  asns: { stages: "TEXT NOT NULL DEFAULT ''" },
+    edges_usable: 'INTEGER NOT NULL DEFAULT 0', zone_id: 'INTEGER', tenant_id: 'INTEGER' },
+  asns: { stages: "TEXT NOT NULL DEFAULT ''", tenant_id: 'INTEGER' },
   asn_links: { proto: "TEXT NOT NULL DEFAULT ''", routes: "TEXT NOT NULL DEFAULT ''", policy_in: "TEXT NOT NULL DEFAULT ''", policy_out: "TEXT NOT NULL DEFAULT ''" },
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
@@ -251,6 +253,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   router.get('/log', read(req => store.logList(req.query.limit)));
   router.post('/spaces', route(req => store.createSpace(body(req))));
   router.put('/spaces/:id', route(req => store.updateSpace(req.params.id, body(req))));
+  router.get('/spaces/:id/tenant-check', read(req => store.tenantCheck(req.params.id, req.query.tenant_id)));
   router.delete('/spaces/:id', route(req => store.removeSpace(req.params.id)));
   router.post('/nets', route(req => store.createNet(body(req))));
   router.post('/nets/bulk', route(req => store.updateMany(body(req).items)));

@@ -135,7 +135,10 @@ export function parseAsn(v) {
 }
 
 export function createRegistry(db, store) {
-  const { fail, log, now } = store.internal;
+  const { fail, log, now, tenancy } = store.internal;
+  // Mandant aus dem Request (leer = gemeinsam); Namen müssen nur innerhalb eines Mandanten (und gegenüber Gemeinsamem) eindeutig sein
+  const tenantIn = (body, cur = {}) => ('tenant_id' in body ? tenancy.tenantRef(body.tenant_id) : cur.tenant_id ?? null);
+  const SCOPE = '(tenant_id IS ? OR tenant_id IS NULL OR ? IS NULL)';
 
   // ---------- VLAN-Gruppen ----------
 
@@ -145,7 +148,7 @@ export function createRegistry(db, store) {
     const name = str(body.name);
     if (!name) fail(T('Name fehlt'));
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM vlan_groups').get().m ?? 0) + 1;
-    const id = Number(db.prepare('INSERT INTO vlan_groups (name, description, sort) VALUES (?, ?, ?)').run(name, text(body.description), sort).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO vlan_groups (name, description, sort, tenant_id) VALUES (?, ?, ?, ?)').run(name, text(body.description), sort, tenantIn(body)).lastInsertRowid);
     log('VLAN-Gruppe angelegt', name);
     return requireGroup(id);
   }
@@ -155,6 +158,7 @@ export function createRegistry(db, store) {
     const name = 'name' in body ? str(body.name) : g.name;
     if (!name) fail(T('Name fehlt'));
     db.prepare('UPDATE vlan_groups SET name = ?, description = ? WHERE id = ?').run(name, 'description' in body ? text(body.description) : g.description, g.id);
+    tenancy.setTenant('vlan_groups', g, tenantIn(body, g));
     log('VLAN-Gruppe geändert', name);
     return requireGroup(g.id);
   }
@@ -274,11 +278,12 @@ export function createRegistry(db, store) {
       name: 'name' in body ? str(body.name, 100) : cur.name ?? '',
       description: 'description' in body ? text(body.description) : cur.description ?? '',
       status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active',
-      stages: 'stages' in body ? stagesOf(body.stages) : cur.stages ?? ''
+      stages: 'stages' in body ? stagesOf(body.stages) : cur.stages ?? '',
+      tenant_id: tenantIn(body, cur)
     };
     if (!a.asn) fail(T('Ungültige AS-Nummer (1–4294967295, auch „AS65001“ oder „1.10“)'));
     // Dieselbe AS-Nummer darf mehrfach vorkommen (z. B. Meraki-Areas), muss dann aber am Namen unterscheidbar sein
-    const dup = db.prepare('SELECT id FROM asns WHERE asn = ? AND lower(name) = lower(?) AND id != ?').get(a.asn, a.name, cur.id ?? -1);
+    const dup = db.prepare(`SELECT id FROM asns WHERE asn = ? AND lower(name) = lower(?) AND id != ? AND ${SCOPE}`).get(a.asn, a.name, cur.id ?? -1, a.tenant_id, a.tenant_id);
     if (dup) fail(T('AS{0} mit diesem Namen gibt es bereits – mehrfach vergebene ASNs am Namen unterscheiden', a.asn));
     return a;
   }
@@ -286,12 +291,13 @@ export function createRegistry(db, store) {
   function writeAsn(cur, body) {
     const a = asnAttrs(body, cur);
     db.prepare('UPDATE asns SET asn = ?, name = ?, description = ?, status = ?, stages = ?, updated_at = ? WHERE id = ?').run(a.asn, a.name, a.description, a.status, a.stages, now(), cur.id);
+    tenancy.setTenant('asns', cur, a.tenant_id);
     return { ...cur, ...a };
   }
 
   function createAsn(body) {
     const a = asnAttrs(body);
-    const id = Number(db.prepare('INSERT INTO asns (asn, name, description, status, stages, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(a.asn, a.name, a.description, a.status, a.stages, now()).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO asns (asn, name, description, status, stages, tenant_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(a.asn, a.name, a.description, a.status, a.stages, a.tenant_id, now()).lastInsertRowid);
     if (body.upstream_id) linkAsn({ asn_id: id, upstream_id: body.upstream_id, kind: body.kind || 'transit' });
     log('ASN angelegt', asnLabel(a));
     return requireAsn(id);
@@ -333,23 +339,25 @@ export function createRegistry(db, store) {
       name: 'name' in body ? str(body.name, 63) : cur.name ?? '',
       description: 'description' in body ? text(body.description) : cur.description ?? '',
       location: 'location' in body ? str(body.location, 100) : cur.location ?? '',
-      status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active'
+      status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active',
+      tenant_id: tenantIn(body, cur)
     };
     if (!a.name) fail(T('Name fehlt'));
     if (!/^[A-Za-z0-9-]+$/.test(a.name)) fail(T('Site-Name nur mit Buchstaben, Ziffern und Bindestrich (wie im Active Directory)'));
-    if (db.prepare('SELECT 1 FROM ad_sites WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(T('AD-Site „{0}“ gibt es bereits', a.name));
+    if (db.prepare(`SELECT 1 FROM ad_sites WHERE lower(name) = lower(?) AND id != ? AND ${SCOPE}`).get(a.name, cur.id ?? -1, a.tenant_id, a.tenant_id)) fail(T('AD-Site „{0}“ gibt es bereits', a.name));
     return a;
   }
 
   function writeSite(cur, body) {
     const a = siteAttrs(body, cur);
     db.prepare('UPDATE ad_sites SET name = ?, description = ?, location = ?, status = ?, updated_at = ? WHERE id = ?').run(a.name, a.description, a.location, a.status, now(), cur.id);
+    tenancy.setTenant('ad_sites', cur, a.tenant_id);
     return { ...cur, ...a };
   }
 
   function createSite(body) {
     const a = siteAttrs(body);
-    const id = Number(db.prepare('INSERT INTO ad_sites (name, description, location, status, updated_at) VALUES (?, ?, ?, ?, ?)').run(a.name, a.description, a.location, a.status, now()).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO ad_sites (name, description, location, status, tenant_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(a.name, a.description, a.location, a.status, a.tenant_id, now()).lastInsertRowid);
     log('AD-Site angelegt', a.name);
     return requireSite(id);
   }
@@ -399,24 +407,29 @@ export function createRegistry(db, store) {
       status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active',
       vlan_group_id: 'vlan_group_id' in body ? refId(body.vlan_group_id, 'vlan_groups', 'VLAN-Gruppe') : cur.vlan_group_id ?? null,
       asn_id: 'asn_id' in body ? refId(body.asn_id, 'asns', 'ASN') : cur.asn_id ?? null,
-      ad_site_id: 'ad_site_id' in body ? refId(body.ad_site_id, 'ad_sites', 'AD-Site') : cur.ad_site_id ?? null
+      ad_site_id: 'ad_site_id' in body ? refId(body.ad_site_id, 'ad_sites', 'AD-Site') : cur.ad_site_id ?? null,
+      tenant_id: tenantIn(body, cur)
     };
     if (!a.name) fail(T('Name fehlt'));
-    if (db.prepare('SELECT 1 FROM locations WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(T('Standort „{0}“ gibt es bereits', a.name));
+    if (db.prepare(`SELECT 1 FROM locations WHERE lower(name) = lower(?) AND id != ? AND ${SCOPE}`).get(a.name, cur.id ?? -1, a.tenant_id, a.tenant_id)) fail(T('Standort „{0}“ gibt es bereits', a.name));
+    // Ein Standort darf nur gemeinsame bzw. eigene VLAN-Gruppen, ASNs und AD-Sites bündeln
+    tenancy.checkRefs(a.tenant_id, { vlan_group_id: a.vlan_group_id, asn_id: a.asn_id, ad_site_id: a.ad_site_id });
     return a;
   }
   const LOC_COLS = ['name', 'code', 'address', 'contact', 'description', 'status', 'vlan_group_id', 'asn_id', 'ad_site_id'];
+  // Mandant erst nach der Prüfung der Verwendung umstellen
 
   function writeLocation(cur, body) {
     const a = locationAttrs(body, cur);
     db.prepare(`UPDATE locations SET ${LOC_COLS.map(c => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...LOC_COLS.map(c => a[c]), now(), cur.id);
+    tenancy.setTenant('locations', cur, a.tenant_id);
     return { ...cur, ...a };
   }
 
   function createLocation(body) {
     const a = locationAttrs(body);
-    const id = Number(db.prepare(`INSERT INTO locations (${LOC_COLS.join(', ')}, updated_at) VALUES (${LOC_COLS.map(() => '?').join(', ')}, ?)`)
-      .run(...LOC_COLS.map(c => a[c]), now()).lastInsertRowid);
+    const id = Number(db.prepare(`INSERT INTO locations (${LOC_COLS.join(', ')}, tenant_id, updated_at) VALUES (${LOC_COLS.map(() => '?').join(', ')}, ?, ?)`)
+      .run(...LOC_COLS.map(c => a[c]), a.tenant_id, now()).lastInsertRowid);
     log('Standort angelegt', a.name);
     return requireLocation(id);
   }
@@ -458,25 +471,27 @@ export function createRegistry(db, store) {
     const a = {
       name: pick('name', 64), rd: pick('rd', 40), rt_import: pick('rt_import', 400), rt_export: pick('rt_export', 400),
       description: 'description' in body ? text(body.description) : cur.description ?? '',
-      status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active'
+      status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active',
+      tenant_id: tenantIn(body, cur)
     };
     if (!a.name) fail(T('Name fehlt'));
     if (a.rd && !RD_RE.test(a.rd)) fail(T('RD als ASN:Nummer oder IP:Nummer, z. B. 65000:10'));
     for (const rt of [a.rt_import, a.rt_export].join(',').split(/[,\s]+/).filter(Boolean)) if (!RD_RE.test(rt)) fail(T('Route-Target „{0}“ ungültig (z. B. 65000:10)', rt));
-    if (db.prepare('SELECT 1 FROM vrfs WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(T('VRF „{0}“ gibt es bereits', a.name));
-    if (a.rd && db.prepare('SELECT 1 FROM vrfs WHERE rd = ? AND id != ?').get(a.rd, cur.id ?? -1)) fail(T('RD {0} ist schon vergeben', a.rd));
+    if (db.prepare(`SELECT 1 FROM vrfs WHERE lower(name) = lower(?) AND id != ? AND ${SCOPE}`).get(a.name, cur.id ?? -1, a.tenant_id, a.tenant_id)) fail(T('VRF „{0}“ gibt es bereits', a.name));
+    if (a.rd && db.prepare(`SELECT 1 FROM vrfs WHERE rd = ? AND id != ? AND ${SCOPE}`).get(a.rd, cur.id ?? -1, a.tenant_id, a.tenant_id)) fail(T('RD {0} ist schon vergeben', a.rd));
     return a;
   }
 
   function writeVrf(cur, body) {
     const a = vrfAttrs(body, cur);
     db.prepare(`UPDATE vrfs SET ${VRF_COLS.map(c => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...VRF_COLS.map(c => a[c]), now(), cur.id);
+    tenancy.setTenant('vrfs', cur, a.tenant_id);
     return { ...cur, ...a };
   }
 
   function createVrf(body) {
     const a = vrfAttrs(body);
-    const id = Number(db.prepare(`INSERT INTO vrfs (${VRF_COLS.join(', ')}, updated_at) VALUES (${VRF_COLS.map(() => '?').join(', ')}, ?)`).run(...VRF_COLS.map(c => a[c]), now()).lastInsertRowid);
+    const id = Number(db.prepare(`INSERT INTO vrfs (${VRF_COLS.join(', ')}, tenant_id, updated_at) VALUES (${VRF_COLS.map(() => '?').join(', ')}, ?, ?)`).run(...VRF_COLS.map(c => a[c]), a.tenant_id, now()).lastInsertRowid);
     log('VRF angelegt', a.name);
     return requireVrf(id);
   }
@@ -516,7 +531,8 @@ export function createRegistry(db, store) {
       target: 'target' in body ? (FIELD_TARGETS.includes(body.target) ? body.target : 'nets') : cur.target ?? 'nets',
       type: 'type' in body ? (FIELD_TYPES.includes(body.type) ? body.type : 'text') : cur.type ?? 'text',
       options: 'options' in body ? String(body.options ?? '').split(',').map(o => o.trim()).filter(Boolean).join(', ').slice(0, 1000) : cur.options ?? '',
-      inherit: 'inherit' in body ? (body.inherit ? 1 : 0) : cur.inherit ?? 0
+      inherit: 'inherit' in body ? (body.inherit ? 1 : 0) : cur.inherit ?? 0,
+      tenant_id: tenantIn(body, cur)
     };
     if (!a.name) fail(T('Name fehlt'));
     if (a.type === 'select' && !a.options) fail(T('Auswahlwerte angeben, z. B. „Produktion, Test, Labor“'));
@@ -529,8 +545,8 @@ export function createRegistry(db, store) {
     let key = base;
     for (let i = 2; db.prepare('SELECT 1 FROM custom_fields WHERE key = ?').get(key); i++) key = `${base}_${i}`;
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM custom_fields').get().m ?? 0) + 1;
-    const id = Number(db.prepare('INSERT INTO custom_fields (key, name, target, type, options, inherit, sort) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(key, a.name, a.target, a.type, a.options, a.inherit, sort).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO custom_fields (key, name, target, type, options, inherit, sort, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(key, a.name, a.target, a.type, a.options, a.inherit, sort, a.tenant_id).lastInsertRowid);
     log('Eigenes Feld angelegt', a.name);
     return requireField(id);
   }
@@ -539,6 +555,7 @@ export function createRegistry(db, store) {
     const f = requireField(id);
     const a = fieldAttrs(body, f);
     db.prepare('UPDATE custom_fields SET name = ?, target = ?, type = ?, options = ?, inherit = ? WHERE id = ?').run(a.name, a.target, a.type, a.options, a.inherit, f.id);
+    tenancy.setTenant('custom_fields', f, a.tenant_id);
     if (Number.isInteger(body.sort)) db.prepare('UPDATE custom_fields SET sort = ? WHERE id = ?').run(body.sort, f.id);
     log('Eigenes Feld geändert', a.name);
     return requireField(f.id);
@@ -609,6 +626,8 @@ export function createRegistry(db, store) {
     transaction(db, () => {
       if (mode === 'all') db.prepare('DELETE FROM spaces WHERE tenant_id = ?').run(tn.id);
       else db.prepare('UPDATE spaces SET tenant_id = NULL WHERE tenant_id = ?').run(tn.id);
+      // Seine Standorte, VLAN-Gruppen, ASNs … und Vorlagen werden gemeinsam
+      for (const t of ['vlan_groups', 'asns', 'ad_sites', 'locations', 'vrfs', 'zones', 'custom_fields', 'nets']) db.prepare(`UPDATE ${t} SET tenant_id = NULL WHERE tenant_id = ?`).run(tn.id);
       db.prepare('DELETE FROM tenants WHERE id = ?').run(tn.id);
     });
     log(mode === 'all' ? 'Mandant samt Bereichen gelöscht' : 'Mandant gelöscht', tn.name);
@@ -624,25 +643,27 @@ export function createRegistry(db, store) {
       name: 'name' in body ? str(body.name, 64) : cur.name ?? '',
       color: 'color' in body ? str(body.color, 20) : cur.color ?? '',
       level: 'level' in body ? str(body.level, 40) : cur.level ?? '',
-      description: 'description' in body ? text(body.description) : cur.description ?? ''
+      description: 'description' in body ? text(body.description) : cur.description ?? '',
+      tenant_id: tenantIn(body, cur)
     };
     if (!a.name) fail(T('Name fehlt'));
     if (a.color && !/^#[0-9a-f]{6}$/i.test(a.color)) fail(T('Farbe als #rrggbb angeben'));
-    if (db.prepare('SELECT 1 FROM zones WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(T('Zone „{0}“ gibt es bereits', a.name));
+    if (db.prepare(`SELECT 1 FROM zones WHERE lower(name) = lower(?) AND id != ? AND ${SCOPE}`).get(a.name, cur.id ?? -1, a.tenant_id, a.tenant_id)) fail(T('Zone „{0}“ gibt es bereits', a.name));
     return a;
   }
 
   function writeZone(cur, body) {
     const a = zoneAttrs(body, cur);
     db.prepare(`UPDATE zones SET ${ZONE_COLS.map(c => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...ZONE_COLS.map(c => a[c]), now(), cur.id);
+    tenancy.setTenant('zones', cur, a.tenant_id);
     return { ...cur, ...a };
   }
 
   function createZone(body) {
     const a = zoneAttrs(body);
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM zones').get().m ?? 0) + 1;
-    const id = Number(db.prepare(`INSERT INTO zones (${ZONE_COLS.join(', ')}, sort, updated_at) VALUES (${ZONE_COLS.map(() => '?').join(', ')}, ?, ?)`)
-      .run(...ZONE_COLS.map(c => a[c]), sort, now()).lastInsertRowid);
+    const id = Number(db.prepare(`INSERT INTO zones (${ZONE_COLS.join(', ')}, sort, tenant_id, updated_at) VALUES (${ZONE_COLS.map(() => '?').join(', ')}, ?, ?, ?)`)
+      .run(...ZONE_COLS.map(c => a[c]), sort, a.tenant_id, now()).lastInsertRowid);
     log('Sicherheitszone angelegt', a.name);
     return requireZone(id);
   }
@@ -746,6 +767,9 @@ export function createRegistry(db, store) {
     const up = requireAsn(body.upstream_id);
     const kind = LINK_KINDS.includes(body.kind) ? body.kind : 'transit';
     if (a.id === up.id) fail(T('Ein AS kann nicht sein eigener Upstream sein'));
+    if (a.tenant_id && up.tenant_id && a.tenant_id !== up.tenant_id) {
+      fail(T('AS{0} und AS{1} gehören zu verschiedenen Mandanten – verbinden lassen sich nur ASNs desselben Mandanten oder gemeinsame', a.asn, up.asn));
+    }
     if (db.prepare('SELECT 1 FROM asn_links WHERE (asn_id = ? AND upstream_id = ?) OR (asn_id = ? AND upstream_id = ?)').get(a.id, up.id, up.id, a.id)) {
       fail(T('Zwischen AS{0} und AS{1} gibt es bereits eine Verbindung', a.asn, up.asn));
     }

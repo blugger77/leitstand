@@ -47,6 +47,17 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
 - Spaces without a tenant are listed below – tenants are optional.
 - **Delete tenant:** either just the tenant (the spaces are kept, without tenant) or including all spaces, networks and addresses.
 
+**Tenant view:** next to the language at the top, choose “All tenants” or one tenant. All views – tree, locations, VLANs, ASNs (including the plan), AD sites, VRFs, zones, attributes, templates and reconciliation – then show only its entries and the **shared** ones.
+
+**Shared or per tenant:** locations, VLAN groups (with their VLANs), ASNs, AD sites, VRFs, zones, custom fields and templates have a tenant – or none, in which case they are **shared** by all (e.g. a data centre used by several companies, or public upstream ASNs such as AS3320). Set it in the dialog or in the “Tenant” column. New entries get the tenant of the current view.
+
+- A network of company A can only use entries of company A or shared ones – the selection fields only offer those. Spaces without tenant use shared entries only.
+- An entry can only be assigned to a tenant if no other tenant uses it – otherwise the message lists who still uses it.
+- ASNs of different tenants cannot be linked; shared ASNs (upstreams) can be linked with all.
+- **Moving a space** (edit space → tenant): if assignments in it do not fit the new tenant, the network plan lists them and removes them on request. Undo is possible.
+- Without VRF, overlaps only count within one tenant – two companies may use the same private networks.
+- An **integration** (reconcile) writes into one space and therefore belongs to that space's tenant.
+
 ## Tree and search
 
 - **Expand/collapse** with the arrow on the left or by double-clicking the row.
