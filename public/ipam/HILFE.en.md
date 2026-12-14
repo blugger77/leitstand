@@ -417,6 +417,10 @@ Without write permission, "read only" appears next to the tenant at the top and 
 - **Info fields:** gear in the info box, or move the fields directly.
 - The settings are per browser.
 
+### Transparency
+
+Under **Data → Settings → Transparency** (per browser): **hide the start page** while the network plan is open – then only the background video shows through, not tiles and search (default: on). Plus **opacity** and **glass blur** of the network plan and **dimming** and **blur** of the background – with live preview, Cancel restores the previous state. Independent of the settings of the rest of Leitstand.
+
 ## Keyboard shortcuts
 
 | Key | Effect |

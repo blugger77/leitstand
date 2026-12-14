@@ -16,15 +16,18 @@
   position: fixed; inset: 0; z-index: 44;
   display: grid; place-items: stretch;
   padding: 22px;
-  background: rgba(8, 10, 14, 0.55);
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  /* Abdunklung und Unschärfe des Hintergrunds: einstellbar (Einstellungen → Transparenz) */
+  background: rgba(8, 10, 14, var(--ipam-dim, 0.55));
+  backdrop-filter: blur(var(--ipam-bg-blur, 6px)); -webkit-backdrop-filter: blur(var(--ipam-bg-blur, 6px));
   opacity: 0; transition: opacity 0.2s;
 }
 .ipam-overlay.show { opacity: 1; }
 .ipam {
   display: flex; flex-direction: column; min-height: 0;
   border-radius: 20px; overflow: hidden;
-  background: var(--ipam-bg, rgba(20, 24, 31, max(var(--card-alpha, 0.5), 0.9)));
+  /* Deckkraft des Netzplans einstellbar: Farbe des Themas, mit Transparenz gemischt */
+  background: color-mix(in srgb, var(--ipam-bg, rgba(20, 24, 31, 0.97)) calc(var(--ipam-alpha, 1) * 100%), transparent);
+  backdrop-filter: blur(var(--ipam-panel-blur, 0px)); -webkit-backdrop-filter: blur(var(--ipam-panel-blur, 0px));
 }
 
 /* Kopfzeile mit Werkzeugleiste */
@@ -1072,3 +1075,11 @@ tr:hover .res-add { visibility: visible; }
 .dhcp-legend .sw:first-child { margin-left: 0; }
 .dhcp-legend .sw.dyn { background: color-mix(in srgb, var(--accent) 30%, transparent); border-top: 2px solid var(--accent); }
 .dhcp-legend .sw.res { background: color-mix(in srgb, var(--a-reserved) 55%, transparent); }
+
+/* Startseite hinter dem Netzplan ausblenden (nur das Hintergrund-Video bleibt sichtbar) */
+body.ipam-hide-page .shell, body.ipam-hide-page #edit-toggle, body.ipam-hide-page #user-btn, body.ipam-hide-page #editbar { opacity: 0; visibility: hidden; transition: opacity 0.2s, visibility 0s 0.2s; }
+/* Transparenz-Einstellungen */
+.ipam-range { display: grid; grid-template-columns: 1fr 64px; gap: 12px; align-items: center; }
+.ipam-range input[type=range] { width: 100%; accent-color: var(--accent); }
+.ipam-range output { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.ipam-set-title { margin: 18px 0 8px; }

@@ -423,6 +423,10 @@ Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpf
 - **Info-Felder:** Zahnrad im Info-Kasten oder die Felder direkt verschieben.
 - Die Einstellungen gelten pro Browser.
 
+### Transparenz
+
+Unter **Daten → Einstellungen → Transparenz** (je Browser): **Startseite ausblenden**, solange der Netzplan offen ist – dann scheint nur das Hintergrund-Video durch, nicht Kacheln und Suche (Standard: ein). Dazu **Deckkraft** und **Glas-Unschärfe** des Netzplans sowie **Abdunklung** und **Unschärfe** des Hintergrunds – mit Vorschau sofort, Abbrechen stellt den vorherigen Zustand wieder her. Unabhängig von den Einstellungen des übrigen Leitstands.
+
 ## Tastenkürzel
 
 | Taste | Wirkung |

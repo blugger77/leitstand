@@ -1956,6 +1956,12 @@ function createView(host, opts) {
   const THEME_KEY = 'leitstand.ipam.theme';
   const DENSE_KEY = 'leitstand.ipam.dense';
   const ZOOM_L_KEY = 'leitstand.ipam.zoom-left';
+  // Transparenz (je Browser): Deckkraft und Glas-Unschärfe des Netzplans, Abdunklung/Unschärfe des Hintergrunds, Startseite ausblenden
+  const LOOK = {
+    alpha: ['leitstand.ipam.alpha', '92'], panelBlur: ['leitstand.ipam.panel-blur', '12'],
+    dim: ['leitstand.ipam.bg-dim', '35'], bgBlur: ['leitstand.ipam.bg-blur', '0'], hidePage: ['leitstand.ipam.hide-page', '1']
+  };
+  const look = k => loadPref(LOOK[k][0], LOOK[k][1]);
   const ZOOM_R_KEY = 'leitstand.ipam.zoom-right';
   // Gedämpfte Farbthemen: [id, Name, Hintergrund, Text, Akzent]
   const THEMES = () => [
@@ -1978,6 +1984,11 @@ function createView(host, opts) {
     // Textgröße links (Baum) und rechts (Ansicht), in Prozent
     overlay.style.setProperty('--zoom-l', String(Number(loadPref(ZOOM_L_KEY, '100')) / 100));
     overlay.style.setProperty('--zoom-r', String(Number(loadPref(ZOOM_R_KEY, '100')) / 100));
+    overlay.style.setProperty('--ipam-alpha', String(Number(look('alpha')) / 100));
+    overlay.style.setProperty('--ipam-panel-blur', `${Number(look('panelBlur'))}px`);
+    overlay.style.setProperty('--ipam-dim', String(Number(look('dim')) / 100));
+    overlay.style.setProperty('--ipam-bg-blur', `${Number(look('bgBlur'))}px`);
+    document.body.classList.toggle('ipam-hide-page', !!instance && look('hidePage') === '1');
   }
   const PAGE_SIZES = [256, 512, 1024, 2048, 4096, 8192];
   const pageSize = () => { try { return Number(localStorage.getItem(PAGE_KEY)) || 4096; } catch { return 4096; } };
@@ -2349,6 +2360,15 @@ function createView(host, opts) {
     const dense = h('input', { type: 'checkbox', checked: loadPref(DENSE_KEY, '0') === '1' });
     const ZOOMS = [80, 90, 100, 110, 120, 130, 140].map(z => [String(z), `${z} %`]);
     const zoomBefore = [loadPref(ZOOM_L_KEY, '100'), loadPref(ZOOM_R_KEY, '100')];
+    const lookBefore = Object.fromEntries(Object.keys(LOOK).map(k => [k, look(k)]));
+    const setLook = (k, v) => { try { localStorage.setItem(LOOK[k][0], String(v)); } catch { /* egal */ } applyTheme(); };
+    const range = (k, min, max, step, unit) => {
+      const out = h('output', {}, `${look(k)} ${unit}`);
+      const el = h('input', { type: 'range', min, max, step, value: look(k) });
+      el.addEventListener('input', () => { out.textContent = `${el.value} ${unit}`; setLook(k, el.value); });
+      return h('div', { class: 'ipam-range' }, el, out);
+    };
+    const hidePage = h('input', { type: 'checkbox', checked: look('hidePage') === '1', onchange: e => setLook('hidePage', e.target.checked ? '1' : '0') });
     const zoomL = selectEl(ZOOMS, zoomBefore[0]);
     const zoomR = selectEl(ZOOMS, zoomBefore[1]);
     // Vorschau sofort
@@ -2367,12 +2387,23 @@ function createView(host, opts) {
       // Abbrechen/Schließen: Theme-Vorschau zurücknehmen
       onClose: () => {
         if (saved) return;
-        try { localStorage.setItem(THEME_KEY, before); localStorage.setItem(ZOOM_L_KEY, zoomBefore[0]); localStorage.setItem(ZOOM_R_KEY, zoomBefore[1]); } catch { /* egal */ }
+        try {
+          localStorage.setItem(THEME_KEY, before); localStorage.setItem(ZOOM_L_KEY, zoomBefore[0]); localStorage.setItem(ZOOM_R_KEY, zoomBefore[1]);
+          for (const [k, v] of Object.entries(lookBefore)) localStorage.setItem(LOOK[k][0], v);
+        } catch { /* egal */ }
         applyTheme();
       },
       body: h('div', {},
         field(t('Farbthema'), list, t('Gilt nur für den Netzplan in diesem Browser. Vorschau sofort, Abbrechen stellt das vorherige wieder her.')),
         h('label', { class: 'check-row' }, dense, h('span', {}, t('Kompakte Darstellung (mehr Zeilen auf einmal sichtbar)'))),
+        h('div', { class: 'section-title ipam-set-title' }, t('Transparenz')),
+        h('label', { class: 'check-row' }, hidePage, h('span', {}, t('Startseite ausblenden, solange der Netzplan offen ist (nur das Hintergrund-Video bleibt sichtbar)'))),
+        h('div', { class: 'ipam-two' },
+          field(t('Deckkraft des Netzplans'), range('alpha', 40, 100, 1, '%'), t('Weniger = das Hintergrund-Video scheint stärker durch.')),
+          field(t('Glas-Unschärfe des Netzplans'), range('panelBlur', 0, 30, 1, 'px'), t('Macht das Durchscheinende weich – Text bleibt gut lesbar.'))),
+        h('div', { class: 'ipam-two' },
+          field(t('Abdunklung des Hintergrunds'), range('dim', 0, 90, 1, '%')),
+          field(t('Unschärfe des Hintergrunds'), range('bgBlur', 0, 20, 1, 'px'))),
         h('div', { class: 'ipam-two' }, field(t('Textgröße links (Baum)'), zoomL), field(t('Textgröße rechts (Ansicht)'), zoomR)),
         field(t('Seitenweise ab'), size, t('Tabellen mit mehr Einträgen werden auf Seiten verteilt. Filter und Suche wirken immer auf alle Einträge.')))
     });
@@ -3892,6 +3923,7 @@ function createView(host, opts) {
     overlay.classList.remove('show');
     setTimeout(() => overlay.remove(), 200);
     instance = null;
+    document.body.classList.remove('ipam-hide-page'); // Startseite wieder zeigen
     setNumberLocale('de-AT'); // übriger Leitstand ist deutsch
   }
 

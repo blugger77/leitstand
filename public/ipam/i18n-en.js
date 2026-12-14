@@ -1732,5 +1732,13 @@ export default {
   'reserviert im Pool': 'reserved in pool',
   'davon {0} reserviert': 'of which {0} reserved',
   '{0} davon reserviert – für dynamische Geräte bleiben {1}': '{0} of them reserved – {1} remain for dynamic devices',
-  '{0} dynamisch vergeben, {1} reserviert im Pool': '{0} leased dynamically, {1} reserved in pool'
+  '{0} dynamisch vergeben, {1} reserviert im Pool': '{0} leased dynamically, {1} reserved in pool',
+  'Transparenz': 'Transparency',
+  'Startseite ausblenden, solange der Netzplan offen ist (nur das Hintergrund-Video bleibt sichtbar)': 'Hide the start page while the network plan is open (only the background video stays visible)',
+  'Deckkraft des Netzplans': 'Network plan opacity',
+  'Weniger = das Hintergrund-Video scheint stärker durch.': 'Less = the background video shows through more.',
+  'Glas-Unschärfe des Netzplans': 'Network plan glass blur',
+  'Macht das Durchscheinende weich – Text bleibt gut lesbar.': 'Softens what shows through – text stays readable.',
+  'Abdunklung des Hintergrunds': 'Background dimming',
+  'Unschärfe des Hintergrunds': 'Background blur'
 };
