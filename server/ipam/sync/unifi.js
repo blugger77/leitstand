@@ -118,8 +118,11 @@ export function createClient(cfg, { request }) {
     async networks() {
       const rows = await get('/rest/networkconf');
       const out = [];
+      const vlanOnly = [];
       for (const r of rows) {
         if (/^wan|vpn/i.test(String(r.purpose || ''))) continue;
+        // „Nur VLAN“ (Gateway ist nicht UniFi, z. B. OPNsense): kein Subnetz – nur Name und VLAN-ID
+        if (!r.ip_subnet && !(r.ipv6_interface_type === 'static' && r.ipv6_subnet)) { vlanOnly.push(`${r.name || '?'}${r.vlan ? ` (VLAN ${r.vlan})` : ''}`); continue; }
         for (const subnet of [r.ip_subnet, r.ipv6_interface_type === 'static' ? r.ipv6_subnet : null].filter(Boolean)) {
           const [ip, bitsRaw] = String(subnet).split('/');
           const a = parseAddr(ip);
@@ -132,7 +135,8 @@ export function createClient(cfg, { request }) {
           });
         }
       }
-      return { items: out };
+      const note = [`${out.length} mit Subnetz`, vlanOnly.length ? `${vlanOnly.length} nur VLAN ohne Subnetz (übersprungen): ${vlanOnly.slice(0, 8).join(', ')}${vlanOnly.length > 8 ? ' …' : ''}` : ''].filter(Boolean).join(' · ');
+      return { items: out, note };
     }
   };
 }
