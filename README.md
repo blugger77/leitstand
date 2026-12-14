@@ -185,6 +185,7 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 **Nur angemeldet sichtbar** – auch wenn `PUBLIC_VIEW` die Startseite öffentlich macht.
 
 - **Mandanten** (z. B. Firma A, Privat, Produktion) fassen Bereiche zusammen – im Baum Mandant › Bereich › IPv4/IPv6 › Netze; optional
+  - Mandanten **autark** (keine globalen Einträge) und „Globale Einträge zuordnen“ mit Vorschlag nach Verwendung
   - Mandanten-Ansicht oben: alle Ansichten zeigen nur den gewählten Mandanten plus globale Einträge („Global“ zeigt alles)
   - Standorte, VLAN-Gruppen, ASNs, AD-Sites, VRFs, Zonen, eigene Felder und Vorlagen: pro Mandant oder global (`tenant_id`, leer = global); VLANs eigener Mandant bzw. der ihrer Gruppe;
     der Server prüft, dass nur eigene oder globale Einträge verwendet werden, und listet beim Verschieben eines Bereichs unpassende Zuordnungen

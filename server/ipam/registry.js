@@ -2,7 +2,7 @@
 // VLANs sind in Gruppen organisiert (z. B. je Standort/Switch-Domäne), dieselbe VLAN-ID darf es in
 // verschiedenen Gruppen geben. ASNs haben Beziehungen: Transit (Upstream → dahinterliegendes AS) oder Peering.
 import { transaction } from './tx.js';
-import { T } from './i18n.js';
+import { T, raw } from './i18n.js';
 
 export const VLAN_STATUS = ['active', 'planned', 'reserved', 'deprecated'];
 export const ASN_STATUS = ['active', 'planned', 'reserved', 'deprecated'];
@@ -619,7 +619,7 @@ export function createRegistry(db, store) {
     if (!name) fail(T('Name fehlt'));
     if (db.prepare('SELECT 1 FROM tenants WHERE lower(name) = lower(?)').get(name)) fail(T('Mandant „{0}“ gibt es bereits', name));
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM tenants').get().m ?? 0) + 1;
-    const id = Number(db.prepare('INSERT INTO tenants (name, description, sort) VALUES (?, ?, ?)').run(name, text(body.description), sort).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO tenants (name, description, sort, autark) VALUES (?, ?, ?, ?)').run(name, text(body.description), sort, body.autark ? 1 : 0).lastInsertRowid);
     log('Mandant angelegt', name);
     return requireTenant(id);
   }
@@ -630,6 +630,16 @@ export function createRegistry(db, store) {
     if (!name) fail(T('Name fehlt'));
     if (db.prepare('SELECT 1 FROM tenants WHERE lower(name) = lower(?) AND id != ?').get(name, tn.id)) fail(T('Mandant „{0}“ gibt es bereits', name));
     db.prepare('UPDATE tenants SET name = ?, description = ? WHERE id = ?').run(name, 'description' in body ? text(body.description) : tn.description, tn.id);
+    // Autark: keine globalen Einträge mehr – nur möglich, wenn der Mandant keine verwendet
+    if ('autark' in body && !!body.autark !== !!tn.autark) {
+      if (body.autark) {
+        const used = tenancy.globalsUsedBy(tn.id);
+        if (used.length) {
+          fail(T('„{0}“ verwendet noch {1} globale Einträge (z. B. {2}) – zuerst über „Globale Einträge zuordnen …“ dem Mandanten zuordnen', raw(name), used.length, raw(used.slice(0, 3).map(u => u.label).join(', '))));
+        }
+      }
+      db.prepare('UPDATE tenants SET autark = ? WHERE id = ?').run(body.autark ? 1 : 0, tn.id);
+    }
     if (Number.isInteger(body.sort)) db.prepare('UPDATE tenants SET sort = ? WHERE id = ?').run(body.sort, tn.id);
     log('Mandant geändert', name);
     return requireTenant(tn.id);
@@ -646,6 +656,24 @@ export function createRegistry(db, store) {
       db.prepare('DELETE FROM tenants WHERE id = ?').run(tn.id);
     });
     log(mode === 'all' ? 'Mandant samt Bereichen gelöscht' : 'Mandant gelöscht', tn.name);
+  }
+
+  // Globale Einträge Mandanten zuordnen: items = [{ table, id, tenant_id }] – alles oder nichts
+  const ASSIGN_TABLES = { locations: 'locations', vlan_groups: 'vlan_groups', vlans: 'vlans', asns: 'asns', ad_sites: 'ad_sites', vrfs: 'vrfs', zones: 'zones', custom_fields: 'custom_fields', templates: 'nets' };
+  function assignTenants(items) {
+    if (!Array.isArray(items) || !items.length) fail(T('Nichts ausgewählt'));
+    const done = transaction(db, () => items.slice(0, MAX_BULK * 4).map(it => {
+      const table = ASSIGN_TABLES[it?.table];
+      if (!table) fail(T('Unbekannte Art „{0}“', raw(String(it?.table))));
+      const row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(Number(it.id)) || fail(T('Eintrag nicht gefunden'));
+      const to = tenancy.tenantRef(it.tenant_id);
+      tenancy.setTenant(it.table, row, to);
+      // VLAN-Gruppe: ihre VLANs folgen
+      if (table === 'vlan_groups' && to !== null) db.prepare('UPDATE vlans SET tenant_id = ? WHERE group_id = ?').run(to, row.id);
+      return it;
+    }));
+    log('Globale Einträge zugeordnet', String(done.length));
+    return { assigned: done.length };
   }
 
   // ---------- Sicherheitszonen ----------
@@ -782,6 +810,11 @@ export function createRegistry(db, store) {
     const up = requireAsn(body.upstream_id);
     const kind = LINK_KINDS.includes(body.kind) ? body.kind : 'transit';
     if (a.id === up.id) fail(T('Ein AS kann nicht sein eigener Upstream sein'));
+    const at = a.tenant_id ?? null;
+    const ut = up.tenant_id ?? null;
+    if ((at === null && tenancy.isAutark(ut)) || (ut === null && tenancy.isAutark(at))) {
+      fail(T('Autarke Mandanten verbinden ihre ASNs nur mit eigenen ASNs, nicht mit globalen'));
+    }
     if (a.tenant_id && up.tenant_id && a.tenant_id !== up.tenant_id) {
       fail(T('AS{0} und AS{1} gehören zu verschiedenen Mandanten – verbinden lassen sich nur ASNs desselben Mandanten oder globale', a.asn, up.asn));
     }
@@ -840,7 +873,7 @@ export function createRegistry(db, store) {
     createLocation, updateLocation, updateLocations, removeLocations,
     createVrf, updateVrf, updateVrfs, removeVrfs,
     createField, updateField, removeField, clearField,
-    createTenant, updateTenant, removeTenant,
+    createTenant, updateTenant, removeTenant, assignTenants,
     createZone, updateZone, updateZones, removeZones,
     setLinks
   };

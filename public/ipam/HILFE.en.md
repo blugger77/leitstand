@@ -4,7 +4,9 @@ The network plan is the IP address management in Leitstand: plan, split and docu
 
 ## Overview
 
-At the top left you choose the area to work in:
+The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language and close. Below are the **actions** of the current view plus undo, templates, time machine, help and data.
+
+The views:
 
 | View | Purpose |
 | --- | --- |
@@ -58,6 +60,8 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
 - Without VRF, overlaps only count within one tenant – two companies may use the same private networks.
 - **VLANs** have their own tenant; inside a VLAN group with a tenant, the group's tenant applies.
 - In the ASN plan each AS shows at the bottom which tenant it belongs to, or “global”.
+- **Autonomous** (edit tenant): the tenant manages everything itself – it does not see or use global entries, and its ASNs only link to its own. It can only be switched on once the tenant no longer uses any global entries.
+- **Assign global entries …** (Data menu or at the tenant): list of all global entries with “Used by”. If only one tenant uses an entry, that tenant is suggested; “Apply all suggestions” does it in one step. Entries used by several tenants stay global.
 - An **integration** (reconcile) writes into one space and therefore belongs to that space's tenant.
 
 ## Tree and search

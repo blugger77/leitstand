@@ -78,6 +78,7 @@ const SCHEMA = `
 // Spalten, die nach der ersten Version dazugekommen sind
 const COLUMNS = {
   spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER', tenant_id: 'INTEGER' },
+  tenants: { autark: 'INTEGER NOT NULL DEFAULT 0' },
   vlan_groups: { tenant_id: 'INTEGER' }, vlans: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER' }, vrfs: { tenant_id: 'INTEGER' },
   zones: { tenant_id: 'INTEGER' }, custom_fields: { tenant_id: 'INTEGER' },
   nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
@@ -184,6 +185,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   router.put('/fields/:id', route(req => registry.updateField(req.params.id, body(req))));
   router.delete('/fields/:id', route(req => registry.removeField(req.params.id, req.query.mode)));
   router.post('/fields/:id/clear', route(req => registry.clearField(req.params.id)));
+  router.get('/tenants/globals', read(() => store.internal.tenancy.globals()));
+  router.post('/tenants/assign', route(req => registry.assignTenants(body(req).items)));
   router.post('/tenants', route(req => registry.createTenant(body(req))));
   router.put('/tenants/:id', route(req => registry.updateTenant(req.params.id, body(req))));
   router.delete('/tenants/:id', route(req => registry.removeTenant(req.params.id, req.query.mode === 'all' ? 'all' : 'keep')));

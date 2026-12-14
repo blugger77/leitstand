@@ -786,3 +786,17 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .ipam-table col.c-tenant { width: 170px; }
 .asn-plan .node text.owner { font: 10px system-ui, sans-serif; fill: var(--accent); }
 .asn-plan .node text.owner.global { fill: var(--muted); font-style: italic; }
+
+/* Kopfzeile zweizeilig: oben Kontext + Ansichten, darunter die Aktionen */
+.ipam-head { gap: 12px; padding: 10px 14px 10px 20px; }
+.ipam-bar { display: flex; align-items: center; padding: 6px 14px 6px 16px; border-bottom: 1px solid var(--line); background: rgba(0, 0, 0, 0.12); min-height: 46px; }
+.ipam-bar .ipam-toolbar { flex: 1; }
+.seg-sep { width: 1px; align-self: stretch; margin: 5px 4px; background: var(--line); }
+.scope-box { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); cursor: pointer; }
+.scope-box .tenant-pick { border: 0; background-color: transparent; padding: 4px 24px 4px 2px; font-weight: 500; max-width: 200px; }
+.scope-box.tenant { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.scope-badge { font-size: 10.5px; padding: 2px 7px; border-radius: 8px; color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+.scope-box.tenant .scope-badge { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.assign-table td { vertical-align: middle; }
+.assign-table .ref-sel { width: auto; min-width: 180px; margin-right: 6px; }
+.ipam-overlay.narrow .scope-badge { display: none; }

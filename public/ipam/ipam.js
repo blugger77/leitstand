@@ -234,7 +234,9 @@ function createView(host, opts) {
   let tenantView = (() => { try { return localStorage.getItem(TENANT_VIEW_KEY) || ''; } catch { return ''; } })();
   const viewTenantId = () => (tenantView ? Number(tenantView) : null);
   // Gemeinsame Einträge (ohne Mandant) sind immer sichtbar
-  const visibleTenant = tid => !tenantView || tid === null || tid === undefined || tid === Number(tenantView);
+  const isAutark = tid => !!(tid && model?.tenantById.get(tid)?.autark);
+  // Autarke Mandanten sehen keine globalen Einträge
+  const visibleTenant = tid => !tenantView || ((tid === null || tid === undefined) ? !isAutark(Number(tenantView)) : tid === Number(tenantView));
   const spaceVisible = sp => !!sp && (!tenantView || sp.is_template || sp.tenant_id === Number(tenantView));
   // Mandant, dessen Einträge ein Bereich/Netz/Adresse verwenden darf (undefined = keine Einschränkung, z. B. Vorlagen)
   const holderOf = node => {
@@ -243,9 +245,9 @@ function createView(host, opts) {
     if (sp?.is_template) return undefined;
     return sp ? sp.tenant_id ?? null : null;
   };
-  const fits = (holder, tid) => holder === undefined || tid === null || tid === undefined || tid === holder;
+  const fits = (holder, tid) => holder === undefined || ((tid === null || tid === undefined) ? !isAutark(holder) : tid === holder);
   const tenantNameOf = tid => (tid ? model.tenantById.get(tid)?.name || '?' : '');
-  const tenantOptions = () => [['', t('Global (alle Mandanten)')], ...model.tenants.map(x => [String(x.id), x.name])];
+  const tenantOptions = () => [['', t('Global (alle Mandanten)')], ...model.tenants.map(x => [String(x.id), x.autark ? t('{0} (autark)', x.name) : x.name])];
   let query = opts.query || '';
   let tab = null;
   let visible = [];
@@ -297,13 +299,21 @@ function createView(host, opts) {
       render();
     }
   });
+  // Kontext oben links: Global oder ein Mandant (farbig), autarke mit Marke
+  const scopeBadge = h('span', { class: 'scope-badge' });
+  const scopeBox = h('label', { class: 'scope-box' }, icon('mdi-domain', 'Mandant', 'sm'), tenantPick, scopeBadge);
   function paintTenantPick() {
     const list = model?.tenants || [];
+    scopeBox.hidden = !list.length;
+    const cur = tenantView ? list.find(x => String(x.id) === tenantView) : null;
+    scopeBox.classList.toggle('tenant', !!cur);
+    scopeBadge.textContent = cur ? (cur.autark ? t('autark') : t('+ global')) : t('alles');
+    scopeBadge.title = cur ? (cur.autark ? t('Autark: nur eigene Einträge, keine globalen') : t('Eigene Einträge und globale')) : t('Alle Mandanten und alle globalen Einträge');
     if (tenantView && !list.some(x => String(x.id) === tenantView)) tenantView = '';
-    tenantPick.hidden = !list.length;
     // Global = alles (auch Einträge ohne Mandant); darunter die Mandanten
     tenantPick.replaceChildren(h('option', { value: '' }, t('Global')),
       h('optgroup', { label: t('Mandanten') }, list.map(x => h('option', { value: String(x.id) }, x.name))));
+    tenantPick.title = t('Global zeigt alles. Ein Mandant zeigt nur seine Bereiche und Einträge – plus die globalen (mit „global“ markiert).');
     tenantPick.value = tenantView;
     tenantPick.classList.toggle('on', !!tenantView);
   }
@@ -318,9 +328,12 @@ function createView(host, opts) {
   const mainOther = h('div', { class: 'ipam-main other' });
   function paintModes() {
     paintTenantPick();
-    modeSeg.replaceChildren(...MODES.map(([id, label]) =>
+    // Gruppen: Netze | Verwaltung (Standorte … Zonen) | Attribute, Abgleich
+    const GROUP_START = new Set(['locations', 'fields']);
+    modeSeg.replaceChildren(...MODES.flatMap(([id, label]) => [
+      GROUP_START.has(id) ? h('span', { class: 'seg-sep' }) : null,
       h('button', { class: id === mode ? 'on' : '', onclick: () => setMode(id) }, label,
-        id === 'sync' && syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null)));
+        id === 'sync' && syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null)].filter(Boolean)));
     mainNets.hidden = mode !== 'nets';
     mainOther.hidden = mode === 'nets';
   }
@@ -331,8 +344,12 @@ function createView(host, opts) {
   }
   const overlay = h('div', { class: 'ipam-overlay' },
     h('div', { class: 'ipam glass' },
+      // Kopfzeile: oben Kontext (Mandant) und Ansichten, darunter die Aktionen der Ansicht
       h('div', { class: 'ipam-head' },
         h('div', { class: 'ipam-title' }, icon('mdi-lan', 'Netzplan', 'sm'), h('span', {}, t('Netzplan'))),
+        scopeBox,
+        modeSeg,
+        h('span', { class: 'tb-space' }),
         h('div', { class: 'seg lang-seg', title: t('Sprache') }, LANGS.map(([id, label, name]) => h('button', {
           class: lang() === id ? 'on' : '', title: name,
           onclick: () => {
@@ -343,10 +360,8 @@ function createView(host, opts) {
             setTimeout(() => openIpam(host, {}), 220);
           }
         }, label))),
-        tenantPick,
-        modeSeg,
-        toolbar,
         h('button', { class: 'icon-btn', title: t('Schließen (Esc)'), onclick: () => close() }, svgIcon('close'))),
+      h('div', { class: 'ipam-bar' }, toolbar),
       mainNets,
       mainOther));
   document.body.append(overlay);
@@ -881,7 +896,7 @@ function createView(host, opts) {
 
   // --- Mandant eines Verwaltungs-Eintrags (Standort, ASN …): gemeinsam oder ein Mandant ---
   function tenantCell(item, kind) {
-    const s = selectEl(tenantOptions(), String(item.tenant_id ?? ''));
+    const s = selectEl([['', t('global')], ...tenantOptions().slice(1)], String(item.tenant_id ?? ''));
     s.className = `ref-sel${item.tenant_id ? '' : ' inherited'}`;
     s.title = item.tenant_id ? t('Nur für Mandant {0}', tenantNameOf(item.tenant_id)) : t('Global – für alle Mandanten');
     s.addEventListener('click', e => e.stopPropagation());
@@ -1196,6 +1211,7 @@ function createView(host, opts) {
       { label: t('Export alle Adressen'), icon: 'mdi-file-delimited-outline', run: () => dl('addresses') },
       { sep: true },
       { label: t('Attribute (eigene Felder) …'), icon: 'mdi-form-textbox', run: () => setMode('fields') },
+      { label: t('Globale Einträge zuordnen …'), icon: 'mdi-domain-switch', on: model.tenants.length > 0, run: () => assignGlobalsDialog(viewTenantId()) },
       { label: t('Einstellungen: Farbthema, Dichte, Seitengröße'), icon: 'mdi-palette-outline', run: () => settingsDialog() },
       { label: t('Integrationen und Zeitpläne …'), icon: 'mdi-sync', run: () => setMode('sync') },
       { sep: true },
@@ -2474,11 +2490,13 @@ function createView(host, opts) {
             h('span', { class: 'chip' }, node.spaces.length === 1 ? t('1 Bereich') : t('{0} Bereiche', node.spaces.length)),
             h('span', { class: 'chip' }, netCount(nets)),
             h('span', { class: 'chip' }, t('{0} Adressen', addrs)),
+            node.autark ? h('span', { class: 'chip warn', title: t('Autark: nur eigene Einträge, keine globalen') }, t('autark')) : null,
             h('button', { class: 'btn small-btn', onclick: () => tenantDialog(node) }, t('Bearbeiten')))),
         node.description ? h('p', { class: 'ipam-desc' }, node.description) : null,
         h('div', { class: 'ipam-tabbar' },
           h('span', { class: 'section-title' }, t('Bereiche')),
           h('span', { class: 'tb-space' }),
+          h('button', { class: 'btn small-btn', onclick: () => assignGlobalsDialog(node.id) }, t('Globale Einträge zuordnen …')),
           h('button', { class: 'btn small-btn', onclick: () => spaceDialog(null, { tenant_id: node.id }) }, t('Bereich anlegen …'))),
         node.spaces.length
           ? h('div', { class: 'tenant-spaces' }, node.spaces.map(sp => h('button', { class: 'tenant-space', onclick: () => select(sp) },
@@ -2622,16 +2640,62 @@ function createView(host, opts) {
 
   // ---------- Bereich ----------
 
+  // Globale Einträge den Mandanten zuordnen – mit Vorschlag nach Verwendung (focus = Mandant, dessen Einträge zuerst)
+  const KIND_NAMES = () => ({ locations: t('Standort'), vlan_groups: t('VLAN-Gruppe'), vlans: 'VLAN', asns: 'ASN', ad_sites: t('AD-Site'), vrfs: 'VRF', zones: t('Sicherheitszone'), custom_fields: t('Feld'), templates: t('Vorlage') });
+  async function assignGlobalsDialog(focus = null) {
+    let list;
+    try { list = await api('GET', `${API}/tenants/globals`); } catch (err) { return toast(err.message, 'error'); }
+    if (!list.length) return toast(t('Es gibt keine globalen Einträge'));
+    const usedBy = g => (g.tenants.length ? g.tenants.map(x => (x === null ? t('ohne Mandant') : tenantNameOf(x))).join(', ') : t('nicht verwendet'));
+    // Sortierung: Vorschlag für den gewählten Mandanten zuerst, dann mit Vorschlag, dann Rest
+    const rank = g => (focus && g.tenants.includes(focus) ? 0 : g.suggest ? 1 : g.tenants.length ? 3 : 2);
+    list.sort((a, b) => rank(a) - rank(b) || a.table.localeCompare(b.table) || String(a.label).localeCompare(String(b.label)));
+    const rows = list.map(g => {
+      const sel = selectEl(tenantOptions(), String(g.suggest ?? ''));
+      sel.className = 'ref-sel';
+      const mixed = g.tenants.length > 1;
+      return {
+        g, sel,
+        el: h('tr', {},
+          h('td', { class: 'muted small' }, KIND_NAMES()[g.table] || g.table),
+          h('td', {}, g.label),
+          h('td', { class: `small${mixed ? ' warn-text' : ''}`, title: mixed ? t('Von mehreren Mandanten verwendet – bleibt global (oder vorher die Verwendung ändern)') : '' }, usedBy(g)),
+          h('td', {}, sel, g.suggest ? h('span', { class: 'chip tiny', title: t('Nur dieser Mandant verwendet den Eintrag') }, t('Vorschlag')) : null))
+      };
+    });
+    const suggested = rows.filter(r => r.g.suggest).length;
+    const m = openModal({
+      title: t('Globale Einträge zuordnen'), wide: 'xl',
+      body: h('div', {},
+        h('p', { class: 'muted small' }, t('Globale Einträge sieht jeder Mandant. Hier legst du fest, welche zu einem Mandanten gehören. Vorgeschlagen wird der Mandant, wenn nur er den Eintrag verwendet. Einträge, die mehrere Mandanten verwenden, müssen global bleiben, außer du änderst vorher die Verwendung.')),
+        h('div', { class: 'ipam-table-wrap tall' }, h('table', { class: 'ipam-table assign-table' },
+          h('thead', {}, h('tr', {}, [t('Art'), t('Eintrag'), t('Verwendet von'), t('Mandant')].map(x => h('th', {}, x)))),
+          h('tbody', {}, rows.map(r => r.el)))))
+    });
+    const apply = items => {
+      if (!items.length) return toast(t('Keine Änderung'), 'error');
+      act(() => api('POST', `${API}/tenants/assign`, { items }), r => t('{0} Einträge zugeordnet', r.assigned), () => { m.close(); return null; });
+    };
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' },
+      h('button', { class: 'btn left', disabled: !suggested, onclick: () => apply(rows.filter(r => r.g.suggest).map(r => ({ table: r.g.table, id: r.g.id, tenant_id: r.g.suggest }))) }, t('Alle Vorschläge übernehmen ({0})', suggested)),
+      h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')),
+      h('button', { class: 'btn primary', onclick: () => apply(rows.filter(r => r.sel.value).map(r => ({ table: r.g.table, id: r.g.id, tenant_id: Number(r.sel.value) }))) }, t('Auswahl übernehmen'))));
+  }
+
   function tenantDialog(tenant = null) {
     const name = input(tenant?.name, { placeholder: t('z. B. Firma A, Privat, Produktion') });
     const desc = h('textarea', { rows: 3 }, tenant?.description || '');
+    const autark = h('input', { type: 'checkbox', checked: !!tenant?.autark });
+    const values = () => ({ name: name.value, description: desc.value, autark: autark.checked });
     const save = () => act(
-      () => (tenant ? api('PUT', `${API}/tenants/${tenant.id}`, { name: name.value, description: desc.value }) : api('POST', `${API}/tenants`, { name: name.value, description: desc.value })),
+      () => (tenant ? api('PUT', `${API}/tenants/${tenant.id}`, values()) : api('POST', `${API}/tenants`, values())),
       tenant ? t('Mandant gespeichert') : t('Mandant angelegt'),
       r => { modal.close(); expanded.add(`t${r.id}`); return { type: 'tenant', id: r.id }; });
     const modal = openModal({
       title: tenant ? t('Mandant bearbeiten') : t('Mandant anlegen'),
-      body: h('div', {}, field(t('Name'), name), field(t('Beschreibung'), desc, t('Ein Mandant fasst Bereiche zusammen, z. B. je Firma oder Umgebung. Darunter z. B. ein Bereich für private und einer für öffentliche Adressen.')))
+      body: h('div', {}, field(t('Name'), name), field(t('Beschreibung'), desc, t('Ein Mandant fasst Bereiche zusammen, z. B. je Firma oder Umgebung. Darunter z. B. ein Bereich für private und einer für öffentliche Adressen.')),
+        h('label', { class: 'check-row' }, autark, h('span', {}, h('b', {}, t('Autark')), ' – ', t('verwaltet alles selbst: sieht und verwendet keine globalen Einträge (Standorte, VLANs, ASNs …). Vorher globale Einträge, die er verwendet, dem Mandanten zuordnen.'))),
+        tenant ? h('button', { class: 'btn small-btn', type: 'button', onclick: () => { modal.close(); assignGlobalsDialog(tenant.id); } }, t('Globale Einträge zuordnen …')) : null)
     });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Speichern'), save)));
     name.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });

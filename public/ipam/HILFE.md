@@ -4,7 +4,9 @@ Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen u
 
 ## Überblick
 
-Oben links wählst du den Bereich der Arbeit:
+Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache und Schließen. Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine, Hilfe und Daten.
+
+Die Ansichten:
 
 | Ansicht | Wofür |
 | --- | --- |
@@ -58,6 +60,8 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - Ohne VRF zählen Überschneidungen nur innerhalb eines Mandanten – zwei Firmen dürfen dieselben privaten Netze haben.
 - **VLANs** haben einen eigenen Mandanten; in einer VLAN-Gruppe mit Mandant gilt deren Mandant.
 - Im ASN-Plan steht unten in jedem AS, zu welchem Mandanten es gehört bzw. „global“.
+- **Autark** (Mandant bearbeiten): Der Mandant verwaltet alles selbst – er sieht und verwendet keine globalen Einträge, seine ASNs verbinden sich nur mit eigenen. Einschalten geht erst, wenn er keine globalen Einträge mehr verwendet.
+- **Globale Einträge zuordnen …** (Daten-Menü oder beim Mandanten): Liste aller globalen Einträge mit „Verwendet von“. Wird ein Eintrag nur von einem Mandanten verwendet, ist dieser vorgeschlagen; „Alle Vorschläge übernehmen“ erledigt das in einem Schritt. Einträge mehrerer Mandanten bleiben global.
 - Eine **Integration** (Abgleich) schreibt in einen Bereich und gehört damit zu dessen Mandanten.
 
 ## Baum und Suche
