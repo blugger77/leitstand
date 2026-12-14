@@ -59,6 +59,7 @@ export function createClient(cfg) {
     // targets: Adressen des Bereichs (vom Abgleich übergeben)
     async ptr({ targets = [] } = {}) {
       const out = [];
+      const resolved = []; // voller Name (bzw. leer = kein PTR) für die Spalte „DNS (aufgelöst)“
       let found = 0;
       let failed = 0;
       let lastErr = '';
@@ -68,10 +69,11 @@ export function createClient(cfg) {
           const t = queue.shift();
           try {
             const names = await resolver.resolvePtr(arpaOf(t.address));
+            resolved.push({ address: t.address, family: t.family, name: String(names?.[0] || '').replace(/\.$/, '') });
             const hostname = shapeName(names?.[0], cfg);
             if (hostname) { out.push({ address: t.address, family: t.family, source: 'ptr', mac: '', hostname, iface: '', fixed: false }); found++; }
           } catch (err) {
-            if (!NO_NAME.includes(err.code)) { failed++; lastErr = err.code || err.message; }
+            if (!NO_NAME.includes(err.code)) { failed++; lastErr = err.code || err.message; } else resolved.push({ address: t.address, family: t.family, name: '' });
           }
         }
       };
@@ -81,7 +83,7 @@ export function createClient(cfg) {
         // nichts zu prüfen: wenigstens die Erreichbarkeit testen
         try { await resolver.resolvePtr(arpaOf('127.0.0.1')); } catch (err) { if (!NO_NAME.includes(err.code)) throw new Error(`DNS-Server antwortet nicht (${err.code || err.message})`); }
       }
-      return { items: out, note: `${found} von ${targets.length} Adressen mit Namen${failed ? `, ${failed} ohne Antwort` : ''}` };
+      return { items: out, resolved, note: `${found} von ${targets.length} Adressen mit Namen${failed ? `, ${failed} ohne Antwort` : ''}` };
     },
   };
 }

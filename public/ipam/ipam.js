@@ -2572,7 +2572,7 @@ function createView(host, opts) {
   const probeNotes = () => [
     t('Läuft auf dem Leitstand-Server (Docker-Container), nicht in diesem Browser – Ping und Reverse-DNS aus dessen Netz.'),
     t('„offline“ heißt nur: keine Antwort auf Ping. Viele Geräte (Windows, Handys, manches IoT) antworten grundsätzlich nicht, oder die Firewall blockt ICMP zwischen VLANs. Ob ein Gerät da ist, zeigen DHCP-Leases, ARP und UniFi im Abgleich verlässlicher.'),
-    t('„DNS (aufgelöst)“ fragt den DNS-Server des Containers und ist nur Anzeige. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit eigenen DNS-Servern, „Domain abschneiden“ und Vorrang).')
+    t('„DNS (aufgelöst)“ zeigt den vollen Reverse-Namen – beim Prüfen vom DNS-Server des Containers, bei der DNS-Integration von deren DNS-Servern. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“ und Vorrang).')
   ];
 
   // Eingetragene Adressen prüfen (Ping + Reverse-DNS) – nur Anzeige, ändert keine Werte

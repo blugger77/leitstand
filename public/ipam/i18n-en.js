@@ -1751,5 +1751,6 @@ export default {
   'keine offenen Abweichungen': 'no open differences',
   ' · verglichen {0}': ' · compared {0}',
   'weicht ab': 'differs',
-  '{0} offene Abweichungen zwischen Netzplan und DHCP-Server': '{0} open differences between network plan and DHCP server'
+  '{0} offene Abweichungen zwischen Netzplan und DHCP-Server': '{0} open differences between network plan and DHCP server',
+  '„DNS (aufgelöst)“ zeigt den vollen Reverse-Namen – beim Prüfen vom DNS-Server des Containers, bei der DNS-Integration von deren DNS-Servern. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“ und Vorrang).': '“DNS (resolved)” shows the full reverse name – when checking from the container\'s DNS server, with the DNS integration from its DNS servers. The hostname is filled by the DNS integration in the sync (with “strip domain” and precedence).'
 };
