@@ -2011,6 +2011,9 @@ function createView(host, opts) {
         && (!view.dns || (view.dns === 'name' ? !!item.dns_name : !item.dns_name)));
       ctx.list = list;
       const filtered = list.length !== fullList.length;
+      // Mit Filter behalten die Spalten die Breiten von vorher (ohne Filter gemessen)
+      const anyFilter = !!(q || view.status.size || view.ping || view.dns || colFilters.length);
+      const lockW = anyFilter && view.widths && cols.every(c => view.widths[c.col]) ? view.widths : null;
       const sorted = view.sort && cols.some(c => c.col === view.sort.col);
       let rows;
       if (sorted) {
@@ -2064,9 +2067,9 @@ function createView(host, opts) {
         be?.more,
         pager,
         h('div', { class: 'ipam-table-wrap' },
-          h('table', { class: `ipam-table fixed t-${kind}` },
-            h('colgroup', {}, h('col', { class: 'c-pick' }), cols.map(c => h('col', {
-              class: `c-${c.col}`, style: (c.col === 'net' && kind === 'nets') || (c.col === 'addr' && kind === 'addresses') ? { width: addrWidth(fullList, kind, extraRows) } : {}
+          h('table', { class: `ipam-table fixed t-${kind}${lockW ? ' locked' : ''}`, style: lockW ? { width: `${cols.reduce((sum, c) => sum + lockW[c.col], lockW._pick || 40)}px` } : {} },
+            h('colgroup', {}, h('col', { class: 'c-pick', style: lockW ? { width: `${lockW._pick || 40}px` } : {} }), cols.map(c => h('col', {
+              class: `c-${c.col}`, style: lockW ? { width: `${lockW[c.col]}px` } : (c.col === 'net' && kind === 'nets') || (c.col === 'addr' && kind === 'addresses') ? { width: addrWidth(fullList, kind, extraRows) } : {}
             }))),
             h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, allBox), cols.map(c => h('th', {
               class: `${c.cls || ''} movable sortable${view.sort?.col === c.col ? ' sorted' : ''}`, draggable: 'true',
@@ -2132,6 +2135,15 @@ function createView(host, opts) {
           h('button', { class: 'icon-btn', title: t('Ganz nach oben'), onclick: e => e.currentTarget.closest('.ipam-detail')?.scrollTo({ top: 0, behavior: 'smooth' }) }, '↑'),
           h('button', { class: 'icon-btn', title: t('Ganz nach unten'), onclick: e => { const d = e.currentTarget.closest('.ipam-detail'); d?.scrollTo({ top: d.scrollHeight, behavior: 'smooth' }); } }, '↓')) : null
       ].filter(Boolean));
+      // Breiten ohne Filter merken (Spaltenköpfe der ersten Zeile, in Reihenfolge der Spalten)
+      // (beim ersten Aufbau ist die Tabelle noch nicht im Dokument – dann gleich danach messen)
+      const measure = () => {
+        const ths = [...body.querySelectorAll('table.ipam-table > thead > tr:first-child > th')];
+        if (ths.length !== cols.length + 1 || !ths[0].offsetWidth) return;
+        view.widths = { _pick: ths[0].offsetWidth };
+        cols.forEach((c, i) => { view.widths[c.col] = ths[i + 1].offsetWidth; });
+      };
+      if (!anyFilter && shown.length) { if (body.isConnected) measure(); else requestAnimationFrame(measure); }
       if (focused) {
         const again = body.querySelector(`input[data-colf="${CSS.escape(focused)}"]`);
         again?.focus();

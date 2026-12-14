@@ -826,7 +826,7 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 /* Tabellen passen sich dem Platz an: keine Umbrüche, nichts abgeschnitten – notfalls waagrecht scrollen */
 .ipam-table.fixed { table-layout: auto; width: max-content; min-width: 100%; }
 .ipam-table.fixed td, .ipam-table.fixed th { white-space: nowrap; overflow: visible; text-overflow: clip; }
-.ipam-table.fixed col:not(.c-pick) { width: auto !important; }
+.ipam-table.fixed:not(.locked) col:not(.c-pick) { width: auto !important; }
 
 /* Spaltenfilter unter den Spaltenköpfen (ganzer Kopf bleibt oben stehen) */
 .ipam-table thead { position: sticky; top: 0; z-index: 2; }
@@ -839,3 +839,6 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .ipam-table input.col-filter::placeholder { color: var(--muted); opacity: 0.5; }
 .ipam-table input.col-filter:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .ipam-table input.col-filter.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* Gefiltert: Spaltenbreiten wie ohne Filter festhalten */
+.ipam-table.fixed.locked { table-layout: fixed; min-width: 0; }
+.ipam-table.fixed.locked td { overflow: hidden; text-overflow: ellipsis; }
