@@ -1385,5 +1385,19 @@ export default {
   '„Manuell“ ist die Grenze.': '“Manual” is the boundary.',
   'Quellen darüber dürfen von Hand eingetragene Werte überschreiben (bei „Neues + überschreiben“), Quellen darunter füllen nur leere Felder.': 'Sources above it may overwrite values entered by hand (with “new + overwrite”); sources below only fill empty fields.',
   'Keine Doppelmeldungen.': 'No duplicate reports.',
-  'Gehört ein Wert einer weiter oben stehenden Integration, meldet eine darunter keine Abweichung.': 'If a value belongs to an integration further up, one below does not report a difference.'
+  'Gehört ein Wert einer weiter oben stehenden Integration, meldet eine darunter keine Abweichung.': 'If a value belongs to an integration further up, one below does not report a difference.',
+  'Anmeldung fehlgeschlagen – Benutzer/Passwort prüfen (lokaler Benutzer ohne Zwei-Faktor)': 'Login failed – check user/password (local user without two-factor)',
+  'Zu viele Anmeldeversuche – kurz warten': 'Too many login attempts – wait a moment',
+  'API-Key abgelehnt – Key und Rechte prüfen': 'API key rejected – check key and permissions',
+  'UniFi Network nicht gefunden – Adresse prüfen': 'UniFi Network not found – check the address',
+  'Zugriff verweigert – Zugangsdaten prüfen': 'Access denied – check credentials',
+  'Verbindung abgelehnt': 'Connection refused',
+  'Host nicht gefunden': 'Host not found',
+  'Host nicht erreichbar': 'Host unreachable',
+  'Zeitüberschreitung': 'Timeout',
+  'Selbst signiertes Zertifikat – „Zertifikat nicht prüfen“ aktivieren': 'Self-signed certificate – enable “Do not verify certificate”',
+  'Zertifikat nicht prüfbar – „Zertifikat nicht prüfen“ aktivieren': 'Certificate cannot be verified – enable “Do not verify certificate”',
+  'Zertifikat passt nicht zum Hostnamen': 'Certificate does not match the hostname',
+  'URL fehlt': 'URL missing',
+  'DNS-Server fehlt': 'DNS server missing'
 };

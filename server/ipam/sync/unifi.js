@@ -53,18 +53,23 @@ export function createClient(cfg, { request }) {
       throw new Error('UniFi Network nicht gefunden – Adresse prüfen');
     }
     const body = { username: cfg.username, password: cfg.password, remember: true };
-    let res = await request(`${base}/api/auth/login`, { method: 'POST', body, insecure, timeout: 15000 });
     const denied = 'Anmeldung fehlgeschlagen – Benutzer/Passwort prüfen (lokaler Benutzer ohne Zwei-Faktor)';
-    // UniFi OS kennt den Benutzer nicht bzw. Passwort falsch – nicht erst den klassischen Pfad probieren
-    if ([400, 401, 403, 429].includes(res.status)) throw new Error(res.status === 429 ? 'Zu viele Anmeldeversuche – kurz warten' : denied);
-    if (res.status === 200) {
-      const csrf = res.headers['x-csrf-token'] || res.headers['x-updated-csrf-token'] || '';
-      return { headers: { Cookie: cookieHeader(res.headers['set-cookie']), ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, prefix: '/proxy/network' };
+    // 1. UniFi OS (UDM, Cloud Gateway, Cloud Key Gen2+, UniFi OS Server)
+    const os = await request(`${base}/api/auth/login`, { method: 'POST', body, insecure, timeout: 15000 });
+    if (os.status === 200) {
+      const csrf = os.headers['x-csrf-token'] || os.headers['x-updated-csrf-token'] || '';
+      return { headers: { Cookie: cookieHeader(os.headers['set-cookie']), ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, prefix: '/proxy/network' };
     }
-    res = await request(`${base}/api/login`, { method: 'POST', body, insecure, timeout: 15000 });
-    if (res.status === 200) return { headers: { Cookie: cookieHeader(res.headers['set-cookie']) }, prefix: '' };
-    if ([400, 401, 403].includes(res.status)) throw new Error(denied);
-    throw new Error(`Anmeldung fehlgeschlagen (HTTP ${res.status})`);
+    if (os.status === 429) throw new Error('Zu viele Anmeldeversuche – kurz warten');
+    // 2. Klassischer Network-Controller – kennt /api/auth/login nicht und antwortet dort je nach Version mit 401/404
+    const classic = await request(`${base}/api/login`, { method: 'POST', body, insecure, timeout: 15000 });
+    if (classic.status === 200) {
+      const csrf = (classic.headers['set-cookie'] || []).map(c => /^csrf_token=([^;]+)/.exec(c)?.[1]).find(Boolean) || '';
+      return { headers: { Cookie: cookieHeader(classic.headers['set-cookie']), ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, prefix: '' };
+    }
+    if (classic.status === 429) throw new Error('Zu viele Anmeldeversuche – kurz warten');
+    if ([400, 401, 403].includes(classic.status) || [400, 401, 403].includes(os.status)) throw new Error(denied);
+    throw new Error(`Anmeldung fehlgeschlagen (HTTP ${os.status}/${classic.status}) – Adresse und Port prüfen`);
   }
 
   async function get(path) {
