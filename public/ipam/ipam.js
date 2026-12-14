@@ -753,6 +753,7 @@ function createView(host, opts) {
       { label: t('Unternetze löschen …'), icon: 'mdi-delete-sweep-outline', on: isNet && node.children.length > 0, optional: true, bar: false, run: () => removeChildrenDialog(node) },
       { sep: true },
       { label: t('Adressen hinzufügen'), icon: 'mdi-plus-box-multiple-outline', on: isNet, run: () => addAddressesDialog(node) },
+      { label: t('Adressen löschen …'), icon: 'mdi-delete-sweep-outline', on: isNet && addrsIn(node).length > 0, bar: false, run: () => removeAddressesDialog(node) },
       { readonly: true, label: t('Nächste freie Adresse'), icon: 'mdi-ray-start-arrow', on: isNet, bar: false, run: () => nextFree(node) },
       { label: t('Regelmäßig prüfen (Ping/DNS) …'), icon: 'mdi-timer-outline', on: isNet && !isTemplate(node), bar: false, run: () => getSyncUI().then(ui => ui.scheduleDialog(null, { net_ids: [node.id] })) },
       { sep: true },
@@ -3402,6 +3403,37 @@ function createView(host, opts) {
   const mergeFrom = node => (node.children.length ? mergeDialog(node) : mergeDialog(node.parent, [node]));
 
   // ---------- Adressen hinzufügen (EasyIP: Add Addresses to Subnet) ----------
+
+  // Adressen eines Netzes löschen (das Netz selbst bleibt): alle, nur leere Einträge oder nur „Frei“
+  function removeAddressesDialog(node) {
+    const all = addrsIn(node);
+    const empty = a => !a.hostname && !a.mac && !a.description && !Object.values(a.cf || {}).some(Boolean);
+    const groups = [
+      ['empty', t('Nur leere Einträge – ohne Hostname, MAC, Beschreibung und eigene Felder'), all.filter(empty)],
+      ['free', t('Nur Einträge mit Status „Frei“'), all.filter(a => a.status === 'free')],
+      ['all', t('Alle Adressen des Netzes (auch in Unternetzen)'), all]
+    ];
+    let pick = groups.find(g => g[2].length)?.[0] || 'all';
+    const radios = h('div', { class: 'radio-list' }, groups.map(([id, label, list]) => h('label', { class: 'check' },
+      h('input', { type: 'radio', name: 'deladdr', value: id, checked: id === pick, disabled: !list.length, onchange: () => { pick = id; } }),
+      h('span', {}, label, h('span', { class: 'muted' }, ` (${num(list.length)})`)))));
+    const run = async () => {
+      const ids = groups.find(g => g[0] === pick)[2].map(a => a.id);
+      if (!ids.length) return toast(t('Nichts zu löschen'), 'error');
+      if (pick === 'all' && !await confirmDialog({ message: t('Wirklich alle {0} Adressen in {1}/{2} löschen? Das Netz selbst bleibt. Lässt sich rückgängig machen.', num(ids.length), node.network, node.prefix) })) return;
+      // in Paketen (Server nimmt bis zu 16 384 auf einmal)
+      act(async () => {
+        let n = 0;
+        for (let i = 0; i < ids.length; i += 16384) n += (await api('POST', `${API}/addresses/bulk-delete`, { ids: ids.slice(i, i + 16384) }))?.deleted ?? 0;
+        return n;
+      }, n => t('{0} Adressen gelöscht', num(n)), () => { modal.close(); tab = 'addresses'; return { type: 'net', id: node.id }; });
+    };
+    const modal = openModal({
+      title: t('Adressen löschen – {0}/{1}', node.network, node.prefix),
+      body: h('div', {}, h('p', { class: 'muted small' }, t('Löscht Adress-Einträge; das Netz und seine Unternetze bleiben. Freie Adressen ohne Eintrag gelten weiterhin als frei.')), radios)
+    });
+    modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Löschen'), run)));
+  }
 
   function addAddressesDialog(node) {
     const { fam } = node;

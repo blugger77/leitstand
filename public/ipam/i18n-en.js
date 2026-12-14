@@ -1402,5 +1402,14 @@ export default {
   'DNS-Server fehlt': 'DNS server missing',
   'Lange nicht gesehene Adressen automatisch auf „Frei“ setzen – nur wenn ihr Status aus dem Abgleich stammt (von Hand gesetzte bleiben); Name, MAC und Notizen bleiben erhalten': 'Automatically set addresses not seen for a long time to “Free” – only if their status comes from reconciliation (manually set ones stay); name, MAC and notes are kept',
   'zufällig/lokal': 'random/local',
-  'Lokal vergebene MAC – meist eine private/zufällige WLAN-Adresse (Handy, Laptop)': 'Locally administered MAC – usually a private/random Wi-Fi address (phone, laptop)'
+  'Lokal vergebene MAC – meist eine private/zufällige WLAN-Adresse (Handy, Laptop)': 'Locally administered MAC – usually a private/random Wi-Fi address (phone, laptop)',
+  'Adressen löschen …': 'Delete addresses …',
+  'Nur leere Einträge – ohne Hostname, MAC, Beschreibung und eigene Felder': 'Only empty entries – without hostname, MAC, description and custom fields',
+  'Nur Einträge mit Status „Frei“': 'Only entries with status “Free”',
+  'Alle Adressen des Netzes (auch in Unternetzen)': 'All addresses of the network (also in subnets)',
+  'Nichts zu löschen': 'Nothing to delete',
+  'Wirklich alle {0} Adressen in {1}/{2} löschen? Das Netz selbst bleibt. Lässt sich rückgängig machen.': 'Really delete all {0} addresses in {1}/{2}? The network itself stays. Can be undone.',
+  '{0} Adressen gelöscht': '{0} addresses deleted',
+  'Adressen löschen – {0}/{1}': 'Delete addresses – {0}/{1}',
+  'Löscht Adress-Einträge; das Netz und seine Unternetze bleiben. Freie Adressen ohne Eintrag gelten weiterhin als frei.': 'Deletes address entries; the network and its subnets stay. Free addresses without an entry still count as free.'
 };

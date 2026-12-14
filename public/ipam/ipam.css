@@ -909,3 +909,5 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 /* Hersteller hinter der MAC */
 .mac-vendor { margin-left: 8px; color: var(--muted); font-family: var(--font, inherit); font-size: 11.5px; }
 .mac-vendor.local { font-style: italic; }
+.radio-list { display: grid; gap: 8px; margin-top: 6px; }
+.radio-list .check { align-items: flex-start; }
