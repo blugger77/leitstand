@@ -906,3 +906,6 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .prio-btns { display: flex; gap: 2px; }
 .prio-btns .icon-btn { width: 26px; height: 26px; font-size: 13px; }
 .prio-btns .icon-btn:disabled { opacity: 0.25; }
+/* Hersteller hinter der MAC */
+.mac-vendor { margin-left: 8px; color: var(--muted); font-family: var(--font, inherit); font-size: 11.5px; }
+.mac-vendor.local { font-style: italic; }

@@ -1400,5 +1400,7 @@ export default {
   'Zertifikat passt nicht zum Hostnamen': 'Certificate does not match the hostname',
   'URL fehlt': 'URL missing',
   'DNS-Server fehlt': 'DNS server missing',
-  'Lange nicht gesehene Adressen automatisch auf „Frei“ setzen – nur wenn ihr Status aus dem Abgleich stammt (von Hand gesetzte bleiben); Name, MAC und Notizen bleiben erhalten': 'Automatically set addresses not seen for a long time to “Free” – only if their status comes from reconciliation (manually set ones stay); name, MAC and notes are kept'
+  'Lange nicht gesehene Adressen automatisch auf „Frei“ setzen – nur wenn ihr Status aus dem Abgleich stammt (von Hand gesetzte bleiben); Name, MAC und Notizen bleiben erhalten': 'Automatically set addresses not seen for a long time to “Free” – only if their status comes from reconciliation (manually set ones stay); name, MAC and notes are kept',
+  'zufällig/lokal': 'random/local',
+  'Lokal vergebene MAC – meist eine private/zufällige WLAN-Adresse (Handy, Laptop)': 'Locally administered MAC – usually a private/random Wi-Fi address (phone, laptop)'
 };

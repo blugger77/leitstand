@@ -204,7 +204,7 @@ Erreichbar als Kachel (Typ „Tool“) oder direkt über die Suche: Eine Adresse
 - **MAC-Hersteller**: alle Schreibweisen, auch ganze `arp -a`- oder `show mac address-table`-Ausgaben;
   erkennt MA-L/MA-M/MA-S, lokal verwaltete (zufällige) Adressen, Multicast, VRRP/HSRP, Docker, KVM;
   Suche nach Herstellername liefert dessen Präfixe.
-  Die Herstellerliste (Wireshark/IEEE) ist im Image enthalten und wird alle 35 Tage nach `/data/oui.tsv`
+  Die Herstellerliste (Wireshark/IEEE) ist im Image enthalten und wird täglich nach `/data/oui.tsv`
   aktualisiert (abschalten mit `OUI_AUTO_UPDATE=false`), angemeldet auch per Knopf „Aktualisieren“.
 
 ## Netzplan (IPAM)

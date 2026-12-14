@@ -11,7 +11,9 @@ const IEEE = [
   'https://standards-oui.ieee.org/oui28/mam.csv',
   'https://standards-oui.ieee.org/oui36/oui36.csv'
 ];
-const MAX_AGE_DAYS = 35;
+// Täglich aktualisieren: stündlich prüfen, laden sobald die Liste älter als 20 Stunden ist
+const MAX_AGE_HOURS = 20;
+const RETRY_HOURS = 6; // nach einem Fehlschlag (z. B. kein Internet) frühestens wieder nach …
 const MIN_ENTRIES = 10000;
 
 const BLOCK = { 24: 'MA-L', 28: 'MA-M', 36: 'MA-S' };
@@ -239,12 +241,15 @@ export function createOui({ dataDir, bundledFile, autoUpdate = true, log = conso
   if (!load()) log.warn?.('Keine OUI-Herstellerliste vorhanden – wird geladen, sobald Internet verfügbar ist.');
 
   if (autoUpdate) {
+    let lastTry = 0;
     const check = () => {
-      const age = meta.updated ? (Date.now() - Date.parse(meta.updated)) / 86400000 : Infinity;
-      if (age > MAX_AGE_DAYS) update().catch(err => log.warn?.(`OUI-Update fehlgeschlagen: ${err.message}`));
+      const ageH = meta.updated ? (Date.now() - Date.parse(meta.updated)) / 3600000 : Infinity;
+      if (ageH <= MAX_AGE_HOURS || Date.now() - lastTry < RETRY_HOURS * 3600000) return;
+      lastTry = Date.now();
+      update().catch(err => log.warn?.(`OUI-Update fehlgeschlagen: ${err.message}`));
     };
     setTimeout(check, 15000).unref();
-    setInterval(check, 24 * 3600 * 1000).unref();
+    setInterval(check, 3600 * 1000).unref();
   }
 
   return { status, update, describe, search, isLoaded: () => entries.length > 0 };

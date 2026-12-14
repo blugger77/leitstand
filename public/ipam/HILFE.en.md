@@ -100,6 +100,8 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
 
 ## Addresses
 
+- After the MAC the **vendor** is shown (from the daily updated OUI list); “random/local” means a locally administered MAC, usually the private Wi-Fi address of a phone or laptop.
+- **Searching a MAC** – in the tree search, “Search all columns” or the MAC column filter – works in any notation: `aa:bb:cc:dd:ee:ff`, `aa-bb-cc-dd-ee-ff`, `aabb.ccdd.eeff` or `aabbccddeeff`, also partially. The tree search also finds hostnames, descriptions and vendors and opens the address list of the matching network.
 - **Status:** **used**, **DHCP**, **reserved** or **free**. “Free” means the entry stays (hostname, MAC, notes) but the address counts as free – shown in the grid as an empty box with a dot. An address without any entry is free as well. In reconciliation, **Mark as free** (not seen for a long time) sets this status; optionally automatically (integration settings), but only if the status came from reconciliation.
 - **Add addresses:** all missing ones, a range from … to, or individual ones from a list.
 - **Usage in percent:** above the list a bar shows how much is used, DHCP, reserved and free (in % and count).

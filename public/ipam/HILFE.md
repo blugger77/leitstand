@@ -107,6 +107,8 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - **Netz- und Broadcast-Adresse:** Bei IPv4 bis /30 sind sie normalerweise nicht nutzbar. Sie stehen trotzdem in der Liste (gesperrt). Mit **Nutzbar machen …** (oder Netz bearbeiten → „Netz- und Broadcast-Adresse nutzbar“) werden sie zu normalen Adressen – z. B. für NAT-Pools. **/31** (Punkt-zu-Punkt, RFC 3021) und **/32** nutzen immer alle Adressen.
 - **Nächste freie Adresse** (Rechtsklick auf ein Netz) legt die erste freie Adresse an.
 - Hostname, MAC und Beschreibung werden wie bei Netzen **direkt in der Zeile** bearbeitet.
+- Hinter der MAC steht der **Hersteller** (aus der täglich aktualisierten OUI-Liste); „zufällig/lokal“ heißt: lokal vergebene MAC, meist die private WLAN-Adresse eines Handys oder Laptops.
+- **MAC suchen** – oben im Baum, in „Alle Spalten durchsuchen“ oder im Filter der Spalte MAC – geht in jeder Schreibweise: `aa:bb:cc:dd:ee:ff`, `aa-bb-cc-dd-ee-ff`, `aabb.ccdd.eeff` oder `aabbccddeeff`, auch nur ein Teil. Die Baumsuche findet außerdem Hostnamen, Beschreibungen und Hersteller und öffnet die Adressliste des passenden Netzes.
 
 ### Erreichbarkeit und DNS
 

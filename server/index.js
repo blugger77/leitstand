@@ -43,15 +43,17 @@ const iam = createIam({
   dataDir: DATA_DIR, secrets, adminPassword: process.env.ADMIN_PASSWORD, request,
   tenants: () => ipam?.tenants() || [], secureCookie: SECURE_COOKIE, publicView: PUBLIC_VIEW
 });
-ipam = createIpamModule({
-  dataDir: DATA_DIR, secrets,
-  http: { requestJson, request },
-  access: req => iam.ipamAccess(req)
-});
 const oui = createOui({
   dataDir: DATA_DIR,
   bundledFile: process.env.OUI_FILE || path.join(root, 'oui.tsv'),
   autoUpdate: process.env.OUI_AUTO_UPDATE !== 'false'
+});
+ipam = createIpamModule({
+  dataDir: DATA_DIR, secrets,
+  http: { requestJson, request },
+  access: req => iam.ipamAccess(req),
+  // Hersteller zu einer MAC (OUI-Liste des Leitstands)
+  macVendor: hex => oui.describe(hex)
 });
 const WIDGETS = ['calendar'];
 const CAL_COLORS = /^#[0-9a-f]{6}$/i;

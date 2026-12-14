@@ -127,7 +127,7 @@ function migrate(db) {
 //   secrets: { encrypt(value) -> text, decrypt(text) -> value }  – für Zugangsdaten der Integrationen
 //   http:    { requestJson(url, options) }                         – HTTP-Client (inkl. selbst signierter Zertifikate)
 //   access:  req -> { user, superuser, global, tenants }             – Rechte des Benutzers (siehe access.js)
-export function createIpamModule({ dataDir, logger = console, secrets, http, access = () => FULL_ACCESS }) {
+export function createIpamModule({ dataDir, logger = console, secrets, http, access = () => FULL_ACCESS, macVendor = null }) {
   const db = new DatabaseSync(path.join(dataDir, 'ipam.db'));
   db.exec(SCHEMA);
   db.exec(REGISTRY_SCHEMA);
@@ -199,10 +199,27 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const read = fn => handle(fn, false);
   const body = req => req.body || {};
 
+  // Hersteller je MAC-Präfix (nur für MACs, die im Plan vorkommen): { hex12: [kurz, lang] } bzw. lokal vergebene MAC
+  function vendorsOf(addresses) {
+    const out = {};
+    if (!macVendor) return out;
+    for (const a of addresses || []) {
+      const hex = String(a.mac || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+      if (hex.length !== 12 || hex in out) continue;
+      try {
+        const d = macVendor(hex);
+        if (d.vendor) out[hex] = [d.short || d.vendor, d.vendor];
+        else if (d.local) out[hex] = ['', '', 1];
+      } catch { /* ohne Liste: nichts */ }
+    }
+    return out;
+  }
+
   // Alles auf einmal – beschränkt auf das, was der Benutzer sehen darf
   router.get('/', read(req => {
     const acc = accOf(req);
-    return { ...acl.filterDump(acc, { ...store.dump(), ...registry.dump(), seen: sync.seen() }), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    const d = acl.filterDump(acc, { ...store.dump(), ...registry.dump(), seen: sync.seen() });
+    return { ...d, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
   }));
 
   // Standorte, VRFs, eigene Felder

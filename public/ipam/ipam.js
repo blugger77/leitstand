@@ -11,6 +11,17 @@ import { t, lang, setLang, locale, LANGS } from './i18n.js';
 
 const API = '/api/ipam';
 // Einträge aus Verlauf/Protokoll kommen vom Server als „Aktion: Detail“ – beide Teile übersetzen, soweit bekannt
+// MAC in beliebiger Schreibweise: aa:bb:cc…, aa-bb-cc…, aabb.cc00.1122 (Cisco) oder ohne Trennzeichen
+const macHexOf = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+// Sieht die Eingabe wie (ein Teil) einer MAC aus? Dann die reinen Hex-Stellen, sonst null
+function macQuery(q) {
+  const s = String(q || '').trim();
+  // mit Trennzeichen (auch angefangen, z. B. „aa:bb:c“) ab 4 Hex-Stellen, ohne Trennzeichen ab 6
+  if (/^[0-9a-f]{1,4}([:\-.\s][0-9a-f]{1,4})+$/i.test(s) && macHexOf(s).length >= 4 && macHexOf(s).length <= 12) return macHexOf(s);
+  if (/^[0-9a-f]{6,12}$/i.test(s)) return macHexOf(s);
+  return null;
+}
+
 const trLabel = label => {
   if (!label) return label;
   const i = label.indexOf(': ');
@@ -431,6 +442,7 @@ function createView(host, opts) {
       const data = await api('GET', API);
       model = build(data);
       model.history = data.history || {};
+      model.vendors = data.vendors || {};
       model.access = data.access || null;
       model.links = new Map((data.links || []).map(l => [l.net_id, l]));
       // Offene Abweichungen für die Marke am „Abgleich“ (nebenbei, blockiert nichts)
@@ -516,6 +528,7 @@ function createView(host, opts) {
 
   function computeHits() {
     const q = query.trim().toLowerCase();
+    addrHits.clear();
     if (!q || !model) return [];
     const hits = [];
     const addr = parseAddr(q);
@@ -538,9 +551,20 @@ function createView(host, opts) {
         const text = `${node.network}/${node.prefix} ${node.name} ${node.description} ${node.vlan_name} ${node.location} ${node.gateway} ${Object.values(node.cf || {}).join(' ')} ${loc?.mode === 'single' ? model.locations.get(loc.id)?.name || '' : ''}`.toLowerCase();
         if (text.includes(q) || String(node.vlan_id ?? '') === q) hits.push(node);
       }
+      // Adressen: Hostname, MAC (jede Schreibweise), Beschreibung, DNS-Name, Hersteller → Treffer ist das Netz darüber
+      const qMac = macQuery(q);
+      for (const a of space.addrs) {
+        const hit = (qMac && macHexOf(a.mac).includes(qMac))
+          || `${a.hostname} ${a.description} ${a.dns_name || ''} ${a.mac ? vendorText(a.mac) : ''}`.toLowerCase().includes(q);
+        if (!hit) continue;
+        const chain = chainFor(space.roots[a.fam.v], a.v);
+        const net = chain[chain.length - 1];
+        if (net && !hits.includes(net)) { hits.push(net); addrHits.add(net.id); }
+      }
     }
     return hits;
   }
+  const addrHits = new Set(); // Netze, die nur wegen einer Adresse gefunden wurden
 
   function paintSearchInfo() {
     searchInfo.replaceChildren();
@@ -555,7 +579,16 @@ function createView(host, opts) {
   function nextHit(dir = 1) {
     if (!hitList.length) return;
     hitIndex = (hitIndex + dir + hitList.length) % hitList.length;
-    select(hitList[hitIndex]);
+    const node = hitList[hitIndex];
+    // Treffer über eine Adresse: Adressliste zeigen und auf den Suchbegriff filtern
+    if (addrHits.has(node.id)) {
+      const v = viewOf('addresses');
+      v.q = query.trim();
+      v.page = 0;
+      select(node);
+      tab = 'addresses';
+      render();
+    } else select(node);
     paintSearchInfo();
   }
 
@@ -570,7 +603,7 @@ function createView(host, opts) {
       for (let p = n.parent; p; p = p.parent) expanded.add(p.key);
     }
     const q = query.trim();
-    if (hitList.length && (parseAddr(q) || q.includes('/'))) nextHit(1);
+    if (hitList.length && (parseAddr(q) || q.includes('/') || macHexOf(macQuery(q)).length === 12 || hitList.length === 1)) nextHit(1);
     else renderTree();
     paintSearchInfo();
   }
@@ -1507,6 +1540,18 @@ function createView(host, opts) {
     return item[field];
   };
 
+  // Hersteller zur MAC (OUI-Liste des Leitstands): [kurz, lang] oder lokal vergeben (z. B. private WLAN-Adresse)
+  const vendorOf = mac => {
+    const hex = String(mac || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+    return hex.length === 12 ? model?.vendors?.[hex] || null : null;
+  };
+  const vendorText = mac => { const v = vendorOf(mac); return v ? (v[2] ? t('zufällig/lokal') : v[0]) : ''; };
+  function vendorTag(mac) {
+    const v = vendorOf(mac);
+    if (!v) return null;
+    return h('span', { class: `mac-vendor${v[2] ? ' local' : ''}`, title: v[2] ? t('Lokal vergebene MAC – meist eine private/zufällige WLAN-Adresse (Handy, Laptop)') : v[1] }, v[2] ? t('zufällig/lokal') : v[0]);
+  }
+
   const cellText = (item, field) => {
     const v = fieldValue(item, field);
     return v === null || v === undefined || v === '' ? h('span', { class: 'muted' }, '–') : String(v);
@@ -1529,7 +1574,7 @@ function createView(host, opts) {
     return h('td', {
       class: `ed${GRID[kind].mono.includes(field) ? ' mono' : ''}`, dataset: { field }, title: t('Klicken zum Bearbeiten'),
       onclick: e => { e.stopPropagation(); startEdit(e.currentTarget, item, field, kind); }
-    }, cellText(item, field), srcBadge(item, field));
+    }, cellText(item, field), field === 'mac' ? vendorTag(item.mac) : null, srcBadge(item, field));
   }
 
   function startEdit(td, item, field, kind) {
@@ -1943,6 +1988,7 @@ function createView(host, opts) {
   function filterText(kind, col, item) {
     if (col === 'net') return `${item.network}/${item.prefix}`;
     if (col === 'addr') return item.address || '';
+    if (col === 'mac') return `${item.mac || ''} ${macHexOf(item.mac)} ${vendorText(item.mac)}`.trim();
     if (['status', 'astatus', 'vstatus'].includes(col)) return GRID[kind]?.statuses?.[item.status] || item.status || '';
     if (col === 'ping') return item.ping_ok === 1 ? `online ${item.ping_ms ?? ''} ms` : item.ping_ok === 0 ? 'offline' : '';
     if (col === 'seen') { const v = seenAt(item); return v ? new Date(v).toLocaleString(locale()) : ''; }
@@ -1963,11 +2009,14 @@ function createView(host, opts) {
 
   // Volltext über die Werte eines Eintrags (inkl. eigener Felder und Standort)
   function matches(item, q) {
+    const qMac = macQuery(q);
+    if (qMac && item.mac && macHexOf(item.mac).includes(qMac)) return true;
     const parts = [item.network ? `${item.network}/${item.prefix}` : '', item.address || ''];
     for (const v of Object.values(item)) if (typeof v === 'string' || typeof v === 'number') parts.push(v);
     parts.push(...Object.values(item.cf || {}));
     if (item.kind === 'net' || item.kind === 'addr') parts.push(locText(effLocation(item)));
     if (item.asn) parts.push(`AS${item.asn}`);
+    if (item.mac) parts.push(vendorText(item.mac));
     return parts.join(' ').toLowerCase().includes(q);
   }
 
@@ -2049,7 +2098,10 @@ function createView(host, opts) {
       // Filtern (immer über die ganze Liste) und sortieren
       const q = view.q.trim().toLowerCase();
       view.colq ||= {};
-      const colFilters = Object.entries(view.colq).map(([col, v]) => [col, String(v).trim().toLowerCase()]).filter(([col, v]) => v && cols.some(c => c.col === col));
+      // MAC-Spalte: Schreibweise egal (aa:bb, aa-bb, aabb.cc00, aabbcc) → auf reine Hex-Stellen vergleichen
+      const macCol = v => { const m = /^([!=]?)(.*)$/.exec(v); const hex = macQuery(m[2]); return hex ? m[1] + hex : v; };
+      const colFilters = Object.entries(view.colq).map(([col, v]) => [col, String(v).trim().toLowerCase()]).filter(([col, v]) => v && cols.some(c => c.col === col))
+        .map(([col, v]) => [col, col === 'mac' ? macCol(v) : v]);
       list = fullList.filter(item => (!q || matches(item, q))
         && colFilters.every(([col, v]) => colMatch(filterText(kind, col, item), v))
         && (!view.status.size || view.status.has(item.status))
