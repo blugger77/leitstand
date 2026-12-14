@@ -1399,5 +1399,6 @@ export default {
   'Zertifikat nicht prüfbar – „Zertifikat nicht prüfen“ aktivieren': 'Certificate cannot be verified – enable “Do not verify certificate”',
   'Zertifikat passt nicht zum Hostnamen': 'Certificate does not match the hostname',
   'URL fehlt': 'URL missing',
-  'DNS-Server fehlt': 'DNS server missing'
+  'DNS-Server fehlt': 'DNS server missing',
+  'Lange nicht gesehene Adressen automatisch auf „Frei“ setzen – nur wenn ihr Status aus dem Abgleich stammt (von Hand gesetzte bleiben); Name, MAC und Notizen bleiben erhalten': 'Automatically set addresses not seen for a long time to “Free” – only if their status comes from reconciliation (manually set ones stay); name, MAC and notes are kept'
 };

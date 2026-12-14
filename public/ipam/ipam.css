@@ -173,6 +173,10 @@
 .as-used { --c: var(--a-used); }
 .as-reserved { --c: var(--a-reserved); }
 .as-dhcp { --c: var(--a-dhcp); }
+.as-free { --c: var(--muted); }
+/* Raster: Eintrag vorhanden, Adresse aber frei – wie frei, mit Punkt */
+.addr-map .cell.a-free { background: transparent; box-shadow: inset 0 0 0 1px var(--line); position: relative; }
+.addr-map .cell.a-free::after { content: ''; position: absolute; inset: 40%; border-radius: 50%; background: var(--muted); opacity: 0.6; }
 .ipam-table td.ed { cursor: text; position: relative; }
 .ipam-table td.ed.editing > :not(input) { visibility: hidden; }
 .ipam-table td.ed.editing { color: transparent; }

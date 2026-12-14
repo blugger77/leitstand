@@ -69,12 +69,14 @@ export function createSyncUI(ctx) {
       return { key, every, mode, el: h('tr', {}, h('td', {}, h('div', {}, t(src.label)), h('div', { class: 'muted small' }, t(src.help))), h('td', {}, every), h('td', {}, mode)) };
     });
     const stale = input(String(settings.staleDays ?? 30), { type: 'number', min: 1, max: 3650 });
+    const autoFree = h('input', { type: 'checkbox', checked: !!settings.autoFree });
+    const usageSources = Object.values(kind.sources).some(x => x.usage);
     const keep = input(String(settings.keepDays ?? 90), { type: 'number', min: 1, max: 3650 });
     const testOut = h('div', { class: 'sync-test' });
     const values = () => ({
       kind: kind.id, name: name.value, space_id: Number(space.value),
       config: Object.fromEntries(Object.entries(cfg).map(([k, el]) => [k, el.type === 'checkbox' ? el.checked : el.value])),
-      settings: { sources: Object.fromEntries(srcRows.map(r => [r.key, { every: Number(r.every.value), mode: r.mode.value }])), staleDays: Number(stale.value), keepDays: Number(keep.value) }
+      settings: { sources: Object.fromEntries(srcRows.map(r => [r.key, { every: Number(r.every.value), mode: r.mode.value }])), staleDays: Number(stale.value), keepDays: Number(keep.value), autoFree: autoFree.checked }
     });
     const test = async btn => {
       btn.disabled = true;
@@ -100,6 +102,7 @@ export function createSyncUI(ctx) {
         h('tbody', {}, srcRows.map(r => r.el))),
       h('p', { class: 'muted small' }, t('„Neues übernehmen“ trägt nur Neues ein (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze). „Neues + überschreiben“ ändert zusätzlich bestehende Werte – aber nur, wenn die Quelle laut Vorrang gewinnt. Lange nicht gesehene Einträge werden immer nur gemeldet.')),
       h('p', { class: 'muted small' }, t('Welche Quelle vor welcher gilt – auch zwischen mehreren Integrationen (z. B. UniFi vor OPNsense) – stellst du unter Abgleich → Vorrang ein.')),
+      usageSources ? h('label', { class: 'check-row' }, autoFree, h('span', {}, t('Lange nicht gesehene Adressen automatisch auf „Frei“ setzen – nur wenn ihr Status aus dem Abgleich stammt (von Hand gesetzte bleiben); Name, MAC und Notizen bleiben erhalten'))) : null,
       h('div', { class: 'ipam-two' },
         field(t('Als „lange nicht gesehen“ nach (Tagen)'), stale),
         field(t('Beobachtungen vergessen nach (Tagen)'), keep))),

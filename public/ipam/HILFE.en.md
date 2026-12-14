@@ -100,6 +100,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
 
 ## Addresses
 
+- **Status:** **used**, **DHCP**, **reserved** or **free**. “Free” means the entry stays (hostname, MAC, notes) but the address counts as free – shown in the grid as an empty box with a dot. An address without any entry is free as well. In reconciliation, **Mark as free** (not seen for a long time) sets this status; optionally automatically (integration settings), but only if the status came from reconciliation.
 - **Add addresses:** all missing ones, a range from … to, or individual ones from a list.
 - **Usage in percent:** above the list a bar shows how much is used, DHCP, reserved and free (in % and count).
 - **Address grid:** each box is an address; colour = status. The number of columns adapts to the screen width. Clicking a free box opens “Add address” with this address, clicking a used one edits it. The grid icon on the right above the list shows or hides it.

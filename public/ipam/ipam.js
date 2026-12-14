@@ -18,7 +18,7 @@ const trLabel = label => {
 };
 // Anzeigenamen der Status – als Getter, damit sie der gewählten Sprache folgen
 const NET_STATUS = { get free() { return t('Frei'); }, get planned() { return t('Geplant'); }, get reserved() { return t('Reserviert'); }, get assigned() { return t('Zugewiesen'); } };
-const ADDR_STATUS = { get used() { return t('Belegt'); }, get reserved() { return t('Reserviert'); }, dhcp: 'DHCP' };
+const ADDR_STATUS = { get used() { return t('Belegt'); }, dhcp: 'DHCP', get reserved() { return t('Reserviert'); }, get free() { return t('Frei'); } };
 const REG_STATUS = { get active() { return t('Aktiv'); }, get planned() { return t('Geplant'); }, get reserved() { return t('Reserviert'); }, get deprecated() { return t('Ausgemustert'); } };
 // Farben der Status (CSS-Klassen st-*) für VLANs/ASNs
 const REG_STATUS_CLASS = { active: 'assigned', planned: 'planned', reserved: 'reserved', deprecated: 'free' };
@@ -208,7 +208,7 @@ function usage(node) {
     const assigned = node.children.filter(c => c.status === 'assigned').length;
     return { pct, text: t('{0} % aufgeteilt', pct.toLocaleString(locale())), detail: t('{0} Unternetze, {1} zugewiesen', node.children.length, assigned) };
   }
-  const used = BigInt(addrsIn(node).length);
+  const used = BigInt(addrsIn(node).filter(a => a.status !== 'free').length);
   const hosts = hostRange(node).count;
   const pct = hosts > 0n ? Number((used * 1000n) / hosts) / 10 : 0;
   return { pct, text: `${num(used)} / ${big(hosts)}`, detail: t('{0} von {1} Adressen eingetragen', num(used), big(hosts)) };
@@ -2509,8 +2509,9 @@ function createView(host, opts) {
   // Belegung nach Status (für Raster und Prozentleiste)
   function addrStats(node) {
     const hr = hostRange(node);
+    // Einträge mit Status „Frei“ zählen als frei
     const counts = { used: 0n, reserved: 0n, dhcp: 0n };
-    for (const a of addrsIn(node)) if (a.v >= hr.first && a.v <= hr.last) counts[a.status] = (counts[a.status] || 0n) + 1n;
+    for (const a of addrsIn(node)) if (a.v >= hr.first && a.v <= hr.last && a.status !== 'free') counts[a.status] = (counts[a.status] || 0n) + 1n;
     const taken = Object.values(counts).reduce((x, y) => x + y, 0n);
     return { total: hr.count, counts, free: hr.count > taken ? hr.count - taken : 0n };
   }

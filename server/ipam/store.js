@@ -10,7 +10,8 @@ import { createTenancy } from './tenancy.js';
 import { T, raw } from './i18n.js';
 
 export const NET_STATUS = ['free', 'planned', 'reserved', 'assigned'];
-export const ADDR_STATUS = ['used', 'reserved', 'dhcp'];
+// free = Eintrag bleibt (Name, MAC, Notizen), die Adresse gilt aber als frei – z. B. „lange nicht gesehen“
+export const ADDR_STATUS = ['used', 'dhcp', 'reserved', 'free'];
 const MAX_SPLIT = 4096;
 const MAX_ADDRESSES = 16384; // Adressen pro Vorgang (z. B. ein ganzes /18)
 

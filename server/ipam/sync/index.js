@@ -130,6 +130,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
         mode: MODES.includes(v.mode ?? def.mode) ? (v.mode ?? def.mode) : 'manual'
       };
     }
+    s.autoFree = raw?.autoFree !== undefined ? !!raw.autoFree : !!base.autoFree;
     if (raw?.staleDays !== undefined) s.staleDays = raw.staleDays;
     if (raw?.keepDays !== undefined) s.keepDays = raw.keepDays;
     if (raw?.priority) s.priority = raw.priority; // ältere Version: Vorrang je Integration – wird beim ersten Mal in den Bereichs-Vorrang übernommen
@@ -365,6 +366,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
           return srcs.some(x => fetched.has(x) && ['auto', 'overwrite'].includes(modeOf(x)));
         }
         if (def.overwrite) return f.wins && fetched.has(f.src) && modeOf(f.src) === 'overwrite';
+        if (f.type === 'stale') return settings.autoFree && f.fromSync;
         return false;
       });
       if (auto.length) {
@@ -516,7 +518,12 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const plan = { id: addr.id, hostname: addr.hostname, mac: addr.mac, status: addr.status };
       const b = { ...base, plan, addr_id: addr.id };
       if (use.length && m.last_seen < staleCut) {
-        if (['used', 'dhcp'].includes(addr.status)) add({ ...b, type: 'stale', key: `stale|${m.address}|${m.last_seen.slice(0, 10)}` });
+        if (['used', 'dhcp'].includes(addr.status)) {
+          // automatisch freigeben nur, wenn der Status aus dem Abgleich stammt (nicht von Hand gesetzt)
+          let tags;
+          try { tags = JSON.parse(addr.field_src || '{}'); } catch { tags = {}; }
+          add({ ...b, type: 'stale', key: `stale|${m.address}|${m.last_seen.slice(0, 10)}`, owner: ownerKey(tags.status) || 'manual', fromSync: !!tags.status });
+        }
         continue;
       }
       const diff = (type, attr, field, src, extraKey) => {
