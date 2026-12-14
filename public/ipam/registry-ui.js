@@ -494,5 +494,98 @@ export function createRegistryUI(ctx) {
       head, body));
   }
 
-  return { renderVlans, renderAsns };
+  // ====================================================================
+  // AD-Sites
+  // ====================================================================
+
+  function siteDialog(site = null) {
+    const name = input(site?.name, { placeholder: 'z. B. Madrid-HQ (ohne Leerzeichen)' });
+    const desc = input(site?.description || '', { placeholder: 'optional' });
+    const loc = input(site?.location || '', { placeholder: 'Ort, Adresse, Gebäude …' });
+    const status = selectEl(Object.entries(REG_STATUS), site?.status || 'active');
+    const values = () => ({ name: name.value, description: desc.value, location: loc.value, status: status.value });
+    modal(site ? 'AD-Site bearbeiten' : 'AD-Site anlegen',
+      h('div', {}, field('Name', name, 'Wie im Active Directory: Buchstaben, Ziffern und Bindestrich.'), field('Beschreibung', desc), field('Standort', loc), field('Status', status)),
+      'Speichern', m => act(() => (site ? api('PUT', `${API}/ad-sites/${site.id}`, values()) : api('POST', `${API}/ad-sites`, values())),
+        site ? 'AD-Site gespeichert' : 'AD-Site angelegt', () => { m.close(); return null; }));
+    setTimeout(() => name.focus(), 50);
+  }
+
+  // Für das AD werden die Netze gebraucht, an denen eine Site „beginnt“ (das AD nimmt selbst das genaueste Subnetz)
+  function adSubnets() {
+    const tplSpaces = ctx.templateSpaceIds();
+    const out = [];
+    for (const n of model().nets.values()) {
+      if (tplSpaces.has(n.space_id)) continue;
+      const eff = inherited(n, 'ad_site_id').id;
+      const up = n.parent ? inherited(n.parent, 'ad_site_id').id : null;
+      if (eff && eff !== up) out.push({ n, site: model().adSites.get(eff) });
+    }
+    return out.sort((a, b) => a.n.family - b.n.family || (a.n.n < b.n.n ? -1 : a.n.n > b.n.n ? 1 : a.n.prefix - b.n.prefix));
+  }
+
+  function exportDialog() {
+    const list = adSubnets();
+    if (!list.length) return toast('Noch keine Netze mit AD-Site', 'error');
+    const q = t => `'${String(t).replace(/'/g, "''")}'`;
+    const script = [
+      '# AD-Subnetze aus dem Leitstand-Netzplan',
+      '# Vorhandene Subnetze werden aktualisiert, fehlende angelegt (Modul ActiveDirectory).',
+      'Import-Module ActiveDirectory',
+      '$subnets = @(',
+      ...list.map(({ n, site }, i) => `  @{ Name = ${q(`${n.network}/${n.prefix}`)}; Site = ${q(site.name)}; Description = ${q(n.name || n.description || '')}; Location = ${q(n.location || site.location || '')} }${i < list.length - 1 ? ',' : ''}`),
+      ')',
+      'foreach ($s in $subnets) {',
+      '  $p = @{ Site = $s.Site }',
+      '  if ($s.Description) { $p.Description = $s.Description }',
+      '  if ($s.Location) { $p.Location = $s.Location }',
+      "  if (Get-ADReplicationSubnet -Filter \"Name -eq '$($s.Name)'\") { Set-ADReplicationSubnet -Identity $s.Name @p }",
+      '  else { New-ADReplicationSubnet -Name $s.Name @p }',
+      '}'
+    ].join('\n');
+    const missing = [...new Set(list.map(x => x.site.name))];
+    const pre = h('pre', { class: 'ps-script' }, script);
+    modal('AD-Subnetze als PowerShell', h('div', {},
+      h('p', { class: 'muted small' }, `${list.length} Subnetze für ${missing.length} Sites. Exportiert wird jeweils das Netz, an dem eine Site beginnt – Unternetze mit derselben Site braucht das AD nicht. Die Sites (${missing.join(', ')}) müssen im AD schon existieren.`),
+      pre), 'Kopieren', async m => { await copyText(script); toast('PowerShell kopiert'); m.close(); }, { wide: true });
+  }
+
+  function renderSites(container) {
+    const sites = [...model().adSites.values()];
+    const tplSpaces = ctx.templateSpaceIds();
+    const realNets = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id));
+    const without = realNets.filter(n => !inherited(n, 'ad_site_id').id).length;
+    const tableEl = gridTable({
+      kind: 'sites', list: sites, ownerKey: 'sites',
+      rowClass: x => `net st-${REG_STATUS_CLASS[x.status] || 'free'}`,
+      rowMenu: x => [
+        { label: 'Bearbeiten …', icon: 'mdi-pencil-outline', run: () => siteDialog(x) },
+        { label: 'Löschen …', icon: 'mdi-trash-can-outline', danger: true, run: async () => { if (await confirmDialog({ message: `AD-Site „${x.name}“ löschen? Zugeordnete Netze verlieren die Site (Rückgängig möglich).` })) act(() => api('POST', `${API}/ad-sites/bulk-delete`, { ids: [x.id] }), 'AD-Site gelöscht'); } }
+      ],
+      cols: [
+        { head: 'Name', col: 'name', cell: x => editCell(x, 'name', 'sites') },
+        { head: 'Beschreibung', col: 'desc', cell: x => editCell(x, 'description', 'sites') },
+        { head: 'Standort', col: 'sloc', cell: x => editCell(x, 'location', 'sites') },
+        { head: 'Status', col: 'vstatus', cell: x => statusCell(x, 'sites') },
+        { head: 'Netze', col: 'snets', cell: x => { const a = assignedTo('ad_site_id', x.id); return a.spaces.length || a.nets.length ? h('td', {}, ...assignedChips(a)) : h('td', { class: 'muted' }, 'nicht zugeordnet'); } },
+        { head: 'Gilt für', col: 'stotal', cls: 'num', cell: x => { const t = assignedTo('ad_site_id', x.id).total; return h('td', { class: 'num muted' }, t ? `${t} ${t === 1 ? 'Netz' : 'Netze'}` : '–'); } }
+      ]
+    });
+    container.replaceChildren(h('div', { class: 'ipam-detail full' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-domain', '', 'sm'), h('span', { class: 'dt-net' }, 'AD-Sites')),
+        h('div', { class: 'net-chips' },
+          h('span', { class: 'chip' }, `${sites.length} Sites`),
+          h('span', { class: 'chip' }, `${adSubnets().length} AD-Subnetze`),
+          without ? h('span', { class: 'chip warn', title: 'Netze, die weder selbst noch geerbt eine AD-Site haben' }, `${without} Netze ohne Site`) : null)),
+      h('div', { class: 'ipam-tabbar' },
+        h('span', { class: 'muted small' }, 'Zuordnen im Netz oder Bereich unter „AD-Site“ – Unternetze erben, solange sie nichts anderes haben.'),
+        h('span', { class: 'tb-space' }),
+        h('button', { class: 'btn small-btn', onclick: () => siteDialog() }, 'AD-Site anlegen …'),
+        h('button', { class: 'btn small-btn', title: 'Subnetze mit Site als PowerShell (New-/Set-ADReplicationSubnet)', onclick: exportDialog }, 'PowerShell …'),
+        h('button', { class: 'icon-btn', title: 'Spalten anpassen', onclick: () => customizeColumns('sites') }, icon('mdi-table-cog', 'Spalten', 'sm'))),
+      sites.length ? tableEl : h('div', { class: 'ipam-empty muted' }, 'Noch keine AD-Sites – „AD-Site anlegen …“.')));
+  }
+
+  return { renderVlans, renderAsns, renderSites };
 }

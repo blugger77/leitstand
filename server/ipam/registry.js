@@ -1,4 +1,4 @@
-// VLAN- und ASN-Verwaltung des Netzplans.
+// VLAN-, ASN- und AD-Site-Verwaltung des Netzplans.
 // VLANs sind in Gruppen organisiert (z. B. je Standort/Switch-Domäne), dieselbe VLAN-ID darf es in
 // verschiedenen Gruppen geben. ASNs haben Beziehungen: Transit (Upstream → dahinterliegendes AS) oder Peering.
 import { transaction } from './tx.js';
@@ -32,6 +32,14 @@ export const REGISTRY_SCHEMA = `
     status      TEXT NOT NULL DEFAULT 'active',
     updated_at  TEXT NOT NULL DEFAULT ''
   );
+  CREATE TABLE IF NOT EXISTS ad_sites (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    location    TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'active',
+    updated_at  TEXT NOT NULL DEFAULT ''
+  );
   CREATE TABLE IF NOT EXISTS asn_links (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     asn_id      INTEGER NOT NULL REFERENCES asns(id) ON DELETE CASCADE,
@@ -42,7 +50,7 @@ export const REGISTRY_SCHEMA = `
   );
 `;
 
-export const REGISTRY_TABLES = ['vlan_groups', 'vlans', 'asns', 'asn_links'];
+export const REGISTRY_TABLES = ['vlan_groups', 'vlans', 'asns', 'asn_links', 'ad_sites'];
 
 const str = (v, max = 200) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
 const text = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
@@ -242,6 +250,62 @@ export function createRegistry(db, store) {
     return { deleted: list.length };
   }
 
+  // ---------- AD-Sites ----------
+  // Wie im Active Directory: Name ohne Leerzeichen/Sonderzeichen, eindeutig (ohne Groß-/Kleinschreibung)
+
+  const requireSite = id => db.prepare('SELECT * FROM ad_sites WHERE id = ?').get(Number(id)) || fail('AD-Site nicht gefunden');
+
+  function siteAttrs(body, cur = {}) {
+    const a = {
+      name: 'name' in body ? str(body.name, 63) : cur.name ?? '',
+      description: 'description' in body ? text(body.description) : cur.description ?? '',
+      location: 'location' in body ? str(body.location, 100) : cur.location ?? '',
+      status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active'
+    };
+    if (!a.name) fail('Name fehlt');
+    if (!/^[A-Za-z0-9-]+$/.test(a.name)) fail('Site-Name nur mit Buchstaben, Ziffern und Bindestrich (wie im Active Directory)');
+    if (db.prepare('SELECT 1 FROM ad_sites WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(`AD-Site „${a.name}“ gibt es bereits`);
+    return a;
+  }
+
+  function writeSite(cur, body) {
+    const a = siteAttrs(body, cur);
+    db.prepare('UPDATE ad_sites SET name = ?, description = ?, location = ?, status = ?, updated_at = ? WHERE id = ?').run(a.name, a.description, a.location, a.status, now(), cur.id);
+    return { ...cur, ...a };
+  }
+
+  function createSite(body) {
+    const a = siteAttrs(body);
+    const id = Number(db.prepare('INSERT INTO ad_sites (name, description, location, status, updated_at) VALUES (?, ?, ?, ?, ?)').run(a.name, a.description, a.location, a.status, now()).lastInsertRowid);
+    log('AD-Site angelegt', a.name);
+    return requireSite(id);
+  }
+
+  function updateSite(id, body) {
+    const a = writeSite(requireSite(id), body);
+    log('AD-Site geändert', a.name);
+    return requireSite(a.id);
+  }
+
+  function updateSites(items) {
+    if (!Array.isArray(items) || !items.length) fail('Keine AD-Sites ausgewählt');
+    const changed = transaction(db, () => items.slice(0, MAX_BULK).map(it => writeSite(requireSite(it?.id), it)));
+    log('AD-Sites geändert', `${changed.length}: ${changed.slice(0, 5).map(x => x.name).join(', ')}${changed.length > 5 ? ' …' : ''}`);
+    return { updated: changed.length };
+  }
+
+  function removeSites(ids) {
+    if (!Array.isArray(ids) || !ids.length) fail('Keine AD-Sites ausgewählt');
+    const list = ids.map(requireSite);
+    transaction(db, () => list.forEach(x => {
+      db.prepare('UPDATE nets SET ad_site_id = NULL WHERE ad_site_id = ?').run(x.id);
+      db.prepare('UPDATE spaces SET ad_site_id = NULL WHERE ad_site_id = ?').run(x.id);
+      db.prepare('DELETE FROM ad_sites WHERE id = ?').run(x.id);
+    }));
+    log('AD-Sites gelöscht', `${list.length}: ${list.slice(0, 5).map(x => x.name).join(', ')}${list.length > 5 ? ' …' : ''}`);
+    return { deleted: list.length };
+  }
+
   // Liegt "target" (über Transit-Beziehungen) hinter "from"? – verhindert Kreise
   function isBehind(fromId, targetId) {
     const seen = new Set();
@@ -293,7 +357,8 @@ export function createRegistry(db, store) {
       vlan_groups: db.prepare('SELECT * FROM vlan_groups ORDER BY sort, id').all(),
       vlans: db.prepare('SELECT * FROM vlans ORDER BY group_id, vid').all(),
       asns: db.prepare('SELECT * FROM asns ORDER BY asn').all(),
-      asn_links: db.prepare('SELECT * FROM asn_links ORDER BY id').all()
+      asn_links: db.prepare('SELECT * FROM asn_links ORDER BY id').all(),
+      ad_sites: db.prepare('SELECT * FROM ad_sites ORDER BY lower(name)').all()
     };
   }
 
@@ -301,6 +366,7 @@ export function createRegistry(db, store) {
     dump,
     createGroup, updateGroup, removeGroup,
     createVlan, createVlans, updateVlan, updateVlans, removeVlans,
-    createAsn, updateAsn, updateAsns, removeAsns, linkAsn, updateLink, unlinkAsn
+    createAsn, updateAsn, updateAsns, removeAsns, linkAsn, updateLink, unlinkAsn,
+    createSite, updateSite, updateSites, removeSites
   };
 }

@@ -158,9 +158,9 @@
 .ipam-table col.c-name { width: 14%; }
 .ipam-table col.c-status { width: 140px; }
 .ipam-table col.c-vid { width: 84px; }
-.ipam-table col.c-vname { width: 10%; }
-.ipam-table col.c-vgrp { width: 12%; }
-.ipam-table col.c-loc { width: 10%; }
+.ipam-table col.c-vname { width: 9%; }
+.ipam-table col.c-vgrp { width: 10%; }
+.ipam-table col.c-loc { width: 8%; }
 .ipam-table col.c-size { width: 72px; }
 .ipam-table col.c-use { width: 170px; }
 .ipam-table col.c-addr { width: 190px; }
@@ -296,7 +296,7 @@
   .ipam { border-radius: 0; }
   .ipam-main { grid-template-columns: 1fr; grid-template-rows: 40% 60%; }
   .ipam-side { border-right: 0; border-bottom: 1px solid var(--line); }
-  .ipam-tb span { display: none; }
+  .ipam-tb > span:not(:first-child) { display: none; }
 }
 .modal .help.good, .modal .help.bad { margin: -6px 0 14px; }
 .split-row.pickable { cursor: pointer; }
@@ -465,3 +465,55 @@
 .asn-plan .node text.nets { font-size: 10.5px; fill: var(--muted); }
 .asn-nets { display: flex; flex-wrap: wrap; gap: 5px; }
 .bulk-bar .bulk-field:has(select) { max-width: 240px; }
+
+/* Marken im Baum: wo VLAN-Gruppe / ASN / AD-Site gesetzt bzw. überschrieben ist */
+.tree-tags { margin-left: auto; display: flex; gap: 3px; flex: none; padding-left: 6px; }
+.tree-tag {
+  font-size: 10.5px; line-height: 1.5; padding: 0 6px; border-radius: 5px; white-space: nowrap; flex: none; min-width: 34px; text-align: center;
+  overflow: hidden; text-overflow: ellipsis; color: var(--muted); border: 1px solid var(--line); background: var(--faint);
+}
+.tree-tag.ov { color: #d6c49d; border-color: color-mix(in srgb, #c2ad83 45%, transparent); }
+.ref-sel.override { color: #d6c49d; }
+.ipam-table col.c-site { width: 9%; }
+.ipam-table col.c-sloc { width: 16%; }
+.ipam-table col.c-snets { width: 26%; }
+.ipam-table col.c-stotal { width: 100px; }
+.ps-script {
+  max-height: 52vh; overflow: auto; margin: 0; padding: 12px 14px; border-radius: 10px; background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--line); font: 12px/1.5 "JetBrains Mono", "Cascadia Code", Consolas, monospace; white-space: pre;
+}
+.ipam-tree .ipam-row { min-width: 0; overflow: hidden; }
+.ipam-tree .ipam-sub { min-width: 0; flex: 0 1 auto; }
+
+/* Knopfleiste bei wenig Platz: nur Symbole (Beschriftung im Tooltip) */
+.ipam-toolbar.compact .ipam-tb.act > span:not(:first-child), .ipam-toolbar.tight .ipam-tb > span:not(:first-child) { display: none; }
+.ipam-toolbar.compact .ipam-tb.act, .ipam-toolbar.tight .ipam-tb { padding: 7px 8px; }
+
+/* Hilfe */
+.help-layout { display: grid; grid-template-columns: 230px 1fr; gap: 22px; height: min(72vh, 760px); }
+.help-nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; padding-right: 6px; border-right: 1px solid var(--line); }
+.help-link {
+  text-align: left; padding: 7px 10px; border-radius: 8px; border: 0; background: transparent; color: var(--muted);
+  font: inherit; font-size: 13.5px; cursor: pointer;
+}
+.help-link:hover { background: var(--faint); color: var(--text); }
+.help-link.on { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); }
+.help-content { overflow-y: auto; padding-right: 10px; font-size: 14px; line-height: 1.6; }
+.help-content h3 { margin: 0 0 10px; font-size: 19px; font-weight: 500; }
+.help-content h4 { margin: 18px 0 6px; font-size: 14.5px; font-weight: 600; }
+.help-content p { margin: 0 0 10px; }
+.help-content ul, .help-content ol { margin: 0 0 12px; padding-left: 22px; }
+.help-content li { margin-bottom: 4px; }
+.help-content code {
+  font: 12.5px "JetBrains Mono", "Cascadia Code", Consolas, monospace; padding: 1px 5px; border-radius: 5px;
+  background: rgba(0, 0, 0, 0.25); border: 1px solid var(--line);
+}
+.help-intro { padding: 12px 14px; margin-bottom: 16px; border-radius: 10px; background: var(--faint); border: 1px solid var(--line); }
+.help-intro p:last-child { margin-bottom: 0; }
+.help-table { width: 100%; border-collapse: collapse; margin: 4px 0 14px; font-size: 13.5px; }
+.help-table th { text-align: left; font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); font-weight: 500; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.help-table td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+@media (max-width: 760px) {
+  .help-layout { grid-template-columns: 1fr; height: auto; }
+  .help-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+}

@@ -6,6 +6,7 @@ import {
   FAM, parseAddr, parseCidr, fmt, fmtV4, maskOf, allOnes, lastOf, rangeToCidrs, num, big, cidrText, rangeLabel
 } from '../ipcore.js';
 import { createRegistryUI } from './registry-ui.js';
+import { openHelp } from './help.js';
 
 const API = '/api/ipam';
 const NET_STATUS = { free: 'Frei', planned: 'Geplant', reserved: 'Reserviert', assigned: 'Zugewiesen' };
@@ -72,10 +73,11 @@ function build(data) {
   const addrs = new Map(spaces.flatMap(s => s.addrs.map(a => [a.id, a])));
   const vlans = new Map((data.vlans || []).map(v => [v.id, { ...v, n: v.vid }]));
   const asns = new Map((data.asns || []).map(a => [a.id, { ...a, n: a.asn }]));
-  return { spaces, spaceById, nets, addrs, vlans, vlanGroups: data.vlan_groups || [], asns, asnLinks: data.asn_links || [] };
+  const adSites = new Map((data.ad_sites || []).map(x => [x.id, { ...x }]));
+  return { spaces, spaceById, nets, addrs, vlans, vlanGroups: data.vlan_groups || [], asns, asnLinks: data.asn_links || [], adSites };
 }
 
-// VLAN-Gruppe / ASN: eigener Wert, sonst vom nächsten übergeordneten Netz, sonst vom Bereich
+// VLAN-Gruppe / ASN / AD-Site: eigener Wert, sonst vom nächsten übergeordneten Netz, sonst vom Bereich
 export function inherited(node, key) {
   for (let n = node?.kind === 'net' ? node : null; n; n = n.parent) if (n[key]) return { id: n[key], from: n, own: n === node };
   const sp = node?.kind === 'space' ? node : node?.space;
@@ -158,15 +160,15 @@ function createView(host, opts) {
   const tree = h('div', { class: 'ipam-tree', tabindex: '0' });
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
-  // Bereiche des Netzplans: Netze (Baum), VLANs, ASNs
-  let mode = ['nets', 'vlans', 'asns'].includes(saved.mode) ? saved.mode : 'nets';
+  // Bereiche des Netzplans: Netze (Baum), VLANs, ASNs, AD-Sites
+  let mode = ['nets', 'vlans', 'asns', 'sites'].includes(saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
   const mainNets = h('div', { class: 'ipam-main' },
     h('div', { class: 'ipam-side' }, h('div', { class: 'ipam-search-wrap' }, searchInput, clearBtn, searchInfo), tree),
     detail);
   const mainOther = h('div', { class: 'ipam-main other' });
   function paintModes() {
-    modeSeg.replaceChildren(...[['nets', 'Netze'], ['vlans', 'VLANs'], ['asns', 'ASNs']].map(([id, label]) =>
+    modeSeg.replaceChildren(...[['nets', 'Netze'], ['vlans', 'VLANs'], ['asns', 'ASNs'], ['sites', 'AD-Sites']].map(([id, label]) =>
       h('button', { class: id === mode ? 'on' : '', onclick: () => setMode(id) }, label)));
     mainNets.hidden = mode !== 'nets';
     mainOther.hidden = mode === 'nets';
@@ -368,7 +370,8 @@ function createView(host, opts) {
         : h('span', { class: 'caret none' }),
       node.kind === 'net' ? badge(node) : icon(iconName, label, 'sm'),
       h('span', { class: `ipam-label${node.kind === 'net' && node.status === 'assigned' ? ' strong' : ''}` }, label),
-      sub ? h('span', { class: 'ipam-sub' }, sub) : null);
+      sub ? h('span', { class: 'ipam-sub' }, sub) : null,
+      node.kind === 'net' || node.kind === 'space' ? treeTags(node) : null);
   }
 
   function renderTree() {
@@ -468,7 +471,7 @@ function createView(host, opts) {
     const node = resolve(sel);
     const acts = mode === 'nets' ? actionsFor(node).filter(a => !a.sep && a.bar !== false) : [];
     const btn = (a, cls = '') => {
-      const b = h('button', { class: `ipam-tb${cls}`, disabled: !a.on, title: a.key ? `${a.label} (${a.key})` : a.label, onclick: () => a.run(b) },
+      const b = h('button', { class: `ipam-tb act${cls}`, disabled: !a.on, title: a.key ? `${a.label} (${a.key})` : a.label, onclick: () => a.run(b) },
         icon(a.icon, a.label, 'sm'), h('span', {}, a.label.replace(' …', '')));
       return b;
     };
@@ -486,8 +489,18 @@ function createView(host, opts) {
       h('span', { class: 'tb-space' }),
       mode === 'nets' ? tplBtn : null,
       h('button', { class: 'ipam-tb', title: 'Stand sichern und zu gesicherten Ständen zurückkehren', onclick: () => timeMachine() }, icon('mdi-backup-restore', 'Zeitmaschine', 'sm'), h('span', {}, 'Zeitmaschine')),
+      h('button', { class: 'ipam-tb', title: 'Anleitung (F1)', onclick: () => showHelp() }, icon('mdi-help-circle-outline', 'Hilfe', 'sm'), h('span', {}, 'Hilfe')),
       dataBtn].filter(Boolean));
+    fitToolbar();
   }
+
+  // Wird es eng, zuerst die Beschriftungen der Aktionen, dann alle ausblenden (Tooltips bleiben)
+  function fitToolbar() {
+    toolbar.classList.remove('compact', 'tight');
+    if (toolbar.scrollWidth > toolbar.clientWidth) toolbar.classList.add('compact');
+    if (toolbar.scrollWidth > toolbar.clientWidth) toolbar.classList.add('tight');
+  }
+  new ResizeObserver(() => fitToolbar()).observe(toolbar);
 
   function goToNet(net) {
     mode = 'nets';
@@ -502,15 +515,17 @@ function createView(host, opts) {
 
   // ---------- VLAN-Gruppe und ASN von Netzen/Bereichen ----------
 
-  const REFS = { vlan_group_id: 'VLAN-Gruppe', asn_id: 'ASN' };
+  const REFS = { vlan_group_id: 'VLAN-Gruppe', asn_id: 'ASN', ad_site_id: 'AD-Site' };
   function refName(key, id, long = false) {
     if (!id) return '';
     if (key === 'vlan_group_id') return model.vlanGroups.find(g => g.id === id)?.name || '?';
+    if (key === 'ad_site_id') return model.adSites.get(id)?.name || '?';
     const a = model.asns.get(id);
     return a ? `AS${a.asn}${long && a.name ? ` · ${a.name}` : ''}` : '?';
   }
   const refOptions = key => (key === 'vlan_group_id'
     ? model.vlanGroups.map(g => [String(g.id), g.name])
+    : key === 'ad_site_id' ? [...model.adSites.values()].map(x => [String(x.id), x.name])
     : [...model.asns.values()].sort((a, b) => a.asn - b.asn).map(a => [String(a.id), `AS${a.asn}${a.name ? ` · ${a.name}` : ''}`]));
   const fromLabel = from => (from?.kind === 'space' ? `Bereich ${from.name}` : from ? `${from.network}/${from.prefix}` : '');
   // Was ein Netz ohne eigenen Wert bekäme
@@ -523,14 +538,34 @@ function createView(host, opts) {
     const r = inherited(node, key);
     return r.id ? `${refName(key, r.id, true)}${r.own ? '' : ` (von ${fromLabel(r.from)})`}` : '–';
   };
+  // Eigener Wert, der einen geerbten anderen Wert ersetzt
+  const overrideOf = (node, key) => {
+    if (node.kind !== 'net' || !node[key]) return null;
+    const up = inherited(node.parent || node.space, key);
+    return up.id && up.id !== node[key] ? up : null;
+  };
+  // Kleine Marken im Baum: wo ein Wert gesetzt ist (gilt für alles darunter) bzw. überschrieben wird
+  const TAG_SHORT = { vlan_group_id: 'VLAN', asn_id: 'ASN', ad_site_id: 'Site' };
+  function treeTags(node) {
+    const tags = Object.keys(REFS).filter(key => node[key]).map(key => {
+      const ov = overrideOf(node, key);
+      return h('span', {
+        class: `tree-tag k-${key}${ov ? ' ov' : ''}`,
+        title: `${REFS[key]}: ${refName(key, node[key], true)}${ov ? ` – überschreibt ${refName(key, ov.id)} von ${fromLabel(ov.from)}` : ''} · gilt für alles darunter, solange dort nichts anderes gesetzt ist`
+      }, TAG_SHORT[key]);
+    });
+    return tags.length ? h('span', { class: 'tree-tags' }, tags) : null;
+  }
+
   const refSelect = (node, key) => selectEl([['', node.kind === 'net' ? inheritText(node, key) : 'keine'], ...refOptions(key)], String(node[key] ?? ''));
 
   // Auswahl direkt in der Tabellenzeile – ohne eigenen Wert wird der geerbte blass angezeigt
   function refCell(n, key) {
     const r = inherited(n, key);
     const s = selectEl([['', r.id && !r.own ? `${refName(key, r.id)} ↑` : inheritText(n, key)], ...refOptions(key)], String(n[key] ?? ''));
-    s.className = `ref-sel${n[key] ? '' : ' inherited'}`;
-    s.title = n[key] ? `${REFS[key]} direkt zugeordnet` : r.id ? `geerbt von ${fromLabel(r.from)} – auswählen, um es hier festzulegen` : `${REFS[key]} zuordnen`;
+    const ov = overrideOf(n, key);
+    s.className = `ref-sel${n[key] ? '' : ' inherited'}${ov ? ' override' : ''}`;
+    s.title = ov ? `${REFS[key]} hier überschrieben (geerbt wäre ${refName(key, ov.id)} von ${fromLabel(ov.from)})` : n[key] ? `${REFS[key]} direkt zugeordnet – gilt auch für die Unternetze` : r.id ? `geerbt von ${fromLabel(r.from)} – auswählen, um es hier festzulegen` : `${REFS[key]} zuordnen`;
     s.addEventListener('click', e => e.stopPropagation());
     s.addEventListener('change', async () => {
       try {
@@ -617,20 +652,10 @@ function createView(host, opts) {
     ]);
   }
 
-  function templateHelp() {
-    openModal({
-      title: 'Vorlagen',
-      body: h('div', { class: 'tpl-help' },
-        h('p', {}, 'Eine Vorlage ist ein Netz im Bereich „Vorlagen“ – mit Unternetzen und einem IP-Plan, bearbeitbar wie jedes andere Netz.'),
-        h('p', {}, 'Texte (Netzname, Beschreibung, VLAN-Name, Standort, Hostname) dürfen Variablen enthalten, z. B. ', h('span', { class: 'mono' }, '<hostname>SW01RB'),
-          '. Die Werte trägst du am Zielnetz ein: mit ', h('span', { class: 'mono' }, 'hostname = ESMADES'), ' wird daraus ', h('span', { class: 'mono' }, 'ESMADESSW01RB'), '.'),
-        h('p', {}, 'Auch die VLAN-ID darf in Vorlagen ein Muster sein: ', h('span', { class: 'mono' }, '<vlan>'), ', ', h('span', { class: 'mono' }, '<basis>+10'),
-          ' oder ', h('span', { class: 'mono' }, '{o3}'), ' – beim Anwenden wird daraus eine Zahl (1–4094). Passt sie nicht, steht ein Hinweis im Protokoll.'),
-        h('p', {}, 'Zusätzlich gibt es Platzhalter für die Adresse: ', h('span', { class: 'mono' }, '{o3}'), ', ', h('span', { class: 'mono' }, '{o4}'), ' (Oktette, auch ', h('span', { class: 'mono' }, '{o3+100}'), ') und ', h('span', { class: 'mono' }, '{net}'), '.'),
-        h('p', {}, 'Angewendet wird eine Vorlage auf ein gleich großes Netz. Jede spätere Änderung an der Vorlage oder an den Variablen wirkt sofort auf alle verknüpften Netze. Gesteuert werden nur Felder, die die Vorlage ausfüllt – eigene Einträge im Zielnetz bleiben.'),
-        h('p', { class: 'muted' }, 'Schnellster Weg: ein fertig geplantes Netz markieren → Vorlagen → „Als Vorlage speichern“, dann in der Vorlage die Texte durch Variablen ersetzen.'))
-    });
-  }
+  // Hilfe (HILFE.md) – öffnet passend zur Ansicht bzw. beim angegebenen Kapitel
+  const HELP_FOR_MODE = { nets: 'Überblick', vlans: 'VLANs', asns: 'ASNs', sites: 'AD-Sites' };
+  const showHelp = chapter => openHelp({ h, openModal, toast }, chapter || HELP_FOR_MODE[mode]);
+  const templateHelp = () => showHelp('Vorlagen und Variablen');
 
   function saveTemplateDialog(node) {
     const name = input(node.name ? `Vorlage ${node.name}` : `Vorlage /${node.prefix}`, { placeholder: 'Name der Vorlage' });
@@ -884,10 +909,10 @@ function createView(host, opts) {
       mono: ['vlan_id'],
       fields: [['name', 'Name'], ['vlan_id', 'VLAN-ID'], ['vlan_name', 'VLAN-Name'], ['location', 'Standort']],
       copy: [['name', 'Name'], ['status', 'Status'], ['vlan_id', 'VLAN-ID'], ['vlan_name', 'VLAN-Name'], ['location', 'Standort'], ['description', 'Beschreibung'],
-        ['vlan_group_id', 'VLAN-Gruppe'], ['asn_id', 'ASN']],
-      copyDefault: ['status', 'vlan_id', 'vlan_name', 'location', 'vlan_group_id', 'asn_id'],
-      attrs: ['name', 'description', 'status', 'vlan_id', 'vlan_tpl', 'vlan_name', 'location', 'gateway', 'vlan_group_id', 'asn_id', 'updated_at'],
-      refs: ['vlan_group_id', 'asn_id'],
+        ['vlan_group_id', 'VLAN-Gruppe'], ['asn_id', 'ASN'], ['ad_site_id', 'AD-Site']],
+      copyDefault: ['status', 'vlan_id', 'vlan_name', 'location', 'vlan_group_id', 'asn_id', 'ad_site_id'],
+      attrs: ['name', 'description', 'status', 'vlan_id', 'vlan_tpl', 'vlan_name', 'location', 'gateway', 'vlan_group_id', 'asn_id', 'ad_site_id', 'updated_at'],
+      refs: ['vlan_group_id', 'asn_id', 'ad_site_id'],
       label: n => `${n.network}/${n.prefix}`,
       find: id => model.nets.get(id),
       word: [1, 'Netz', 'Netze']
@@ -931,6 +956,19 @@ function createView(host, opts) {
     label: a => `AS${a.asn}`,
     find: id => model.asns.get(id),
     word: [1, 'ASN', 'ASNs']
+  };
+  GRID.sites = {
+    endpoint: 'ad-sites',
+    statuses: REG_STATUS,
+    edit: ['name', 'description', 'location'],
+    mono: [],
+    fields: [['description', 'Beschreibung'], ['location', 'Standort']],
+    copy: [['status', 'Status'], ['description', 'Beschreibung'], ['location', 'Standort']],
+    copyDefault: ['status', 'location'],
+    attrs: ['name', 'description', 'location', 'status', 'updated_at'],
+    label: x => x.name,
+    find: id => model.adSites.get(id),
+    word: [1, 'AD-Site', 'AD-Sites']
   };
   const plural = (kind, count) => `${count} ${count === 1 ? GRID[kind].word[1] : GRID[kind].word[2]}`;
 
@@ -1280,13 +1318,14 @@ function createView(host, opts) {
 
   // Spaltenköpfe je Tabelle (für „Spalten anpassen“; Reihenfolge = Standard)
   const COLUMN_HEADS = {
-    nets: [['net', 'Netz'], ['name', 'Name'], ['status', 'Status'], ['vid', 'VLAN-ID'], ['vname', 'VLAN-Name'], ['vgrp', 'VLAN-Gruppe'], ['asn', 'ASN'],
+    nets: [['net', 'Netz'], ['name', 'Name'], ['status', 'Status'], ['vid', 'VLAN-ID'], ['vname', 'VLAN-Name'], ['vgrp', 'VLAN-Gruppe'], ['asn', 'ASN'], ['site', 'AD-Site'],
       ['loc', 'Standort'], ['size', 'Größe'], ['use', 'Belegung']],
     vlans: [['vid', 'VLAN-ID'], ['name', 'Name'], ['desc', 'Beschreibung'], ['group', 'Gruppe'], ['vstatus', 'Status'], ['vuse', 'Verwendung']],
     asns: [['asn', 'ASN'], ['name', 'Name'], ['desc', 'Beschreibung'], ['atype', 'Typ'], ['vstatus', 'Status'], ['ups', 'Upstreams'], ['behind', 'Dahinter'], ['anets', 'Netze']],
+    sites: [['name', 'Name'], ['desc', 'Beschreibung'], ['sloc', 'Standort'], ['vstatus', 'Status'], ['snets', 'Netze'], ['stotal', 'Gilt für']],
     addresses: [['addr', 'Adresse'], ['host', 'Hostname'], ['mac', 'MAC'], ['desc', 'Beschreibung'], ['astatus', 'Status'], ['ping', 'Ping'], ['dns', 'DNS (aufgelöst)']]
   };
-  const COLUMN_TITLES = { nets: 'Spalten der Netz-Tabelle', addresses: 'Spalten der Adress-Tabelle', vlans: 'Spalten der VLAN-Tabelle', asns: 'Spalten der ASN-Tabelle' };
+  const COLUMN_TITLES = { nets: 'Spalten der Netz-Tabelle', addresses: 'Spalten der Adress-Tabelle', vlans: 'Spalten der VLAN-Tabelle', asns: 'Spalten der ASN-Tabelle', sites: 'Spalten der AD-Site-Tabelle' };
   const customizeColumns = kind => customizeDialog(`table-${kind}`, COLUMN_TITLES[kind],
     COLUMN_HEADS[kind].map(([id, head]) => ({ id, head })));
 
@@ -1317,6 +1356,7 @@ function createView(host, opts) {
         { head: 'VLAN-Name', col: 'vname', cell: n => editCell(n, 'vlan_name', 'nets') },
         { head: 'VLAN-Gruppe', col: 'vgrp', cell: n => refCell(n, 'vlan_group_id') },
         { head: 'ASN', col: 'asn', cell: n => refCell(n, 'asn_id') },
+        { head: 'AD-Site', col: 'site', cell: n => refCell(n, 'ad_site_id') },
         { head: 'Standort', col: 'loc', cell: n => editCell(n, 'location', 'nets') },
         { head: 'Größe', col: 'size', cls: 'num', cell: n => h('td', { class: 'num muted' }, big(n.size)) },
         { head: 'Belegung', col: 'use', cell: n => h('td', {}, usageBar(usage(n))) }
@@ -1474,7 +1514,7 @@ function createView(host, opts) {
         ['first', 'Erste Adresse', fmt(fam, node.n)], ['last', 'Letzte Adresse', fmt(fam, node.last)]
       ];
     items.push(['type', 'Adresstyp', rangeLabel(fam, node.n)]);
-    items.push(['vgroup', 'VLAN-Gruppe', refText(node, 'vlan_group_id')], ['asn', 'ASN', refText(node, 'asn_id')]);
+    items.push(['vgroup', 'VLAN-Gruppe', refText(node, 'vlan_group_id')], ['asn', 'ASN', refText(node, 'asn_id')], ['adsite', 'AD-Site', refText(node, 'ad_site_id')]);
     items.push(['changed', 'Geändert', node.updated_at ? when(node.updated_at) : '–']);
     const all = items.map(([id, label, value]) => ({ id, head: label, value }));
     const shown = arrange(`info-v${fam.v}`, all);
@@ -1578,6 +1618,7 @@ function createView(host, opts) {
             h('span', { class: 'chip' }, `${space.addrs.length} Adressen`),
             space.vlan_group_id ? h('span', { class: 'chip', title: 'VLAN-Gruppe des Bereichs' }, `VLAN-Gruppe ${refName('vlan_group_id', space.vlan_group_id)}`) : null,
             space.asn_id ? h('span', { class: 'chip', title: refName('asn_id', space.asn_id, true) }, refName('asn_id', space.asn_id)) : null,
+            space.ad_site_id ? h('span', { class: 'chip', title: 'AD-Site des Bereichs' }, `Site ${refName('ad_site_id', space.ad_site_id)}`) : null,
             node.kind === 'space' ? h('button', { class: 'btn small-btn', onclick: () => spaceDialog(space) }, 'Bearbeiten') : null)),
         node.kind === 'space' && space.description ? h('p', { class: 'ipam-desc' }, space.description) : null,
         h('div', { class: 'section-title' }, node.kind === 'space' ? 'Netze auf oberster Ebene' : `IPv${node.v}-Netze auf oberster Ebene`),
@@ -1637,6 +1678,7 @@ function createView(host, opts) {
     } else {
       tableCtx = null;
       if (mode === 'vlans') getRegistryUI().renderVlans(mainOther);
+      else if (mode === 'sites') getRegistryUI().renderSites(mainOther);
       else getRegistryUI().renderAsns(mainOther);
     }
   }
@@ -1682,13 +1724,15 @@ function createView(host, opts) {
     const desc = h('textarea', { rows: 3 }, space?.description || '');
     const group = refSelect(space || { kind: 'space' }, 'vlan_group_id');
     const asn = refSelect(space || { kind: 'space' }, 'asn_id');
-    const values = () => ({ name: name.value, description: desc.value, vlan_group_id: group.value || null, asn_id: asn.value || null });
+    const site = refSelect(space || { kind: 'space' }, 'ad_site_id');
+    const values = () => ({ name: name.value, description: desc.value, vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null });
     const save = () => act(
       () => (space ? api('PUT', `${API}/spaces/${space.id}`, values()) : api('POST', `${API}/spaces`, values())),
       space ? 'Bereich gespeichert' : 'Bereich angelegt',
       r => { modal.close(); return { type: 'space', id: r.id }; });
     const modal = openModal({ title: space ? 'Bereich bearbeiten' : 'Bereich anlegen', body: h('div', {}, field('Name', name), field('Beschreibung', desc, 'Ein Bereich ist ein eigenständiger Adressraum (wie „Autonomous Network“ in EasyIP) – Netze dürfen sich zwischen Bereichen überschneiden.'),
       h('div', { class: 'ipam-two' }, field('VLAN-Gruppe', group), field('ASN', asn)),
+      field('AD-Site', site),
       h('div', { class: 'help' }, 'Gilt für alle Netze des Bereichs, die selbst (oder über ein übergeordnetes Netz) nichts anderes haben.')) });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, 'Speichern', save)));
     setTimeout(() => name.focus(), 50);
@@ -1715,6 +1759,7 @@ function createView(host, opts) {
     const gateway = input(node?.gateway, { class: 'mono', placeholder: node ? (node.fam.v === 4 ? fmtV4(hostRange(node).first) : '') : 'optional' });
     const group = refSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space }, 'vlan_group_id');
     const asn = refSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space }, 'asn_id');
+    const site = refSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space }, 'ad_site_id');
 
     const checkCidr = () => {
       cidrInfo.className = 'help';
@@ -1743,7 +1788,7 @@ function createView(host, opts) {
     const values = () => ({
       name: name.value, description: desc.value, status: status.value,
       vlan_id: vlanId.value, vlan_name: vlanName.value, location: location.value, gateway: gateway.value,
-      vlan_group_id: group.value || null, asn_id: asn.value || null
+      vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null
     });
     const save = () => act(
       () => (node
@@ -1760,7 +1805,7 @@ function createView(host, opts) {
       field('Status', status.el),
       h('div', { class: 'ipam-two' }, field('VLAN-ID', vlanId), field('VLAN-Name', vlanName)),
       h('div', { class: 'ipam-two' }, field('VLAN-Gruppe', group), field('ASN', asn)),
-      field('Standort / Interface', location),
+      h('div', { class: 'ipam-two' }, field('AD-Site', site), field('Standort / Interface', location)),
       field('Gateway', gateway));
     const modal = openModal({ title: node ? 'Netz bearbeiten' : 'Netz anlegen', wide: true, body: h('div', { class: 'form-grid' }, left, right) });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, 'Speichern', save)));
@@ -2207,6 +2252,7 @@ function createView(host, opts) {
   // ---------- Tastatur / Schließen ----------
 
   const onKey = e => {
+    if (e.key === 'F1') { e.preventDefault(); if (!document.getElementById('modals')?.children.length) showHelp(); return; }
     if (document.getElementById('modals')?.children.length) return;
     if (e.key === 'Escape') {
       if (menu) { closeMenu(); return; }

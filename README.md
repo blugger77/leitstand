@@ -216,10 +216,16 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
   VLANs einzeln oder als Bereich anlegen („100-110, 200“, Name mit `{vid}`). Die Spalte **Verwendung** zeigt, in wie vielen und
   welchen Netzen eine VLAN-ID eingetragen ist (Klick öffnet das Netz); VLAN-IDs aus Netzen, die nirgends erfasst sind, stehen
   am Ende der Liste mit „Erfassen“. Abweichende VLAN-Namen in Netzen werden markiert.
-- **VLAN-Gruppe und ASN je Netz/Bereich**: Bereiche und Netze bekommen eine VLAN-Gruppe und ein ASN (Bereich bearbeiten, Netz bearbeiten,
+- **VLAN-Gruppe, ASN und AD-Site je Netz/Bereich**: Bereiche und Netze bekommen eine VLAN-Gruppe, ein ASN und eine AD-Site (Bereich bearbeiten, Netz bearbeiten,
   direkt in der Tabelle oder für viele Netze in der Sammelleiste). Ohne eigenen Wert **erbt** ein Netz vom übergeordneten Netz bzw.
   vom Bereich – geerbte Werte stehen blass mit ↑, die Info-Felder zeigen, woher sie kommen. Die VLAN-Verwendung zählt dadurch nur Netze
   der passenden Gruppe (Netze ohne Gruppe zählen überall), „nicht erfasst“ gilt je Gruppe. Die Gruppe zeigt, wo sie zugeordnet ist.
+  Im Baum zeigen kleine Marken **VLAN / ASN / Site**, wo ein Wert gesetzt ist; farbig = überschreibt einen geerbten Wert.
+- **AD-Sites** (oben „AD-Sites“): Active-Directory-Sites pflegen und wie VLAN-Gruppe/ASN Netzen oder Bereichen zuordnen (mit Vererbung).
+  Übersicht, welche Netze zu welcher Site gehören und wie viele Netze noch keine Site haben; **PowerShell …** erzeugt ein Skript,
+  das die Subnetze per `New-/Set-ADReplicationSubnet` ins AD bringt (jeweils das Netz, an dem eine Site beginnt).
+- **Hilfe** (Knopf „Hilfe“ oder F1): komplette Anleitung als Popup, öffnet passend zur aktuellen Ansicht.
+  Dieselbe Anleitung liegt in [`public/ipam/HILFE.md`](public/ipam/HILFE.md).
 - **ASNs** (oben „ASNs“): AS-Nummern (auch `AS65001` oder asdot `1.10`) mit Typ (öffentlich/privat/reserviert), Status und
   Beziehungen – **Transit** (AS liegt hinter einem Upstream, auch mehrere Upstreams) und **Peering**. Kreise werden verhindert.
   Der **Plan** zeichnet die Hierarchie automatisch: Upstreams oben, die ASNs dahinter darunter, Peerings gestrichelt; Klick auf ein AS
@@ -237,8 +243,8 @@ Aufbau – bewusst vom Rest getrennt, damit man es später herauslösen kann:
 
 | Teil | Ort | Kopplung an Leitstand |
 |---|---|---|
-| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `registry.js` VLANs/ASNs) | eine Zeile `app.use('/api/ipam', requireAuth, …)` |
-| Oberfläche | `public/ipam/` (`ipam.js` Netze, `registry-ui.js` VLANs/ASNs, eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
+| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `registry.js` VLANs/ASNs/AD-Sites) | eine Zeile `app.use('/api/ipam', requireAuth, …)` |
+| Oberfläche | `public/ipam/` (`ipam.js` Netze, `registry-ui.js` VLANs/ASNs/AD-Sites, `help.js` + `HILFE.md` Anleitung, eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
 | Rechnen | `public/ipcore.js` | gemeinsam mit dem Subnetz-Rechner |
 
 ## Überwachung

@@ -75,8 +75,8 @@ const SCHEMA = `
 
 // Spalten, die nach der ersten Version dazugekommen sind
 const COLUMNS = {
-  spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER' },
-  nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER' },
+  spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER' },
+  nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER' },
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
     ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT'
@@ -150,6 +150,10 @@ export function createIpamModule({ dataDir, logger = console }) {
   router.post('/asns/bulk', route(req => registry.updateAsns(body(req).items)));
   router.post('/asns/bulk-delete', route(req => registry.removeAsns(body(req).ids)));
   router.put('/asns/:id', route(req => registry.updateAsn(req.params.id, body(req))));
+  router.post('/ad-sites', route(req => registry.createSite(body(req))));
+  router.post('/ad-sites/bulk', route(req => registry.updateSites(body(req).items)));
+  router.post('/ad-sites/bulk-delete', route(req => registry.removeSites(body(req).ids)));
+  router.put('/ad-sites/:id', route(req => registry.updateSite(req.params.id, body(req))));
   router.post('/asn-links', route(req => registry.linkAsn(body(req))));
   router.put('/asn-links/:id', route(req => registry.updateLink(req.params.id, body(req))));
   router.delete('/asn-links/:id', route(req => registry.unlinkAsn(req.params.id)));
