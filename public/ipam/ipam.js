@@ -3410,14 +3410,18 @@ function createView(host, opts) {
     const small = hr.count <= BigInt(MAX_LIST);
     let mode = small && hr.count <= 1024n ? 'list' : 'range';
     const radio = (value, label, disabled) => h('label', { class: 'check' },
-      h('input', { type: 'radio', name: 'addmode', value, checked: mode === value, disabled, onchange: () => { mode = value; paint(); } }), h('span', {}, label));
+      h('input', { type: 'radio', name: 'addmode', value, checked: mode === value, disabled, onchange: () => { mode = value; defaultStatus(); paint(); } }), h('span', {}, label));
     const low = input(fmt(fam, hr.first), { class: 'mono' });
     const high = input(fmt(fam, hr.last), { class: 'mono' });
     const freeEdit = h('input', { type: 'checkbox', onchange: () => paint() });
     const area = h('textarea', { class: 'mono', rows: 8, placeholder: t('Eine Adresse pro Zeile') });
     const checked = new Set();
     const list = h('div', { class: 'split-list short' });
-    const statusSel = selectEl(Object.entries(ADDR_STATUS), 'used');
+    // Viele Adressen auf einmal (alle fehlenden, Bereich) sind Platzhalter → standardmäßig „Frei“; einzelne → „Belegt“
+    const statusSel = selectEl(Object.entries(ADDR_STATUS), mode === 'list' ? 'used' : 'free');
+    let statusTouched = false;
+    statusSel.addEventListener('change', () => { statusTouched = true; });
+    const defaultStatus = () => { if (!statusTouched) statusSel.value = mode === 'list' ? 'used' : 'free'; };
 
     const paint = () => {
       low.disabled = high.disabled = mode !== 'range';
