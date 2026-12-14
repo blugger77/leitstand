@@ -636,14 +636,15 @@ details.more-fields > summary { cursor: pointer; font-size: 12.5px; color: var(-
 
 /* Belegungsraster: Spalten passen sich der Breite an */
 .addr-map { display: block; }
-.map-grid { display: grid; gap: 3px; align-items: center; }
+.map-grid { display: grid; gap: 2px; align-items: center; }
 .map-grid .map-label { width: auto; }
-.map-grid .cell { width: auto; height: auto; aspect-ratio: 1; min-height: 14px; }
+.map-grid .cell { width: auto; height: auto; aspect-ratio: 1; min-height: 9px; border-radius: 2px; }
 .cell.edge { cursor: pointer; }
 .cell.a-free { background: var(--faint); }
 /* Prozentleiste über dem Raster */
 .addr-stats { display: flex; flex-direction: column; gap: 8px; }
-.stack-bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--faint); }
+.stack-bar { display: flex; height: 14px; border-radius: 0; overflow: hidden; background: var(--faint); }
+.stack-bar .seg { display: block; height: 100%; border-radius: 0; padding: 0; border: 0; box-shadow: none; }
 .stack-bar .seg.a-used { background: color-mix(in srgb, var(--a-used) 70%, transparent); }
 .stack-bar .seg.a-dhcp { background: color-mix(in srgb, var(--a-dhcp) 60%, transparent); }
 .stack-bar .seg.a-reserved { background: color-mix(in srgb, var(--a-reserved) 70%, transparent); }

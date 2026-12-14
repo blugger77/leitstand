@@ -2733,13 +2733,13 @@ function createView(host, opts) {
     }
     const grid = h('div', { class: 'map-grid' });
     const total = cells.length;
-    // Spalten: größte Zweierpotenz (8–64), bei der jede Zelle mindestens 16 px breit bleibt
+    // Spalten: größte Zweierpotenz (8–64), bei der jede Zelle mindestens 11 px breit bleibt; Zellen höchstens 15 px
     const layout = width => {
       let cols = 8;
-      while (cols * 2 <= Math.min(64, total) && (width - 48) / (cols * 2) >= 19) cols *= 2;
+      while (cols * 2 <= Math.min(64, total) && (width - 48) / (cols * 2) >= 13) cols *= 2;
       if (grid.dataset.cols === String(cols)) return;
       grid.dataset.cols = String(cols);
-      grid.style.gridTemplateColumns = t('44px repeat({0}, minmax(14px, 26px))', cols);
+      grid.style.gridTemplateColumns = `44px repeat(${cols}, minmax(9px, 15px))`;
       const out = [];
       for (let i = 0; i < total; i++) {
         if (i % cols === 0) out.push(h('span', { class: 'map-label mono' }, `.${Number(cells[i].v & 255n)}`));
