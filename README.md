@@ -216,10 +216,15 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
   VLANs einzeln oder als Bereich anlegen („100-110, 200“, Name mit `{vid}`). Die Spalte **Verwendung** zeigt, in wie vielen und
   welchen Netzen eine VLAN-ID eingetragen ist (Klick öffnet das Netz); VLAN-IDs aus Netzen, die nirgends erfasst sind, stehen
   am Ende der Liste mit „Erfassen“. Abweichende VLAN-Namen in Netzen werden markiert.
+- **VLAN-Gruppe und ASN je Netz/Bereich**: Bereiche und Netze bekommen eine VLAN-Gruppe und ein ASN (Bereich bearbeiten, Netz bearbeiten,
+  direkt in der Tabelle oder für viele Netze in der Sammelleiste). Ohne eigenen Wert **erbt** ein Netz vom übergeordneten Netz bzw.
+  vom Bereich – geerbte Werte stehen blass mit ↑, die Info-Felder zeigen, woher sie kommen. Die VLAN-Verwendung zählt dadurch nur Netze
+  der passenden Gruppe (Netze ohne Gruppe zählen überall), „nicht erfasst“ gilt je Gruppe. Die Gruppe zeigt, wo sie zugeordnet ist.
 - **ASNs** (oben „ASNs“): AS-Nummern (auch `AS65001` oder asdot `1.10`) mit Typ (öffentlich/privat/reserviert), Status und
   Beziehungen – **Transit** (AS liegt hinter einem Upstream, auch mehrere Upstreams) und **Peering**. Kreise werden verhindert.
   Der **Plan** zeichnet die Hierarchie automatisch: Upstreams oben, die ASNs dahinter darunter, Peerings gestrichelt; Klick auf ein AS
   zeigt Upstreams, Dahinterliegende und Peers samt Hinzufügen/Entfernen, Doppelklick bearbeitet. Daneben die **Liste** zum direkten Bearbeiten.
+  Plan, Seitenleiste und Liste zeigen außerdem, welche Netze bzw. Bereiche einem AS zugeordnet sind (Klick öffnet das Netz).
 - **Ping und Reverse-DNS** („Prüfen“, „Netz scannen …“): laufen auf dem Server, auf dem Leitstand läuft – also aus dessen Netz,
   nicht aus dem Browser. Ergebnis und Zeitpunkt stehen bei der Adresse (Spalten „Ping“, „DNS (aufgelöst)“). Der Scan tastet ein Netz
   bis /20 ab und kann gefundene Adressen eintragen. Im Docker-Container braucht `ping` die Standard-Berechtigung NET_RAW (ist bei Docker

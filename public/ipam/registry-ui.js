@@ -17,7 +17,7 @@ const asdot = asn => (asn > 65535 ? `${Math.floor(asn / 65536)}.${asn % 65536}` 
 
 export function createRegistryUI(ctx) {
   const { h, api, toast, openModal, confirmDialog, icon, copyText, API, REG_STATUS, REG_STATUS_CLASS,
-    act, gridTable, editCell, statusCell, footer, field, input, selectEl, showMenu, goToNet, customizeColumns } = ctx;
+    act, gridTable, editCell, statusCell, footer, field, input, selectEl, showMenu, goToNet, goToSpace, customizeColumns, inherited } = ctx;
   const model = () => ctx.model();
   const load = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
@@ -34,20 +34,31 @@ export function createRegistryUI(ctx) {
 
   let groupSel = load(VLAN_KEY, 'all');
 
-  // Wo kommt welche VLAN-ID in Netzen vor (ohne Vorlagen)?
-  function vlanUsage() {
+  // Wo kommt welche VLAN-ID in Netzen vor (ohne Vorlagen)? Jedes Netz gehört über seine (geerbte)
+  // VLAN-Gruppe zu genau einem VLAN-Bereich; Netze ohne Gruppe zählen bei jeder Gruppe mit dieser ID.
+  function vlanUsage(vlans) {
     const tplSpaces = ctx.templateSpaceIds();
-    const map = new Map();
+    const used = [];
     for (const n of model().nets.values()) {
       if (n.vlan_id === null || n.vlan_id === undefined || tplSpaces.has(n.space_id)) continue;
-      if (!map.has(n.vlan_id)) map.set(n.vlan_id, []);
-      map.get(n.vlan_id).push(n);
+      used.push({ n, vid: n.vlan_id, g: inherited(n, 'vlan_group_id').id });
     }
-    return map;
+    const registered = new Set(vlans.map(v => `${v.group_id ?? ''}:${v.vid}`));
+    const anywhere = new Set(vlans.map(v => v.vid));
+    const forVlan = v => used.filter(u => u.vid === v.vid && (u.g === v.group_id || u.g === null)).map(u => u.n);
+    // nicht erfasst: Gruppe des Netzes kennt die ID nicht (ohne Gruppe: nirgends erfasst)
+    const unknown = new Map();
+    for (const u of used) {
+      const missing = u.g === null ? !anywhere.has(u.vid) : !registered.has(`${u.g}:${u.vid}`);
+      if (!missing) continue;
+      const key = `${u.g ?? ''}:${u.vid}`;
+      if (!unknown.has(key)) unknown.set(key, { vid: u.vid, group_id: u.g, nets: [] });
+      unknown.get(key).nets.push(u.n);
+    }
+    return { forVlan, unknown: [...unknown.values()] };
   }
 
-  function usageCell(vid, usage, registeredName) {
-    const nets = usage.get(vid) || [];
+  function usageCell(nets, registeredName) {
     if (!nets.length) return h('td', { class: 'muted' }, 'nicht verwendet');
     const names = [...new Set(nets.map(n => n.vlan_name).filter(Boolean))];
     const conflict = registeredName && names.some(nm => nm !== registeredName);
@@ -99,12 +110,32 @@ export function createRegistryUI(ctx) {
       m => act(() => api('POST', `${API}/vlans/bulk`, { items: vlans.map(v => ({ id: v.id, group_id: group.value || null })) }), 'VLANs verschoben', () => { m.close(); return null; }));
   }
 
+  // Wo ist eine VLAN-Gruppe / ein ASN direkt zugeordnet (Bereiche und Netze; Unternetze erben)?
+  function assignedTo(key, id) {
+    const tplSpaces = ctx.templateSpaceIds();
+    const spaces = model().spaces.filter(sp => sp[key] === id);
+    const nets = [...model().nets.values()].filter(n => n[key] === id && !tplSpaces.has(n.space_id));
+    const total = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id) && inherited(n, key).id === id).length;
+    return { spaces, nets, total };
+  }
+  const assignedChips = ({ spaces, nets }) => [
+    ...spaces.map(sp => h('button', { class: 'chip net-chip', title: 'Bereich öffnen', onclick: e => { e.stopPropagation(); goToSpace(sp); } }, `Bereich ${sp.name}`)),
+    ...nets.slice(0, 30).map(n => h('button', { class: 'chip net-chip', title: `${n.space.name}${n.name ? ` · ${n.name}` : ''}`, onclick: e => { e.stopPropagation(); goToNet(n); } }, `${n.network}/${n.prefix}`)),
+    nets.length > 30 ? h('span', { class: 'muted small' }, `+${nets.length - 30}`) : null];
+
+  function assignedRow(group) {
+    const a = assignedTo('vlan_group_id', group.id);
+    return h('div', { class: 'reg-assigned' },
+      h('span', { class: 'muted small' }, a.spaces.length || a.nets.length ? `Zugeordnet (gilt für ${a.total} ${a.total === 1 ? 'Netz' : 'Netze'} inkl. Unternetze):` : 'Noch keinem Bereich oder Netz zugeordnet – im Netz bzw. Bereich unter „VLAN-Gruppe“ auswählen.'),
+      ...assignedChips(a));
+  }
+
   function renderVlans(container) {
     const m0 = model();
-    const usage = vlanUsage();
     const groups = m0.vlanGroups;
     if (groupSel !== 'all' && groupSel !== 'none' && !groups.some(g => String(g.id) === groupSel)) groupSel = 'all';
     const all = [...m0.vlans.values()];
+    const usage = vlanUsage(all);
     const inGroup = v => groupSel === 'all' || (groupSel === 'none' ? v.group_id === null : String(v.group_id) === groupSel);
     const list = all.filter(inGroup);
     const groupName = id => groups.find(g => g.id === id)?.name || 'Ohne Gruppe';
@@ -132,21 +163,23 @@ export function createRegistryUI(ctx) {
         groupRow('none', 'Ohne Gruppe', all.filter(v => v.group_id === null).length)),
       h('div', { class: 'muted small reg-hint' }, 'Rechtsklick auf eine Gruppe zum Bearbeiten oder Löschen.'));
 
-    // VLAN-IDs, die in Netzen vorkommen, aber nirgends erfasst sind
-    const registered = new Set(all.map(v => v.vid));
-    const unknown = [...usage.keys()].filter(vid => !registered.has(vid)).sort((a, b) => a - b);
-    const extraRows = (groupSel === 'all' || groupSel === 'none') ? unknown.map(vid => ({
-      sortKey: vid, cls: 'gap',
+    // VLAN-IDs, die in Netzen vorkommen, aber in deren VLAN-Gruppe nicht erfasst sind
+    const unknown = usage.unknown.filter(u => groupSel === 'all' || (groupSel === 'none' ? u.group_id === null : String(u.group_id) === groupSel))
+      .sort((a, b) => a.vid - b.vid || (a.group_id ?? 0) - (b.group_id ?? 0));
+    const extraRows = unknown.map(u => ({
+      sortKey: u.vid, cls: 'gap',
       cellFor: id => {
-        if (id === 'vid') return h('td', { class: 'mono' }, String(vid));
-        if (id === 'name') return h('td', { class: 'muted' }, 'nicht erfasst', ...[...new Set((usage.get(vid) || []).map(n => n.vlan_name).filter(Boolean))].slice(0, 1).map(nm => ` · in Netzen „${nm}“`));
-        if (id === 'vstatus') return h('td', {}, h('button', { class: 'btn small-btn', onclick: () => vlanDialog({ vid, name: (usage.get(vid) || []).map(n => n.vlan_name).find(Boolean) || '' }) }, 'Erfassen'));
-        if (id === 'vuse') return usageCell(vid, usage, '');
+        const netName = u.nets.map(n => n.vlan_name).find(Boolean) || '';
+        if (id === 'vid') return h('td', { class: 'mono' }, String(u.vid));
+        if (id === 'name') return h('td', { class: 'muted' }, 'nicht erfasst', netName ? ` · in Netzen „${netName}“` : '');
+        if (id === 'group') return h('td', { class: 'muted' }, groupName(u.group_id));
+        if (id === 'vstatus') return h('td', {}, h('button', { class: 'btn small-btn', onclick: () => vlanDialog({ vid: u.vid, name: netName, group_id: u.group_id }) }, 'Erfassen'));
+        if (id === 'vuse') return usageCell(u.nets, '');
         return h('td', {});
       }
-    })) : [];
+    }));
 
-    const usedCount = list.filter(v => usage.has(v.vid)).length;
+    const usedCount = list.filter(v => usage.forVlan(v).length).length;
     const title = groupSel === 'all' ? 'Alle VLANs' : groupSel === 'none' ? 'VLANs ohne Gruppe' : groupName(Number(groupSel));
     const group = groups.find(g => String(g.id) === groupSel);
     const tableEl = gridTable({
@@ -162,7 +195,7 @@ export function createRegistryUI(ctx) {
         { head: 'Beschreibung', col: 'desc', cell: v => editCell(v, 'description', 'vlans') },
         { head: 'Gruppe', col: 'group', cell: v => h('td', { class: 'muted' }, groupName(v.group_id)) },
         { head: 'Status', col: 'vstatus', cell: v => statusCell(v, 'vlans') },
-        { head: 'Verwendung', col: 'vuse', cell: v => usageCell(v.vid, usage, v.name) }
+        { head: 'Verwendung', col: 'vuse', cell: v => usageCell(usage.forVlan(v), v.name) }
       ]
     });
 
@@ -174,8 +207,9 @@ export function createRegistryUI(ctx) {
           h('span', { class: 'chip' }, `${usedCount} davon in Netzen verwendet`),
           unknown.length ? h('span', { class: 'chip warn' }, `${unknown.length} in Netzen, aber nicht erfasst`) : null)),
       group?.description ? h('p', { class: 'ipam-desc' }, group.description) : null,
+      group ? assignedRow(group) : null,
       h('div', { class: 'ipam-tabbar' },
-        h('span', { class: 'muted small' }, 'Verwendung = Netze mit dieser VLAN-ID (alle Bereiche, ohne Vorlagen). Klick auf ein Netz öffnet es.'),
+        h('span', { class: 'muted small' }, 'Verwendung = Netze mit dieser VLAN-ID, deren VLAN-Gruppe passt (Netze ohne Gruppe zählen überall). Klick öffnet das Netz.'),
         h('span', { class: 'tb-space' }),
         h('button', { class: 'btn small-btn', onclick: () => vlanDialog() }, 'VLANs anlegen …'),
         h('button', { class: 'icon-btn', title: 'Spalten anpassen', onclick: () => customizeColumns('vlans') }, icon('mdi-table-cog', 'Spalten', 'sm'))),
@@ -297,6 +331,12 @@ export function createRegistryUI(ctx) {
       kids.flat().forEach(k => n.append(k));
       return n;
     };
+    const netCount = new Map();
+    for (const a of asns) {
+      const as = assignedTo('asn_id', a.id);
+      const parts = [as.nets.length ? `${as.nets.length} ${as.nets.length === 1 ? 'Netz' : 'Netze'}` : '', as.spaces.length ? (as.spaces.length === 1 ? 'Bereich' : `${as.spaces.length} Bereiche`) : ''];
+      netCount.set(a.id, parts.filter(Boolean).join(' + '));
+    }
     const selLinks = new Set(asnSel ? linksOf().filter(l => l.asn_id === asnSel || l.upstream_id === asnSel).map(l => l.id) : []);
     const svg = el('svg', { width, height, viewBox: `0 0 ${width} ${height}`, class: 'asn-plan' },
       el('defs', {},
@@ -334,6 +374,8 @@ export function createRegistryUI(ctx) {
         el('rect', { width: 4, height: H - 16, x: 8, y: 8, rx: 2, class: 'stripe' }),
         el('text', { x: 20, y: 22, class: 'asn' }, `AS${a.asn}`),
         el('text', { x: 20, y: 40, class: 'name' }, (a.name || t.label).slice(0, 24)));
+      const nc = netCount.get(a.id);
+      if (nc) g.append(el('text', { x: W - 10, y: 22, class: 'nets', 'text-anchor': 'end' }, nc));
       g.append(el('title', {}, `AS${a.asn}${a.name ? ` · ${a.name}` : ''} · ${t.label} · ${REG_STATUS[a.status] || a.status}`));
       g.addEventListener('click', () => onSelect(a));
       g.addEventListener('dblclick', () => onOpen(a));
@@ -384,6 +426,15 @@ export function createRegistryUI(ctx) {
       downs.length ? downs.map(l => linkRow(l, l.asn_id, 'Transit')) : h('div', { class: 'muted small' }, 'Keine.'),
       h('div', { class: 'section-title' }, `Peers (${peers.length})`),
       peers.length ? peers.map(l => linkRow(l, l.asn_id === a.id ? l.upstream_id : l.asn_id, 'Peering')) : h('div', { class: 'muted small' }, 'Keine.'),
+      (() => {
+        const as = assignedTo('asn_id', a.id);
+        const count = as.spaces.length + as.nets.length;
+        return [
+          h('div', { class: 'section-title' }, `Netze (${count})`),
+          count ? h('div', { class: 'asn-nets' }, ...assignedChips(as)) : h('div', { class: 'muted small' }, 'Keine – im Netz oder Bereich unter „ASN“ zuordnen.'),
+          count && as.total > as.nets.length ? h('div', { class: 'muted small' }, `gilt für ${as.total} Netze inkl. Unternetze`) : null
+        ];
+      })(),
       h('div', { class: 'asn-panel-actions' },
         h('button', { class: 'btn small-btn', onclick: () => linkDialog({ asn_id: a.id, upstream_id: [...model().asns.values()].find(x => x.id !== a.id)?.id }) }, 'Upstream hinzufügen …'),
         h('button', { class: 'btn small-btn', onclick: () => asnDialog(null, { upstream_id: a.id }) }, 'AS dahinter anlegen …'),
@@ -432,7 +483,8 @@ export function createRegistryUI(ctx) {
             { head: 'Typ', col: 'atype', cell: a => { const t = asnType(a.asn); return h('td', {}, h('span', { class: `chip tiny t-${t.id}` }, t.label)); } },
             { head: 'Status', col: 'vstatus', cell: a => statusCell(a, 'asns') },
             { head: 'Upstreams', col: 'ups', cell: a => h('td', {}, ...upstreamsOf(a).map(l => h('button', { class: 'chip net-chip', onclick: e => { e.stopPropagation(); asnSel = l.upstream_id; rerender(); } }, asLabel(asnById(l.upstream_id))))) },
-            { head: 'Dahinter', col: 'behind', cell: a => h('td', { class: 'num muted' }, String(downstreamsOf(a).length)) }
+            { head: 'Dahinter', col: 'behind', cell: a => h('td', { class: 'num muted' }, String(downstreamsOf(a).length)) },
+            { head: 'Netze', col: 'anets', cell: a => h('td', {}, ...assignedChips(assignedTo('asn_id', a.id))) }
           ]
         }),
         asnPanel(sel));

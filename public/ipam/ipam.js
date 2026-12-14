@@ -75,6 +75,13 @@ function build(data) {
   return { spaces, spaceById, nets, addrs, vlans, vlanGroups: data.vlan_groups || [], asns, asnLinks: data.asn_links || [] };
 }
 
+// VLAN-Gruppe / ASN: eigener Wert, sonst vom nächsten übergeordneten Netz, sonst vom Bereich
+export function inherited(node, key) {
+  for (let n = node?.kind === 'net' ? node : null; n; n = n.parent) if (n[key]) return { id: n[key], from: n, own: n === node };
+  const sp = node?.kind === 'space' ? node : node?.space;
+  return sp?.[key] ? { id: sp[key], from: sp, own: sp === node } : { id: null, from: null, own: false };
+}
+
 // Kette vom Wurzelnetz bis zum Netz, das die Adresse am engsten umschließt
 function chainFor(list, value) {
   const chain = [];
@@ -487,6 +494,52 @@ function createView(host, opts) {
     select(net);
     render();
   }
+  function goToSpace(space) {
+    mode = 'nets';
+    select(space);
+    render();
+  }
+
+  // ---------- VLAN-Gruppe und ASN von Netzen/Bereichen ----------
+
+  const REFS = { vlan_group_id: 'VLAN-Gruppe', asn_id: 'ASN' };
+  function refName(key, id, long = false) {
+    if (!id) return '';
+    if (key === 'vlan_group_id') return model.vlanGroups.find(g => g.id === id)?.name || '?';
+    const a = model.asns.get(id);
+    return a ? `AS${a.asn}${long && a.name ? ` · ${a.name}` : ''}` : '?';
+  }
+  const refOptions = key => (key === 'vlan_group_id'
+    ? model.vlanGroups.map(g => [String(g.id), g.name])
+    : [...model.asns.values()].sort((a, b) => a.asn - b.asn).map(a => [String(a.id), `AS${a.asn}${a.name ? ` · ${a.name}` : ''}`]));
+  const fromLabel = from => (from?.kind === 'space' ? `Bereich ${from.name}` : from ? `${from.network}/${from.prefix}` : '');
+  // Was ein Netz ohne eigenen Wert bekäme
+  const inheritText = (node, key) => {
+    const up = node.kind === 'net' ? inherited(node.parent || node.space, key) : { id: null };
+    return up.id ? `erben: ${refName(key, up.id)}` : 'keine';
+  };
+  // Anzeige mit Herkunft, z. B. „Standort Madrid (von 10.0.0.0/20)“
+  const refText = (node, key) => {
+    const r = inherited(node, key);
+    return r.id ? `${refName(key, r.id, true)}${r.own ? '' : ` (von ${fromLabel(r.from)})`}` : '–';
+  };
+  const refSelect = (node, key) => selectEl([['', node.kind === 'net' ? inheritText(node, key) : 'keine'], ...refOptions(key)], String(node[key] ?? ''));
+
+  // Auswahl direkt in der Tabellenzeile – ohne eigenen Wert wird der geerbte blass angezeigt
+  function refCell(n, key) {
+    const r = inherited(n, key);
+    const s = selectEl([['', r.id && !r.own ? `${refName(key, r.id)} ↑` : inheritText(n, key)], ...refOptions(key)], String(n[key] ?? ''));
+    s.className = `ref-sel${n[key] ? '' : ' inherited'}`;
+    s.title = n[key] ? `${REFS[key]} direkt zugeordnet` : r.id ? `geerbt von ${fromLabel(r.from)} – auswählen, um es hier festzulegen` : `${REFS[key]} zuordnen`;
+    s.addEventListener('click', e => e.stopPropagation());
+    s.addEventListener('change', async () => {
+      try {
+        applyLocal('nets', [await api('PUT', `${API}/nets/${n.id}`, { [key]: s.value || null })]);
+        render();
+      } catch (err) { toast(err.message, 'error'); s.value = String(n[key] ?? ''); }
+    });
+    return h('td', {}, s);
+  }
 
   // VLAN- und ASN-Ansicht (eigene Datei); bekommt die gemeinsamen Bausteine
   let registryUI = null;
@@ -494,7 +547,7 @@ function createView(host, opts) {
     h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText,
     API, REG_STATUS, REG_STATUS_CLASS,
     model: () => model, act, reload, gridTable, editCell, statusCell, footer, field, input, selectEl, menuAt, showMenu, goToNet,
-    customizeColumns: kind => customizeColumns(kind),
+    customizeColumns: kind => customizeColumns(kind), inherited, goToSpace, refName,
     templateSpaceIds: () => new Set(model.spaces.filter(sp => sp.is_template).map(sp => sp.id))
   }));
 
@@ -830,9 +883,11 @@ function createView(host, opts) {
       edit: ['name', 'vlan_id', 'vlan_name', 'location'],
       mono: ['vlan_id'],
       fields: [['name', 'Name'], ['vlan_id', 'VLAN-ID'], ['vlan_name', 'VLAN-Name'], ['location', 'Standort']],
-      copy: [['name', 'Name'], ['status', 'Status'], ['vlan_id', 'VLAN-ID'], ['vlan_name', 'VLAN-Name'], ['location', 'Standort'], ['description', 'Beschreibung']],
-      copyDefault: ['status', 'vlan_id', 'vlan_name', 'location'],
-      attrs: ['name', 'description', 'status', 'vlan_id', 'vlan_tpl', 'vlan_name', 'location', 'gateway', 'updated_at'],
+      copy: [['name', 'Name'], ['status', 'Status'], ['vlan_id', 'VLAN-ID'], ['vlan_name', 'VLAN-Name'], ['location', 'Standort'], ['description', 'Beschreibung'],
+        ['vlan_group_id', 'VLAN-Gruppe'], ['asn_id', 'ASN']],
+      copyDefault: ['status', 'vlan_id', 'vlan_name', 'location', 'vlan_group_id', 'asn_id'],
+      attrs: ['name', 'description', 'status', 'vlan_id', 'vlan_tpl', 'vlan_name', 'location', 'gateway', 'vlan_group_id', 'asn_id', 'updated_at'],
+      refs: ['vlan_group_id', 'asn_id'],
       label: n => `${n.network}/${n.prefix}`,
       find: id => model.nets.get(id),
       word: [1, 'Netz', 'Netze']
@@ -993,13 +1048,25 @@ function createView(host, opts) {
       return [field, el];
     }));
     statusSel.addEventListener('change', () => statusSel.classList.toggle('dirty', statusSel.value !== (st.same ? st.value : '')));
+    // VLAN-Gruppe / ASN: „erben“ = eigenen Wert entfernen
+    const KEEP = '__keep';
+    const refSels = Object.fromEntries((cfg.refs || []).map(key => {
+      const c = common(key);
+      const sel = selectEl([...(c.same ? [] : [[KEEP, MIXED]]), ['', 'erben / keine'], ...refOptions(key)], c.same ? c.value : KEEP);
+      sel.classList.toggle('mixed', !c.same);
+      sel.dataset.initial = c.same ? c.value : KEEP;
+      sel.addEventListener('change', () => sel.classList.toggle('dirty', sel.value !== sel.dataset.initial));
+      return [key, sel];
+    }));
     const apply = () => {
       const changed = Object.entries(fields).filter(([, el]) => el.value !== el.dataset.initial);
       const statusChanged = statusSel.value && statusSel.value !== (st.same ? st.value : '');
-      if (!changed.length && !statusChanged) return toast('Keine Änderung', 'error');
+      const refsChanged = Object.entries(refSels).filter(([, sel]) => sel.value !== sel.dataset.initial && sel.value !== KEEP);
+      if (!changed.length && !statusChanged && !refsChanged.length) return toast('Keine Änderung', 'error');
       const items = chosen.map((n, i) => {
         const item = { id: n.id };
         if (statusChanged) item.status = statusSel.value;
+        for (const [key, sel] of refsChanged) item[key] = sel.value ? Number(sel.value) : null;
         for (const [f, el] of changed) item[f] = expandPattern(el.value.trim(), n, i);
         return item;
       });
@@ -1019,6 +1086,7 @@ function createView(host, opts) {
       h('span', { class: 'bulk-count' }, `${chosen.length} ausgewählt`),
       labelled('Status', statusSel),
       ...cfg.fields.map(([field, label]) => labelled(label, fields[field])),
+      ...Object.entries(refSels).map(([key, sel]) => labelled(REFS[key], sel)),
       h('button', { class: 'btn small-btn primary', onclick: apply }, 'Übernehmen'),
       mergeBtn,
       checkBtn,
@@ -1054,7 +1122,8 @@ function createView(host, opts) {
   let tableCtx = null; // { kind, list, picked, active } der gerade angezeigten Tabelle
   let activeRow = { owner: null, id: null }; // angeklickte Zeile, bleibt über Neuladen erhalten
 
-  const showValue = (kind, f, v) => (v === '' || v === null || v === undefined ? 'leer' : f === 'status' ? GRID[kind].statuses[v] : String(v));
+  const showValue = (kind, f, v) => (v === '' || v === null || v === undefined ? (f in REFS ? 'erben' : 'leer')
+    : f === 'status' ? GRID[kind].statuses[v] : f in REFS ? refName(f, Number(v), true) : String(v));
 
   function copyAttrs(item, kind) {
     const cfg = GRID[kind];
@@ -1211,9 +1280,10 @@ function createView(host, opts) {
 
   // Spaltenköpfe je Tabelle (für „Spalten anpassen“; Reihenfolge = Standard)
   const COLUMN_HEADS = {
-    nets: [['net', 'Netz'], ['name', 'Name'], ['status', 'Status'], ['vid', 'VLAN-ID'], ['vname', 'VLAN-Name'], ['loc', 'Standort'], ['size', 'Größe'], ['use', 'Belegung']],
+    nets: [['net', 'Netz'], ['name', 'Name'], ['status', 'Status'], ['vid', 'VLAN-ID'], ['vname', 'VLAN-Name'], ['vgrp', 'VLAN-Gruppe'], ['asn', 'ASN'],
+      ['loc', 'Standort'], ['size', 'Größe'], ['use', 'Belegung']],
     vlans: [['vid', 'VLAN-ID'], ['name', 'Name'], ['desc', 'Beschreibung'], ['group', 'Gruppe'], ['vstatus', 'Status'], ['vuse', 'Verwendung']],
-    asns: [['asn', 'ASN'], ['name', 'Name'], ['desc', 'Beschreibung'], ['atype', 'Typ'], ['vstatus', 'Status'], ['ups', 'Upstreams'], ['behind', 'Dahinter']],
+    asns: [['asn', 'ASN'], ['name', 'Name'], ['desc', 'Beschreibung'], ['atype', 'Typ'], ['vstatus', 'Status'], ['ups', 'Upstreams'], ['behind', 'Dahinter'], ['anets', 'Netze']],
     addresses: [['addr', 'Adresse'], ['host', 'Hostname'], ['mac', 'MAC'], ['desc', 'Beschreibung'], ['astatus', 'Status'], ['ping', 'Ping'], ['dns', 'DNS (aufgelöst)']]
   };
   const COLUMN_TITLES = { nets: 'Spalten der Netz-Tabelle', addresses: 'Spalten der Adress-Tabelle', vlans: 'Spalten der VLAN-Tabelle', asns: 'Spalten der ASN-Tabelle' };
@@ -1245,6 +1315,8 @@ function createView(host, opts) {
         { head: 'Status', col: 'status', cell: n => statusCell(n, 'nets') },
         { head: 'VLAN-ID', col: 'vid', cell: n => editCell(n, 'vlan_id', 'nets') },
         { head: 'VLAN-Name', col: 'vname', cell: n => editCell(n, 'vlan_name', 'nets') },
+        { head: 'VLAN-Gruppe', col: 'vgrp', cell: n => refCell(n, 'vlan_group_id') },
+        { head: 'ASN', col: 'asn', cell: n => refCell(n, 'asn_id') },
         { head: 'Standort', col: 'loc', cell: n => editCell(n, 'location', 'nets') },
         { head: 'Größe', col: 'size', cls: 'num', cell: n => h('td', { class: 'num muted' }, big(n.size)) },
         { head: 'Belegung', col: 'use', cell: n => h('td', {}, usageBar(usage(n))) }
@@ -1402,6 +1474,7 @@ function createView(host, opts) {
         ['first', 'Erste Adresse', fmt(fam, node.n)], ['last', 'Letzte Adresse', fmt(fam, node.last)]
       ];
     items.push(['type', 'Adresstyp', rangeLabel(fam, node.n)]);
+    items.push(['vgroup', 'VLAN-Gruppe', refText(node, 'vlan_group_id')], ['asn', 'ASN', refText(node, 'asn_id')]);
     items.push(['changed', 'Geändert', node.updated_at ? when(node.updated_at) : '–']);
     const all = items.map(([id, label, value]) => ({ id, head: label, value }));
     const shown = arrange(`info-v${fam.v}`, all);
@@ -1502,7 +1575,10 @@ function createView(host, opts) {
           h('div', { class: 'net-chips' },
             h('span', { class: 'chip' }, `${space.count} Netze`),
             h('span', { class: 'chip' }, `${v4} IPv4-, ${v6} IPv6-Wurzelnetze`),
-            h('span', { class: 'chip' }, `${space.addrs.length} Adressen`))),
+            h('span', { class: 'chip' }, `${space.addrs.length} Adressen`),
+            space.vlan_group_id ? h('span', { class: 'chip', title: 'VLAN-Gruppe des Bereichs' }, `VLAN-Gruppe ${refName('vlan_group_id', space.vlan_group_id)}`) : null,
+            space.asn_id ? h('span', { class: 'chip', title: refName('asn_id', space.asn_id, true) }, refName('asn_id', space.asn_id)) : null,
+            node.kind === 'space' ? h('button', { class: 'btn small-btn', onclick: () => spaceDialog(space) }, 'Bearbeiten') : null)),
         node.kind === 'space' && space.description ? h('p', { class: 'ipam-desc' }, space.description) : null,
         h('div', { class: 'section-title' }, node.kind === 'space' ? 'Netze auf oberster Ebene' : `IPv${node.v}-Netze auf oberster Ebene`),
         netTable(list, null, node.key)
@@ -1540,6 +1616,7 @@ function createView(host, opts) {
           fieldValue(node, 'vlan_id') ? h('span', { class: 'chip' }, `VLAN ${fieldValue(node, 'vlan_id')}${node.vlan_name ? ` · ${node.vlan_name}` : ''}`) : null,
           node.location ? h('span', { class: 'chip' }, node.location) : null,
           node.gateway ? h('span', { class: 'chip' }, `Gateway ${node.gateway}`) : null,
+          inherited(node, 'asn_id').id ? h('span', { class: 'chip', title: `ASN: ${refText(node, 'asn_id')}` }, refName('asn_id', inherited(node, 'asn_id').id)) : null,
           h('button', { class: 'btn small-btn', onclick: () => netDialog({ node }) }, 'Bearbeiten'))),
       node.description ? h('p', { class: 'ipam-desc' }, node.description) : null,
       templatePanel(node),
@@ -1603,11 +1680,16 @@ function createView(host, opts) {
   function spaceDialog(space = null) {
     const name = input(space?.name, { placeholder: 'z. B. Zuhause, Firma, Test' });
     const desc = h('textarea', { rows: 3 }, space?.description || '');
+    const group = refSelect(space || { kind: 'space' }, 'vlan_group_id');
+    const asn = refSelect(space || { kind: 'space' }, 'asn_id');
+    const values = () => ({ name: name.value, description: desc.value, vlan_group_id: group.value || null, asn_id: asn.value || null });
     const save = () => act(
-      () => (space ? api('PUT', `${API}/spaces/${space.id}`, { name: name.value, description: desc.value }) : api('POST', `${API}/spaces`, { name: name.value, description: desc.value })),
+      () => (space ? api('PUT', `${API}/spaces/${space.id}`, values()) : api('POST', `${API}/spaces`, values())),
       space ? 'Bereich gespeichert' : 'Bereich angelegt',
       r => { modal.close(); return { type: 'space', id: r.id }; });
-    const modal = openModal({ title: space ? 'Bereich bearbeiten' : 'Bereich anlegen', body: h('div', {}, field('Name', name), field('Beschreibung', desc, 'Ein Bereich ist ein eigenständiger Adressraum (wie „Autonomous Network“ in EasyIP) – Netze dürfen sich zwischen Bereichen überschneiden.')) });
+    const modal = openModal({ title: space ? 'Bereich bearbeiten' : 'Bereich anlegen', body: h('div', {}, field('Name', name), field('Beschreibung', desc, 'Ein Bereich ist ein eigenständiger Adressraum (wie „Autonomous Network“ in EasyIP) – Netze dürfen sich zwischen Bereichen überschneiden.'),
+      h('div', { class: 'ipam-two' }, field('VLAN-Gruppe', group), field('ASN', asn)),
+      h('div', { class: 'help' }, 'Gilt für alle Netze des Bereichs, die selbst (oder über ein übergeordnetes Netz) nichts anderes haben.')) });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, 'Speichern', save)));
     setTimeout(() => name.focus(), 50);
   }
@@ -1631,6 +1713,8 @@ function createView(host, opts) {
     const vlanName = input(node?.vlan_name, { placeholder: 'z. B. Clients' });
     const location = input(node?.location, { placeholder: 'Standort, Interface, Zone …' });
     const gateway = input(node?.gateway, { class: 'mono', placeholder: node ? (node.fam.v === 4 ? fmtV4(hostRange(node).first) : '') : 'optional' });
+    const group = refSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space }, 'vlan_group_id');
+    const asn = refSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space }, 'asn_id');
 
     const checkCidr = () => {
       cidrInfo.className = 'help';
@@ -1658,7 +1742,8 @@ function createView(host, opts) {
 
     const values = () => ({
       name: name.value, description: desc.value, status: status.value,
-      vlan_id: vlanId.value, vlan_name: vlanName.value, location: location.value, gateway: gateway.value
+      vlan_id: vlanId.value, vlan_name: vlanName.value, location: location.value, gateway: gateway.value,
+      vlan_group_id: group.value || null, asn_id: asn.value || null
     });
     const save = () => act(
       () => (node
@@ -1674,6 +1759,7 @@ function createView(host, opts) {
     const right = h('div', { class: 'form-col' },
       field('Status', status.el),
       h('div', { class: 'ipam-two' }, field('VLAN-ID', vlanId), field('VLAN-Name', vlanName)),
+      h('div', { class: 'ipam-two' }, field('VLAN-Gruppe', group), field('ASN', asn)),
       field('Standort / Interface', location),
       field('Gateway', gateway));
     const modal = openModal({ title: node ? 'Netz bearbeiten' : 'Netz anlegen', wide: true, body: h('div', { class: 'form-grid' }, left, right) });

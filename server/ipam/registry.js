@@ -91,6 +91,9 @@ export function createRegistry(db, store) {
     const g = requireGroup(id);
     transaction(db, () => {
       if (mode === 'all') db.prepare('DELETE FROM vlans WHERE group_id = ?').run(g.id);
+      // Zuordnungen lösen (über das Journal rückgängig machbar)
+      db.prepare('UPDATE nets SET vlan_group_id = NULL WHERE vlan_group_id = ?').run(g.id);
+      db.prepare('UPDATE spaces SET vlan_group_id = NULL WHERE vlan_group_id = ?').run(g.id);
       db.prepare('DELETE FROM vlan_groups WHERE id = ?').run(g.id);
     });
     log('VLAN-Gruppe gelöscht', `${g.name}${mode === 'all' ? ' (mit VLANs)' : ''}`);
@@ -229,7 +232,12 @@ export function createRegistry(db, store) {
   function removeAsns(ids) {
     if (!Array.isArray(ids) || !ids.length) fail('Keine ASNs ausgewählt');
     const list = ids.map(requireAsn);
-    transaction(db, () => list.forEach(a => db.prepare('DELETE FROM asns WHERE id = ?').run(a.id)));
+    transaction(db, () => list.forEach(a => {
+      db.prepare('UPDATE nets SET asn_id = NULL WHERE asn_id = ?').run(a.id);
+      db.prepare('UPDATE spaces SET asn_id = NULL WHERE asn_id = ?').run(a.id);
+      db.prepare('DELETE FROM asn_links WHERE asn_id = ? OR upstream_id = ?').run(a.id, a.id);
+      db.prepare('DELETE FROM asns WHERE id = ?').run(a.id);
+    }));
     log('ASNs gelöscht', `${list.length}: ${list.slice(0, 5).map(asnLabel).join(', ')}${list.length > 5 ? ' …' : ''}`);
     return { deleted: list.length };
   }

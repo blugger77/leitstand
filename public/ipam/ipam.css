@@ -154,14 +154,15 @@
 .ipam-table.fixed { table-layout: fixed; }
 .ipam-table.fixed td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ipam-table col.c-pick { width: 40px; }
-.ipam-table col.c-net { width: 13%; }
-.ipam-table col.c-name { width: 19%; }
+.ipam-table col.c-net { width: 150px; }
+.ipam-table col.c-name { width: 14%; }
 .ipam-table col.c-status { width: 140px; }
-.ipam-table col.c-vid { width: 90px; }
-.ipam-table col.c-vname { width: 13%; }
-.ipam-table col.c-loc { width: 13%; }
-.ipam-table col.c-size { width: 90px; }
-.ipam-table col.c-use { width: 210px; }
+.ipam-table col.c-vid { width: 84px; }
+.ipam-table col.c-vname { width: 10%; }
+.ipam-table col.c-vgrp { width: 12%; }
+.ipam-table col.c-loc { width: 10%; }
+.ipam-table col.c-size { width: 72px; }
+.ipam-table col.c-use { width: 170px; }
 .ipam-table col.c-addr { width: 190px; }
 .ipam-table col.c-host { width: 18%; }
 .ipam-table col.c-mac { width: 170px; }
@@ -400,9 +401,9 @@
 .ipam-table col.c-group { width: 15%; }
 .ipam-table col.c-vstatus { width: 150px; }
 .ipam-table col.c-vuse { width: 34%; }
-.ipam-table col.c-asn { width: 140px; }
+.ipam-table col.c-asn { width: 130px; }
 .ipam-table col.c-atype { width: 130px; }
-.ipam-table col.c-ups { width: 20%; }
+.ipam-table col.c-ups { width: 15%; }
 .ipam-table col.c-behind { width: 90px; }
 
 /* ASN-Typen */
@@ -450,3 +451,17 @@
 .lg-line.peering { border-top: 2px dashed #c2ad83; }
 .lg-box { width: 16px; height: 12px; border-radius: 3px; border: 1px solid var(--c); background: color-mix(in srgb, var(--c) 25%, transparent); }
 .ipam-detail.full { padding-bottom: 18px; }
+
+/* VLAN-Gruppe / ASN in der Netz-Tabelle: geerbte Werte blass */
+.ref-sel {
+  width: 100%; max-width: 100%; padding: 3px 6px; font-size: 12px; border-radius: 7px;
+  color: var(--text); background: transparent; border: 1px solid transparent; text-overflow: ellipsis;
+}
+.ref-sel:hover, .ref-sel:focus { border-color: var(--line); background: var(--faint); }
+.ref-sel.inherited { color: var(--muted); font-style: italic; }
+.ref-sel option { color: var(--text); background: #1c2028; font-style: normal; }
+.ipam-table col.c-anets { width: 17%; }
+.reg-assigned { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 12px; }
+.asn-plan .node text.nets { font-size: 10.5px; fill: var(--muted); }
+.asn-nets { display: flex; flex-wrap: wrap; gap: 5px; }
+.bulk-bar .bulk-field:has(select) { max-width: 240px; }
