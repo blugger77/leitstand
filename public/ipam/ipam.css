@@ -517,3 +517,114 @@
   .help-layout { grid-template-columns: 1fr; height: auto; }
   .help-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 }
+
+/* Mehrfach bearbeiten: Eingabezeile direkt über den Spalten */
+.bulk-bar .bulk-hint { white-space: normal; flex: 1 1 260px; margin-bottom: 3px; }
+.bulk-bar .tb-space { flex: 0 0 0; }
+.ipam-table tr.bulk-row td {
+  padding: 6px 6px; overflow: visible;
+  background: color-mix(in srgb, var(--accent) 12%, rgba(0, 0, 0, 0.25));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.ipam-table tr.bulk-row td.bulk-mark { text-align: center; font-size: 12px; font-weight: 600; color: var(--accent); }
+.bulk-cell input, .bulk-cell select { width: 100%; min-width: 0; padding: 5px 7px; font-size: 12.5px; }
+.bulk-cell .mixed, .bulk-more .mixed { font-style: italic; }
+.bulk-cell .dirty, .bulk-more .dirty { border-color: var(--accent); }
+.bulk-more {
+  display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm, 10px);
+  background: rgba(0, 0, 0, 0.18); border: 1px dashed color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.bulk-more .bulk-field { flex: 0 1 220px; min-width: 160px; }
+
+/* Ansicht-Umschalter: offene Abweichungen */
+.mode-badge {
+  margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 1.5;
+  background: color-mix(in srgb, #c2ad83 30%, transparent); color: #e1d3b3;
+}
+
+/* Standort / Transit / Herkunft */
+.chip.transit, .tree-tag.transit { color: #a9b6c9; border-style: dashed; }
+.tree-tag.k-loc { min-width: 0; max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+.chip.origin { margin-left: 6px; font-size: 10px; padding: 0 5px; }
+.seen-old { color: #d6c49d; }
+details.more-fields { margin: 2px 0 12px; }
+details.more-fields > summary { cursor: pointer; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+.cf-block { margin-top: 6px; }
+.check-row { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; margin: 6px 0 10px; }
+.check-row input { margin-top: 3px; }
+.cfg-row .cfg-name { font-weight: 500; }
+
+/* VRF-Überschneidungen */
+.vrf-conflicts { margin-top: 14px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.18); }
+.conflict-row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+
+/* Spaltenbreiten der neuen Tabellen */
+.ipam-table col.c-locobj { width: 11%; }
+.ipam-table col.c-vrf { width: 9%; }
+.ipam-table col.c-seen { width: 130px; }
+.ipam-table col.c-aloc { width: 12%; }
+.ipam-table col.c-code { width: 90px; }
+.ipam-table col.c-laddr { width: 16%; }
+.ipam-table col.c-contact { width: 13%; }
+.ipam-table col.c-lnets { width: 18%; }
+.ipam-table col.c-ltotal { width: 90px; }
+.ipam-table col.c-rd { width: 120px; }
+.ipam-table col.c-rti, .ipam-table col.c-rte { width: 14%; }
+.ipam-table col.c-vnets { width: 16%; }
+.ipam-table col.c-conf { width: 130px; }
+
+/* Abgleich / Integrationen / Zeitpläne */
+.sync-cards { display: flex; flex-direction: column; gap: 12px; }
+.sync-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.18); }
+.sync-card.off { opacity: 0.65; }
+.sync-card-head { display: flex; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap; }
+.sync-card-title { font-size: 15px; font-weight: 500; }
+.src-line { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 10px; }
+.src-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12px;
+  border: 1px solid var(--line); background: var(--faint); color: var(--muted);
+}
+.src-chip.ok { color: var(--text); }
+.src-chip.bad { color: #d6a8a0; border-color: color-mix(in srgb, #c28a83 45%, transparent); }
+.src-chip.manual { border-style: dashed; }
+.src-chip .ping-dot { margin: 0; }
+.auto-mark { font-size: 10px; padding: 0 5px; border-radius: 5px; background: color-mix(in srgb, var(--st-assigned) 25%, transparent); color: var(--text); }
+.filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-chips .chip { cursor: pointer; }
+.filter-chips .chip.on { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.find-type { font-size: 12.5px; }
+.find-type.t-mac_diff, .find-type.t-host_diff, .find-type.t-status_free, .find-type.t-net_vlan { color: #d6c49d; }
+.find-type.t-stale, .find-type.t-no_net { color: var(--muted); }
+.link-btn { border: 0; background: none; color: var(--text); padding: 0; cursor: pointer; font: inherit; }
+.link-btn:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.sync-table td { vertical-align: top; }
+.sync-table td .btn { margin-right: 4px; }
+.test-row { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; flex-wrap: wrap; }
+.test-row > input { flex: 1 1 220px; }
+.sync-test { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.test-line { display: flex; align-items: center; gap: 6px; }
+.test-line.bad { color: #d6a8a0; }
+.sync-sources { margin-bottom: 6px; }
+.sync-sources td { padding: 6px 8px; vertical-align: middle; }
+.sync-sources select { width: 100%; }
+.net-pick { max-height: 260px; overflow-y: auto; }
+.check-line { display: flex; gap: 18px; flex-wrap: wrap; }
+
+/* Suchzeile mit Leitlinien-Schalter */
+.search-line { display: flex; align-items: center; gap: 6px; }
+.search-box { position: relative; flex: 1; min-width: 0; }
+.search-box .ipam-clear { right: 6px; top: 50%; transform: translateY(-50%); }
+.ipam-guides { flex: none; opacity: 0.55; }
+.ipam-guides.on { opacity: 1; color: var(--accent); }
+
+/* Leitlinien: je Ebene eine gestrichelte Linie unter dem Aufklapp-Pfeil – sie endet, wo der Netzbereich endet */
+.ipam-tree.guides .ipam-row { position: relative; }
+.ipam-tree.guides .ipam-row::before {
+  content: ''; position: absolute; left: 14px; top: 0; bottom: 0; width: calc(var(--d) * 18px); pointer-events: none;
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--text) 22%, transparent) 1px, transparent 1px);
+  background-size: 18px 100%;
+  -webkit-mask-image: repeating-linear-gradient(to bottom, #000 0 3px, transparent 3px 6px);
+  mask-image: repeating-linear-gradient(to bottom, #000 0 3px, transparent 3px 6px);
+}
+
+.bulk-more[hidden] { display: none; }

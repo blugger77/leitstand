@@ -1,6 +1,6 @@
 # Netzplan – Anleitung
 
-Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen und dokumentieren, Adressen pflegen, dazu VLANs, ASNs und AD-Sites. Er ist nur nach der Anmeldung sichtbar.
+Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen und dokumentieren, Adressen pflegen, dazu Standorte, VLANs, ASNs, AD-Sites und VRFs – und der Abgleich mit dem, was im Netz wirklich los ist (OPNsense). Er ist nur nach der Anmeldung sichtbar.
 
 ## Überblick
 
@@ -9,9 +9,12 @@ Oben links wählst du den Bereich der Arbeit:
 | Ansicht | Wofür |
 | --- | --- |
 | **Netze** | Baum aller Netze links, Details und Tabellen rechts – hier passiert das meiste |
+| **Standorte** | Standorte mit Adresse/Kontakt; bündeln VLAN-Gruppe, ASN und AD-Site |
 | **VLANs** | VLAN-Gruppen und VLAN-IDs, mit Verwendung in den Netzen |
 | **ASNs** | Autonome Systeme mit Upstreams, Peerings und grafischem Plan |
 | **AD-Sites** | Active-Directory-Sites und welche Netze dazugehören |
+| **VRFs** | Routing-Instanzen mit RD/RT und Prüfung auf Überschneidungen |
+| **Abgleich** | Integrationen (OPNsense), Abweichungen zwischen Plan und Wirklichkeit, Zeitpläne |
 
 Die Daten sind so gegliedert:
 
@@ -35,7 +38,8 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 
 - **Aufklappen/Zuklappen** mit dem Pfeil links oder Doppelklick auf die Zeile.
 - Die **Zahl im Kästchen** ist das Präfix (/24). Die Farbe zeigt den Status: frei, geplant, reserviert, zugewiesen. Ein gestrichelter Rahmen bedeutet: Netz hat Unternetze.
-- Rechts in der Zeile stehen kleine Marken **VLAN**, **ASN**, **Site**: Hier ist eine VLAN-Gruppe, ein ASN oder eine AD-Site gesetzt und gilt für alles darunter. Eine **farbige** Marke heißt: Hier wird ein geerbter Wert **überschrieben**. Den Wert zeigt der Tooltip.
+- Rechts in der Zeile stehen kleine Marken: der **Standort** (Kürzel bzw. „Transit“), **VLAN**, **ASN**, **Site**, **VRF**. Sie zeigen, wo etwas gesetzt ist – es gilt für alles darunter. Eine **farbige** Marke heißt: Hier wird ein geerbter Wert **überschrieben**. Den Wert zeigt der Tooltip.
+- **Leitlinien:** Der Knopf neben der Suche blendet gestrichelte Linien ein bzw. aus. Sie zeigen, wo ein Netzbereich beginnt und endet. Die Einstellung gilt pro Browser.
 - **Suche** (Strg+F): Adresse, Netz, Name, VLAN, Standort … Der Baum bleibt vollständig, Treffer werden hervorgehoben. **Enter** springt zum nächsten Treffer, **Umschalt+Enter** zum vorherigen. Eine Adresse wie `10.0.8.81` findet das Netz, in dem sie liegt.
 
 | Taste im Baum | Wirkung |
@@ -49,7 +53,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 
 ## Netze bearbeiten
 
-- **Direkt in der Tabelle:** Auf eine Zelle (Name, VLAN-ID, VLAN-Name, Standort) klicken und tippen. **Enter** speichert und geht eine Zeile nach unten, **Tab** zum nächsten Feld, **Esc** verwirft. Status, VLAN-Gruppe, ASN und AD-Site werden direkt in der Zeile ausgewählt.
+- **Direkt in der Tabelle:** Auf eine Zelle (Name, VLAN-ID, VLAN-Name, eigene Felder …) klicken und tippen. **Enter** speichert und geht eine Zeile nach unten, **Tab** zum nächsten Feld, **Esc** verwirft. Status, Standort, VLAN-Gruppe, ASN, AD-Site und VRF werden direkt in der Zeile ausgewählt.
 - **Vollständig:** „Bearbeiten“ (F2) öffnet alle Felder samt Beschreibung und Gateway.
 - **Rechtsklick** auf eine Zeile zeigt alle Aktionen für dieses Netz.
 - Die **Info-Felder** oben (Netzmaske, Wildcard, Broadcast, Hex …) lassen sich anklicken, um den Wert zu kopieren.
@@ -78,7 +82,8 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 ## Mehrere Zeilen auf einmal
 
 - Zeilen über die **Kästchen links** auswählen (Umschalt-Klick wählt einen Bereich).
-- Oben erscheint die **Sammelleiste** mit allen Feldern. Steht dort „**Unterschiedliche Werte**“, bleiben die Werte unverändert, solange das Feld leer bleibt. Was du einträgst, gilt für alle ausgewählten Zeilen.
+- Direkt unter den Spaltenköpfen erscheint eine **Bearbeitungszeile**: Jedes Feld steht genau über seiner Spalte. Steht dort „**Unterschiedliche Werte**“, bleiben die Werte unverändert, solange das Feld leer bleibt. Was du einträgst, gilt für alle ausgewählten Zeilen – dann **Übernehmen** (oder Enter).
+- Felder, deren Spalte ausgeblendet ist, findest du unter **Mehr …** in der Leiste darüber. Dort stehen auch Zusammenführen, Prüfen und Löschen.
 - `-` leert ein Feld bei allen. Platzhalter nummerieren automatisch:
 
 | Platzhalter | Ergebnis |
@@ -95,19 +100,53 @@ Beispiel: VLAN-ID `{o3}` auf `10.0.8.0`, `10.0.9.0`, `10.0.10.0` ergibt 8, 9, 10
 - **Attribute (Tabelle):** Zeile anklicken, **Strg+C**, Zielzeile(n) anklicken oder auswählen, **Strg+V**. Ein Fenster fragt, welche Felder übernommen werden (z. B. nur Status und VLAN).
 - **Struktur (Baum):** Netz im Baum markieren, **Strg+C**, ein gleich großes Netz markieren, **Strg+V**. Die ganze Unternetz-Aufteilung wird übertragen, wahlweise mit allen Attributen und Adressen (Adressen werden passend verschoben).
 
-## Vererbung: VLAN-Gruppe, ASN, AD-Site
+## Vererbung: Standort, VLAN-Gruppe, ASN, AD-Site, VRF
 
-Diese drei Zuordnungen werden **vererbt**:
+Diese Zuordnungen werden **vererbt**:
 
 1. Hat ein Netz selbst einen Wert, gilt dieser – auch für alle Unternetze darunter.
-2. Sonst gilt der Wert des nächsten übergeordneten Netzes.
-3. Sonst der Wert des Bereichs (Bereich → Bearbeiten).
+2. Hat es einen **Standort**, kommen VLAN-Gruppe, ASN und AD-Site von diesem Standort.
+3. Sonst gilt, was das nächste übergeordnete Netz hat (eigener Wert oder dessen Standort).
+4. Zuletzt der Bereich (Bereich → Bearbeiten).
 
-So reicht es meist, ASN und AD-Site einmal am Standort-Netz (z. B. dem /20) zu setzen. Einzelne Unternetze **überschreiben** bei Bedarf.
+So reicht es meist, am Standort-Netz (z. B. dem /20) den **Standort** zu setzen. Einzelne Unternetze **überschreiben** bei Bedarf – entweder einen einzelnen Wert (z. B. nur das ASN) oder den Standort.
 
 - In der Tabelle stehen **geerbte** Werte blass mit **↑**, **überschriebene** farbig. Die Auswahl „erben“ entfernt den eigenen Wert wieder.
 - Die Info-Felder zeigen die Herkunft, z. B. „Madrid-HQ (von 10.0.0.0/20)“.
-- Im Baum markieren die Marken **VLAN / ASN / Site**, wo ein Wert beginnt bzw. überschrieben wird.
+- Im Baum markieren die Marken **Standort / VLAN / ASN / Site / VRF**, wo ein Wert beginnt bzw. überschrieben wird.
+- Eigene Felder mit „Vererben“ funktionieren genauso.
+
+## Standorte
+
+Ein Standort ist ein Ort mit Name, Kürzel, Adresse und Kontakt – und bündelt **VLAN-Gruppe, ASN und AD-Site**. Ein Netz bekommt dann nur noch „Standort Madrid“, die drei Werte folgen automatisch.
+
+Netze müssen keinem Standort gehören. Für jedes Netz (und jede Adresse) wählst du:
+
+| Auswahl | Bedeutung |
+| --- | --- |
+| **erben** | wie das übergeordnete Netz bzw. der Bereich |
+| **ein Standort** | gilt für dieses Netz und alles darunter |
+| **mehrere Standorte …** | Linknetz zwischen Standorten oder **Anycast**-Adresse, die an mehreren Standorten genutzt wird |
+| **kein Standort (Transit)** | bewusst keinem Standort zugeordnet, z. B. Transitnetz zum Provider – gibt auch keine Standort-Werte weiter |
+
+- Die Übersicht „Standorte“ zeigt je Standort die zugeordneten Netze und für wie viele Netze er gilt, oben außerdem Netze an mehreren Standorten, Transit-Netze und Netze ganz ohne Zuordnung.
+- Anycast: Adresse öffnen (Klick auf die Adresse) → Standort → „mehrere Standorte …“.
+
+## VRFs
+
+- **VRF anlegen** mit Name, Route Distinguisher (z. B. `65000:10`) und Route-Targets für Import/Export.
+- Zuordnen im Netz oder Bereich unter **VRF** (wird vererbt).
+- **Überschneidungen:** Netze aus verschiedenen Bereichen, die sich im selben VRF überlappen, werden gezählt und aufgelistet (Klick auf die Zahl). „Global“ sind Netze ohne VRF – hier zeigt sich, welche Bereiche eigentlich eigene VRFs bräuchten.
+
+## Eigene Felder
+
+**Daten → Eigene Felder …** legt zusätzliche Felder an, z. B. Verantwortlich, Ticket, Kostenstelle.
+
+- Typ: Text, Zahl, Datum oder Auswahl (feste Werte).
+- Gilt für Netze, Adressen oder beides.
+- **Vererben:** Unternetze und Adressen übernehmen den Wert, solange sie keinen eigenen haben (blass mit ↑).
+- Eigene Felder erscheinen als Spalten (ein-/ausblendbar), in den Dialogen, in der Bearbeitungszeile, beim Kopieren/Einfügen und in der Suche.
+- Ein Feld zu löschen entfernt auch seine Werte – rückgängig machbar.
 
 ## Vorlagen und Variablen
 
@@ -148,9 +187,71 @@ Ergebnis: Hostname `ESMADESSW01RB`, VLANs 200 und 210.
 - Die Tabelle zeigt je Site die zugeordneten Netze und für wie viele Netze sie insgesamt gilt. Oben steht, wie viele Netze noch **ohne Site** sind.
 - **PowerShell …** erzeugt ein Skript, das die Subnetze im AD anlegt oder aktualisiert (`New-/Set-ADReplicationSubnet`). Exportiert wird jeweils das Netz, an dem eine Site beginnt – das AD wählt selbst das genaueste Subnetz. Die Sites müssen im AD bereits existieren.
 
+## Abgleich mit OPNsense
+
+Der Netzplan kann bei einer OPNsense-Firewall nachsehen, was im Netz wirklich los ist, und das mit dem Plan vergleichen. Abgefragt wird **vom Leitstand-Server**, nicht vom Browser.
+
+### Einrichten
+
+1. **Abgleich → Integrationen → OPNsense anbinden …**
+2. URL, API-Key und API-Secret eintragen (OPNsense: System → Zugang → Benutzer → API-Schlüssel; Leserechte für DHCP-Leases, Diagnose ARP/NDP und Interfaces genügen). Bei selbst signiertem Zertifikat „Zertifikat nicht prüfen“ anhaken.
+3. **Verbindung testen** zeigt je Quelle, ob und wie viel geliefert wird.
+4. Bereich wählen, mit dem abgeglichen wird, und je Quelle festlegen:
+
+| Quelle | Inhalt |
+| --- | --- |
+| DHCP-Leases | Dnsmasq, Kea oder ISC – was auf der Firewall läuft |
+| ARP-Tabelle | IPv4-Geräte, mit denen die Firewall gesprochen hat |
+| NDP-Tabelle | dasselbe für IPv6 |
+| Interface-Netze | Netze und VLAN-Tags der Firewall-Interfaces |
+
+- **Intervall:** nur manuell, alle 5/15/30 Minuten, stündlich, alle 6 Stunden oder täglich.
+- **Abweichungen:** „automatisch übernehmen“ oder „nur melden“.
+
+Das Secret wird verschlüsselt gespeichert und nie an den Browser geschickt.
+
+### Abweichungen
+
+| Abweichung | Übernehmen bedeutet |
+| --- | --- |
+| In Benutzung, nicht im Plan | Adresse eintragen (DHCP bzw. belegt) |
+| MAC / Hostname fehlt im Plan | Wert ergänzen |
+| MAC / Hostname weicht ab | Wert der Firewall übernehmen |
+| Im Plan frei/reserviert, aber in Benutzung | Status auf belegt bzw. DHCP |
+| Lange nicht mehr gesehen | als frei markieren |
+| Interface-Netz fehlt im Plan | Netz anlegen (mit VLAN und Gateway) |
+| VLAN des Interface-Netzes weicht ab | VLAN-ID übernehmen |
+| Gesehen, aber kein passendes Netz | nur Hinweis – erst Netz anlegen |
+
+- „Automatisch übernehmen“ trägt nur **Neues** ein (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze). Abweichende Werte und lange nicht Gesehenes werden **immer nur gemeldet**.
+- Jede Abweichung: **Übernehmen** oder **Ignorieren** (Ignoriertes lässt sich wieder einblenden). Mehrere auf einmal über die Kästchen.
+- Jede Übernahme – auch die automatische – ist ein eigener Eintrag im Rückgängig-Verlauf.
+- In der Adress-Tabelle zeigt **Zuletzt gesehen**, wann und wo (DHCP, ARP, Ping) eine Adresse zuletzt aktiv war. „auto“ markiert Einträge, die eine Integration angelegt hat.
+
+### Herkunft und Entfernen
+
+Einträge, die eine Integration angelegt hat, merken sich das. Sobald du so einen Eintrag selbst änderst, gehört er dir.
+
+**Entfernen** einer Integration fragt nach:
+
+- **Daten behalten** – alles bleibt im Plan.
+- **Aufräumen** – Adressen und Netze, die die Integration angelegt hat und die du nicht geändert hast, werden entfernt.
+
+Beides lässt sich rückgängig machen.
+
+### Zeitpläne
+
+**Abgleich → Zeitpläne** (oder Rechtsklick auf ein Netz → „Regelmäßig prüfen …“):
+
+- **Prüfen:** Ping und Reverse-DNS für alle eingetragenen Adressen oder ausgewählte Netze.
+- **Abtasten:** alle Adressen ausgewählter Netze pingen, Gefundenes optional eintragen.
+- Intervall von 15 Minuten bis wöchentlich, jederzeit „Jetzt“ ausführen.
+
+Zeitpläne und Integrationen laufen auf dem Server weiter, auch wenn kein Browser offen ist.
+
 ## Rückgängig und Zeitmaschine
 
-- **Rückgängig / Wiederholen** – Pfeile oben oder **Strg+Z / Strg+Y**, beliebig oft. Gilt für alles: Netze, Adressen, Vorlagen, VLANs, ASNs, AD-Sites.
+- **Rückgängig / Wiederholen** – Pfeile oben oder **Strg+Z / Strg+Y**, beliebig oft. Gilt für alles: Netze, Adressen, Vorlagen, Standorte, VLANs, ASNs, AD-Sites, VRFs, eigene Felder und Übernahmen aus dem Abgleich. (Einstellungen von Integrationen und Zeitplänen gehören nicht dazu.)
 - **Zeitmaschine** – „Stand sichern“ merkt sich den kompletten Plan unter einem Namen. Später lässt sich genau dorthin zurückkehren (der aktuelle Stand wird vorher automatisch gesichert). Außerdem gibt es täglich einen automatischen Stand (die letzten 30 bleiben).
 - Die Zeitmaschine zeigt auch die letzten Änderungen; mit dem Knopf daneben geht es bis vor diese Änderung zurück.
 

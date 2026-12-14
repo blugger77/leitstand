@@ -10,6 +10,7 @@ import { createJournal } from './journal.js';
 import { createTemplates } from './templates.js';
 import { createChecks } from './checks.js';
 import { createRegistry, REGISTRY_SCHEMA, REGISTRY_TABLES } from './registry.js';
+import { createSync } from './sync/index.js';
 
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
@@ -75,11 +76,13 @@ const SCHEMA = `
 
 // Spalten, die nach der ersten Version dazugekommen sind
 const COLUMNS = {
-  spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER' },
-  nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER' },
+  spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER' },
+  nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
+    location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", vrf_id: 'INTEGER', custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER' },
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
-    ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT'
+    ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT',
+    location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER'
   }
 };
 
@@ -88,9 +91,17 @@ function migrate(db) {
     const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
     for (const [col, def] of Object.entries(cols)) if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
   }
+  // Mehrfach-Standorte gelöschter Netze/Adressen mit entfernen (läuft im selben Journal-Eintrag)
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS loc_links_net_gone AFTER DELETE ON nets BEGIN DELETE FROM loc_links WHERE kind = 'net' AND ref_id = OLD.id; END;
+    CREATE TRIGGER IF NOT EXISTS loc_links_addr_gone AFTER DELETE ON addresses BEGIN DELETE FROM loc_links WHERE kind = 'addr' AND ref_id = OLD.id; END;
+  `);
 }
 
-export function createIpamModule({ dataDir, logger = console }) {
+// Vom Gastgeber (Leitstand) bereitgestellt:
+//   secrets: { encrypt(value) -> text, decrypt(text) -> value }  – für Zugangsdaten der Integrationen
+//   http:    { requestJson(url, options) }                         – HTTP-Client (inkl. selbst signierter Zertifikate)
+export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   const db = new DatabaseSync(path.join(dataDir, 'ipam.db'));
   db.exec(SCHEMA);
   db.exec(REGISTRY_SCHEMA);
@@ -100,6 +111,8 @@ export function createIpamModule({ dataDir, logger = console }) {
   const templates = createTemplates(db, store);
   const checks = createChecks(db, store, journal);
   const registry = createRegistry(db, store);
+  const sync = createSync({ db, store, journal, checks, secrets, http, logger });
+  sync.start();
   const router = express.Router();
 
   const isUserError = err => store.isUserError(err) || journal.isUserError(err);
@@ -135,7 +148,35 @@ export function createIpamModule({ dataDir, logger = console }) {
   const read = fn => handle(fn, false);
   const body = req => req.body || {};
 
-  router.get('/', read(() => ({ ...store.dump(), ...registry.dump(), history: journal.history() })));
+  router.get('/', read(() => ({ ...store.dump(), ...registry.dump(), seen: sync.seen(), history: journal.history() })));
+
+  // Standorte, VRFs, eigene Felder
+  router.post('/locations', route(req => registry.createLocation(body(req))));
+  router.post('/locations/bulk', route(req => registry.updateLocations(body(req).items)));
+  router.post('/locations/bulk-delete', route(req => registry.removeLocations(body(req).ids)));
+  router.put('/locations/:id', route(req => registry.updateLocation(req.params.id, body(req))));
+  router.post('/vrfs', route(req => registry.createVrf(body(req))));
+  router.post('/vrfs/bulk', route(req => registry.updateVrfs(body(req).items)));
+  router.post('/vrfs/bulk-delete', route(req => registry.removeVrfs(body(req).ids)));
+  router.put('/vrfs/:id', route(req => registry.updateVrf(req.params.id, body(req))));
+  router.post('/fields', route(req => registry.createField(body(req))));
+  router.put('/fields/:id', route(req => registry.updateField(req.params.id, body(req))));
+  router.delete('/fields/:id', route(req => registry.removeField(req.params.id)));
+
+  // Integrationen (Abgleich) und Zeitpläne – Konfiguration nicht im Rückgängig-Verlauf, Übernahmen schon
+  router.get('/sync', read(() => ({ kinds: sync.kinds(), integrations: sync.list(), schedules: sync.schedules() })));
+  router.post('/sync/integrations', read(req => sync.create(body(req))));
+  router.post('/sync/test', slow(req => sync.test(body(req))));
+  router.put('/sync/integrations/:id', read(req => sync.update(req.params.id, body(req))));
+  router.delete('/sync/integrations/:id', read(req => sync.remove(req.params.id, req.query.mode === 'cleanup' ? 'cleanup' : 'keep')));
+  router.post('/sync/integrations/:id/fetch', slow(req => sync.fetchNow(req.params.id, body(req).sources || null)));
+  router.get('/sync/integrations/:id/findings', read(req => sync.findings(req.params.id)));
+  router.post('/sync/integrations/:id/apply', read(req => sync.applyFindings(req.params.id, body(req).keys)));
+  router.post('/sync/integrations/:id/ignore', read(req => sync.ignore(req.params.id, body(req).keys, body(req).ignore !== false)));
+  router.post('/sync/schedules', read(req => sync.createSchedule(body(req))));
+  router.put('/sync/schedules/:id', read(req => sync.updateSchedule(req.params.id, body(req))));
+  router.delete('/sync/schedules/:id', read(req => sync.removeSchedule(req.params.id)));
+  router.post('/sync/schedules/:id/run', slow(req => sync.runSchedule(req.params.id)));
 
   // VLANs und ASNs
   router.post('/vlan-groups', route(req => registry.createGroup(body(req))));

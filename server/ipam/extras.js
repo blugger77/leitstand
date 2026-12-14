@@ -1,0 +1,91 @@
+// Zusatzangaben für Netze und Adressen: Standort-Zuordnung, eigene Felder, Herkunft (Integration).
+//
+// Standort (loc_mode / location_id):
+//   ''      + location_id = NULL  → vom übergeordneten Netz bzw. Bereich erben
+//   ''      + location_id = X     → genau ein Standort
+//   'none'                         → bewusst keinem Standort zugeordnet (Transit-/Linknetz zum Provider …)
+//   'multi' + Einträge in loc_links → mehreren Standorten (Linknetz zwischen Standorten, Anycast)
+//
+// Eigene Felder: Werte als JSON in "custom"; im Request als "cf:<key>": Wert ("" löscht).
+
+const LOC_MODES = ['', 'none', 'multi'];
+
+export function createExtras(db, { fail }) {
+  const fields = () => db.prepare('SELECT * FROM custom_fields ORDER BY sort, id').all();
+  const requireLocation = id => db.prepare('SELECT * FROM locations WHERE id = ?').get(Number(id)) || fail('Standort nicht gefunden');
+
+  // body.location_ref: '' (erben) | 'none' | 'multi' | <id>; bei 'multi' body.location_ids = [ids]
+  // ("location" ist das ältere Textfeld „Interface/Ort“ der Netze)
+  function locationOf(body) {
+    if (!('location_ref' in body)) return null;
+    const v = body.location_ref === null || body.location_ref === undefined ? '' : String(body.location_ref);
+    if (v === '' || v === 'inherit') return { loc_mode: '', location_id: null, links: [] };
+    if (v === 'none') return { loc_mode: 'none', location_id: null, links: [] };
+    if (v === 'multi') {
+      const ids = [...new Set((Array.isArray(body.location_ids) ? body.location_ids : []).map(Number))];
+      if (!ids.length) fail('Mindestens einen Standort auswählen');
+      ids.forEach(requireLocation);
+      return { loc_mode: 'multi', location_id: null, links: ids };
+    }
+    return { loc_mode: '', location_id: requireLocation(v).id, links: [] };
+  }
+
+  function check(field, raw) {
+    const v = String(raw ?? '').trim();
+    if (v === '' || v === '-') return '';
+    if (v.length > 500) fail(`${field.name}: zu lang`);
+    if (field.type === 'number' && !/^-?\d+([.,]\d+)?$/.test(v)) fail(`${field.name}: Zahl erwartet`);
+    if (field.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) fail(`${field.name}: Datum als JJJJ-MM-TT`);
+    if (field.type === 'select') {
+      const opts = field.options.split(',').map(o => o.trim()).filter(Boolean);
+      if (!opts.includes(v)) fail(`${field.name}: erlaubt sind ${opts.join(', ')}`);
+    }
+    return field.type === 'number' ? v.replace(',', '.') : v;
+  }
+
+  // "cf:<key>"-Werte in das vorhandene JSON übernehmen
+  function customOf(body, cur, target) {
+    const keys = Object.keys(body).filter(k => k.startsWith('cf:'));
+    if (!keys.length) return null;
+    const defs = new Map(fields().filter(f => f.target === target || f.target === 'both').map(f => [f.key, f]));
+    let data = {};
+    try { data = JSON.parse(cur.custom || '{}') || {}; } catch { data = {}; }
+    for (const k of keys) {
+      const def = defs.get(k.slice(3));
+      if (!def) fail(`Unbekanntes Feld „${k.slice(3)}“`);
+      const v = check(def, body[k]);
+      if (v === '') delete data[def.key]; else data[def.key] = v;
+    }
+    return JSON.stringify(data);
+  }
+
+  // tbl: 'nets' | 'addresses'. userEdit: Änderung durch den Benutzer -> Eintrag gehört nicht mehr der Integration
+  function write(tbl, cur, body, { userEdit = true } = {}) {
+    const kind = tbl === 'nets' ? 'net' : 'addr';
+    const loc = locationOf(body);
+    const custom = customOf(body, cur, tbl);
+    const sets = [];
+    const vals = [];
+    if (loc) {
+      sets.push('loc_mode = ?', 'location_id = ?');
+      vals.push(loc.loc_mode, loc.location_id);
+      db.prepare('DELETE FROM loc_links WHERE kind = ? AND ref_id = ?').run(kind, cur.id);
+      for (const id of loc.links) db.prepare('INSERT INTO loc_links (kind, ref_id, location_id) VALUES (?, ?, ?)').run(kind, cur.id, id);
+    }
+    if (custom !== null) { sets.push('custom = ?'); vals.push(custom); }
+    if (userEdit && cur.origin_id) sets.push('origin_id = NULL');
+    if (sets.length) db.prepare(`UPDATE ${tbl} SET ${sets.join(', ')} WHERE id = ?`).run(...vals, cur.id);
+  }
+
+  // Für Kopien (Struktur kopieren): Standort und eigene Felder übernehmen
+  function copy(tbl, fromRow, toId) {
+    const kind = tbl === 'nets' ? 'net' : 'addr';
+    db.prepare(`UPDATE ${tbl} SET loc_mode = ?, location_id = ?, custom = ? WHERE id = ?`).run(fromRow.loc_mode || '', fromRow.location_id ?? null, fromRow.custom || '{}', toId);
+    db.prepare('DELETE FROM loc_links WHERE kind = ? AND ref_id = ?').run(kind, toId);
+    for (const l of db.prepare('SELECT location_id FROM loc_links WHERE kind = ? AND ref_id = ?').all(kind, fromRow.id)) {
+      db.prepare('INSERT INTO loc_links (kind, ref_id, location_id) VALUES (?, ?, ?)').run(kind, toId, l.location_id);
+    }
+  }
+
+  return { write, copy, fields, LOC_MODES };
+}

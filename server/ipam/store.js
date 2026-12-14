@@ -5,6 +5,7 @@ import {
   FAM, parseCidr, parseAddr, parseNetwork, keyOf, lastOf, cidrText, fmt, maskOf
 } from '../../public/ipcore.js';
 import { transaction } from './tx.js';
+import { createExtras } from './extras.js';
 
 export const NET_STATUS = ['free', 'planned', 'reserved', 'assigned'];
 export const ADDR_STATUS = ['used', 'reserved', 'dhcp'];
@@ -43,22 +44,24 @@ function importStatus(v) {
 // hooks.onLog(action, detail): wird bei jeder protokollierten Änderung aufgerufen (Beschriftung fürs Rückgängigmachen)
 export function createStore(db, hooks = {}) {
   const q = {
-    spaces: db.prepare('SELECT id, name, description, sort, is_template, vlan_group_id, asn_id, ad_site_id FROM spaces ORDER BY is_template, sort, id'),
+    spaces: db.prepare('SELECT id, name, description, sort, is_template, vlan_group_id, asn_id, ad_site_id, location_id, vrf_id FROM spaces ORDER BY is_template, sort, id'),
     space: db.prepare('SELECT * FROM spaces WHERE id = ?'),
-    nets: db.prepare('SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway, vlan_group_id, asn_id, ad_site_id, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix'),
+    nets: db.prepare(`SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway, vlan_group_id, asn_id, ad_site_id,
+      location_id, loc_mode, vrf_id, custom, origin_id, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix`),
     net: db.prepare('SELECT * FROM nets WHERE id = ?'),
     netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
     inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
     addresses: db.prepare(`SELECT id, space_id, family, address, hostname, mac, description, status, updated_at, tpl_link, tpl_src,
-      ping_ok, ping_ms, ping_at, dns_name, dns_at FROM addresses ORDER BY space_id, family, skey`),
+      ping_ok, ping_ms, ping_at, dns_name, dns_at, location_id, loc_mode, custom, origin_id FROM addresses ORDER BY space_id, family, skey`),
     address: db.prepare('SELECT * FROM addresses WHERE id = ?'),
     insertNet: db.prepare(`INSERT INTO nets (space_id, family, network, prefix, skey, ekey, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway,
-      vlan_group_id, asn_id, ad_site_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+      vlan_group_id, asn_id, ad_site_id, vrf_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     log: db.prepare('INSERT INTO log (at, action, detail) VALUES (?, ?, ?)'),
     logList: db.prepare('SELECT at, action, detail FROM log ORDER BY id DESC LIMIT ?'),
     logTrim: db.prepare('DELETE FROM log WHERE id < (SELECT MIN(id) FROM (SELECT id FROM log ORDER BY id DESC LIMIT 5000))')
   };
 
+  const extras = createExtras(db, { fail });
   const log = (action, detail) => {
     q.log.run(now(), action, detail);
     hooks.onLog?.(action, detail);
@@ -108,8 +111,11 @@ export function createStore(db, hooks = {}) {
   const refAttrs = (body, current = {}) => ({
     vlan_group_id: refOf(body, 'vlan_group_id', current, 'vlan_groups', 'VLAN-Gruppe'),
     asn_id: refOf(body, 'asn_id', current, 'asns', 'ASN'),
-    ad_site_id: refOf(body, 'ad_site_id', current, 'ad_sites', 'AD-Site')
+    ad_site_id: refOf(body, 'ad_site_id', current, 'ad_sites', 'AD-Site'),
+    vrf_id: refOf(body, 'vrf_id', current, 'vrfs', 'VRF')
   });
+  // Bereich: Standort direkt (ohne Modi)
+  const spaceLocation = (body, current = {}) => refOf(body, 'location_id', current, 'locations', 'Standort');
 
   function netAttrs(body, fam, network, prefix, current = {}, spaceId = current.space_id) {
     const attrs = {
@@ -134,7 +140,7 @@ export function createStore(db, hooks = {}) {
     if (q.netByKey.get(spaceId, fam.v, keyOf(network), prefix)) fail(`${cidrText(fam, network, prefix)} ist bereits angelegt`);
     const info = q.insertNet.run(spaceId, fam.v, fmt(fam, network), prefix, keyOf(network), keyOf(lastOf(fam, network, prefix)),
       attrs.name, attrs.description, attrs.status, attrs.vlan_id, attrs.vlan_tpl || '', attrs.vlan_name, attrs.location, attrs.gateway,
-      attrs.vlan_group_id ?? null, attrs.asn_id ?? null, attrs.ad_site_id ?? null, now());
+      attrs.vlan_group_id ?? null, attrs.asn_id ?? null, attrs.ad_site_id ?? null, attrs.vrf_id ?? null, now());
     return q.net.get(Number(info.lastInsertRowid));
   }
 
@@ -147,8 +153,8 @@ export function createStore(db, hooks = {}) {
     if (!name) fail('Name fehlt');
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM spaces').get().m ?? 0) + 1;
     const r = refAttrs(body);
-    const info = db.prepare('INSERT INTO spaces (name, description, sort, vlan_group_id, asn_id, ad_site_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name, text(body.description), sort, r.vlan_group_id, r.asn_id, r.ad_site_id);
+    const info = db.prepare('INSERT INTO spaces (name, description, sort, vlan_group_id, asn_id, ad_site_id, vrf_id, location_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(name, text(body.description), sort, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id, spaceLocation(body));
     log('Bereich angelegt', name);
     return q.space.get(Number(info.lastInsertRowid));
   }
@@ -158,8 +164,9 @@ export function createStore(db, hooks = {}) {
     const name = 'name' in body ? str(body.name) : space.name;
     if (!name) fail('Name fehlt');
     const r = refAttrs(body, space);
-    db.prepare('UPDATE spaces SET name = ?, description = ?, vlan_group_id = ?, asn_id = ?, ad_site_id = ? WHERE id = ?')
-      .run(name, 'description' in body ? text(body.description) : space.description, r.vlan_group_id, r.asn_id, r.ad_site_id, space.id);
+    db.prepare('UPDATE spaces SET name = ?, description = ?, vlan_group_id = ?, asn_id = ?, ad_site_id = ?, vrf_id = ?, location_id = ? WHERE id = ?')
+      .run(name, 'description' in body ? text(body.description) : space.description, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id,
+        spaceLocation(body, space), space.id);
     log(name !== space.name ? 'Bereich umbenannt' : 'Bereich geändert', name !== space.name ? `${space.name} → ${name}` : name);
     return q.space.get(space.id);
   }
@@ -177,6 +184,7 @@ export function createStore(db, hooks = {}) {
     const c = parseCidr(String(body.cidr ?? ''));
     if (c.error) fail(c.error);
     const net = insertNet(space.id, c.fam, c.network, c.prefix, netAttrs(body, c.fam, c.network, c.prefix, {}, space.id));
+    extras.write('nets', net, body);
     log('Netz angelegt', `${label(net)} in ${space.name}`);
     return net;
   }
@@ -184,8 +192,9 @@ export function createStore(db, hooks = {}) {
   function applyUpdate(net, body) {
     const a = netAttrs(body, famOf(net), bigOf(net), net.prefix, net);
     db.prepare(`UPDATE nets SET name = ?, description = ?, status = ?, vlan_id = ?, vlan_tpl = ?, vlan_name = ?, location = ?, gateway = ?,
-      vlan_group_id = ?, asn_id = ?, ad_site_id = ?, updated_at = ? WHERE id = ?`)
-      .run(a.name, a.description, a.status, a.vlan_id, a.vlan_tpl, a.vlan_name, a.location, a.gateway, a.vlan_group_id, a.asn_id, a.ad_site_id, now(), net.id);
+      vlan_group_id = ?, asn_id = ?, ad_site_id = ?, vrf_id = ?, updated_at = ? WHERE id = ?`)
+      .run(a.name, a.description, a.status, a.vlan_id, a.vlan_tpl, a.vlan_name, a.location, a.gateway, a.vlan_group_id, a.asn_id, a.ad_site_id, a.vrf_id, now(), net.id);
+    extras.write('nets', net, body, { userEdit: !body.__sync });
     return { ...net, ...a };
   }
 
@@ -326,13 +335,14 @@ export function createStore(db, hooks = {}) {
         const network = bigOf(k) + delta;
         const attrs = withAttrs
           ? { name: k.name, description: k.description, status: k.status, vlan_id: k.vlan_id, vlan_tpl: k.vlan_tpl, vlan_name: k.vlan_name, location: k.location, gateway: shift(k.gateway),
-            vlan_group_id: k.vlan_group_id, asn_id: k.asn_id, ad_site_id: k.ad_site_id }
+            vlan_group_id: k.vlan_group_id, asn_id: k.asn_id, ad_site_id: k.ad_site_id, vrf_id: k.vrf_id }
           : { name: '', description: '', status: 'free', vlan_id: null, vlan_name: '', location: '', gateway: '' };
         const existing = q.netByKey.get(target.space_id, fam.v, keyOf(network), k.prefix);
         if (existing) {
-          if (withAttrs) { applyUpdate(existing, attrs); result.updated++; }
+          if (withAttrs) { applyUpdate(existing, attrs); extras.copy('nets', k, existing.id); result.updated++; }
         } else {
-          insertNet(target.space_id, fam, network, k.prefix, attrs);
+          const row = insertNet(target.space_id, fam, network, k.prefix, attrs);
+          if (withAttrs) extras.copy('nets', k, row.id);
           result.created++;
         }
       }
@@ -342,10 +352,10 @@ export function createStore(db, hooks = {}) {
           const value = parseAddr(a.address).value + delta;
           const values = { hostname: a.hostname, description: a.description, status: a.status };
           const existing = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(target.space_id, fam.v, keyOf(value));
-          if (existing) applyAddress(existing, values);
-          else {
-            db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-              .run(target.space_id, fam.v, fmt(fam, value), keyOf(value), values.hostname, values.description, values.status, now());
+          if (existing) { applyAddress(existing, values); extras.copy('addresses', a, existing.id); } else {
+            const id = Number(db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(target.space_id, fam.v, fmt(fam, value), keyOf(value), values.hostname, values.description, values.status, now()).lastInsertRowid);
+            extras.copy('addresses', a, id);
           }
           result.addresses++;
         }
@@ -378,10 +388,12 @@ export function createStore(db, hooks = {}) {
     if (!ad) fail('Ungültige IP-Adresse');
     const a = addrAttrs(body);
     if (db.prepare('SELECT id FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value))) fail(`${fmt(ad.fam, ad.value)} ist bereits eingetragen`);
-    const info = db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, mac, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(space.id, ad.fam.v, fmt(ad.fam, ad.value), keyOf(ad.value), a.hostname, a.mac, a.description, a.status, now());
-    log('Adresse eingetragen', `${fmt(ad.fam, ad.value)}${a.hostname ? ` (${a.hostname})` : ''}`);
-    return q.address.get(Number(info.lastInsertRowid));
+    const info = db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, mac, description, status, updated_at, origin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(space.id, ad.fam.v, fmt(ad.fam, ad.value), keyOf(ad.value), a.hostname, a.mac, a.description, a.status, now(), body.__origin ?? null);
+    const row = q.address.get(Number(info.lastInsertRowid));
+    extras.write('addresses', row, body, { userEdit: false });
+    if (!body.__origin) log('Adresse eingetragen', `${fmt(ad.fam, ad.value)}${a.hostname ? ` (${a.hostname})` : ''}`);
+    return q.address.get(row.id);
   }
 
   // Mehrere Adressen eines Netzes auf einmal: mode 'all' (alle fehlenden), 'range' (low–high), 'list'
@@ -439,6 +451,7 @@ export function createStore(db, hooks = {}) {
   function applyAddress(cur, body) {
     const a = addrAttrs(body, cur);
     db.prepare('UPDATE addresses SET hostname = ?, mac = ?, description = ?, status = ?, updated_at = ? WHERE id = ?').run(a.hostname, a.mac, a.description, a.status, now(), cur.id);
+    extras.write('addresses', cur, body, { userEdit: !body.__sync });
     return { ...cur, ...a };
   }
 

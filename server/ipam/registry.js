@@ -1,4 +1,4 @@
-// VLAN-, ASN- und AD-Site-Verwaltung des Netzplans.
+// Verwaltung von VLANs, ASNs, AD-Sites, Standorten, VRFs und eigenen Feldern des Netzplans.
 // VLANs sind in Gruppen organisiert (z. B. je Standort/Switch-Domäne), dieselbe VLAN-ID darf es in
 // verschiedenen Gruppen geben. ASNs haben Beziehungen: Transit (Upstream → dahinterliegendes AS) oder Peering.
 import { transaction } from './tx.js';
@@ -40,6 +40,47 @@ export const REGISTRY_SCHEMA = `
     status      TEXT NOT NULL DEFAULT 'active',
     updated_at  TEXT NOT NULL DEFAULT ''
   );
+  CREATE TABLE IF NOT EXISTS locations (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    code          TEXT NOT NULL DEFAULT '',
+    address       TEXT NOT NULL DEFAULT '',
+    contact       TEXT NOT NULL DEFAULT '',
+    description   TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'active',
+    vlan_group_id INTEGER,
+    asn_id        INTEGER,
+    ad_site_id    INTEGER,
+    updated_at    TEXT NOT NULL DEFAULT ''
+  );
+  -- Mehrfach-Standorte von Netzen/Adressen (Linknetze, Anycast)
+  CREATE TABLE IF NOT EXISTS loc_links (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind        TEXT NOT NULL,
+    ref_id      INTEGER NOT NULL,
+    location_id INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS loc_links_ref ON loc_links (kind, ref_id);
+  CREATE TABLE IF NOT EXISTS vrfs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    rd          TEXT NOT NULL DEFAULT '',
+    rt_import   TEXT NOT NULL DEFAULT '',
+    rt_export   TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'active',
+    updated_at  TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS custom_fields (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    key      TEXT NOT NULL UNIQUE,
+    name     TEXT NOT NULL,
+    target   TEXT NOT NULL DEFAULT 'nets',
+    type     TEXT NOT NULL DEFAULT 'text',
+    options  TEXT NOT NULL DEFAULT '',
+    inherit  INTEGER NOT NULL DEFAULT 0,
+    sort     INTEGER NOT NULL DEFAULT 0
+  );
   CREATE TABLE IF NOT EXISTS asn_links (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     asn_id      INTEGER NOT NULL REFERENCES asns(id) ON DELETE CASCADE,
@@ -50,7 +91,9 @@ export const REGISTRY_SCHEMA = `
   );
 `;
 
-export const REGISTRY_TABLES = ['vlan_groups', 'vlans', 'asns', 'asn_links', 'ad_sites'];
+export const REGISTRY_TABLES = ['vlan_groups', 'vlans', 'asns', 'asn_links', 'ad_sites', 'locations', 'loc_links', 'vrfs', 'custom_fields'];
+const FIELD_TYPES = ['text', 'number', 'date', 'select'];
+const FIELD_TARGETS = ['nets', 'addresses', 'both'];
 
 const str = (v, max = 200) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
 const text = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
@@ -306,6 +349,183 @@ export function createRegistry(db, store) {
     return { deleted: list.length };
   }
 
+  // ---------- Standorte ----------
+  // Ein Standort bündelt VLAN-Gruppe, ASN und AD-Site; Netze mit diesem Standort bekommen die drei Werte,
+  // solange sie selbst nichts anderes haben.
+
+  const requireLocation = id => db.prepare('SELECT * FROM locations WHERE id = ?').get(Number(id)) || fail('Standort nicht gefunden');
+  const refId = (v, table, what) => {
+    if (v === null || v === undefined || v === '') return null;
+    const id = Number(v);
+    if (!Number.isInteger(id) || !db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id)) fail(`${what} nicht gefunden`);
+    return id;
+  };
+
+  function locationAttrs(body, cur = {}) {
+    const pick = (k, max = 200) => (k in body ? str(body[k], max) : cur[k] ?? '');
+    const a = {
+      name: pick('name', 100), code: pick('code', 20), address: pick('address', 300), contact: pick('contact', 300),
+      description: 'description' in body ? text(body.description) : cur.description ?? '',
+      status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active',
+      vlan_group_id: 'vlan_group_id' in body ? refId(body.vlan_group_id, 'vlan_groups', 'VLAN-Gruppe') : cur.vlan_group_id ?? null,
+      asn_id: 'asn_id' in body ? refId(body.asn_id, 'asns', 'ASN') : cur.asn_id ?? null,
+      ad_site_id: 'ad_site_id' in body ? refId(body.ad_site_id, 'ad_sites', 'AD-Site') : cur.ad_site_id ?? null
+    };
+    if (!a.name) fail('Name fehlt');
+    if (db.prepare('SELECT 1 FROM locations WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(`Standort „${a.name}“ gibt es bereits`);
+    return a;
+  }
+  const LOC_COLS = ['name', 'code', 'address', 'contact', 'description', 'status', 'vlan_group_id', 'asn_id', 'ad_site_id'];
+
+  function writeLocation(cur, body) {
+    const a = locationAttrs(body, cur);
+    db.prepare(`UPDATE locations SET ${LOC_COLS.map(c => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...LOC_COLS.map(c => a[c]), now(), cur.id);
+    return { ...cur, ...a };
+  }
+
+  function createLocation(body) {
+    const a = locationAttrs(body);
+    const id = Number(db.prepare(`INSERT INTO locations (${LOC_COLS.join(', ')}, updated_at) VALUES (${LOC_COLS.map(() => '?').join(', ')}, ?)`)
+      .run(...LOC_COLS.map(c => a[c]), now()).lastInsertRowid);
+    log('Standort angelegt', a.name);
+    return requireLocation(id);
+  }
+
+  function updateLocation(id, body) {
+    const a = writeLocation(requireLocation(id), body);
+    log('Standort geändert', a.name);
+    return requireLocation(a.id);
+  }
+
+  function updateLocations(items) {
+    if (!Array.isArray(items) || !items.length) fail('Keine Standorte ausgewählt');
+    const changed = transaction(db, () => items.slice(0, MAX_BULK).map(it => writeLocation(requireLocation(it?.id), it)));
+    log('Standorte geändert', `${changed.length}: ${changed.slice(0, 5).map(x => x.name).join(', ')}${changed.length > 5 ? ' …' : ''}`);
+    return { updated: changed.length };
+  }
+
+  function removeLocations(ids) {
+    if (!Array.isArray(ids) || !ids.length) fail('Keine Standorte ausgewählt');
+    const list = ids.map(requireLocation);
+    transaction(db, () => list.forEach(x => {
+      for (const t of ['nets', 'addresses', 'spaces']) db.prepare(`UPDATE ${t} SET location_id = NULL WHERE location_id = ?`).run(x.id);
+      db.prepare('DELETE FROM loc_links WHERE location_id = ?').run(x.id);
+      db.prepare('DELETE FROM locations WHERE id = ?').run(x.id);
+    }));
+    log('Standorte gelöscht', list.map(x => x.name).join(', '));
+    return { deleted: list.length };
+  }
+
+  // ---------- VRFs ----------
+
+  const requireVrf = id => db.prepare('SELECT * FROM vrfs WHERE id = ?').get(Number(id)) || fail('VRF nicht gefunden');
+  const VRF_COLS = ['name', 'rd', 'rt_import', 'rt_export', 'description', 'status'];
+  // RD/RT: ASN:Nummer oder IP:Nummer, mehrere RTs mit Komma
+  const RD_RE = /^(\d{1,10}|\d{1,3}(\.\d{1,3}){3}):\d{1,10}$/;
+
+  function vrfAttrs(body, cur = {}) {
+    const pick = (k, max = 200) => (k in body ? str(body[k], max) : cur[k] ?? '');
+    const a = {
+      name: pick('name', 64), rd: pick('rd', 40), rt_import: pick('rt_import', 400), rt_export: pick('rt_export', 400),
+      description: 'description' in body ? text(body.description) : cur.description ?? '',
+      status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active'
+    };
+    if (!a.name) fail('Name fehlt');
+    if (a.rd && !RD_RE.test(a.rd)) fail('RD als ASN:Nummer oder IP:Nummer, z. B. 65000:10');
+    for (const rt of [a.rt_import, a.rt_export].join(',').split(/[,\s]+/).filter(Boolean)) if (!RD_RE.test(rt)) fail(`Route-Target „${rt}“ ungültig (z. B. 65000:10)`);
+    if (db.prepare('SELECT 1 FROM vrfs WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(`VRF „${a.name}“ gibt es bereits`);
+    if (a.rd && db.prepare('SELECT 1 FROM vrfs WHERE rd = ? AND id != ?').get(a.rd, cur.id ?? -1)) fail(`RD ${a.rd} ist schon vergeben`);
+    return a;
+  }
+
+  function writeVrf(cur, body) {
+    const a = vrfAttrs(body, cur);
+    db.prepare(`UPDATE vrfs SET ${VRF_COLS.map(c => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...VRF_COLS.map(c => a[c]), now(), cur.id);
+    return { ...cur, ...a };
+  }
+
+  function createVrf(body) {
+    const a = vrfAttrs(body);
+    const id = Number(db.prepare(`INSERT INTO vrfs (${VRF_COLS.join(', ')}, updated_at) VALUES (${VRF_COLS.map(() => '?').join(', ')}, ?)`).run(...VRF_COLS.map(c => a[c]), now()).lastInsertRowid);
+    log('VRF angelegt', a.name);
+    return requireVrf(id);
+  }
+
+  function updateVrf(id, body) {
+    const a = writeVrf(requireVrf(id), body);
+    log('VRF geändert', a.name);
+    return requireVrf(a.id);
+  }
+
+  function updateVrfs(items) {
+    if (!Array.isArray(items) || !items.length) fail('Keine VRFs ausgewählt');
+    const changed = transaction(db, () => items.slice(0, MAX_BULK).map(it => writeVrf(requireVrf(it?.id), it)));
+    log('VRFs geändert', changed.map(x => x.name).slice(0, 5).join(', '));
+    return { updated: changed.length };
+  }
+
+  function removeVrfs(ids) {
+    if (!Array.isArray(ids) || !ids.length) fail('Keine VRFs ausgewählt');
+    const list = ids.map(requireVrf);
+    transaction(db, () => list.forEach(x => {
+      db.prepare('UPDATE nets SET vrf_id = NULL WHERE vrf_id = ?').run(x.id);
+      db.prepare('UPDATE spaces SET vrf_id = NULL WHERE vrf_id = ?').run(x.id);
+      db.prepare('DELETE FROM vrfs WHERE id = ?').run(x.id);
+    }));
+    log('VRFs gelöscht', list.map(x => x.name).join(', '));
+    return { deleted: list.length };
+  }
+
+  // ---------- Eigene Felder ----------
+
+  const requireField = id => db.prepare('SELECT * FROM custom_fields WHERE id = ?').get(Number(id)) || fail('Feld nicht gefunden');
+
+  function fieldAttrs(body, cur = {}) {
+    const a = {
+      name: 'name' in body ? str(body.name, 60) : cur.name ?? '',
+      target: 'target' in body ? (FIELD_TARGETS.includes(body.target) ? body.target : 'nets') : cur.target ?? 'nets',
+      type: 'type' in body ? (FIELD_TYPES.includes(body.type) ? body.type : 'text') : cur.type ?? 'text',
+      options: 'options' in body ? String(body.options ?? '').split(',').map(o => o.trim()).filter(Boolean).join(', ').slice(0, 1000) : cur.options ?? '',
+      inherit: 'inherit' in body ? (body.inherit ? 1 : 0) : cur.inherit ?? 0
+    };
+    if (!a.name) fail('Name fehlt');
+    if (a.type === 'select' && !a.options) fail('Auswahlwerte angeben, z. B. „Produktion, Test, Labor“');
+    return a;
+  }
+
+  function createField(body) {
+    const a = fieldAttrs(body);
+    const base = a.name.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'feld';
+    let key = base;
+    for (let i = 2; db.prepare('SELECT 1 FROM custom_fields WHERE key = ?').get(key); i++) key = `${base}_${i}`;
+    const sort = (db.prepare('SELECT MAX(sort) AS m FROM custom_fields').get().m ?? 0) + 1;
+    const id = Number(db.prepare('INSERT INTO custom_fields (key, name, target, type, options, inherit, sort) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(key, a.name, a.target, a.type, a.options, a.inherit, sort).lastInsertRowid);
+    log('Eigenes Feld angelegt', a.name);
+    return requireField(id);
+  }
+
+  function updateField(id, body) {
+    const f = requireField(id);
+    const a = fieldAttrs(body, f);
+    db.prepare('UPDATE custom_fields SET name = ?, target = ?, type = ?, options = ?, inherit = ? WHERE id = ?').run(a.name, a.target, a.type, a.options, a.inherit, f.id);
+    if (Number.isInteger(body.sort)) db.prepare('UPDATE custom_fields SET sort = ? WHERE id = ?').run(body.sort, f.id);
+    log('Eigenes Feld geändert', a.name);
+    return requireField(f.id);
+  }
+
+  // Werte des Felds werden mit entfernt (über Rückgängig wiederherstellbar)
+  function removeField(id) {
+    const f = requireField(id);
+    transaction(db, () => {
+      for (const t of ['nets', 'addresses']) {
+        db.prepare(`UPDATE ${t} SET custom = json_remove(custom, ?) WHERE json_extract(custom, ?) IS NOT NULL`).run(`$.${f.key}`, `$.${f.key}`);
+      }
+      db.prepare('DELETE FROM custom_fields WHERE id = ?').run(f.id);
+    });
+    log('Eigenes Feld gelöscht', f.name);
+  }
+
   // Liegt "target" (über Transit-Beziehungen) hinter "from"? – verhindert Kreise
   function isBehind(fromId, targetId) {
     const seen = new Set();
@@ -358,7 +578,11 @@ export function createRegistry(db, store) {
       vlans: db.prepare('SELECT * FROM vlans ORDER BY group_id, vid').all(),
       asns: db.prepare('SELECT * FROM asns ORDER BY asn').all(),
       asn_links: db.prepare('SELECT * FROM asn_links ORDER BY id').all(),
-      ad_sites: db.prepare('SELECT * FROM ad_sites ORDER BY lower(name)').all()
+      ad_sites: db.prepare('SELECT * FROM ad_sites ORDER BY lower(name)').all(),
+      locations: db.prepare('SELECT * FROM locations ORDER BY lower(name)').all(),
+      loc_links: db.prepare('SELECT kind, ref_id, location_id FROM loc_links').all(),
+      vrfs: db.prepare('SELECT * FROM vrfs ORDER BY lower(name)').all(),
+      custom_fields: db.prepare('SELECT * FROM custom_fields ORDER BY sort, id').all().map(f => ({ ...f, inherit: !!f.inherit }))
     };
   }
 
@@ -367,6 +591,9 @@ export function createRegistry(db, store) {
     createGroup, updateGroup, removeGroup,
     createVlan, createVlans, updateVlan, updateVlans, removeVlans,
     createAsn, updateAsn, updateAsns, removeAsns, linkAsn, updateLink, unlinkAsn,
-    createSite, updateSite, updateSites, removeSites
+    createSite, updateSite, updateSites, removeSites,
+    createLocation, updateLocation, updateLocations, removeLocations,
+    createVrf, updateVrf, updateVrfs, removeVrfs,
+    createField, updateField, removeField
   };
 }

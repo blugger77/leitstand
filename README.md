@@ -224,6 +224,18 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 - **AD-Sites** (oben „AD-Sites“): Active-Directory-Sites pflegen und wie VLAN-Gruppe/ASN Netzen oder Bereichen zuordnen (mit Vererbung).
   Übersicht, welche Netze zu welcher Site gehören und wie viele Netze noch keine Site haben; **PowerShell …** erzeugt ein Skript,
   das die Subnetze per `New-/Set-ADReplicationSubnet` ins AD bringt (jeweils das Netz, an dem eine Site beginnt).
+- **Standorte**: Name, Kürzel, Adresse, Kontakt; bündeln VLAN-Gruppe, ASN und AD-Site. Netze/Adressen: erben, ein Standort,
+  **mehrere Standorte** (Linknetz, Anycast) oder **kein Standort** (Transit). Kürzel als Marke im Baum.
+- **VRFs** mit RD/RT, Zuordnung mit Vererbung und **Überschneidungsprüfung** (gleiche Adressen in verschiedenen Bereichen im selben VRF).
+- **Eigene Felder** (Daten → Eigene Felder): Text, Zahl, Datum, Auswahl; für Netze und/oder Adressen, optional vererbt –
+  als Spalten, in Dialogen, Bearbeitungszeile, Kopieren/Einfügen und Suche.
+- **Mehrfach bearbeiten** über eine Bearbeitungszeile direkt über den Spalten; Felder ausgeblendeter Spalten unter „Mehr …“.
+- **Leitlinien** im Baum (ein-/ausschaltbar) zeigen, wo ein Netzbereich beginnt und endet.
+- **Abgleich mit OPNsense** (Ansicht „Abgleich“): eigene Integration des Netzplans – DHCP-Leases (Dnsmasq/Kea/ISC), ARP, NDP
+  und Interface-Netze, Intervall je Quelle, je Quelle „automatisch übernehmen“ oder „nur melden“. Abweichungen (neu, fehlend,
+  abweichend, lange nicht gesehen, fehlende Netze) übernehmen oder ignorieren; Übernahmen sind rückgängig machbar. Einträge merken
+  sich ihre Herkunft – beim Entfernen der Integration „Daten behalten“ oder „aufräumen“. Zugangsdaten verschlüsselt, Abfrage vom Server.
+- **Zeitpläne** für Ping/DNS-Prüfungen und Abtasten, laufen auf dem Server.
 - **Hilfe** (Knopf „Hilfe“ oder F1): komplette Anleitung als Popup, öffnet passend zur aktuellen Ansicht.
   Dieselbe Anleitung liegt in [`public/ipam/HILFE.md`](public/ipam/HILFE.md).
 - **ASNs** (oben „ASNs“): AS-Nummern (auch `AS65001` oder asdot `1.10`) mit Typ (öffentlich/privat/reserviert), Status und
@@ -243,8 +255,8 @@ Aufbau – bewusst vom Rest getrennt, damit man es später herauslösen kann:
 
 | Teil | Ort | Kopplung an Leitstand |
 |---|---|---|
-| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `registry.js` VLANs/ASNs/AD-Sites) | eine Zeile `app.use('/api/ipam', requireAuth, …)` |
-| Oberfläche | `public/ipam/` (`ipam.js` Netze, `registry-ui.js` VLANs/ASNs/AD-Sites, `help.js` + `HILFE.md` Anleitung, eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
+| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `registry.js` VLANs/ASNs/AD-Sites/Standorte/VRFs/Felder, `extras.js` Standort-Zuordnung/eigene Felder, `sync/` Integrationen + Zeitpläne) | `createIpamModule({ dataDir, secrets, http })` + eine Zeile `app.use('/api/ipam', requireAuth, …)`; `secrets` (verschlüsseln) und `http` (requestJson) stellt der Gastgeber bereit |
+| Oberfläche | `public/ipam/` (`ipam.js` Netze, `registry-ui.js` Verwaltungen, `sync-ui.js` Abgleich, `help.js` + `HILFE.md` Anleitung, eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
 | Rechnen | `public/ipcore.js` | gemeinsam mit dem Subnetz-Rechner |
 
 ## Überwachung

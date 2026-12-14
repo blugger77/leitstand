@@ -1,0 +1,137 @@
+// OPNsense als Datenquelle für den Netzplan (nur lesend).
+// Benötigt einen API-Schlüssel (System → Zugang → Benutzer → API-Schlüssel) mit Leserechten auf
+// DHCP-Leases (Dnsmasq, Kea oder ISC), Diagnose: ARP/NDP und Interfaces.
+import { parseAddr, maskOf, fmt } from '../../../public/ipcore.js';
+
+export const SOURCES = {
+  leases: { label: 'DHCP-Leases', help: 'Dnsmasq, Kea oder ISC – je nachdem, was auf der Firewall läuft' },
+  arp: { label: 'ARP-Tabelle', help: 'IPv4-Geräte, mit denen die Firewall zuletzt gesprochen hat' },
+  ndp: { label: 'NDP-Tabelle', help: 'dasselbe für IPv6' },
+  interfaces: { label: 'Interface-Netze', help: 'Netze und VLANs der Firewall-Interfaces' }
+};
+
+export const FIELDS = [
+  { key: 'url', label: 'URL der Firewall', placeholder: 'https://192.168.1.1' },
+  { key: 'key', label: 'API-Key' },
+  { key: 'secret', label: 'API-Secret', secret: true },
+  { key: 'insecure', label: 'Zertifikat nicht prüfen (selbst signiert)', type: 'checkbox' }
+];
+
+const pick = (row, ...keys) => {
+  for (const k of keys) if (row?.[k] !== undefined && row[k] !== null && row[k] !== '') return row[k];
+  return '';
+};
+const macOf = v => {
+  const hex = String(v || '').replace(/[^0-9a-f]/gi, '');
+  return hex.length === 12 ? hex.toLowerCase().match(/../g).join(':') : '';
+};
+const rowsOf = r => (Array.isArray(r) ? r : Array.isArray(r?.rows) ? r.rows : []);
+
+export function createClient(cfg, { requestJson }) {
+  if (!cfg?.url) throw new Error('URL fehlt');
+  const base = String(cfg.url).replace(/\/+$/, '');
+  const opts = {
+    headers: { Authorization: `Basic ${Buffer.from(`${cfg.key || ''}:${cfg.secret || ''}`).toString('base64')}` },
+    insecure: !!cfg.insecure,
+    timeout: 15000,
+    maxBytes: 20_000_000
+  };
+  const get = p => requestJson(`${base}${p}`, opts);
+  // Such-Endpunkte: alles auf einmal (rowCount -1), erst POST, dann GET
+  const search = async p => {
+    try {
+      return rowsOf(await requestJson(`${base}${p}`, { ...opts, method: 'POST', body: { current: 1, rowCount: -1, searchPhrase: '' } }));
+    } catch (err) {
+      if (/Zugriff verweigert/.test(err.message)) throw err;
+      return rowsOf(await get(`${p}?current=1&rowCount=-1`));
+    }
+  };
+  // Erster Endpunkt, der antwortet
+  const first = async list => {
+    let lastErr;
+    for (const fn of list) {
+      try { return await fn(); } catch (err) { lastErr = err; }
+    }
+    throw lastErr;
+  };
+
+  const entry = (address, row, source) => {
+    const a = parseAddr(String(address || '').trim());
+    if (!a) return null;
+    return {
+      address: fmt(a.fam, a.value), family: a.fam.v, source,
+      mac: macOf(pick(row, 'mac', 'hwaddr', 'hw_address', 'hwaddress', 'macaddr')),
+      hostname: String(pick(row, 'hostname', 'client-hostname', 'client_hostname', 'name')).replace(/\.$/, '').slice(0, 253),
+      iface: String(pick(row, 'if_descr', 'intf_description', 'interface', 'if', 'intf')).slice(0, 60),
+      // feste Zuordnung (Reservierung/statischer Lease) oder dynamisch
+      fixed: row?.is_reserved === true || row?.is_reserved === '1' || /static|reserved/i.test(String(pick(row, 'type')))
+    };
+  };
+
+  return {
+    // Alle DHCP-Dienste abfragen, die antworten (z. B. Kea für v4 und Dnsmasq für v6)
+    async leases() {
+      const tries = [
+        ['Dnsmasq', '/api/dnsmasq/leases/search'],
+        ['Kea v4', '/api/kea/leases4/search'],
+        ['Kea v6', '/api/kea/leases6/search'],
+        ['ISC v4', '/api/dhcpv4/leases/search_lease'],
+        ['ISC v6', '/api/dhcpv6/leases/search_lease']
+      ];
+      const out = [];
+      const used = [];
+      let denied = null;
+      for (const [name, path] of tries) {
+        try {
+          const rows = await search(path);
+          if (rows.length) used.push(`${name} (${rows.length})`);
+          for (const r of rows) {
+            const e = entry(pick(r, 'address', 'ip', 'ipaddr'), r, 'leases');
+            if (e) out.push(e);
+          }
+        } catch (err) {
+          if (/Zugriff verweigert/.test(err.message)) denied = err;
+        }
+      }
+      if (!out.length && denied) throw denied;
+      return { items: out, note: used.length ? used.join(', ') : 'keine Leases gefunden' };
+    },
+
+    async arp() {
+      const rows = await first([() => search('/api/diagnostics/interface/search_arp'), async () => rowsOf(await get('/api/diagnostics/interface/getArp'))]);
+      return { items: rows.filter(r => !r.expired || r.expired === '0').map(r => entry(pick(r, 'ip', 'address'), r, 'arp')).filter(Boolean) };
+    },
+
+    async ndp() {
+      const rows = await first([() => search('/api/diagnostics/interface/search_ndp'), async () => rowsOf(await get('/api/diagnostics/interface/getNdp'))]);
+      return { items: rows.map(r => entry(String(pick(r, 'ip', 'address')).split('%')[0], r, 'ndp')).filter(e => e && !/^fe80:/i.test(e.address)) };
+    },
+
+    // Netze der Interfaces (ohne Link-Local, Host-Routen und Loopback)
+    async interfaces() {
+      const [conf, names] = await Promise.all([
+        get('/api/diagnostics/interface/getInterfaceConfig'),
+        get('/api/diagnostics/interface/getInterfaceNames').catch(() => ({}))
+      ]);
+      const out = [];
+      for (const [dev, c] of Object.entries(conf || {})) {
+        if (/^(lo|enc|pflog|pfsync)\d/.test(dev)) continue;
+        const tag = Number(c?.vlan?.tag ?? c?.vlan_tag ?? (/(?:vlan|_vlan|\.)(\d{1,4})$/i.exec(dev)?.[1]));
+        for (const ip of [...(c?.ipv4 || []), ...(c?.ipv6 || [])]) {
+          const a = parseAddr(String(ip.ipaddr || '').split('%')[0]);
+          const bits = Number(ip.subnetbits);
+          if (!a || !Number.isInteger(bits) || ip['link-local'] || /^fe80:/i.test(ip.ipaddr)) continue;
+          if (bits >= (a.fam.v === 4 ? 31 : 127)) continue;
+          const network = a.value & maskOf(a.fam, bits);
+          out.push({
+            network: fmt(a.fam, network), prefix: bits, family: a.fam.v,
+            gateway: fmt(a.fam, a.value), iface: String(names?.[dev] || dev).slice(0, 60), device: dev,
+            vlan: Number.isInteger(tag) && tag >= 1 && tag <= 4094 ? tag : null
+          });
+        }
+      }
+      return { items: out };
+    }
+  };
+}
+

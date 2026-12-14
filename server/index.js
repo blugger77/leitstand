@@ -36,7 +36,11 @@ const key = loadKey(DATA_DIR);
 const auth = createAuth(process.env.ADMIN_PASSWORD);
 const integrations = await loadIntegrations();
 const ha = createHomeAssistant(db, key);
-const ipam = createIpamModule({ dataDir: DATA_DIR });
+const ipam = createIpamModule({
+  dataDir: DATA_DIR,
+  secrets: { encrypt: value => encrypt(key, value), decrypt: text => decrypt(key, text) },
+  http: { requestJson }
+});
 const oui = createOui({
   dataDir: DATA_DIR,
   bundledFile: process.env.OUI_FILE || path.join(root, 'oui.tsv'),
