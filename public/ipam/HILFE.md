@@ -365,6 +365,8 @@ Eine Reservierung ist eine Eigenschaft der Adresse (IP + MAC + Hostname), Marke 
 
 Aus den DHCP-Leases des Abgleichs (OPNsense „DHCP-Leases“, z. B. alle 5 Minuten): aktuelle Belegung je Pool, dazu der höchste Wert je Stunde – ein Jahr lang. Übersicht mit Kennzahlen, Suche, sortierbaren Spalten (Jetzt, Spitze 24 h / 7 Tage / gesamt, Verlauf der letzten 24 h als Säulen) und Filtern **Top 10**, **Über Schwelle**, **Nicht übertragen** und **Ausnahmen**; die Scopes stehen auch links in der Leiste. Im Scope oben die letzten 48 Stunden stündlich (Mausrad zoomt, Ziehen verschiebt, Umschalt+Ziehen wählt einen Bereich, Doppelklick setzt zurück), darunter das letzte Jahr als Balken je Tag – Klick auf einen Tag zeigt ihn oben stündlich. Werte wie Name, Gateway, DNS, Domain, Lease-Zeit (mit dem Standard der Firewall), Warnschwelle und Server lassen sich im Scope direkt anklicken und ändern.
 
+**Live-Ping:** Im Scope werden die Reservierungen beim Öffnen und danach alle 30 Sekunden vom Leitstand-Server angepingt (Spalten „Erreichbar“ und „Zuletzt gesehen“ über DHCP/ARP/UniFi). Das Ergebnis wird gespeichert und steht damit auch bei den Netzen in der Spalte „Ping“. Mit dem Schalter „Live-Ping“ lässt es sich ab- und wieder einschalten (Standard: ein, je Browser gemerkt).
+
 ### DHCP-Server (Kea auf OPNsense)
 
 - In der OPNsense-Integration (Abgleich → Einstellungen) **DHCP mit Kea verwalten** einschalten. Der API-Benutzer braucht dafür Schreibrechte auf „Services: Kea DHCP“.

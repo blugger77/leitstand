@@ -446,6 +446,8 @@ export function createDhcpUI(ctx) {
     }).catch(err => chartBox.replaceChildren(h('div', { class: 'kv-error' }, err.message)));
     // Werte direkt hier ändern: Klick auf einen Wert öffnet ein kleines Eingabefeld (Enter speichert, Esc bricht ab)
     const sv = servers().find(x => x.id === s.server_id);
+    // Live-Ping beim Öffnen (danach im 30-s-Takt)
+    setTimeout(() => pingReservations(s), 50);
     // Standard-Lease-Zeit des Servers einmal nachladen (kommt aus dem Vergleich mit dem Server)
     if (sv && sv.defaultLease === null && !leaseAsked.has(sv.id)) {
       leaseAsked.add(sv.id);
@@ -528,15 +530,73 @@ export function createDhcpUI(ctx) {
       daysBox,
       h('div', { class: 'ipam-info dhcp-info' }, info.map(([k, v]) => h('div', { class: 'info-item' }, h('span', { class: 'info-key' }, k), h('span', { class: 'info-val' }, v)))),
       h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Reservierungen ({0})', res.length)), h('span', { class: 'tb-space' }),
-        h('span', { class: 'muted small' }, t('Reservieren: in der Adressliste des Netzes per Rechtsklick, „RES +“ oder im Adress-Dialog'))),
-      res.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
-        h('thead', {}, h('tr', {}, ...[t('Adresse'), 'MAC', t('Hostname'), t('Beschreibung'), ''].map(x => h('th', {}, x)))),
+        res.length && canWrite(s) ? h('span', { class: 'muted small' }, pingInfo(s)) : null,
+        res.length && canWrite(s) ? h('label', { class: 'check-row small', title: t('Beim Öffnen eines Scopes und danach alle 30 s die Reservierungen vom Leitstand-Server anpingen. Das Ergebnis steht auch bei den Netzen in der Spalte „Ping“.') },
+          h('input', { type: 'checkbox', checked: livePing, onchange: e => setLivePing(e.target.checked) }), h('span', {}, t('Live-Ping (alle 30 s)'))) : null,
+        res.length && canWrite(s) ? h('button', { class: 'btn small-btn', disabled: pingState.running, onclick: () => pingReservations(s, true) }, pingState.running && pingState.scope === s.id ? t('Pinge …') : t('Jetzt pingen')) : null),
+      res.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dhcp-res-table' },
+        h('thead', {}, h('tr', {}, ...[t('Adresse'), t('Erreichbar'), t('Zuletzt gesehen'), 'MAC', t('Hostname'), t('Beschreibung'), ''].map(x => h('th', {}, x)))),
         h('tbody', {}, res.map(a => h('tr', { class: 'row' },
           h('td', { class: 'mono' }, a.address, inPools(s.pools, Number(a.v)) ? h('span', { class: 'chip tiny warn', title: t('Liegt im dynamischen Pool') }, t('im Pool')) : null),
+          pingCell(a, s),
+          seenCell(a),
           h('td', { class: 'mono' }, a.mac, localMac(a.mac) ? h('span', { class: 'mac-vendor local', title: t('Lokal vergebene MAC – kann sich ändern (private WLAN-Adresse)') }, t('zufällig/lokal')) : null),
           h('td', {}, a.hostname || '–'),
           h('td', { class: 'small muted' }, a.description || ''),
           h('td', { class: 'nowrap' }, h('button', { class: 'btn small-btn', disabled: !canWrite(s), onclick: () => unreserve([a]) }, t('Entfernen')))))))) : h('div', { class: 'ipam-empty muted' }, t('Keine Reservierungen.')));
+  }
+
+  // ---------- Live-Ping der Reservierungen ----------
+  // Beim Öffnen eines Scopes und danach alle 30 s (solange er offen und sichtbar ist): Ping vom Leitstand-Server.
+  // Das Ergebnis wird bei der Adresse gespeichert – die Spalte „Ping“ bei den Netzen zeigt dasselbe.
+  const PING_EVERY = 30000;
+  const PING_KEY = 'leitstand.ipam.dhcp.ping';
+  const pingState = { scope: null, at: 0, running: false };
+  // Einstellung „Live-Ping“ (Standard: ein), je Browser gemerkt
+  let livePing = (() => { try { return localStorage.getItem(PING_KEY) !== '0'; } catch { return true; } })();
+  const setLivePing = on => { livePing = on; try { localStorage.setItem(PING_KEY, on ? '1' : '0'); } catch { /* egal */ } paint(); if (on) { const sc = scopes().find(x => `s:${x.id}` === section); if (sc) pingReservations(sc, true); } };
+  const resOf = s => { const net = netOf(s); return net ? net.space.addrs.filter(a => a.dhcp_res && a.family === 4 && a.v >= net.n && a.v <= net.last) : []; };
+  const editing = () => !!(container?.querySelector('.dhcp-inline') || document.querySelector('.overlay .modal'));
+  async function pingReservations(s, force = false) {
+    if (pingState.running || !canWrite(s)) return;
+    if (!force && (!livePing || (pingState.scope === s.id && Date.now() - pingState.at < PING_EVERY))) return;
+    const ids = resOf(s).map(a => a.id);
+    if (!ids.length) return;
+    pingState.running = true;
+    pingState.scope = s.id;
+    if (container?.isConnected) container.querySelectorAll('.dhcp-res-table .ping-live').forEach(el => el.classList.add('pending'));
+    try {
+      await api('POST', `${API}/check`, { ids, dns: false });
+    } catch { /* ohne Rechte oder Server weg: Anzeige bleibt */ }
+    pingState.running = false;
+    pingState.at = Date.now();
+    if (!editing() && section === `s:${s.id}` && ctx.mode() === 'dhcp') await ctx.reload();
+  }
+  const pingTimer = setInterval(() => {
+    if (!container?.isConnected) return;
+    if (document.hidden || ctx.mode() !== 'dhcp' || !section.startsWith('s:') || editing()) return;
+    const sc = scopes().find(x => `s:${x.id}` === section);
+    if (sc) pingReservations(sc);
+  }, 5000);
+  pingTimer.unref?.();
+  const pingInfo = s => (pingState.running && pingState.scope === s.id ? t('Pinge vom Leitstand-Server …')
+    : !livePing ? '' : pingState.scope === s.id && pingState.at ? t('Ping vor {0} s', Math.round((Date.now() - pingState.at) / 1000)) : '');
+  function pingCell(a) {
+    const pending = pingState.running && !a.ping_at;
+    if (!a.ping_at) return h('td', { class: `ping-live muted${pending ? ' pending' : ''}`, title: t('Noch nicht geprüft') }, '–');
+    const ok = a.ping_ok === 1;
+    const old = Date.now() - Date.parse(a.ping_at) > 5 * 60000;
+    return h('td', { class: `ping-live nowrap${old ? ' stale' : ''}`, title: t('{0} – geprüft {1} ({2}) vom Leitstand-Server', ok ? t('Erreichbar') : t('Keine Antwort'), ago(a.ping_at), when(a.ping_at)) },
+      h('span', { class: `ping-dot ${ok ? 'ok' : 'down'}` }),
+      h('span', { class: 'mono small' }, ok ? (a.ping_ms !== null && a.ping_ms !== undefined ? `${a.ping_ms} ms` : 'online') : 'offline'));
+  }
+  // Von einer Integration gesehen (DHCP-Lease, ARP …) – unabhängig vom Ping
+  function seenCell(a) {
+    const x = model().seen?.get(`${a.space.id}:${a.family}:${a.address}`);
+    if (!x?.last_seen) return h('td', { class: 'muted small' }, t('nie'));
+    const fresh = Date.now() - Date.parse(x.last_seen) < 15 * 60000;
+    return h('td', { class: `small nowrap${fresh ? '' : ' muted'}`, title: t('Zuletzt gesehen {0} über {1}', when(x.last_seen), x.integration || '') }, ago(x.last_seen),
+      h('span', { class: 'muted' }, ` · ${String(x.sources || '').split(',').map(k => ({ leases: 'DHCP', arp: 'ARP', ndp: 'NDP', clients: 'UniFi' }[k] || k)).join(', ')}`));
   }
 
   async function removeScope(s) {

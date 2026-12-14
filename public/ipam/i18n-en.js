@@ -1704,5 +1704,13 @@ export default {
   'Pools bearbeiten …': 'Edit pools …',
   'seit {0}': 'since {0}',
   'Letzte 365 Tage – höchste Belegung je Tag': 'Last 365 days – highest utilization per day',
-  'Klick auf einen Tag zeigt ihn oben stündlich': 'Click a day to show it hourly above'
+  'Klick auf einen Tag zeigt ihn oben stündlich': 'Click a day to show it hourly above',
+  'Pinge …': 'Pinging …',
+  'Jetzt pingen': 'Ping now',
+  'Pinge vom Leitstand-Server …': 'Pinging from the Leitstand server …',
+  'Ping vor {0} s': 'Ping {0} s ago',
+  'nie': 'never',
+  'Zuletzt gesehen {0} über {1}': 'Last seen {0} via {1}',
+  'Beim Öffnen eines Scopes und danach alle 30 s die Reservierungen vom Leitstand-Server anpingen. Das Ergebnis steht auch bei den Netzen in der Spalte „Ping“.': 'Ping the reservations from the Leitstand server when a scope opens and every 30 s after that. The result also shows in the “Ping” column of the networks.',
+  'Live-Ping (alle 30 s)': 'Live ping (every 30 s)'
 };
