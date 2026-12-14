@@ -2117,7 +2117,10 @@ function createView(host, opts) {
       const remembered = stableWidths(kind);
       // (beim ersten Aufbau hängt die Tabelle noch nicht im Dokument – dann die sichtbare Ansicht messen)
       const avail = ((body.closest('.ipam-detail') || overlay.querySelector('.ipam-main:not([hidden]) .ipam-detail'))?.clientWidth || 0) - 50;
-      const keepW = cols.reduce((sum, c) => sum + (remembered[c.col] || 0), 40) <= avail ? remembered : null;
+      // Gemerkte Breiten; ist die Summe zu breit, alle anteilig verkleinern (statt sie fallen zu lassen)
+      const sumW = cols.reduce((sum, c) => sum + (remembered[c.col] || 0), 40);
+      const scale = avail > 0 && sumW > avail ? avail / sumW : 1;
+      const keepW = avail > 0 ? Object.fromEntries(Object.entries(remembered).map(([k, w]) => [k, Math.floor(w * scale)])) : null;
       const sorted = view.sort && cols.some(c => c.col === view.sort.col);
       let rows;
       if (sorted) {
@@ -2630,9 +2633,11 @@ function createView(host, opts) {
       sortKey: v, cls: 'gap edge-row',
       cellFor: id => {
         if (id === 'addr') return h('td', { class: 'mono muted' }, fmtV4(v));
+        // Inhalt läuft über die (leeren) Nachbarzellen, ohne die Spaltenbreite zu beeinflussen
         if (id === 'host') return h('td', { class: 'edge-cell', colspan: 2, title: t('Bei IPv4 bis /30 normalerweise nicht als Host-Adresse nutzbar') },
-          h('span', { class: 'muted' }, t('{0} – nicht nutzbar', label)),
-          h('button', { class: 'btn small-btn', title: t('Netz- und Broadcast-Adresse als normale Adressen nutzen, z. B. für NAT-Pools'), onclick: () => enableEdges(node) }, t('Nutzbar machen …')));
+          h('div', { class: 'edge-inner' },
+            h('span', { class: 'muted' }, t('{0} – nicht nutzbar', label)),
+            h('button', { class: 'btn small-btn', title: t('Netz- und Broadcast-Adresse als normale Adressen nutzen, z. B. für NAT-Pools'), onclick: () => enableEdges(node) }, t('Nutzbar machen …'))));
         if (id === 'mac') return null;
         return h('td', {});
       }
@@ -2706,6 +2711,7 @@ function createView(host, opts) {
     order.splice(order.indexOf(from), 1);
     order.splice(order.indexOf(to), 0, from);
     saveLayout(name, { order, hidden });
+    if (name.startsWith('table-')) stableWidths(name.slice(6), null); // neue Anordnung → Breiten frisch messen
     render();
   }
 
@@ -2736,6 +2742,7 @@ function createView(host, opts) {
     const save = () => {
       if (order.every(id => hidden.has(id))) return toast(t('Mindestens ein Feld muss sichtbar bleiben'), 'error');
       saveLayout(name, { order, hidden: [...hidden] });
+      if (name.startsWith('table-')) stableWidths(name.slice(6), null);
       modal.close();
       render();
     };

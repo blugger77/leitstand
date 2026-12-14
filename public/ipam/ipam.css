@@ -911,3 +911,6 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .mac-vendor.local { font-style: italic; }
 .radio-list { display: grid; gap: 8px; margin-top: 6px; }
 .radio-list .check { align-items: flex-start; }
+/* Netz-/Broadcast-Zeile: Text beeinflusst die Spaltenbreite nicht */
+.ipam-table td.edge-cell { padding-top: 4px; padding-bottom: 4px; }
+.ipam-table .edge-inner { width: 0; white-space: nowrap; overflow: visible; display: flex; align-items: center; gap: 10px; }
