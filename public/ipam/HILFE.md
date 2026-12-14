@@ -376,6 +376,10 @@ Aus den DHCP-Leases des Abgleichs (OPNsense „DHCP-Leases“, z. B. jede Minute
 - Optionen (Router, DNS, Domain) kommen aus dem Plan; die automatische Übernahme der Firewall-Werte wird für übertragene Scopes abgeschaltet.
 - Weitere DHCP-Server (z. B. Microsoft DHCP) können später als eigene Treiber dazukommen.
 
+### Offene Abweichungen
+
+Der Netzplan vergleicht im Hintergrund regelmäßig (alle 5 Minuten und kurz nach jeder Änderung) mit dem DHCP-Server. Offene Abweichungen zeigt ein **Punkt mit Anzahl** oben bei „DHCP“ und links beim Server. Offen ist: was im Plan geändert, aber noch nicht übertragen ist, und was nur auf dem Server steht und noch nicht entschieden ist. Entscheiden heißt: übertragen, in den Plan übernehmen, auf dem Server löschen oder **so lassen (merken)** – danach zählt es nicht mehr; „so gelassen“ lässt sich jederzeit wieder auf „offen“ stellen. Wurde ein übertragener Scope direkt auf der Firewall geändert, zeigt er **weicht ab**. Mit „sofort übertragen“ stellt der Netzplan solche Abweichungen bei der nächsten Änderung selbst richtig (er ist führend).
+
 ### Sofort übertragen
 
 In der OPNsense-Integration zusätzlich **DHCP-Änderungen sofort übertragen** einschalten: Jede Änderung an Scopes und Reservierungen (auch Rückgängig) geht wenige Sekunden nach dem Speichern ohne Vorschau zur Firewall. Ein im Plan gelöschter Scope wird auch auf Kea gelöscht; Scopes, die es nur auf der Firewall gibt, bleiben unberührt. Ergebnis und Fehler stehen in der Server-Ansicht.

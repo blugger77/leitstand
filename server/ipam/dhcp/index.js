@@ -38,6 +38,13 @@ export const DHCP_SCHEMA = `
     size     INTEGER NOT NULL,
     PRIMARY KEY (scope_id, hour)
   );
+  -- Entscheidungen „so lassen“ für Dinge, die nur auf dem DHCP-Server stehen (zählen dann nicht mehr als offen)
+  CREATE TABLE IF NOT EXISTS dhcp_ignores (
+    server_id INTEGER NOT NULL,
+    key       TEXT NOT NULL,
+    at        TEXT NOT NULL,
+    PRIMARY KEY (server_id, key)
+  );
   CREATE TABLE IF NOT EXISTS dhcp_current (
     scope_id INTEGER PRIMARY KEY,
     at       TEXT NOT NULL,
@@ -375,7 +382,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       peak24: peak(s.id, 24), peak7d: peak(s.id, 168), peak30d: peak(s.id, 720), peakAll: peak(s.id, 24 * KEEP_DAYS),
       since: db.prepare('SELECT MIN(hour) AS h FROM dhcp_usage WHERE scope_id = ?').get(s.id)?.h || null,
       spark: spark.map(p => ({ hour: p.hour, pct: p.pct })),
-      sync: !s.server_id ? 'none' : !s.pushed ? 'new' : s.pushed === hash(d) ? 'ok' : 'changed',
+      sync: !s.server_id ? 'none' : !s.pushed ? 'new' : s.pushed !== hash(d) ? 'changed' : (serverInfo.get(s.server_id)?.drift || []).includes(s.id) ? 'drift' : 'ok',
       remote_id: s.remote_id || ''
     };
   }
@@ -390,7 +397,8 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   function servers() {
     return db.prepare('SELECT * FROM integrations ORDER BY id').all().filter(r => DRIVERS[r.kind] && configOf(r).dhcp)
       .map(r => ({ id: r.id, name: r.name, kind: r.kind, space_id: r.space_id, driver: DRIVERS[r.kind].NAME, auto: !!configOf(r).dhcpAuto, autoState: autoState.get(r.id) || null,
-        defaultLease: serverInfo.get(r.id)?.defaultLease ?? null }));
+        defaultLease: serverInfo.get(r.id)?.defaultLease ?? null,
+        open: serverInfo.get(r.id)?.open ?? null, checkedAt: serverInfo.get(r.id)?.at ?? null, checkError: serverInfo.get(r.id)?.error ?? null }));
   }
 
   // ---------- Sofort übertragen ----------
@@ -403,7 +411,8 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   let autoTimer = null;
   let autoRunning = false;
   function afterWrite() {
-    if (!servers().some(sv => sv.auto)) { pendingDeletes.length = 0; return; }
+    if (!servers().length) { pendingDeletes.length = 0; return; }
+    if (!servers().some(sv => sv.auto)) pendingDeletes.length = 0;
     clearTimeout(autoTimer);
     autoTimer = setTimeout(runAuto, AUTO_DELAY);
     autoTimer.unref?.();
@@ -413,9 +422,10 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     autoRunning = true;
     try {
       const dels = pendingDeletes.splice(0);
-      for (const sv of servers().filter(x => x.auto)) {
+      for (const sv of servers()) {
         try {
-          const d = await diff(sv.id);
+          const d = await diff(sv.id); // aktualisiert auch die Zahl der offenen Abweichungen
+          if (!sv.auto) continue;
           // gelöschte Scopes: nur wenn der Plan diesen Server-Scope nicht (wieder) führt, z. B. nach Rückgängig
           const delKeys = d.remoteOnly.filter(o => dels.some(x => x.server_id === sv.id && x.remote_id === o.remote_id)).map(o => o.key);
           const keys = [...d.ops.map(o => o.key), ...delKeys];
@@ -423,6 +433,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
           const r = await push(sv.id, keys);
           autoState.set(sv.id, { at: nowIso(), ok: true, applied: r.applied, open: r.open });
         } catch (err) {
+          if (!sv.auto) { markError(sv.id, err); continue; }
           autoState.set(sv.id, { at: nowIso(), ok: false, error: err.msg ? String(err.msg.key ?? err.msg) : err.message });
           logger.warn?.(`Netzplan: DHCP sofort übertragen (${sv.name}): ${err.message || err.msg}`);
         }
@@ -432,6 +443,36 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       autoRunning = false;
     }
   }
+  const markError = (id, err) => serverInfo.set(id, { ...(serverInfo.get(id) || {}), at: nowIso(), error: err.msg ? String(err.msg.key ?? err.msg) : err.message });
+
+  // Im Hintergrund regelmäßig vergleichen – so fallen auch Änderungen direkt auf der Firewall auf
+  const CHECK_EVERY = 5 * 60000;
+  let checkTimer = null;
+  function start() {
+    if (checkTimer) return;
+    const tick = async () => {
+      if (autoRunning) return;
+      for (const sv of servers()) {
+        const last = serverInfo.get(sv.id)?.at;
+        if (last && Date.now() - Date.parse(last) < CHECK_EVERY) continue;
+        try { await diff(sv.id); } catch (err) { markError(sv.id, err); onChange(); }
+      }
+    };
+    setTimeout(tick, 10000).unref?.();
+    checkTimer = setInterval(tick, 60000);
+    checkTimer.unref?.();
+  }
+
+  // „So lassen“ merken bzw. wieder öffnen
+  function ignore(serverId, keys, on = true) {
+    const id = Number(serverId);
+    for (const k of keys || []) {
+      if (on) db.prepare('INSERT OR REPLACE INTO dhcp_ignores (server_id, key, at) VALUES (?, ?, ?)').run(id, String(k), nowIso());
+      else db.prepare('DELETE FROM dhcp_ignores WHERE server_id = ? AND key = ?').run(id, String(k));
+    }
+    return { ok: true };
+  }
+
   function driverOf(serverId) {
     const row = db.prepare('SELECT * FROM integrations WHERE id = ?').get(Number(serverId)) || fail(T('DHCP-Server nicht gefunden'));
     const drv = DRIVERS[row.kind];
@@ -502,8 +543,18 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       detail: `nur auf dem Server: Pools ${x.pools.map(p => p.join('–')).join(', ') || '–'}, ${remote.reservations.filter(r => r.scope_remote_id === x.remote_id).length} Reservierungen`,
       remote: x, reservations: remote.reservations.filter(r => r.scope_remote_id === x.remote_id)
     }));
-    serverInfo.set(row.id, { defaultLease: remote.defaultLease ?? null, at: nowIso() });
-    return { server: { id: row.id, name: row.name, driver: DRIVERS[row.kind].NAME }, enabled: remote.enabled, defaultLease: remote.defaultLease ?? null, interfaces: remote.interfaces, ops, remoteOnly, at: nowIso() };
+    // „So lassen“-Entscheidungen; offen = alles, was weder übertragen noch entschieden ist
+    const ignored = new Set(db.prepare('SELECT key FROM dhcp_ignores WHERE server_id = ?').all(row.id).map(r => r.key));
+    for (const o of [...ops, ...remoteOnly]) if (o.op === 'delete' && ignored.has(o.key)) o.ignored = true;
+    // Entscheidungen zu Dingen, die es nicht mehr gibt, vergessen
+    for (const k of ignored) if (![...ops, ...remoteOnly].some(o => o.key === k)) db.prepare('DELETE FROM dhcp_ignores WHERE server_id = ? AND key = ?').run(row.id, k);
+    const open = [...ops, ...remoteOnly].filter(o => !o.ignored).length;
+    // Weicht ab: Scope gilt als übertragen, aber der Server hat etwas anderes (z. B. auf der Firewall geändert)
+    const drift = plan.filter(sc => sc.pushed && sc.pushed === hash(desired(sc)) && ops.some(o => o.scope_id === sc.id && !o.ignored)).map(sc => sc.id);
+    const before = serverInfo.get(row.id);
+    serverInfo.set(row.id, { defaultLease: remote.defaultLease ?? null, at: nowIso(), open, drift, error: null });
+    if (before?.open !== open || JSON.stringify(before?.drift || []) !== JSON.stringify(drift)) onChange();
+    return { server: { id: row.id, name: row.name, driver: DRIVERS[row.kind].NAME }, enabled: remote.enabled, defaultLease: remote.defaultLease ?? null, interfaces: remote.interfaces, ops, remoteOnly, open, at: nowIso() };
   }
 
   // Ausgewählte Änderungen zum Server übertragen
@@ -677,7 +728,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   }
 
   return {
-    list, create, update, bulk, remove, suggest, reserve, unreserve, setReservation, afterWrite, updateUsage, series, servers, diff, push, pull, importIsc,
+    list, create, update, bulk, remove, suggest, start, ignore, reserve, unreserve, setReservation, afterWrite, updateUsage, series, servers, diff, push, pull, importIsc,
     scopeNet: id => requireScope(id).net_id
   };
 }

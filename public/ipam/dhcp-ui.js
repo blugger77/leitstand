@@ -99,7 +99,7 @@ export function createDhcpUI(ctx) {
 
   function syncChip(s) {
     if (!s.server_id) return h('span', { class: 'chip tiny muted-chip', title: t('Keinem DHCP-Server zugeordnet – nur im Plan') }, t('nur Plan'));
-    const map = { new: [t('nicht übertragen'), 'pend'], changed: [t('Änderungen offen'), 'pend'], ok: [t('übertragen'), 'ok'] };
+    const map = { new: [t('nicht übertragen'), 'pend'], changed: [t('Änderungen offen'), 'pend'], drift: [t('weicht ab'), 'drift'], ok: [t('übertragen'), 'ok'] };
     const [label, cls] = map[s.sync] || [s.sync, ''];
     return h('span', { class: `chip tiny sync-${cls}`, title: t('Server: {0}', s.server) }, label);
   }
@@ -954,11 +954,15 @@ export function createDhcpUI(ctx) {
       const b = h('input', { type: 'checkbox', checked: true, onchange: e => { if (e.target.checked) push.add(o.key); else push.delete(o.key); } });
       return row(o, b);
     });
-    const remoteRows = remote.map(o => {
-      choice.set(o.key, 'keep');
-      const sel = selectEl([['keep', t('so lassen')], ['pull', t('in den Plan übernehmen')], ['delete', t('auf dem Server löschen')]], 'keep');
+    // Offen = noch nicht entschieden (zählt zum Punkt bei DHCP); „so lassen“ wird gemerkt und zählt nicht mehr
+    const remoteRows = [...remote].sort((a, b) => (a.ignored ? 1 : 0) - (b.ignored ? 1 : 0)).map(o => {
+      const start = o.ignored ? 'keep' : 'open';
+      choice.set(o.key, start);
+      const sel = selectEl([['open', t('offen – noch entscheiden')], ['keep', t('so lassen (merken)')], ['pull', t('in den Plan übernehmen')], ['delete', t('auf dem Server löschen')]], start);
       sel.addEventListener('change', () => choice.set(o.key, sel.value));
-      return h('tr', { class: 'row' }, h('td', { class: 'nowrap' }, sel), h('td', {}, h('span', { class: 'find-type' }, whatLabel(o))), h('td', { class: 'mono' }, o.label), h('td', { class: 'small muted' }, t(o.detail)));
+      return h('tr', { class: `row${o.ignored ? ' muted' : ' dhcp-open-row'}` }, h('td', { class: 'nowrap' }, sel),
+        h('td', {}, h('span', { class: 'find-type' }, whatLabel(o)), o.ignored ? h('span', { class: 'chip tiny', title: t('Entschieden: bleibt so, zählt nicht als offen') }, t('so gelassen')) : null),
+        h('td', { class: 'mono' }, o.label), h('td', { class: 'small muted' }, t(o.detail)));
     });
     const out = [
       h('div', { class: 'muted small' }, t('Kea {0} · Interfaces: {1} · verglichen {2}', d.enabled ? t('aktiv') : t('aus'), d.interfaces.join(', ') || '–', ago(d.at))),
@@ -971,14 +975,29 @@ export function createDhcpUI(ctx) {
       pushTable.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table sync-table' },
         h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, ''), ...[t('Änderung'), t('Netz / Adresse'), t('Details')].map(x => h('th', {}, x)))), h('tbody', {}, pushBoxes)))
         : h('div', { class: 'ipam-empty muted' }, t('Alles übertragen – Plan und Server stimmen überein.')),
-      h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Nur auf dem Server ({0})', remote.length)), h('span', { class: 'tb-space' }),
+      h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Nur auf dem Server ({0})', remote.length)),
+        remote.some(o => !o.ignored) ? h('span', { class: 'muted small' }, t('{0} offen – je Zeile entscheiden, dann ausführen', remote.filter(o => !o.ignored).length)) : null,
+        h('span', { class: 'tb-space' }),
         remote.length ? h('button', {
           class: 'btn small-btn', onclick: async () => {
+            const was = new Map(remote.map(o => [o.key, o.ignored ? 'keep' : 'open']));
             const pull = [...choice].filter(([, v]) => v === 'pull').map(([k]) => k);
             const del = [...choice].filter(([, v]) => v === 'delete').map(([k]) => k);
-            if (!pull.length && !del.length) return toast(t('Nichts ausgewählt'), 'error');
+            const keep = [...choice].filter(([k, v]) => v === 'keep' && was.get(k) !== 'keep').map(([k]) => k);
+            const reopen = [...choice].filter(([k, v]) => v === 'open' && was.get(k) === 'keep').map(([k]) => k);
+            if (!pull.length && !del.length && !keep.length && !reopen.length) return toast(t('Nichts ausgewählt'), 'error');
+            if (keep.length || reopen.length) {
+              try {
+                if (keep.length) await api('POST', `${API}/dhcp/servers/${sv.id}/ignore`, { keys: keep, ignore: true });
+                if (reopen.length) await api('POST', `${API}/dhcp/servers/${sv.id}/ignore`, { keys: reopen, ignore: false });
+                toast(t('{0} Entscheidungen gespeichert', keep.length + reopen.length));
+              } catch (err) { toast(err.message, 'error'); }
+            }
             if (pull.length) await doPull(pull);
             if (del.length) await doPush(del);
+            diffCache = null;
+            await load();
+            ctx.reload();
           }
         }, t('Auswahl ausführen …')) : null),
       remote.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table sync-table' },
@@ -1093,7 +1112,16 @@ export function createDhcpUI(ctx) {
     const item = (id, label, sub, iconName, title = '') => h('div', {
       class: `ipam-row k-space${section === id ? ' sel' : ''}`, style: { '--d': 0 }, title, onclick: () => setSection(id)
     }, h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), sub !== null && sub !== undefined ? h('span', { class: 'ipam-sub' }, String(sub)) : null);
-    const pending = id => all.filter(s => s.server_id === id && s.sync !== 'ok').length || null;
+    // Offene Abweichungen je Server (vom letzten Vergleich): Punkt mit Anzahl
+    const openOf = sv => sv.open ?? all.filter(s => s.server_id === sv.id && s.sync !== 'ok').length;
+    const srvItem = sv => {
+      const n = openOf(sv);
+      return h('div', {
+        class: `ipam-row k-space${section === `srv:${sv.id}` ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(`srv:${sv.id}`),
+        title: `${sv.driver} – ${n ? t('{0} offene Abweichungen', n) : t('keine offenen Abweichungen')}${sv.checkedAt ? t(' · verglichen {0}', ago(sv.checkedAt)) : ''}${sv.checkError ? ` · ${t(sv.checkError)}` : ''}`
+      }, h('span', { class: 'caret none' }), icon('mdi-server-network', sv.name, 'sm'), h('span', { class: 'ipam-label' }, sv.name),
+        sv.checkError ? h('span', { class: 'mode-badge err', title: t(sv.checkError) }, '!') : n ? h('span', { class: 'mode-badge' }, String(n)) : null);
+    };
     const side = h('div', { class: 'ipam-side' },
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, 'DHCP')),
       h('div', { class: 'ipam-tree' },
@@ -1106,7 +1134,7 @@ export function createDhcpUI(ctx) {
           onclick: () => setSection(`s:${sc.id}`)
         }, h('span', { class: 'caret none' }), h('span', { class: 'mono ipam-label' }, sc.network), h('span', { class: 'dhcp-side-name' }, sc.name || sc.net_name || ''),
           h('span', { class: 'ipam-sub mono' }, sc.current ? pctText(sc.current.pct) : '–'))]).filter(Boolean),
-        ...servers().map(sv => item(`srv:${sv.id}`, sv.name, pending(sv.id), 'mdi-server-network', t('{0} – offene Scopes: {1}', sv.driver, pending(sv.id) || 0))),
+        ...servers().map(srvItem),
         item('import', t('Aus OPNsense (ISC) übernehmen'), null, 'mdi-file-import-outline')),
       h('div', { class: 'muted small reg-hint' }, servers().some(sv => sv.auto) ? t('Server mit „sofort übertragen“ bekommen Änderungen automatisch, die anderen nur mit Vorschau.') : servers().length ? t('Übertragen wird nie automatisch – immer mit Vorschau.') : t('DHCP-Server: in der OPNsense-Integration (Abgleich) „DHCP mit Kea verwalten“ einschalten.')));
     let main;

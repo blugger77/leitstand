@@ -1740,5 +1740,16 @@ export default {
   'Glas-Unschärfe des Netzplans': 'Network plan glass blur',
   'Macht das Durchscheinende weich – Text bleibt gut lesbar.': 'Softens what shows through – text stays readable.',
   'Abdunklung des Hintergrunds': 'Background dimming',
-  'Unschärfe des Hintergrunds': 'Background blur'
+  'Unschärfe des Hintergrunds': 'Background blur',
+  'offen – noch entscheiden': 'open – decide',
+  'so lassen (merken)': 'leave as is (remember)',
+  'Entschieden: bleibt so, zählt nicht als offen': 'Decided: stays as is, not counted as open',
+  'so gelassen': 'left as is',
+  '{0} Entscheidungen gespeichert': '{0} decisions saved',
+  '{0} offen – je Zeile entscheiden, dann ausführen': '{0} open – decide per row, then run',
+  '{0} offene Abweichungen': '{0} open differences',
+  'keine offenen Abweichungen': 'no open differences',
+  ' · verglichen {0}': ' · compared {0}',
+  'weicht ab': 'differs',
+  '{0} offene Abweichungen zwischen Netzplan und DHCP-Server': '{0} open differences between network plan and DHCP server'
 };

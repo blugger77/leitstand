@@ -153,6 +153,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     onFetched: (spaceId, sources) => { if (sources.includes('leases')) dhcp.updateUsage(spaceId); bump(); }
   });
   sync.start();
+  dhcp.start();
   const acl = createAccess(db);
   journal.setScoper(id => acl.scopesOfBatch(id));
   const router = express.Router();
@@ -238,7 +239,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const acc = accOf(req);
     const d = acl.filterDump(acc, { ...store.dump(), ...registry.dump(), seen: sync.seen() });
     const dhcpScopes = dhcp.list().filter(x => acl.readScope(acc, acl.scopeOfNet(x.net_id)));
-    return { ...d, version, dhcp: dhcpScopes, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    const dhcpOpen = dhcp.servers().filter(sv => acl.readScope(acc, acl.scopeOfSpace(sv.space_id))).reduce((n, sv) => n + (sv.open || 0), 0);
+    return { ...d, version, dhcp: dhcpScopes, dhcpOpen, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
   }));
 
   // Standorte, VRFs, eigene Felder
@@ -343,6 +345,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   }));
   router.get('/dhcp/servers/:id/diff', slow(req => { needRead(req, integrationScope(req.params.id)); return dhcp.diff(req.params.id); }));
   router.post('/dhcp/servers/:id/push', slow(req => { need(req, integrationScope(req.params.id)); return dhcp.push(req.params.id, body(req).keys); }));
+  router.post('/dhcp/servers/:id/ignore', read(req => { need(req, integrationScope(req.params.id)); const r = dhcp.ignore(req.params.id, body(req).keys, body(req).ignore !== false); dhcp.diff(req.params.id).catch(() => {}); return r; }));
   router.post('/dhcp/servers/:id/pull', slow(req => {
     need(req, integrationScope(req.params.id));
     return dhcp.pull(req.params.id, body(req).keys, fn => journal.withContext(ctxOf(req), fn));

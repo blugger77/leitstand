@@ -371,6 +371,10 @@ From the DHCP leases of the sync (OPNsense “DHCP leases”, e.g. every minute)
 - Options (router, DNS, domain) come from the plan; automatic collection of firewall values is turned off for pushed scopes.
 - More DHCP servers (e.g. Microsoft DHCP) can be added later as separate drivers.
 
+### Open differences
+
+The network plan compares with the DHCP server in the background (every 5 minutes and shortly after every change). Open differences are shown by a **dot with a count** at “DHCP” at the top and at the server on the left. Open means: changed in the plan but not pushed yet, and things that exist only on the server and have not been decided. Deciding means: push, import into the plan, delete on the server or **leave as is (remember)** – after that it no longer counts; “left as is” can be set back to “open” at any time. If a pushed scope was changed directly on the firewall, it shows **differs**. With “push immediately” the network plan corrects such differences itself on the next change (it is the source of truth).
+
 ### Push immediately
 
 In the OPNsense integration also enable **Push DHCP changes immediately**: every change to scopes and reservations (undo included) goes to the firewall a few seconds after saving, without a preview. A scope deleted in the plan is deleted on Kea too; scopes that exist only on the firewall are left alone. Result and errors are shown in the server view.

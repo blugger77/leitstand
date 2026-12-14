@@ -400,7 +400,8 @@ function createView(host, opts) {
     modeSeg.replaceChildren(...MODES.flatMap(([id, label]) => [
       GROUP_START.has(id) ? h('span', { class: 'seg-sep' }) : null,
       h('button', { class: id === mode ? 'on' : '', onclick: () => setMode(id) }, label,
-        id === 'sync' && syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null)].filter(Boolean)));
+        id === 'sync' && syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null,
+        id === 'dhcp' && model?.dhcpOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DHCP-Server', model.dhcpOpen) }, String(model.dhcpOpen)) : null)].filter(Boolean)));
     mainNets.hidden = mode !== 'nets';
     mainOther.hidden = mode === 'nets';
   }
@@ -446,6 +447,7 @@ function createView(host, opts) {
       model.access = data.access || null;
       model.links = new Map((data.links || []).map(l => [l.net_id, l]));
       model.dhcp = new Map((data.dhcp || []).map(x => [x.net_id, x]));
+      model.dhcpOpen = data.dhcpOpen || 0;
       seenVersion = data.version ?? seenVersion;
       // Offene Abweichungen für die Marke am „Abgleich“ (nebenbei, blockiert nichts)
       api('GET', `${API}/sync`).then(r => { syncOpen = r.integrations.filter(i => spaceVisible(model.spaceById.get(i.space_id))).reduce((n, i) => n + i.open, 0); paintModes(); }).catch(() => {});

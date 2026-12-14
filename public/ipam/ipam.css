@@ -1083,3 +1083,6 @@ body.ipam-hide-page .shell, body.ipam-hide-page #edit-toggle, body.ipam-hide-pag
 .ipam-range input[type=range] { width: 100%; accent-color: var(--accent); }
 .ipam-range output { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .ipam-set-title { margin: 18px 0 8px; }
+.ipam-row .mode-badge { margin-left: auto; }
+.mode-badge.err { background: color-mix(in srgb, #c48f86 30%, transparent); color: #e6c3bc; }
+.chip.sync-drift { --c: #c48f86; color: var(--c); border-color: color-mix(in srgb, var(--c) 40%, transparent); }
