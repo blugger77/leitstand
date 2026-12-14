@@ -6,6 +6,7 @@ import {
 } from '../../public/ipcore.js';
 import { transaction } from './tx.js';
 import { createExtras } from './extras.js';
+import { T } from './i18n.js';
 
 export const NET_STATUS = ['free', 'planned', 'reserved', 'assigned'];
 export const ADDR_STATUS = ['used', 'reserved', 'dhcp'];
@@ -15,13 +16,18 @@ const str = (v, max = 200) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().
 const text = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
 const now = () => new Date().toISOString();
 
-class IpamError extends Error {}
+class IpamError extends Error {
+  constructor(msg) {
+    super(String(msg));
+    this.msg = msg; // Msg mit Schlüssel/Werten für die Übersetzung
+  }
+}
 const fail = msg => { throw new IpamError(msg); };
 
 function vlanOf(v) {
   if (v === '' || v === null || v === undefined) return null;
   const n = Number(v);
-  if (!Number.isInteger(n) || n < 1 || n > 4094) fail('VLAN-ID muss zwischen 1 und 4094 liegen');
+  if (!Number.isInteger(n) || n < 1 || n > 4094) fail(T('VLAN-ID muss zwischen 1 und 4094 liegen'));
   return n;
 }
 
@@ -70,13 +76,13 @@ export function createStore(db, hooks = {}) {
 
   function requireSpace(id) {
     const space = q.space.get(Number(id));
-    if (!space) fail('Bereich nicht gefunden');
+    if (!space) fail(T('Bereich nicht gefunden'));
     return space;
   }
 
   function requireNet(id) {
     const net = q.net.get(Number(id));
-    if (!net) fail('Netz nicht gefunden');
+    if (!net) fail(T('Netz nicht gefunden'));
     return net;
   }
 
@@ -94,8 +100,8 @@ export function createStore(db, hooks = {}) {
     if (!('vlan_id' in body)) return { vlan_id: current.vlan_id ?? null, vlan_tpl: current.vlan_tpl ?? '' };
     const raw = String(body.vlan_id ?? '').trim();
     if (/^\d+$/.test(raw) || raw === '') return { vlan_id: vlanOf(raw), vlan_tpl: '' };
-    if (!isTemplateSpace(spaceId)) fail('VLAN-ID muss eine Zahl zwischen 1 und 4094 sein (Variablen nur in Vorlagen)');
-    if (raw.length > 60 || !/^[\w<>{}+\-\s]+$/.test(raw)) fail('VLAN-Muster ungültig – erlaubt sind z. B. <vlan>, <basis>+10, {o3}');
+    if (!isTemplateSpace(spaceId)) fail(T('VLAN-ID muss eine Zahl zwischen 1 und 4094 sein (Variablen nur in Vorlagen)'));
+    if (raw.length > 60 || !/^[\w<>{}+\-\s]+$/.test(raw)) fail(T('VLAN-Muster ungültig – erlaubt sind z. B. <vlan>, <basis>+10, {o3}'));
     return { vlan_id: null, vlan_tpl: raw };
   }
 
@@ -105,7 +111,7 @@ export function createStore(db, hooks = {}) {
     const v = body[key];
     if (v === null || v === '' || v === undefined) return null;
     const id = Number(v);
-    if (!Number.isInteger(id) || !db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id)) fail(`${what} nicht gefunden`);
+    if (!Number.isInteger(id) || !db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id)) fail(T('{0} nicht gefunden', what));
     return id;
   }
   const refAttrs = (body, current = {}) => ({
@@ -130,14 +136,14 @@ export function createStore(db, hooks = {}) {
     };
     if (attrs.gateway) {
       const gw = parseAddr(attrs.gateway);
-      if (!gw || gw.fam !== fam || (gw.value & maskOf(fam, prefix)) !== network) fail('Gateway muss eine Adresse in diesem Netz sein');
+      if (!gw || gw.fam !== fam || (gw.value & maskOf(fam, prefix)) !== network) fail(T('Gateway muss eine Adresse in diesem Netz sein'));
       attrs.gateway = fmt(fam, gw.value);
     }
     return attrs;
   }
 
   function insertNet(spaceId, fam, network, prefix, attrs) {
-    if (q.netByKey.get(spaceId, fam.v, keyOf(network), prefix)) fail(`${cidrText(fam, network, prefix)} ist bereits angelegt`);
+    if (q.netByKey.get(spaceId, fam.v, keyOf(network), prefix)) fail(T('{0} ist bereits angelegt', cidrText(fam, network, prefix)));
     const info = q.insertNet.run(spaceId, fam.v, fmt(fam, network), prefix, keyOf(network), keyOf(lastOf(fam, network, prefix)),
       attrs.name, attrs.description, attrs.status, attrs.vlan_id, attrs.vlan_tpl || '', attrs.vlan_name, attrs.location, attrs.gateway,
       attrs.vlan_group_id ?? null, attrs.asn_id ?? null, attrs.ad_site_id ?? null, attrs.vrf_id ?? null, now());
@@ -150,7 +156,7 @@ export function createStore(db, hooks = {}) {
 
   function createSpace(body) {
     const name = str(body.name);
-    if (!name) fail('Name fehlt');
+    if (!name) fail(T('Name fehlt'));
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM spaces').get().m ?? 0) + 1;
     const r = refAttrs(body);
     const info = db.prepare('INSERT INTO spaces (name, description, sort, vlan_group_id, asn_id, ad_site_id, vrf_id, location_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -162,7 +168,7 @@ export function createStore(db, hooks = {}) {
   function updateSpace(id, body) {
     const space = requireSpace(id);
     const name = 'name' in body ? str(body.name) : space.name;
-    if (!name) fail('Name fehlt');
+    if (!name) fail(T('Name fehlt'));
     const r = refAttrs(body, space);
     db.prepare('UPDATE spaces SET name = ?, description = ?, vlan_group_id = ?, asn_id = ?, ad_site_id = ?, vrf_id = ?, location_id = ? WHERE id = ?')
       .run(name, 'description' in body ? text(body.description) : space.description, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id,
@@ -206,14 +212,14 @@ export function createStore(db, hooks = {}) {
 
   // Mehrere Netze auf einmal: items = [{ id, name?, status?, vlan_id?, … }] – alles oder nichts
   function updateMany(items) {
-    if (!Array.isArray(items) || !items.length) fail('Keine Netze ausgewählt');
-    if (items.length > MAX_SPLIT) fail(`Höchstens ${MAX_SPLIT} Netze auf einmal`);
+    if (!Array.isArray(items) || !items.length) fail(T('Keine Netze ausgewählt'));
+    if (items.length > MAX_SPLIT) fail(T('Höchstens {0} Netze auf einmal', MAX_SPLIT));
     const changed = transaction(db, () => items.map(item => {
       const net = requireNet(item?.id);
       try {
         return applyUpdate(net, item);
       } catch (err) {
-        if (err instanceof IpamError) fail(`${net.network}/${net.prefix}: ${err.message}`);
+        if (err instanceof IpamError) fail(T('{0}/{1}: {2}', net.network, net.prefix, err.msg ?? err.message));
         throw err;
       }
     }));
@@ -235,7 +241,7 @@ export function createStore(db, hooks = {}) {
   }
 
   function removeMany(ids, mode = 'net') {
-    if (!Array.isArray(ids) || !ids.length) fail('Keine Netze ausgewählt');
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine Netze ausgewählt'));
     const nets = ids.map(requireNet);
     transaction(db, () => {
       for (const net of nets) {
@@ -267,19 +273,19 @@ export function createStore(db, hooks = {}) {
     if (body.mode === 'list') {
       for (const item of (Array.isArray(body.list) ? body.list : []).slice(0, MAX_SPLIT)) {
         const c = parseCidr(String(item));
-        if (c.error) fail(`${item}: ${c.error}`);
-        if (c.fam !== fam || c.prefix <= parent.prefix || (c.network & maskOf(fam, parent.prefix)) !== base) fail(`${item} liegt nicht in ${parent.network}/${parent.prefix}`);
+        if (c.error) fail(T('{0}: {1}', item, c.error));
+        if (c.fam !== fam || c.prefix <= parent.prefix || (c.network & maskOf(fam, parent.prefix)) !== base) fail(T('{0} liegt nicht in {1}/{2}', item, parent.network, parent.prefix));
         targets.push([c.network, c.prefix]);
       }
     } else {
       const prefix = Number(body.prefix);
-      if (!Number.isInteger(prefix) || prefix <= parent.prefix || prefix > fam.bits) fail('Ungültige Präfixlänge');
-      if (prefix - parent.prefix > 12) fail(`Höchstens ${MAX_SPLIT} Unternetze auf einmal`);
+      if (!Number.isInteger(prefix) || prefix <= parent.prefix || prefix > fam.bits) fail(T('Ungültige Präfixlänge'));
+      if (prefix - parent.prefix > 12) fail(T('Höchstens {0} Unternetze auf einmal', MAX_SPLIT));
       const size = 1n << BigInt(fam.bits - prefix);
       const count = 1 << (prefix - parent.prefix);
       for (let i = 0; i < count; i++) targets.push([base + BigInt(i) * size, prefix]);
     }
-    if (!targets.length) fail('Keine Unternetze ausgewählt');
+    if (!targets.length) fail(T('Keine Unternetze ausgewählt'));
     let created = 0;
     const skipped = [];
     transaction(db, () => {
@@ -299,7 +305,7 @@ export function createStore(db, hooks = {}) {
     const fam = famOf(parent);
     const c = parseCidr(String(body.cidr ?? ''));
     if (c.error) fail(c.error);
-    if (c.fam !== fam || c.prefix <= parent.prefix || (c.network & maskOf(fam, parent.prefix)) !== bigOf(parent)) fail(`${body.cidr} liegt nicht in ${parent.network}/${parent.prefix}`);
+    if (c.fam !== fam || c.prefix <= parent.prefix || (c.network & maskOf(fam, parent.prefix)) !== bigOf(parent)) fail(T('{0} liegt nicht in {1}/{2}', body.cidr, parent.network, parent.prefix));
     let net;
     let removed = 0;
     transaction(db, () => {
@@ -320,8 +326,8 @@ export function createStore(db, hooks = {}) {
   function copyStructure(targetId, body) {
     const target = requireNet(targetId);
     const src = requireNet(body.source_id);
-    if (src.id === target.id) fail('Quelle und Ziel sind dasselbe Netz');
-    if (src.family !== target.family || src.prefix !== target.prefix) fail(`Nur zwischen gleich großen Netzen möglich (Quelle /${src.prefix}, Ziel /${target.prefix})`);
+    if (src.id === target.id) fail(T('Quelle und Ziel sind dasselbe Netz'));
+    if (src.family !== target.family || src.prefix !== target.prefix) fail(T('Nur zwischen gleich großen Netzen möglich (Quelle /{0}, Ziel /{1})', src.prefix, target.prefix));
     const fam = famOf(src);
     const delta = bigOf(target) - bigOf(src);
     const shift = text => {
@@ -376,7 +382,7 @@ export function createStore(db, hooks = {}) {
     };
     if (a.mac) {
       const hex = a.mac.replace(/[^0-9a-f]/gi, '');
-      if (hex.length !== 12) fail('Ungültige MAC-Adresse');
+      if (hex.length !== 12) fail(T('Ungültige MAC-Adresse'));
       a.mac = hex.toLowerCase().match(/../g).join(':');
     }
     return a;
@@ -385,9 +391,9 @@ export function createStore(db, hooks = {}) {
   function createAddress(body) {
     const space = requireSpace(body.space_id);
     const ad = parseAddr(String(body.address ?? ''));
-    if (!ad) fail('Ungültige IP-Adresse');
+    if (!ad) fail(T('Ungültige IP-Adresse'));
     const a = addrAttrs(body);
-    if (db.prepare('SELECT id FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value))) fail(`${fmt(ad.fam, ad.value)} ist bereits eingetragen`);
+    if (db.prepare('SELECT id FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value))) fail(T('{0} ist bereits eingetragen', fmt(ad.fam, ad.value)));
     const info = db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, mac, description, status, updated_at, origin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(space.id, ad.fam.v, fmt(ad.fam, ad.value), keyOf(ad.value), a.hostname, a.mac, a.description, a.status, now(), body.__origin ?? null);
     const row = q.address.get(Number(info.lastInsertRowid));
@@ -411,7 +417,7 @@ export function createStore(db, hooks = {}) {
     if (body.mode === 'list') {
       for (const item of (Array.isArray(body.list) ? body.list : []).slice(0, MAX_SPLIT)) {
         const ad = parseAddr(String(item));
-        if (!ad || ad.fam !== fam || !inNet(ad.value)) fail(`${item} liegt nicht in ${net.network}/${net.prefix}`);
+        if (!ad || ad.fam !== fam || !inNet(ad.value)) fail(T('{0} liegt nicht in {1}/{2}', item, net.network, net.prefix));
         values.push(ad.value);
       }
     } else {
@@ -420,15 +426,15 @@ export function createStore(db, hooks = {}) {
       if (body.mode === 'range') {
         const a = parseAddr(String(body.low ?? ''));
         const b = parseAddr(String(body.high ?? ''));
-        if (!a || !b || a.fam !== fam || b.fam !== fam || !inNet(a.value) || !inNet(b.value)) fail('Bereich muss im Netz liegen');
-        if (b.value < a.value) fail('Ende liegt vor dem Anfang');
+        if (!a || !b || a.fam !== fam || b.fam !== fam || !inNet(a.value) || !inNet(b.value)) fail(T('Bereich muss im Netz liegen'));
+        if (b.value < a.value) fail(T('Ende liegt vor dem Anfang'));
         low = a.value;
         high = b.value;
       }
-      if (high - low + 1n > BigInt(MAX_SPLIT)) fail(`Höchstens ${MAX_SPLIT} Adressen auf einmal`);
+      if (high - low + 1n > BigInt(MAX_SPLIT)) fail(T('Höchstens {0} Adressen auf einmal', MAX_SPLIT));
       for (let v = low; v <= high; v++) values.push(v);
     }
-    if (!values.length) fail('Keine Adressen ausgewählt');
+    if (!values.length) fail(T('Keine Adressen ausgewählt'));
     const status = statusOf(body.status, ADDR_STATUS, 'used');
     const exists = db.prepare('SELECT id FROM addresses WHERE space_id = ? AND family = ? AND skey = ?');
     const insert = db.prepare('INSERT INTO addresses (space_id, family, address, skey, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
@@ -446,7 +452,7 @@ export function createStore(db, hooks = {}) {
 
   function requireAddress(id) {
     const cur = q.address.get(Number(id));
-    if (!cur) fail('Adresse nicht gefunden');
+    if (!cur) fail(T('Adresse nicht gefunden'));
     return cur;
   }
 
@@ -467,14 +473,14 @@ export function createStore(db, hooks = {}) {
 
   // Mehrere Adressen auf einmal: items = [{ id, hostname?, mac?, … }] – alles oder nichts
   function updateAddresses(items) {
-    if (!Array.isArray(items) || !items.length) fail('Keine Adressen ausgewählt');
-    if (items.length > MAX_SPLIT) fail(`Höchstens ${MAX_SPLIT} Adressen auf einmal`);
+    if (!Array.isArray(items) || !items.length) fail(T('Keine Adressen ausgewählt'));
+    if (items.length > MAX_SPLIT) fail(T('Höchstens {0} Adressen auf einmal', MAX_SPLIT));
     const changed = transaction(db, () => items.map(item => {
       const cur = requireAddress(item?.id);
       try {
         return applyAddress(cur, item);
       } catch (err) {
-        if (err instanceof IpamError) fail(`${cur.address}: ${err.message}`);
+        if (err instanceof IpamError) fail(T('{0}: {1}', cur.address, err.msg ?? err.message));
         throw err;
       }
     }));
@@ -489,7 +495,7 @@ export function createStore(db, hooks = {}) {
   }
 
   function removeAddresses(ids) {
-    if (!Array.isArray(ids) || !ids.length) fail('Keine Adressen ausgewählt');
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine Adressen ausgewählt'));
     const list = ids.map(requireAddress);
     transaction(db, () => { for (const a of list) db.prepare('DELETE FROM addresses WHERE id = ?').run(a.id); });
     log('Adressen gelöscht', `${list.length}: ${list.slice(0, 5).map(a => a.address).join(', ')}${list.length > 5 ? ' …' : ''}`);
@@ -540,7 +546,7 @@ export function createStore(db, hooks = {}) {
   function importCsv(spaceId, input) {
     const space = requireSpace(spaceId);
     const rows = parseTable(String(input || '').slice(0, 5 * 1024 * 1024));
-    if (!rows.length) fail('Keine Daten');
+    if (!rows.length) fail(T('Keine Daten'));
     const head = rows[0].map(h => h.toLowerCase().replace(/[_]+/g, ' ').trim());
     const col = {};
     head.forEach((hname, i) => {
@@ -632,7 +638,7 @@ export function createStore(db, hooks = {}) {
     const spaces = q.spaces.all();
     if (!spaces.length) {
       // Erster Aufruf: ein leerer Bereich zum Loslegen
-      createSpace({ name: 'Mein Netz' });
+      createSpace({ name: 'My network' });
       return dump();
     }
     return {

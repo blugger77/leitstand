@@ -2,6 +2,7 @@
 // VLANs sind in Gruppen organisiert (z. B. je Standort/Switch-Domäne), dieselbe VLAN-ID darf es in
 // verschiedenen Gruppen geben. ASNs haben Beziehungen: Transit (Upstream → dahinterliegendes AS) oder Peering.
 import { transaction } from './tx.js';
+import { T } from './i18n.js';
 
 export const VLAN_STATUS = ['active', 'planned', 'reserved', 'deprecated'];
 export const ASN_STATUS = ['active', 'planned', 'reserved', 'deprecated'];
@@ -117,11 +118,11 @@ export function createRegistry(db, store) {
 
   // ---------- VLAN-Gruppen ----------
 
-  const requireGroup = id => db.prepare('SELECT * FROM vlan_groups WHERE id = ?').get(Number(id)) || fail('VLAN-Gruppe nicht gefunden');
+  const requireGroup = id => db.prepare('SELECT * FROM vlan_groups WHERE id = ?').get(Number(id)) || fail(T('VLAN-Gruppe nicht gefunden'));
 
   function createGroup(body) {
     const name = str(body.name);
-    if (!name) fail('Name fehlt');
+    if (!name) fail(T('Name fehlt'));
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM vlan_groups').get().m ?? 0) + 1;
     const id = Number(db.prepare('INSERT INTO vlan_groups (name, description, sort) VALUES (?, ?, ?)').run(name, text(body.description), sort).lastInsertRowid);
     log('VLAN-Gruppe angelegt', name);
@@ -131,7 +132,7 @@ export function createRegistry(db, store) {
   function updateGroup(id, body) {
     const g = requireGroup(id);
     const name = 'name' in body ? str(body.name) : g.name;
-    if (!name) fail('Name fehlt');
+    if (!name) fail(T('Name fehlt'));
     db.prepare('UPDATE vlan_groups SET name = ?, description = ? WHERE id = ?').run(name, 'description' in body ? text(body.description) : g.description, g.id);
     log('VLAN-Gruppe geändert', name);
     return requireGroup(g.id);
@@ -152,7 +153,7 @@ export function createRegistry(db, store) {
 
   // ---------- VLANs ----------
 
-  const requireVlan = id => db.prepare('SELECT * FROM vlans WHERE id = ?').get(Number(id)) || fail('VLAN nicht gefunden');
+  const requireVlan = id => db.prepare('SELECT * FROM vlans WHERE id = ?').get(Number(id)) || fail(T('VLAN nicht gefunden'));
   const vlanLabel = v => `VLAN ${v.vid}${v.name ? ` (${v.name})` : ''}`;
 
   function vlanAttrs(body, cur = {}) {
@@ -163,10 +164,10 @@ export function createRegistry(db, store) {
       description: 'description' in body ? text(body.description) : cur.description ?? '',
       status: 'status' in body ? statusOf(body.status, VLAN_STATUS, 'active') : cur.status ?? 'active'
     };
-    if (!Number.isInteger(a.vid) || a.vid < 1 || a.vid > 4094) fail('VLAN-ID muss zwischen 1 und 4094 liegen');
+    if (!Number.isInteger(a.vid) || a.vid < 1 || a.vid > 4094) fail(T('VLAN-ID muss zwischen 1 und 4094 liegen'));
     if (a.group_id !== null) requireGroup(a.group_id);
     const dup = db.prepare('SELECT id FROM vlans WHERE vid = ? AND group_id IS ? AND id != ?').get(a.vid, a.group_id, cur.id ?? -1);
-    if (dup) fail(`VLAN ${a.vid} gibt es in dieser Gruppe bereits`);
+    if (dup) fail(T('VLAN {0} gibt es in dieser Gruppe bereits', a.vid));
     return a;
   }
 
@@ -190,14 +191,14 @@ export function createRegistry(db, store) {
     const ids = new Set();
     for (const part of String(body.range ?? '').split(/[,;\s]+/).filter(Boolean)) {
       const m = /^(\d+)(?:-(\d+))?$/.exec(part);
-      if (!m) fail(`„${part}“ ist keine VLAN-ID oder kein Bereich`);
+      if (!m) fail(T('„{0}“ ist keine VLAN-ID oder kein Bereich', part));
       const from = Number(m[1]);
       const to = Number(m[2] ?? m[1]);
-      if (from < 1 || to > 4094 || to < from) fail(`Bereich ${part} ungültig (1–4094)`);
+      if (from < 1 || to > 4094 || to < from) fail(T('Bereich {0} ungültig (1–4094)', part));
       for (let v = from; v <= to; v++) ids.add(v);
     }
-    if (!ids.size) fail('Keine VLAN-IDs angegeben');
-    if (ids.size > MAX_BULK) fail(`Höchstens ${MAX_BULK} VLANs auf einmal`);
+    if (!ids.size) fail(T('Keine VLAN-IDs angegeben'));
+    if (ids.size > MAX_BULK) fail(T('Höchstens {0} VLANs auf einmal', MAX_BULK));
     let created = 0;
     const skipped = [];
     transaction(db, () => {
@@ -221,14 +222,14 @@ export function createRegistry(db, store) {
   }
 
   function updateVlans(items) {
-    if (!Array.isArray(items) || !items.length) fail('Keine VLANs ausgewählt');
+    if (!Array.isArray(items) || !items.length) fail(T('Keine VLANs ausgewählt'));
     const changed = transaction(db, () => items.slice(0, MAX_BULK).map(it => writeVlan(requireVlan(it?.id), it)));
     log('VLANs geändert', `${changed.length}: ${changed.slice(0, 5).map(vlanLabel).join(', ')}${changed.length > 5 ? ' …' : ''}`);
     return { updated: changed.length };
   }
 
   function removeVlans(ids) {
-    if (!Array.isArray(ids) || !ids.length) fail('Keine VLANs ausgewählt');
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine VLANs ausgewählt'));
     const list = ids.map(requireVlan);
     transaction(db, () => list.forEach(v => db.prepare('DELETE FROM vlans WHERE id = ?').run(v.id)));
     log('VLANs gelöscht', `${list.length}: ${list.slice(0, 5).map(vlanLabel).join(', ')}${list.length > 5 ? ' …' : ''}`);
@@ -237,7 +238,7 @@ export function createRegistry(db, store) {
 
   // ---------- ASNs ----------
 
-  const requireAsn = id => db.prepare('SELECT * FROM asns WHERE id = ?').get(Number(id)) || fail('ASN nicht gefunden');
+  const requireAsn = id => db.prepare('SELECT * FROM asns WHERE id = ?').get(Number(id)) || fail(T('ASN nicht gefunden'));
   const asnLabel = a => `AS${a.asn}${a.name ? ` (${a.name})` : ''}`;
 
   function asnAttrs(body, cur = {}) {
@@ -247,9 +248,9 @@ export function createRegistry(db, store) {
       description: 'description' in body ? text(body.description) : cur.description ?? '',
       status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active'
     };
-    if (!a.asn) fail('Ungültige AS-Nummer (1–4294967295, auch „AS65001“ oder „1.10“)');
+    if (!a.asn) fail(T('Ungültige AS-Nummer (1–4294967295, auch „AS65001“ oder „1.10“)'));
     const dup = db.prepare('SELECT id FROM asns WHERE asn = ? AND id != ?').get(a.asn, cur.id ?? -1);
-    if (dup) fail(`AS${a.asn} gibt es bereits`);
+    if (dup) fail(T('AS{0} gibt es bereits', a.asn));
     return a;
   }
 
@@ -274,14 +275,14 @@ export function createRegistry(db, store) {
   }
 
   function updateAsns(items) {
-    if (!Array.isArray(items) || !items.length) fail('Keine ASNs ausgewählt');
+    if (!Array.isArray(items) || !items.length) fail(T('Keine ASNs ausgewählt'));
     const changed = transaction(db, () => items.slice(0, MAX_BULK).map(it => writeAsn(requireAsn(it?.id), it)));
     log('ASNs geändert', `${changed.length}: ${changed.slice(0, 5).map(asnLabel).join(', ')}${changed.length > 5 ? ' …' : ''}`);
     return { updated: changed.length };
   }
 
   function removeAsns(ids) {
-    if (!Array.isArray(ids) || !ids.length) fail('Keine ASNs ausgewählt');
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine ASNs ausgewählt'));
     const list = ids.map(requireAsn);
     transaction(db, () => list.forEach(a => {
       db.prepare('UPDATE nets SET asn_id = NULL WHERE asn_id = ?').run(a.id);
@@ -296,7 +297,7 @@ export function createRegistry(db, store) {
   // ---------- AD-Sites ----------
   // Wie im Active Directory: Name ohne Leerzeichen/Sonderzeichen, eindeutig (ohne Groß-/Kleinschreibung)
 
-  const requireSite = id => db.prepare('SELECT * FROM ad_sites WHERE id = ?').get(Number(id)) || fail('AD-Site nicht gefunden');
+  const requireSite = id => db.prepare('SELECT * FROM ad_sites WHERE id = ?').get(Number(id)) || fail(T('AD-Site nicht gefunden'));
 
   function siteAttrs(body, cur = {}) {
     const a = {
@@ -305,9 +306,9 @@ export function createRegistry(db, store) {
       location: 'location' in body ? str(body.location, 100) : cur.location ?? '',
       status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active'
     };
-    if (!a.name) fail('Name fehlt');
-    if (!/^[A-Za-z0-9-]+$/.test(a.name)) fail('Site-Name nur mit Buchstaben, Ziffern und Bindestrich (wie im Active Directory)');
-    if (db.prepare('SELECT 1 FROM ad_sites WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(`AD-Site „${a.name}“ gibt es bereits`);
+    if (!a.name) fail(T('Name fehlt'));
+    if (!/^[A-Za-z0-9-]+$/.test(a.name)) fail(T('Site-Name nur mit Buchstaben, Ziffern und Bindestrich (wie im Active Directory)'));
+    if (db.prepare('SELECT 1 FROM ad_sites WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(T('AD-Site „{0}“ gibt es bereits', a.name));
     return a;
   }
 
@@ -331,14 +332,14 @@ export function createRegistry(db, store) {
   }
 
   function updateSites(items) {
-    if (!Array.isArray(items) || !items.length) fail('Keine AD-Sites ausgewählt');
+    if (!Array.isArray(items) || !items.length) fail(T('Keine AD-Sites ausgewählt'));
     const changed = transaction(db, () => items.slice(0, MAX_BULK).map(it => writeSite(requireSite(it?.id), it)));
     log('AD-Sites geändert', `${changed.length}: ${changed.slice(0, 5).map(x => x.name).join(', ')}${changed.length > 5 ? ' …' : ''}`);
     return { updated: changed.length };
   }
 
   function removeSites(ids) {
-    if (!Array.isArray(ids) || !ids.length) fail('Keine AD-Sites ausgewählt');
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine AD-Sites ausgewählt'));
     const list = ids.map(requireSite);
     transaction(db, () => list.forEach(x => {
       db.prepare('UPDATE nets SET ad_site_id = NULL WHERE ad_site_id = ?').run(x.id);
@@ -353,11 +354,11 @@ export function createRegistry(db, store) {
   // Ein Standort bündelt VLAN-Gruppe, ASN und AD-Site; Netze mit diesem Standort bekommen die drei Werte,
   // solange sie selbst nichts anderes haben.
 
-  const requireLocation = id => db.prepare('SELECT * FROM locations WHERE id = ?').get(Number(id)) || fail('Standort nicht gefunden');
+  const requireLocation = id => db.prepare('SELECT * FROM locations WHERE id = ?').get(Number(id)) || fail(T('Standort nicht gefunden'));
   const refId = (v, table, what) => {
     if (v === null || v === undefined || v === '') return null;
     const id = Number(v);
-    if (!Number.isInteger(id) || !db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id)) fail(`${what} nicht gefunden`);
+    if (!Number.isInteger(id) || !db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id)) fail(T('{0} nicht gefunden', what));
     return id;
   };
 
@@ -371,8 +372,8 @@ export function createRegistry(db, store) {
       asn_id: 'asn_id' in body ? refId(body.asn_id, 'asns', 'ASN') : cur.asn_id ?? null,
       ad_site_id: 'ad_site_id' in body ? refId(body.ad_site_id, 'ad_sites', 'AD-Site') : cur.ad_site_id ?? null
     };
-    if (!a.name) fail('Name fehlt');
-    if (db.prepare('SELECT 1 FROM locations WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(`Standort „${a.name}“ gibt es bereits`);
+    if (!a.name) fail(T('Name fehlt'));
+    if (db.prepare('SELECT 1 FROM locations WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(T('Standort „{0}“ gibt es bereits', a.name));
     return a;
   }
   const LOC_COLS = ['name', 'code', 'address', 'contact', 'description', 'status', 'vlan_group_id', 'asn_id', 'ad_site_id'];
@@ -398,14 +399,14 @@ export function createRegistry(db, store) {
   }
 
   function updateLocations(items) {
-    if (!Array.isArray(items) || !items.length) fail('Keine Standorte ausgewählt');
+    if (!Array.isArray(items) || !items.length) fail(T('Keine Standorte ausgewählt'));
     const changed = transaction(db, () => items.slice(0, MAX_BULK).map(it => writeLocation(requireLocation(it?.id), it)));
     log('Standorte geändert', `${changed.length}: ${changed.slice(0, 5).map(x => x.name).join(', ')}${changed.length > 5 ? ' …' : ''}`);
     return { updated: changed.length };
   }
 
   function removeLocations(ids) {
-    if (!Array.isArray(ids) || !ids.length) fail('Keine Standorte ausgewählt');
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine Standorte ausgewählt'));
     const list = ids.map(requireLocation);
     transaction(db, () => list.forEach(x => {
       for (const t of ['nets', 'addresses', 'spaces']) db.prepare(`UPDATE ${t} SET location_id = NULL WHERE location_id = ?`).run(x.id);
@@ -418,7 +419,7 @@ export function createRegistry(db, store) {
 
   // ---------- VRFs ----------
 
-  const requireVrf = id => db.prepare('SELECT * FROM vrfs WHERE id = ?').get(Number(id)) || fail('VRF nicht gefunden');
+  const requireVrf = id => db.prepare('SELECT * FROM vrfs WHERE id = ?').get(Number(id)) || fail(T('VRF nicht gefunden'));
   const VRF_COLS = ['name', 'rd', 'rt_import', 'rt_export', 'description', 'status'];
   // RD/RT: ASN:Nummer oder IP:Nummer, mehrere RTs mit Komma
   const RD_RE = /^(\d{1,10}|\d{1,3}(\.\d{1,3}){3}):\d{1,10}$/;
@@ -430,11 +431,11 @@ export function createRegistry(db, store) {
       description: 'description' in body ? text(body.description) : cur.description ?? '',
       status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active'
     };
-    if (!a.name) fail('Name fehlt');
-    if (a.rd && !RD_RE.test(a.rd)) fail('RD als ASN:Nummer oder IP:Nummer, z. B. 65000:10');
-    for (const rt of [a.rt_import, a.rt_export].join(',').split(/[,\s]+/).filter(Boolean)) if (!RD_RE.test(rt)) fail(`Route-Target „${rt}“ ungültig (z. B. 65000:10)`);
-    if (db.prepare('SELECT 1 FROM vrfs WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(`VRF „${a.name}“ gibt es bereits`);
-    if (a.rd && db.prepare('SELECT 1 FROM vrfs WHERE rd = ? AND id != ?').get(a.rd, cur.id ?? -1)) fail(`RD ${a.rd} ist schon vergeben`);
+    if (!a.name) fail(T('Name fehlt'));
+    if (a.rd && !RD_RE.test(a.rd)) fail(T('RD als ASN:Nummer oder IP:Nummer, z. B. 65000:10'));
+    for (const rt of [a.rt_import, a.rt_export].join(',').split(/[,\s]+/).filter(Boolean)) if (!RD_RE.test(rt)) fail(T('Route-Target „{0}“ ungültig (z. B. 65000:10)', rt));
+    if (db.prepare('SELECT 1 FROM vrfs WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(T('VRF „{0}“ gibt es bereits', a.name));
+    if (a.rd && db.prepare('SELECT 1 FROM vrfs WHERE rd = ? AND id != ?').get(a.rd, cur.id ?? -1)) fail(T('RD {0} ist schon vergeben', a.rd));
     return a;
   }
 
@@ -458,14 +459,14 @@ export function createRegistry(db, store) {
   }
 
   function updateVrfs(items) {
-    if (!Array.isArray(items) || !items.length) fail('Keine VRFs ausgewählt');
+    if (!Array.isArray(items) || !items.length) fail(T('Keine VRFs ausgewählt'));
     const changed = transaction(db, () => items.slice(0, MAX_BULK).map(it => writeVrf(requireVrf(it?.id), it)));
     log('VRFs geändert', changed.map(x => x.name).slice(0, 5).join(', '));
     return { updated: changed.length };
   }
 
   function removeVrfs(ids) {
-    if (!Array.isArray(ids) || !ids.length) fail('Keine VRFs ausgewählt');
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine VRFs ausgewählt'));
     const list = ids.map(requireVrf);
     transaction(db, () => list.forEach(x => {
       db.prepare('UPDATE nets SET vrf_id = NULL WHERE vrf_id = ?').run(x.id);
@@ -478,7 +479,7 @@ export function createRegistry(db, store) {
 
   // ---------- Eigene Felder ----------
 
-  const requireField = id => db.prepare('SELECT * FROM custom_fields WHERE id = ?').get(Number(id)) || fail('Feld nicht gefunden');
+  const requireField = id => db.prepare('SELECT * FROM custom_fields WHERE id = ?').get(Number(id)) || fail(T('Feld nicht gefunden'));
 
   function fieldAttrs(body, cur = {}) {
     const a = {
@@ -488,8 +489,8 @@ export function createRegistry(db, store) {
       options: 'options' in body ? String(body.options ?? '').split(',').map(o => o.trim()).filter(Boolean).join(', ').slice(0, 1000) : cur.options ?? '',
       inherit: 'inherit' in body ? (body.inherit ? 1 : 0) : cur.inherit ?? 0
     };
-    if (!a.name) fail('Name fehlt');
-    if (a.type === 'select' && !a.options) fail('Auswahlwerte angeben, z. B. „Produktion, Test, Labor“');
+    if (!a.name) fail(T('Name fehlt'));
+    if (a.type === 'select' && !a.options) fail(T('Auswahlwerte angeben, z. B. „Produktion, Test, Labor“'));
     return a;
   }
 
@@ -545,27 +546,27 @@ export function createRegistry(db, store) {
     const a = requireAsn(body.asn_id);
     const up = requireAsn(body.upstream_id);
     const kind = LINK_KINDS.includes(body.kind) ? body.kind : 'transit';
-    if (a.id === up.id) fail('Ein AS kann nicht sein eigener Upstream sein');
+    if (a.id === up.id) fail(T('Ein AS kann nicht sein eigener Upstream sein'));
     if (db.prepare('SELECT 1 FROM asn_links WHERE (asn_id = ? AND upstream_id = ?) OR (asn_id = ? AND upstream_id = ?)').get(a.id, up.id, up.id, a.id)) {
-      fail(`Zwischen AS${a.asn} und AS${up.asn} gibt es bereits eine Verbindung`);
+      fail(T('Zwischen AS{0} und AS{1} gibt es bereits eine Verbindung', a.asn, up.asn));
     }
-    if (kind === 'transit' && isBehind(a.id, up.id)) fail(`AS${up.asn} liegt bereits hinter AS${a.asn} – das ergäbe einen Kreis`);
+    if (kind === 'transit' && isBehind(a.id, up.id)) fail(T('AS{0} liegt bereits hinter AS{1} – das ergäbe einen Kreis', up.asn, a.asn));
     const id = Number(db.prepare('INSERT INTO asn_links (asn_id, upstream_id, kind, note) VALUES (?, ?, ?, ?)').run(a.id, up.id, kind, str(body.note)).lastInsertRowid);
     log('ASN-Verbindung angelegt', `AS${a.asn} ${kind === 'transit' ? 'hinter' : 'peert mit'} AS${up.asn}`);
     return db.prepare('SELECT * FROM asn_links WHERE id = ?').get(id);
   }
 
   function updateLink(id, body) {
-    const l = db.prepare('SELECT * FROM asn_links WHERE id = ?').get(Number(id)) || fail('Verbindung nicht gefunden');
+    const l = db.prepare('SELECT * FROM asn_links WHERE id = ?').get(Number(id)) || fail(T('Verbindung nicht gefunden'));
     const kind = LINK_KINDS.includes(body.kind) ? body.kind : l.kind;
-    if (kind === 'transit' && l.kind !== 'transit' && isBehind(l.asn_id, l.upstream_id)) fail('Das ergäbe einen Kreis');
+    if (kind === 'transit' && l.kind !== 'transit' && isBehind(l.asn_id, l.upstream_id)) fail(T('Das ergäbe einen Kreis'));
     db.prepare('UPDATE asn_links SET kind = ?, note = ? WHERE id = ?').run(kind, 'note' in body ? str(body.note) : l.note, l.id);
     log('ASN-Verbindung geändert', `#${l.id}`);
     return db.prepare('SELECT * FROM asn_links WHERE id = ?').get(l.id);
   }
 
   function unlinkAsn(id) {
-    const l = db.prepare('SELECT * FROM asn_links WHERE id = ?').get(Number(id)) || fail('Verbindung nicht gefunden');
+    const l = db.prepare('SELECT * FROM asn_links WHERE id = ?').get(Number(id)) || fail(T('Verbindung nicht gefunden'));
     db.prepare('DELETE FROM asn_links WHERE id = ?').run(l.id);
     const a = requireAsn(l.asn_id);
     const up = requireAsn(l.upstream_id);

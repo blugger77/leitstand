@@ -1,15 +1,19 @@
-// Hilfe zum Netzplan: liest HILFE.md (eine Quelle für Popup und GitHub) und zeigt sie kapitelweise an.
+// Hilfe zum Netzplan: liest HILFE.md bzw. HILFE.en.md (eine Quelle für Popup und GitHub) und zeigt sie kapitelweise an.
 // Unterstützt das Markdown, das die Anleitung braucht: Überschriften, Absätze, Listen, Tabellen, **fett**, `code`.
 
-let cache = null;
+import { t, lang } from './i18n.js';
 
+const cache = {};
+
+// HILFE.md (Deutsch) bzw. HILFE.en.md (Englisch)
 async function loadText() {
-  if (!cache) {
-    const res = await fetch(new URL('./HILFE.md', import.meta.url), { cache: 'no-cache' });
-    if (!res.ok) throw new Error('Anleitung konnte nicht geladen werden');
-    cache = await res.text();
+  const l = lang();
+  if (!cache[l]) {
+    const res = await fetch(new URL(l === 'en' ? './HILFE.en.md' : './HILFE.md', import.meta.url), { cache: 'no-cache' });
+    if (!res.ok) throw new Error(t('Anleitung konnte nicht geladen werden'));
+    cache[l] = await res.text();
   }
-  return cache;
+  return cache[l];
 }
 
 function inline(h, text) {
@@ -91,5 +95,5 @@ export async function openHelp({ h, openModal, toast }, chapterTitle = '') {
     content.scrollTop = 0;
   };
   show(current);
-  openModal({ title: 'Netzplan – Anleitung', wide: 'xl', body: h('div', { class: 'help-layout' }, nav, content) });
+  openModal({ title: t('Netzplan – Anleitung'), wide: 'xl', body: h('div', { class: 'help-layout' }, nav, content) });
 }

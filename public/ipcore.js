@@ -192,7 +192,10 @@ export function reverseZone(fam, network, prefix) {
   return `${nibbles.length ? `${nibbles.join('.')}.` : ''}ip6.arpa`;
 }
 
-export const num = n => n.toLocaleString('de-AT');
+// Zahlenformat (Tausendertrennzeichen) – der Netzplan stellt es auf seine Sprache um
+let numberLocale = 'de-AT';
+export const setNumberLocale = l => { numberLocale = l; };
+export const num = n => n.toLocaleString(numberLocale);
 export const big = n => (n >= 10n ** 15n ? `2^${n.toString(2).length - 1}` : num(n));
 
 // ---------- Zusammenfassen ----------

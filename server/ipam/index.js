@@ -11,6 +11,7 @@ import { createTemplates } from './templates.js';
 import { createChecks } from './checks.js';
 import { createRegistry, REGISTRY_SCHEMA, REGISTRY_TABLES } from './registry.js';
 import { createSync } from './sync/index.js';
+import { translate, langOf } from './i18n.js';
 
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
@@ -130,9 +131,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
         : fn(req);
       res.json(result ?? { ok: true });
     } catch (err) {
-      if (isUserError(err)) return res.status(400).json({ error: err.message });
+      if (isUserError(err)) return res.status(400).json({ error: translate(err.msg ?? err.message, langOf(req)) });
       logger.error('Netzplan:', err);
-      res.status(500).json({ error: 'Interner Fehler im Netzplan' });
+      res.status(500).json({ error: translate('Interner Fehler im Netzplan', langOf(req)) });
     }
   };
   // Länger laufende Prüfungen (Ping/DNS) – asynchron, Ergebnisse werden nicht ins Rückgängig-Journal geschrieben
@@ -140,9 +141,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
     try {
       res.json(await fn(req));
     } catch (err) {
-      if (isUserError(err)) return res.status(400).json({ error: err.message });
+      if (isUserError(err)) return res.status(400).json({ error: translate(err.msg ?? err.message, langOf(req)) });
       logger.error('Netzplan:', err);
-      res.status(500).json({ error: 'Interner Fehler im Netzplan' });
+      res.status(500).json({ error: translate('Interner Fehler im Netzplan', langOf(req)) });
     }
   };
   const route = fn => handle(fn, true);
@@ -172,7 +173,10 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   router.delete('/sync/integrations/:id', read(req => sync.remove(req.params.id, req.query.mode === 'cleanup' ? 'cleanup' : 'keep')));
   router.post('/sync/integrations/:id/fetch', slow(req => sync.fetchNow(req.params.id, body(req).sources || null)));
   router.get('/sync/integrations/:id/findings', read(req => sync.findings(req.params.id)));
-  router.post('/sync/integrations/:id/apply', read(req => sync.applyFindings(req.params.id, body(req).keys)));
+  router.post('/sync/integrations/:id/apply', read(req => {
+    const r = sync.applyFindings(req.params.id, body(req).keys);
+    return { ...r, errors: (r.errors || []).map(e => translate(e, langOf(req))) };
+  }));
   router.post('/sync/integrations/:id/ignore', read(req => sync.ignore(req.params.id, body(req).keys, body(req).ignore !== false)));
   router.post('/sync/schedules', read(req => sync.createSchedule(body(req))));
   router.put('/sync/schedules/:id', read(req => sync.updateSchedule(req.params.id, body(req))));

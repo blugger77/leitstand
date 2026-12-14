@@ -3,6 +3,7 @@
 import { execFile } from 'node:child_process';
 import dns from 'node:dns';
 import { parseAddr, keyOf, fmt } from '../../public/ipcore.js';
+import { T } from './i18n.js';
 
 const CONCURRENCY = 32;
 const MAX_SCAN = 4096;
@@ -59,9 +60,9 @@ export function createChecks(db, store, journal) {
     } else if (body.net_id) {
       const net = requireNet(body.net_id);
       rows = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? ORDER BY skey').all(net.space_id, net.family, net.skey, net.ekey);
-    } else fail('Keine Adressen angegeben');
-    if (!rows.length) fail('Keine eingetragenen Adressen zum Prüfen');
-    if (rows.length > MAX_SCAN) fail(`Höchstens ${MAX_SCAN} Adressen auf einmal`);
+    } else fail(T('Keine Adressen angegeben'));
+    if (!rows.length) fail(T('Keine eingetragenen Adressen zum Prüfen'));
+    if (rows.length > MAX_SCAN) fail(T('Höchstens {0} Adressen auf einmal', MAX_SCAN));
     const at = new Date().toISOString();
     const results = [];
     for (const fam of [4, 6]) {
@@ -82,7 +83,7 @@ export function createChecks(db, store, journal) {
     const skipEdges = fam.v === 4 && net.prefix < 31 && !net.edges_usable;
     const first = skipEdges ? base + 1n : base;
     const last = skipEdges ? base + size - 2n : base + size - 1n;
-    if (last - first + 1n > BigInt(MAX_SCAN)) fail(`Netz zu groß zum Abtasten (höchstens ${MAX_SCAN} Adressen, z. B. /20)`);
+    if (last - first + 1n > BigInt(MAX_SCAN)) fail(T('Netz zu groß zum Abtasten (höchstens {0} Adressen, z. B. /20)', MAX_SCAN));
     const list = [];
     for (let v = first; v <= last; v++) list.push(fmt(fam, v));
     const results = await probe(list, fam.v === 6, { ping: true, dns: body.dns !== false });

@@ -6,6 +6,7 @@
 // lassen sie sich behalten oder wieder aufräumen. Übernahmen laufen als eigene, rückgängig machbare Aktion.
 import { parseAddr, keyOf } from '../../../public/ipcore.js';
 import * as opnsense from './opnsense.js';
+import { T } from '../i18n.js';
 
 const PROVIDERS = { opnsense };
 const DAY = 24 * 3600 * 1000;
@@ -107,8 +108,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
 
   // ---------- Integrationen verwalten ----------
 
-  const requireIntegration = id => db.prepare('SELECT * FROM integrations WHERE id = ?').get(Number(id)) || fail('Integration nicht gefunden');
-  const providerOf = kind => PROVIDERS[kind] || fail('Unbekannte Integration');
+  const requireIntegration = id => db.prepare('SELECT * FROM integrations WHERE id = ?').get(Number(id)) || fail(T('Integration nicht gefunden'));
+  const providerOf = kind => PROVIDERS[kind] || fail(T('Unbekannte Integration'));
   const configOf = row => (row.config_enc ? secrets.decrypt(row.config_enc) || {} : {});
 
   function settingsOf(raw, base = DEFAULT_SETTINGS) {
@@ -141,8 +142,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
 
   function validSpace(id) {
     const sp = db.prepare('SELECT * FROM spaces WHERE id = ?').get(Number(id));
-    if (!sp) fail('Bereich nicht gefunden');
-    if (sp.is_template) fail('Der Vorlagen-Bereich kann nicht abgeglichen werden');
+    if (!sp) fail(T('Bereich nicht gefunden'));
+    if (sp.is_template) fail(T('Der Vorlagen-Bereich kann nicht abgeglichen werden'));
     return sp.id;
   }
 
@@ -155,7 +156,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       else if (f.secret) cfg[f.key] = v ? String(v) : old[f.key] || '';
       else cfg[f.key] = v === undefined ? old[f.key] || '' : String(v).trim();
     }
-    if (cfg.url && !/^https?:\/\//i.test(cfg.url)) fail('URL mit http:// oder https:// angeben');
+    if (cfg.url && !/^https?:\/\//i.test(cfg.url)) fail(T('URL mit http:// oder https:// angeben'));
     return cfg;
   }
 
@@ -164,7 +165,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     providerOf(kind);
     const name = String(body.name || '').trim().slice(0, 60) || 'OPNsense';
     const cfg = mergedConfig(kind, body.config || {});
-    if (!cfg.url || !cfg.key || !cfg.secret) fail('URL, API-Key und API-Secret angeben');
+    if (!cfg.url || !cfg.key || !cfg.secret) fail(T('URL, API-Key und API-Secret angeben'));
     const id = Number(db.prepare('INSERT INTO integrations (kind, name, space_id, config_enc, settings, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
       .run(kind, name, validSpace(body.space_id), secrets.encrypt(cfg), JSON.stringify(settingsOf(body.settings || {})), nowIso()).lastInsertRowid);
     store.note('Integration angelegt', name);
@@ -239,7 +240,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   // sources: Liste der Quellen; ohne Angabe alle aktivierten
   async function fetchNow(id, sources = null) {
     const row = requireIntegration(id);
-    if (running.has(row.id)) fail('Abruf läuft bereits');
+    if (running.has(row.id)) fail(T('Abruf läuft bereits'));
     running.add(row.id);
     const p = providerOf(row.kind);
     const settings = settingsOf(json(row.settings, {}));
@@ -388,7 +389,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
           applied++;
         } catch (err) {
           if (!store.isUserError(err)) throw err;
-          errors.push(`${f.address}: ${err.message}`);
+          errors.push(T('{0}: {1}', f.address, err.msg ?? err.message));
         }
       }
     });
@@ -424,16 +425,16 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
 
   // ---------- Zeitpläne (Ping/DNS) ----------
 
-  const requireSchedule = id => db.prepare('SELECT * FROM schedules WHERE id = ?').get(Number(id)) || fail('Zeitplan nicht gefunden');
+  const requireSchedule = id => db.prepare('SELECT * FROM schedules WHERE id = ?').get(Number(id)) || fail(T('Zeitplan nicht gefunden'));
   const schedPublic = s => ({ ...s, target: json(s.target, {}), options: json(s.options, {}), enabled: !!s.enabled, last_result: json(s.last_result, null) });
 
   function scheduleAttrs(body, cur = {}) {
     const target = 'target' in body ? body.target : json(cur.target, { all: true });
     const netIds = Array.isArray(target?.net_ids) ? target.net_ids.map(Number).filter(Number.isInteger) : [];
-    if (!target?.all && !netIds.length) fail('Netze auswählen oder „alle eingetragenen Adressen“');
+    if (!target?.all && !netIds.length) fail(T('Netze auswählen oder „alle eingetragenen Adressen“'));
     netIds.forEach(n => store.internal.requireNet(n));
     const every = Number('every' in body ? body.every : cur.every ?? 60);
-    if (!Number.isInteger(every) || every < 5 || every > 10080) fail('Intervall zwischen 5 Minuten und 7 Tagen');
+    if (!Number.isInteger(every) || every < 5 || every > 10080) fail(T('Intervall zwischen 5 Minuten und 7 Tagen'));
     const kind = ('kind' in body ? body.kind : cur.kind) === 'scan' ? 'scan' : 'check';
     const opts = 'options' in body ? body.options || {} : json(cur.options, {});
     return {
@@ -447,7 +448,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
 
   function createSchedule(body) {
     const a = scheduleAttrs(body);
-    if (a.kind === 'scan' && JSON.parse(a.target).all) fail('Abtasten nur für ausgewählte Netze');
+    if (a.kind === 'scan' && JSON.parse(a.target).all) fail(T('Abtasten nur für ausgewählte Netze'));
     const id = Number(db.prepare('INSERT INTO schedules (name, kind, target, every, options, enabled) VALUES (?, ?, ?, ?, ?, ?)')
       .run(a.name, a.kind, a.target, a.every, a.options, a.enabled).lastInsertRowid);
     store.note('Zeitplan angelegt', a.name);
@@ -469,7 +470,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
 
   async function runSchedule(id) {
     const s = requireSchedule(id);
-    if (running.has(`s${s.id}`)) fail('Zeitplan läuft bereits');
+    if (running.has(`s${s.id}`)) fail(T('Zeitplan läuft bereits'));
     running.add(`s${s.id}`);
     const target = json(s.target, {});
     const opts = json(s.options, {});

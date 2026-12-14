@@ -651,3 +651,6 @@ details.more-fields > summary { cursor: pointer; font-size: 12.5px; color: var(-
 .ipam-table tr.edge-row td { font-style: normal; }
 .ipam-toolbar.tight { gap: 1px; }
 .ipam-toolbar.tight .tb-sep { margin: 0 2px; }
+
+/* Sprachumschalter EN | DE */
+.seg.lang-seg button { padding: 4px 8px; font-size: 11.5px; letter-spacing: 0.04em; }

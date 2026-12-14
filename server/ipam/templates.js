@@ -5,6 +5,7 @@
 // Nur Felder, die die Vorlage ausfüllt, werden gesteuert; alles andere bleibt am Zielnetz frei.
 import { parseAddr, keyOf, fmt } from '../../public/ipcore.js';
 import { transaction } from './tx.js';
+import { T } from './i18n.js';
 
 const VAR_RE = /<([A-Za-z_][\w-]*)>/g;
 const TEXT_NET = ['name', 'description', 'vlan_name', 'location', 'vlan_tpl'];
@@ -21,7 +22,7 @@ export function createTemplates(db, store) {
     const existing = templateSpace();
     if (existing) return existing;
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM spaces').get().m ?? 0) + 1;
-    const id = Number(db.prepare("INSERT INTO spaces (name, description, sort, is_template) VALUES ('Vorlagen', 'Netze hier sind Vorlagen – Texte dürfen Variablen wie <hostname> enthalten.', ?, 1)").run(sort).lastInsertRowid);
+    const id = Number(db.prepare("INSERT INTO spaces (name, description, sort, is_template) VALUES ('Templates', 'Networks here are templates – texts may contain variables such as <hostname>.', ?, 1)").run(sort).lastInsertRowid);
     return db.prepare('SELECT * FROM spaces WHERE id = ?').get(id);
   }
 
@@ -65,7 +66,7 @@ export function createTemplates(db, store) {
 
   function saveAsTemplate(netId, body) {
     const src = requireNet(netId);
-    if (isTemplateNet(src)) fail('Das ist bereits eine Vorlage');
+    if (isTemplateNet(src)) fail(T('Das ist bereits eine Vorlage'));
     const fam = famOf(src);
     const space = ensureTemplateSpace();
     // Freien, gleich großen Block im Vorlagen-Bereich suchen (bevorzugt dieselbe Adresse)
@@ -75,7 +76,7 @@ export function createTemplates(db, store) {
     let tries = 0;
     while (overlapsIn(space.id, fam.v, keyOf(base), keyOf(base + size - 1n))) {
       base = base >= max ? 0n : base + size;
-      if (++tries > MAX_SEARCH) fail('Im Vorlagen-Bereich ist kein Platz für ein Netz dieser Größe');
+      if (++tries > MAX_SEARCH) fail(T('Im Vorlagen-Bereich ist kein Platz für ein Netz dieser Größe'));
     }
     const delta = base - bigOf(src);
     const shift = t => { const a = t ? parseAddr(t) : null; return a ? fmt(fam, a.value + delta) : ''; };
@@ -112,9 +113,9 @@ export function createTemplates(db, store) {
   function applyTemplate(netId, body) {
     const target = requireNet(netId);
     const tpl = requireNet(body.tpl_id);
-    if (!isTemplateNet(tpl)) fail('Das gewählte Netz ist keine Vorlage');
-    if (isTemplateNet(target)) fail('Vorlagen lassen sich nicht auf Vorlagen anwenden');
-    if (tpl.family !== target.family || tpl.prefix !== target.prefix) fail(`Die Vorlage passt nur auf /${tpl.prefix}-Netze`);
+    if (!isTemplateNet(tpl)) fail(T('Das gewählte Netz ist keine Vorlage'));
+    if (isTemplateNet(target)) fail(T('Vorlagen lassen sich nicht auf Vorlagen anwenden'));
+    if (tpl.family !== target.family || tpl.prefix !== target.prefix) fail(T('Die Vorlage passt nur auf /{0}-Netze', tpl.prefix));
     const vars = cleanVars(body.vars);
     const existing = linkOf(target.id);
     if (existing) db.prepare('UPDATE tpl_links SET tpl_id = ?, vars = ? WHERE net_id = ?').run(tpl.id, JSON.stringify(vars), target.id);
@@ -127,7 +128,7 @@ export function createTemplates(db, store) {
 
   function setVariables(netId, body) {
     const link = linkOf(netId);
-    if (!link) fail('Dieses Netz ist mit keiner Vorlage verknüpft');
+    if (!link) fail(T('Dieses Netz ist mit keiner Vorlage verknüpft'));
     db.prepare('UPDATE tpl_links SET vars = ? WHERE net_id = ?').run(JSON.stringify(cleanVars(body.vars)), link.net_id);
     const result = syncLink(link.net_id);
     if (result.warnings.length) log('Vorlage: Hinweise', result.warnings.slice(0, 10).join('; '));
@@ -139,7 +140,7 @@ export function createTemplates(db, store) {
   // Verknüpfung lösen: erzeugte Netze/Adressen bleiben (als normale Einträge) oder werden entfernt
   function unlink(netId, body) {
     const link = linkOf(netId);
-    if (!link) fail('Dieses Netz ist mit keiner Vorlage verknüpft');
+    if (!link) fail(T('Dieses Netz ist mit keiner Vorlage verknüpft'));
     const target = requireNet(link.net_id);
     transaction(db, () => {
       if (body.remove) {

@@ -1,0 +1,284 @@
+# Network plan – guide
+
+The network plan is the IP address management in Leitstand: plan, split and document networks, maintain addresses, plus locations, VLANs, ASNs, AD sites and VRFs – and reconcile with what is really going on in the network (OPNsense). It is only visible after signing in.
+
+## Overview
+
+At the top left you choose the area to work in:
+
+| View | Purpose |
+| --- | --- |
+| **Networks** | Tree of all networks on the left, details and tables on the right – most work happens here |
+| **Locations** | Locations with address/contact; they bundle VLAN group, ASN and AD site |
+| **VLANs** | VLAN groups and VLAN IDs, with their usage in networks |
+| **ASNs** | Autonomous systems with upstreams, peerings and a graphical plan |
+| **AD sites** | Active Directory sites and which networks belong to them |
+| **VRFs** | Routing instances with RD/RT and an overlap check |
+| **Reconcile** | Integrations (OPNsense), differences between plan and reality, schedules |
+
+The data is organised like this:
+
+- **Space** – an independent address space (e.g. “Company”, “Home”, “Lab”). Networks may overlap between spaces.
+- **Network** – a prefix such as `10.20.0.0/16`. Networks nest: `10.20.4.0/24` is automatically a subnet of `10.20.0.0/16`.
+- **Address** – a single IP with hostname, MAC, description and status.
+
+Almost everything works in three ways: via the **toolbar at the top**, via **right-click** (context menu) or with the **keyboard**. Every action opens a window that shows what will happen – only “Save” or “Apply” changes something. And everything can be **undone** (Ctrl+Z).
+
+**Language:** switch between **EN** and **DE** at the top next to the title. The choice is remembered per browser. The data model (fields, status values, API) is always English.
+
+## First steps
+
+1. **Create a space** – button “Space”. On first start “My network” already exists.
+2. **Create a network** – select a space or network in the tree, then “Create network” (or the **Ins** key). While typing, the window shows where the network belongs, how many hosts it has and whether it already exists.
+3. **Split** – select the network, “Split”, choose the target size (e.g. /20 into 16 × /24).
+4. **Label** – in the table on the right simply click on name, VLAN or location and type.
+5. **Add addresses** – select a small network, “Add addresses”.
+
+Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
+
+## Tree and search
+
+- **Expand/collapse** with the arrow on the left or by double-clicking the row.
+- The **number in the box** is the prefix (/24). The colour shows the status: free, planned, reserved, assigned. A dashed border means: the network has subnets.
+- Small tags on the right of a row show the **location** (code or “Transit”), **VLAN**, **ASN**, **Site**, **VRF**. They show where something is set – it applies to everything below. A **coloured** tag means: an inherited value is **overridden** here. The tooltip shows the value.
+- **Guide lines:** the button next to the search shows or hides dashed lines. They show where a network range starts and ends. The setting is per browser.
+- **Search** (Ctrl+F): address, network, name, VLAN, location … The tree stays complete, hits are highlighted. **Enter** jumps to the next hit, **Shift+Enter** to the previous one. An address such as `10.0.8.81` finds the network it lies in.
+
+| Key in the tree | Effect |
+| --- | --- |
+| ↑ ↓ | previous/next row |
+| → ← | expand/collapse or go to the parent network |
+| Ins | create network |
+| F2 | edit |
+| Del | delete (with a choice of what exactly) |
+| Ctrl+C / Ctrl+V | copy / paste structure (see “Copy and paste”) |
+
+## Editing networks
+
+- **Directly in the table:** click a cell (name, VLAN ID, VLAN name, custom fields …) and type. **Enter** saves and moves one row down, **Tab** to the next field, **Esc** discards. Status, location, VLAN group, ASN, AD site and VRF are chosen directly in the row.
+- **Complete:** “Edit” (F2) opens all fields including description and gateway.
+- **Right-click** on a row shows all actions for this network.
+- The **info fields** at the top (netmask, wildcard, broadcast, hex …) can be clicked to copy the value.
+
+### Split, merge, tidy up
+
+- **Split** – into all networks of one size, only into selected ones or into your own lines (e.g. `10.0.4.0/23` and `10.0.6.0/24`). Invalid entries are shown immediately.
+- **Create free ranges** – fills gaps between existing subnets with networks as large as possible. Gaps also appear in the table as “not created” with a “Create” button.
+- **Merge** – combine adjacent subnets into a larger network. Choose start network and size; what lies inside is kept as subnets. Also works starting from a single network (e.g. `10.0.4.0` → with `10.0.5.0` into a /23).
+- **Remove parent network** – the network disappears, its subnets move up one level.
+- **Delete** – asks: only the network (content stays), only the subnets or everything including addresses.
+
+## Addresses
+
+- **Add addresses:** all missing ones, a range from … to, or individual ones from a list.
+- **Usage in percent:** above the list a bar shows how much is used, DHCP, reserved and free (in % and count).
+- **Address grid:** each box is an address; colour = status. The number of columns adapts to the screen width. Clicking a free box opens “Add address” with this address, clicking a used one edits it. The grid icon on the right above the list shows or hides it.
+- **Network and broadcast address:** with IPv4 up to /30 they are normally not usable. They are still listed (locked). **Make usable …** (or edit the network → “Network and broadcast address usable”) turns them into normal addresses – e.g. for NAT pools. **/31** (point-to-point, RFC 3021) and **/32** always use all addresses.
+- **Next free address** (right-click on a network) creates the first free address.
+- Hostname, MAC and description are edited **directly in the row**, just like networks.
+
+### Reachability and DNS
+
+- **Check** sends a ping and a reverse DNS query – **always from the Leitstand server**, not from your own PC.
+- The result is shown in the columns **Ping** (online/offline with response time) and **DNS (resolved)**, each with the time in the tooltip. A DNS name that does not match the hostname is highlighted.
+- **Scan network** pings all addresses of a network (up to /20) and can add the devices it finds.
+
+## Several rows at once
+
+- Select rows with the **boxes on the left** (Shift+click selects a range).
+- Directly below the column headers an **edit row** appears: each field sits exactly above its column. If it says “**Different values**”, the values stay unchanged while the field is empty. Whatever you enter applies to all selected rows – then **Apply** (or Enter).
+- Fields whose column is hidden are under **More …** in the bar above. There you also find merge, check and delete.
+- `-` clears a field for all. Placeholders number automatically:
+
+| Placeholder | Result |
+| --- | --- |
+| `{n}` | running number 1, 2, 3 … |
+| `{n+100}` | 101, 102, 103 … |
+| `{o3}`, `{o4}` | third or fourth octet of the address |
+| `{net}` | the network or address itself |
+
+Example: VLAN ID `{o3}` on `10.0.8.0`, `10.0.9.0`, `10.0.10.0` gives 8, 9, 10.
+
+## Copy and paste
+
+- **Attributes (table):** click a row, **Ctrl+C**, click or select the target row(s), **Ctrl+V**. A window asks which fields to apply (e.g. only status and VLAN).
+- **Structure (tree):** select a network in the tree, **Ctrl+C**, select a network of the same size, **Ctrl+V**. The whole subnet layout is transferred, optionally with all attributes and addresses (addresses are shifted accordingly).
+
+## Inheritance: location, VLAN group, ASN, AD site, VRF
+
+These assignments are **inherited**:
+
+1. If a network has a value of its own, it applies – also to all subnets below.
+2. If it has a **location**, VLAN group, ASN and AD site come from that location.
+3. Otherwise whatever the next parent network has applies (its own value or its location).
+4. Finally the space (Space → Edit).
+
+So it is usually enough to set the **location** on the site network (e.g. the /20). Individual subnets **override** it where needed – either a single value (e.g. only the ASN) or the location.
+
+- In the table **inherited** values are shown faded with **↑**, **overridden** ones coloured. Choosing “inherit” removes the own value again.
+- The info fields show where a value comes from, e.g. “Madrid-HQ (from 10.0.0.0/20)”.
+- In the tree the tags **Location / VLAN / ASN / Site / VRF** mark where a value starts or is overridden.
+- Custom fields with “Inherit” work the same way.
+
+## Locations
+
+A location is a place with name, code, address and contact – and bundles **VLAN group, ASN and AD site**. A network then only gets “Location Madrid”, the three values follow automatically.
+
+Networks do not have to belong to a location. For each network (and each address) you choose:
+
+| Choice | Meaning |
+| --- | --- |
+| **inherit** | like the parent network or the space |
+| **one location** | applies to this network and everything below |
+| **several locations …** | link network between locations or **anycast** address used at several locations |
+| **no location (transit)** | deliberately assigned to no location, e.g. transit network to the provider – passes on no location values either |
+
+- The “Locations” overview shows the assigned networks per location and how many networks it applies to; at the top also networks at several locations, transit networks and networks without any assignment.
+- Anycast: open the address (click on it) → Location → “several locations …”.
+
+## VRFs
+
+- **Create VRF** with name, route distinguisher (e.g. `65000:10`) and route targets for import/export.
+- Assign it in the network or space under **VRF** (inherited).
+- **Overlaps:** networks from different spaces that overlap within the same VRF are counted and listed (click the number). “Global” means networks without VRF – this shows which spaces should really have their own VRF.
+
+## Custom fields
+
+**Data → Custom fields …** creates additional fields, e.g. owner, ticket, cost centre.
+
+- Type: text, number, date or choice (fixed values).
+- Applies to networks, addresses or both.
+- **Inherit:** subnets and addresses take over the value as long as they have none of their own (faded with ↑).
+- Custom fields appear as columns (can be shown/hidden), in the dialogs, in the edit row, when copying/pasting and in the search.
+- Deleting a field also removes its values – can be undone.
+
+## Templates and variables
+
+A template is a fully planned network – with subnets and IP plan – that you apply to other networks of the same size.
+
+1. Select a planned network → **Templates → Save as template**. The copy lives in the template space.
+2. In the template replace texts with **variables**, e.g. hostname `<hostname>SW01RB`, VLAN ID `<vlan>` or `<vlan>+10`.
+3. Select the target network → **Templates → Apply template**, fill in the variables (e.g. `hostname = ESMADES`, `vlan = 200`).
+
+Result: hostname `ESMADESSW01RB`, VLANs 200 and 210.
+
+- Every later change to the template or the variables applies **immediately to all linked networks**.
+- Only fields the template fills in are controlled – your own entries in the target network stay.
+- Besides variables, `{o3}`, `{o4}` (also `{o3+100}`) and `{net}` work.
+- A VLAN ID must end up between 1 and 4094, otherwise there is a note and the field stays empty.
+- **Unlink** separates a network from the template (with or without the generated entries).
+
+## VLANs
+
+- **VLAN groups** (left) are separate VLAN ranges, e.g. per location or switch domain. The same ID may occur in several groups. Right-click a group: edit or delete.
+- **Create VLANs** – individually or as a range: `100-110, 200`. The name may contain `{vid}`, e.g. `VLAN{vid}`.
+- **Usage** shows how often and in which networks the VLAN ID is used; a click opens the network. Counted are networks whose (inherited) VLAN group matches; networks without a group count everywhere.
+- If a VLAN ID is used in networks but not registered in their group, it appears at the bottom as **“not registered”** with a **Register** button.
+- If the VLAN name in a network differs from the registered name, the number is highlighted in yellow.
+
+## ASNs
+
+- **Create ASN** – as `65001`, `AS65001` or asdot `1.10`. The type (public, private, reserved) is detected.
+- **Connections:** **transit** = an AS lies behind an upstream (several upstreams possible), **peering** = equal level. Loops in the upstream chain are prevented.
+- **Plan:** draws the hierarchy automatically – upstreams at the top, ASNs behind them below, peerings dashed. **Click** an AS to see its upstreams, the ASNs behind it, peers and assigned networks on the right; everything can be added and removed there. **Double-click** edits the AS.
+- **List:** the same data as a table for direct editing.
+- Networks get their ASN in the network or space (see “Inheritance”).
+
+## AD sites
+
+- **Create AD site** – name as in Active Directory (letters, digits, hyphen), plus description and location.
+- Assign it in the network or space under **AD site** – subnets inherit (see “Inheritance”).
+- The table shows the assigned networks per site and how many networks it applies to in total. At the top you see how many networks still have **no site**.
+- **PowerShell …** creates a script that creates or updates the subnets in AD (`New-/Set-ADReplicationSubnet`). Exported is the network where a site begins – AD itself picks the most specific subnet. The sites must already exist in AD.
+
+## Reconciliation with OPNsense
+
+The network plan can look at an OPNsense firewall to see what is really going on in the network and compare it with the plan. The queries are made **by the Leitstand server**, not by the browser.
+
+### Setup
+
+1. **Reconcile → Integrations → Connect OPNsense …**
+2. Enter URL, API key and API secret (OPNsense: System → Access → Users → API keys; read access to DHCP leases, diagnostics ARP/NDP and interfaces is enough). With a self-signed certificate tick “Do not verify certificate”.
+3. **Test connection** shows per source whether and how much is delivered.
+4. Choose the space to reconcile with, and set per source:
+
+| Source | Content |
+| --- | --- |
+| DHCP leases | Dnsmasq, Kea or ISC – whatever runs on the firewall |
+| ARP table | IPv4 devices the firewall talked to |
+| NDP table | the same for IPv6 |
+| Interface networks | networks and VLAN tags of the firewall interfaces |
+
+- **Interval:** manual only, every 5/15/30 minutes, hourly, every 6 hours or daily.
+- **Differences:** “apply automatically” or “report only”.
+
+The secret is stored encrypted and never sent to the browser.
+
+### Differences
+
+| Difference | Apply means |
+| --- | --- |
+| In use, not in the plan | add the address (DHCP or used) |
+| MAC / hostname missing in the plan | fill in the value |
+| MAC / hostname differs | take the firewall's value |
+| Free/reserved in the plan, but in use | set status to used or DHCP |
+| Not seen for a long time | mark as free |
+| Interface network missing in the plan | create the network (with VLAN and gateway) |
+| VLAN of the interface network differs | take the VLAN ID |
+| Seen, but no matching network | note only – create the network first |
+
+- “Apply automatically” only adds what is **new** (new addresses, missing MACs/hostnames, missing networks). Differing values and things not seen for a long time are **always only reported**.
+- Each difference: **Apply** or **Ignore** (ignored ones can be shown again). Several at once via the boxes.
+- Every applied change – also an automatic one – is its own entry in the undo history.
+- In the address table **Last seen** shows when and where (DHCP, ARP, ping) an address was last active. “auto” marks entries created by an integration.
+
+### Origin and removal
+
+Entries created by an integration remember that. As soon as you change such an entry yourself, it belongs to you.
+
+**Removing** an integration asks:
+
+- **Keep data** – everything stays in the plan.
+- **Clean up** – addresses and networks created by the integration that you have not changed are removed.
+
+Both can be undone.
+
+### Schedules
+
+**Reconcile → Schedules** (or right-click a network → “Check regularly …”):
+
+- **Check:** ping and reverse DNS for all registered addresses or selected networks.
+- **Scan:** ping all addresses of selected networks, optionally add what is found.
+- Interval from 15 minutes to weekly, run “Now” at any time.
+
+Schedules and integrations keep running on the server even when no browser is open.
+
+## Undo and time machine
+
+- **Undo / redo** – arrows at the top or **Ctrl+Z / Ctrl+Y**, as often as you like. Applies to everything: networks, addresses, templates, locations, VLANs, ASNs, AD sites, VRFs, custom fields and applied reconciliation changes. (Settings of integrations and schedules are not included.)
+- **Time machine** – “Save now” stores the complete plan under a name. Later you can return exactly there (the current state is saved automatically first). In addition there is an automatic state every day (the last 30 are kept).
+- The time machine also shows the recent changes; the button next to one goes back to before that change.
+
+## Data: import, export, log
+
+- **Import (CSV)** – choose a file or paste a table. Recognised are e.g. the EasyIP columns: Subnet, Mask/Prefix, Name, Description/Comment, Status/Type, VLAN, VLAN name, Location, Gateway as well as IP address, hostname and MAC for addresses. Existing networks are updated.
+- **Export** – networks or addresses as CSV, for one space or everything.
+- **Log** – what was changed when.
+
+## Customising the view
+
+- **Columns:** icon on the right above the table → show/hide columns and sort them by dragging. Column headers can also be moved directly in the table.
+- **Info fields:** gear in the info box, or move the fields directly.
+- The settings are per browser.
+
+## Keyboard shortcuts
+
+| Key | Effect |
+| --- | --- |
+| F1 | this help |
+| Ctrl+F | search |
+| Ctrl+Z / Ctrl+Y | undo / redo |
+| Ctrl+C / Ctrl+V | copy/paste attributes (table) or structure (tree) |
+| Enter / Tab / Esc | while editing: save + next / next field / discard |
+| Ins / F2 / Del | in the tree: create / edit / delete |
+| Esc | close menu or network plan |

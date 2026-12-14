@@ -24,9 +24,11 @@ Die Daten sind so gegliedert:
 
 Fast alles geht auf drei Wegen: über die **Knopfleiste oben**, per **Rechtsklick** (Kontextmenü) oder mit der **Tastatur**. Jede Aktion öffnet ein Fenster, das zeigt, was passieren wird – erst „Speichern“ oder „Übernehmen“ ändert etwas. Und alles lässt sich **rückgängig** machen (Strg+Z).
 
+**Sprache:** oben neben dem Titel zwischen **EN** und **DE** umschalten. Die Wahl gilt pro Browser; beim ersten Start ist Englisch eingestellt. Das Datenmodell (Felder, Status-Werte, API) ist immer englisch.
+
 ## Erste Schritte
 
-1. **Bereich anlegen** – Knopf „Bereich“. Beim ersten Start gibt es schon „Mein Netz“.
+1. **Bereich anlegen** – Knopf „Bereich“. Beim ersten Start gibt es schon einen ersten Bereich.
 2. **Netz anlegen** – Bereich oder Netz im Baum markieren, dann „Netz anlegen“ (oder Taste **Einfg**). Während der Eingabe zeigt das Fenster, wo das Netz hingehört, wie viele Hosts es hat und ob es schon existiert.
 3. **Aufteilen** – das Netz markieren, „Aufteilen“, Zielgröße wählen (z. B. /20 in 16 × /24).
 4. **Beschriften** – in der Tabelle rechts einfach auf Name, VLAN oder Standort klicken und tippen.

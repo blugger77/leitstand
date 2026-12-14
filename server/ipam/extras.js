@@ -7,12 +7,13 @@
 //   'multi' + Einträge in loc_links → mehreren Standorten (Linknetz zwischen Standorten, Anycast)
 //
 // Eigene Felder: Werte als JSON in "custom"; im Request als "cf:<key>": Wert ("" löscht).
+import { T } from './i18n.js';
 
 const LOC_MODES = ['', 'none', 'multi'];
 
 export function createExtras(db, { fail }) {
   const fields = () => db.prepare('SELECT * FROM custom_fields ORDER BY sort, id').all();
-  const requireLocation = id => db.prepare('SELECT * FROM locations WHERE id = ?').get(Number(id)) || fail('Standort nicht gefunden');
+  const requireLocation = id => db.prepare('SELECT * FROM locations WHERE id = ?').get(Number(id)) || fail(T('Standort nicht gefunden'));
 
   // body.location_ref: '' (erben) | 'none' | 'multi' | <id>; bei 'multi' body.location_ids = [ids]
   // ("location" ist das ältere Textfeld „Interface/Ort“ der Netze)
@@ -23,7 +24,7 @@ export function createExtras(db, { fail }) {
     if (v === 'none') return { loc_mode: 'none', location_id: null, links: [] };
     if (v === 'multi') {
       const ids = [...new Set((Array.isArray(body.location_ids) ? body.location_ids : []).map(Number))];
-      if (!ids.length) fail('Mindestens einen Standort auswählen');
+      if (!ids.length) fail(T('Mindestens einen Standort auswählen'));
       ids.forEach(requireLocation);
       return { loc_mode: 'multi', location_id: null, links: ids };
     }
@@ -33,12 +34,12 @@ export function createExtras(db, { fail }) {
   function check(field, raw) {
     const v = String(raw ?? '').trim();
     if (v === '' || v === '-') return '';
-    if (v.length > 500) fail(`${field.name}: zu lang`);
-    if (field.type === 'number' && !/^-?\d+([.,]\d+)?$/.test(v)) fail(`${field.name}: Zahl erwartet`);
-    if (field.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) fail(`${field.name}: Datum als JJJJ-MM-TT`);
+    if (v.length > 500) fail(T('{0}: zu lang', field.name));
+    if (field.type === 'number' && !/^-?\d+([.,]\d+)?$/.test(v)) fail(T('{0}: Zahl erwartet', field.name));
+    if (field.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) fail(T('{0}: Datum als JJJJ-MM-TT', field.name));
     if (field.type === 'select') {
       const opts = field.options.split(',').map(o => o.trim()).filter(Boolean);
-      if (!opts.includes(v)) fail(`${field.name}: erlaubt sind ${opts.join(', ')}`);
+      if (!opts.includes(v)) fail(T('{0}: erlaubt sind {1}', field.name, opts.join(', ')));
     }
     return field.type === 'number' ? v.replace(',', '.') : v;
   }
@@ -52,7 +53,7 @@ export function createExtras(db, { fail }) {
     try { data = JSON.parse(cur.custom || '{}') || {}; } catch { data = {}; }
     for (const k of keys) {
       const def = defs.get(k.slice(3));
-      if (!def) fail(`Unbekanntes Feld „${k.slice(3)}“`);
+      if (!def) fail(T('Unbekanntes Feld „{0}“', k.slice(3)));
       const v = check(def, body[k]);
       if (v === '') delete data[def.key]; else data[def.key] = v;
     }
