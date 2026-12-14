@@ -2539,7 +2539,7 @@ function createView(host, opts) {
       ],
       cols: [
         { head: t('Adresse'), col: 'addr', cell: a => h('td', { class: 'open-net', title: t('Details öffnen'), onclick: () => addressDialog(node, a) },
-          h('span', { class: 'mono net-link' }, a.address), a.address === node.gateway ? h('span', { class: 'chip tiny' }, t('Gateway')) : null) },
+          h('span', { class: 'mono net-link' }, a.address), webTag(a), a.address === node.gateway ? h('span', { class: 'chip tiny' }, t('Gateway')) : null) },
         { head: t('Hostname'), col: 'host', cell: a => editCell(a, 'hostname', 'addresses') },
         { head: 'MAC', col: 'mac', cell: a => editCell(a, 'mac', 'addresses') },
         { head: t('Beschreibung'), col: 'desc', cell: a => editCell(a, 'description', 'addresses') },
@@ -3502,6 +3502,15 @@ function createView(host, opts) {
 
   // ---------- Einzelne Adresse ----------
 
+  // Web-Link neben der IP (http/https, optional Port) – öffnet in einem neuen Fenster
+  const webUrl = a => (a?.web_proto ? `${a.web_proto}://${a.family === 6 || String(a.address).includes(':') ? `[${a.address}]` : a.address}${a.web_port ? `:${a.web_port}` : ''}/` : '');
+  function webTag(a) {
+    const url = webUrl(a);
+    if (!url) return null;
+    return h('a', { class: `web-tag w-${a.web_proto}`, href: url, target: '_blank', rel: 'noopener noreferrer', title: t('{0} in neuem Fenster öffnen', url), onclick: e => e.stopPropagation() },
+      `${a.web_proto}${a.web_port ? `:${a.web_port}` : ''}`);
+  }
+
   function addressDialog(node, addr = null, preset = '') {
     const space = node.space;
     const address = input(addr?.address || preset, { class: 'mono', disabled: !!addr, placeholder: fmt(node.fam, hostRange(node).first) });
@@ -3512,7 +3521,18 @@ function createView(host, opts) {
     let locPick = {};
     const locSel = locSelect(addr || { kind: 'addr', space, family: node.family, v: node.n, loc_mode: '', location_id: null }, b => { locPick = b; });
     const cfs = cfInputs(addr, 'addresses');
-    const values = () => ({ hostname: hostname.value, mac: mac.value, description: desc.value, status: status.value, ...locPick, ...cfValues(cfs) });
+    const webProto = selectEl([['', t('kein Link')], ['https', 'https'], ['http', 'http']], addr?.web_proto || '');
+    const webPort = input(addr?.web_port ?? '', { class: 'mono', type: 'number', min: 1, max: 65535, placeholder: t('Standard') });
+    const webPreview = h('span', { class: 'muted small' });
+    const paintWeb = () => {
+      webPort.disabled = !webProto.value;
+      webPreview.textContent = webProto.value ? webUrl({ web_proto: webProto.value, web_port: Number(webPort.value) || null, address: address.value || addr?.address || '', family: node.family }) : '';
+    };
+    webProto.addEventListener('change', paintWeb);
+    webPort.addEventListener('input', paintWeb);
+    address.addEventListener('input', paintWeb);
+    paintWeb();
+    const values = () => ({ hostname: hostname.value, mac: mac.value, description: desc.value, status: status.value, web_proto: webProto.value, web_port: webProto.value && webPort.value ? Number(webPort.value) : null, ...locPick, ...cfValues(cfs) });
     const save = () => act(
       () => (addr ? api('PUT', `${API}/addresses/${addr.id}`, values()) : api('POST', `${API}/addresses`, { ...values(), space_id: space.id, address: address.value })),
       addr ? t('Adresse gespeichert') : t('Adresse eingetragen'),
@@ -3524,6 +3544,7 @@ function createView(host, opts) {
     const modal = openModal({
       title: addr ? t('Adresse {0}', addr.address) : t('Adresse eintragen'),
       body: h('div', {}, field(t('Adresse'), address), field(t('Hostname'), hostname), field(t('MAC-Adresse'), mac), field(t('Status'), status.el), field(t('Beschreibung'), desc),
+        field(t('Web-Link neben der IP'), h('div', { class: 'web-row' }, webProto, h('span', { class: 'muted' }, t('Port')), webPort, webPreview), t('Zeigt neben der Adresse eine Marke (z. B. https:8443), die die Adresse in einem neuen Fenster öffnet. Port leer = Standard (80/443).')),
         field(t('Standort'), locSel, t('Für Anycast-Adressen „mehrere Standorte“ wählen.')),
         ...cfs.map(({ f, el }) => field(f.name, el)),
         addr?.origin_id ? h('p', { class: 'muted small' }, t('Von einer Integration angelegt – sobald du etwas änderst, gehört der Eintrag dir.')) : null)

@@ -914,3 +914,11 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 /* Netz-/Broadcast-Zeile: Text beeinflusst die Spaltenbreite nicht */
 .ipam-table td.edge-cell { padding-top: 4px; padding-bottom: 4px; }
 .ipam-table .edge-inner { width: 0; white-space: nowrap; overflow: visible; display: flex; align-items: center; gap: 10px; }
+/* Web-Link neben der IP */
+.web-tag { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 4px; font-size: 10.5px; line-height: 16px; vertical-align: 1px; text-decoration: none;
+  color: #9fbf8f; border: 1px solid color-mix(in srgb, #9fbf8f 45%, transparent); font-family: inherit; }
+.web-tag.w-http { color: #c9b27a; border-color: color-mix(in srgb, #c9b27a 45%, transparent); }
+.web-tag:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+.web-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.web-row select { width: 140px; }
+.web-row input { width: 110px; }

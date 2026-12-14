@@ -100,6 +100,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
 
 ## Addresses
 
+- **Web link:** in the dialog of an address (click the IP) choose **https** or **http** under “Web link next to the IP”, optionally with a port. A tag such as `https:8443` then appears next to the IP; clicking it opens `https://<IP>:8443/` in a new window (IPv6 automatically in square brackets).
 - **Delete addresses …** (right-click a network) removes address entries while the network stays: only empty entries (no hostname, MAC, description, custom fields), only entries with status “Free”, or all. Can be undone.
 - After the MAC the **vendor** is shown (from the daily updated OUI list); “random/local” means a locally administered MAC, usually the private Wi-Fi address of a phone or laptop.
 - **Searching a MAC** – in the tree search, “Search all columns” or the MAC column filter – works in any notation: `aa:bb:cc:dd:ee:ff`, `aa-bb-cc-dd-ee-ff`, `aabb.ccdd.eeff` or `aabbccddeeff`, also partially. The tree search also finds hostnames, descriptions and vendors and opens the address list of the matching network.

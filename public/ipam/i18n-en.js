@@ -1319,7 +1319,6 @@ export default {
   'Herkunft zuordnen': 'Assign origin',
   'Zuordnen': 'Assign',
   'Alle Hostnamen, MACs, Status und VLANs im Bereich „{0}“, die genau dem entsprechen, was {1} gerade meldet, gelten ab jetzt als von dort übernommen (Marke DHCP/ARP/NDP/IF). Bei „Neues + überschreiben“ folgen sie dann künftigen Änderungen der Quelle – ohne dass du Einträge löschen musst. Abweichende Werte bleiben manuell; die überschreibt die Quelle nur, wenn sie im Vorrang vor „Manuell“ steht. Lässt sich rückgängig machen.': 'All hostnames, MACs, statuses and VLANs in space “{0}” that exactly match what {1} currently reports count as taken from there from now on (tag DHCP/ARP/NDP/IF). With “new + overwrite” they then follow future changes of the source – without you having to delete entries. Differing values stay manual; the source only overwrites them if it is ahead of “Manual” in the precedence. Can be undone.',
-  '{0} Einträge zugeordnet': '{0} entries assigned',
   'Herkunft zuordnen …': 'Assign origin …',
   '{0}: Herkunft zugeordnet': '{0}: origin assigned',
   'Herkunft zugeordnet': 'origin assigned',
@@ -1390,11 +1389,7 @@ export default {
   'Zu viele Anmeldeversuche – kurz warten': 'Too many login attempts – wait a moment',
   'API-Key abgelehnt – Key und Rechte prüfen': 'API key rejected – check key and permissions',
   'UniFi Network nicht gefunden – Adresse prüfen': 'UniFi Network not found – check the address',
-  'Zugriff verweigert – Zugangsdaten prüfen': 'Access denied – check credentials',
-  'Verbindung abgelehnt': 'Connection refused',
-  'Host nicht gefunden': 'Host not found',
   'Host nicht erreichbar': 'Host unreachable',
-  'Zeitüberschreitung': 'Timeout',
   'Selbst signiertes Zertifikat – „Zertifikat nicht prüfen“ aktivieren': 'Self-signed certificate – enable “Do not verify certificate”',
   'Zertifikat nicht prüfbar – „Zertifikat nicht prüfen“ aktivieren': 'Certificate cannot be verified – enable “Do not verify certificate”',
   'Zertifikat passt nicht zum Hostnamen': 'Certificate does not match the hostname',
@@ -1416,5 +1411,12 @@ export default {
   'Filter': 'Filter',
   'Nur private Adressen übernehmen (RFC 1918, CGNAT, ULA …) – öffentliche IPs, z. B. aus einem WAN-Netz, werden ignoriert': 'Only take private addresses (RFC 1918, CGNAT, ULA …) – public IPs, e.g. from a WAN network, are ignored',
   'Diese Netze/Interfaces ignorieren': 'Ignore these networks/interfaces',
-  'Namen kommagetrennt, wie in der Spalte „Gesehen“ hinter der MAC (UniFi: Netzname, OPNsense: Interface). Schon gesammelte Beobachtungen daraus werden beim nächsten Abruf vergessen.': 'Names separated by commas, as shown in the “Seen” column after the MAC (UniFi: network name, OPNsense: interface). Observations already collected from them are forgotten on the next fetch.'
+  'Namen kommagetrennt, wie in der Spalte „Gesehen“ hinter der MAC (UniFi: Netzname, OPNsense: Interface). Schon gesammelte Beobachtungen daraus werden beim nächsten Abruf vergessen.': 'Names separated by commas, as shown in the “Seen” column after the MAC (UniFi: network name, OPNsense: interface). Observations already collected from them are forgotten on the next fetch.',
+  '{0} in neuem Fenster öffnen': 'Open {0} in a new window',
+  'kein Link': 'no link',
+  'Standard': 'default',
+  'Port': 'Port',
+  'Web-Link neben der IP': 'Web link next to the IP',
+  'Zeigt neben der Adresse eine Marke (z. B. https:8443), die die Adresse in einem neuen Fenster öffnet. Port leer = Standard (80/443).': 'Shows a tag next to the address (e.g. https:8443) that opens the address in a new window. Empty port = default (80/443).',
+  'Port zwischen 1 und 65535': 'Port between 1 and 65535'
 };

@@ -61,7 +61,7 @@ export function createStore(db, hooks = {}) {
     netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
     inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
     addresses: db.prepare(`SELECT id, space_id, family, address, hostname, mac, description, status, updated_at, tpl_link, tpl_src,
-      ping_ok, ping_ms, ping_at, dns_name, dns_at, location_id, loc_mode, custom, origin_id, field_src FROM addresses ORDER BY space_id, family, skey`),
+      ping_ok, ping_ms, ping_at, dns_name, dns_at, location_id, loc_mode, custom, origin_id, field_src, web_proto, web_port FROM addresses ORDER BY space_id, family, skey`),
     address: db.prepare('SELECT * FROM addresses WHERE id = ?'),
     insertNet: db.prepare(`INSERT INTO nets (space_id, family, network, prefix, skey, ekey, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway,
       vlan_group_id, asn_id, ad_site_id, vrf_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -438,8 +438,12 @@ export function createStore(db, hooks = {}) {
       hostname: 'hostname' in body ? str(body.hostname, 253) : current.hostname ?? '',
       mac: 'mac' in body ? str(body.mac, 40) : current.mac ?? '',
       description: 'description' in body ? text(body.description) : current.description ?? '',
-      status: 'status' in body ? statusOf(body.status, ADDR_STATUS, 'used') : current.status ?? 'used'
+      status: 'status' in body ? statusOf(body.status, ADDR_STATUS, 'used') : current.status ?? 'used',
+      // Web-Link neben der IP: http/https und optional ein Port
+      web_proto: 'web_proto' in body ? (['http', 'https'].includes(body.web_proto) ? body.web_proto : '') : current.web_proto ?? '',
+      web_port: 'web_port' in body ? (body.web_port === '' || body.web_port === null || body.web_port === undefined ? null : Number(body.web_port)) : current.web_port ?? null
     };
+    if (a.web_port !== null && !(Number.isInteger(a.web_port) && a.web_port >= 1 && a.web_port <= 65535)) fail(T('Port zwischen 1 und 65535'));
     if (a.mac) {
       const hex = a.mac.replace(/[^0-9a-f]/gi, '');
       if (hex.length !== 12) fail(T('Ungültige MAC-Adresse'));
@@ -454,8 +458,8 @@ export function createStore(db, hooks = {}) {
     if (!ad) fail(T('Ungültige IP-Adresse'));
     const a = addrAttrs(body);
     if (db.prepare('SELECT id FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value))) fail(T('{0} ist bereits eingetragen', fmt(ad.fam, ad.value)));
-    const info = db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, mac, description, status, updated_at, origin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(space.id, ad.fam.v, fmt(ad.fam, ad.value), keyOf(ad.value), a.hostname, a.mac, a.description, a.status, now(), body.__origin ?? null);
+    const info = db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, mac, description, status, web_proto, web_port, updated_at, origin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(space.id, ad.fam.v, fmt(ad.fam, ad.value), keyOf(ad.value), a.hostname, a.mac, a.description, a.status, a.web_proto, a.web_port, now(), body.__origin ?? null);
     const row = q.address.get(Number(info.lastInsertRowid));
     extras.write('addresses', row, body, { userEdit: false });
     if (!body.__origin) log('Adresse eingetragen', `${fmt(ad.fam, ad.value)}${a.hostname ? ` (${a.hostname})` : ''}`);
@@ -518,7 +522,7 @@ export function createStore(db, hooks = {}) {
 
   function applyAddress(cur, body) {
     const a = addrAttrs(body, cur);
-    db.prepare('UPDATE addresses SET hostname = ?, mac = ?, description = ?, status = ?, updated_at = ? WHERE id = ?').run(a.hostname, a.mac, a.description, a.status, now(), cur.id);
+    db.prepare('UPDATE addresses SET hostname = ?, mac = ?, description = ?, status = ?, web_proto = ?, web_port = ?, updated_at = ? WHERE id = ?').run(a.hostname, a.mac, a.description, a.status, a.web_proto, a.web_port, now(), cur.id);
     extras.write('addresses', cur, body, { userEdit: !body.__sync });
     return { ...cur, ...a };
   }

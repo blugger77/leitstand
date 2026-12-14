@@ -92,7 +92,8 @@ const COLUMNS = {
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
     ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT',
-    location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER', field_src: "TEXT NOT NULL DEFAULT '{}'"
+    location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER', field_src: "TEXT NOT NULL DEFAULT '{}'",
+    web_proto: "TEXT NOT NULL DEFAULT ''", web_port: 'INTEGER'
   }
 };
 

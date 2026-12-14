@@ -105,6 +105,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - **Belegung in Prozent:** Über der Liste zeigt eine Leiste, wie viel belegt, DHCP, reserviert und frei ist (in % und Anzahl).
 - **Belegungsraster:** jedes Kästchen ist eine Adresse; Farbe = Status. Die Spaltenzahl passt sich der Bildschirmbreite an. Klick auf ein freies Kästchen öffnet „Adresse anlegen“ mit dieser Adresse, Klick auf ein belegtes bearbeitet sie. Das Raster-Symbol rechts über der Liste blendet es ein bzw. aus.
 - **Netz- und Broadcast-Adresse:** Bei IPv4 bis /30 sind sie normalerweise nicht nutzbar. Sie stehen trotzdem in der Liste (gesperrt). Mit **Nutzbar machen …** (oder Netz bearbeiten → „Netz- und Broadcast-Adresse nutzbar“) werden sie zu normalen Adressen – z. B. für NAT-Pools. **/31** (Punkt-zu-Punkt, RFC 3021) und **/32** nutzen immer alle Adressen.
+- **Web-Link:** Im Dialog einer Adresse (Klick auf die IP) unter „Web-Link neben der IP“ **https** oder **http** wählen, optional mit Port. Neben der IP erscheint dann eine Marke wie `https:8443`; ein Klick öffnet `https://<IP>:8443/` in einem neuen Fenster (IPv6 automatisch in eckigen Klammern).
 - **Nächste freie Adresse** (Rechtsklick auf ein Netz) legt die erste freie Adresse an.
 - **Adressen löschen …** (Rechtsklick auf ein Netz) entfernt Adress-Einträge, das Netz bleibt: nur leere Einträge (ohne Hostname, MAC, Beschreibung, eigene Felder), nur Einträge mit Status „Frei“ oder alle. Rückgängig machbar.
 - Hostname, MAC und Beschreibung werden wie bei Netzen **direkt in der Zeile** bearbeitet.
