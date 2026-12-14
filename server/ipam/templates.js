@@ -7,7 +7,7 @@ import { parseAddr, keyOf, fmt } from '../../public/ipcore.js';
 import { transaction } from './tx.js';
 
 const VAR_RE = /<([A-Za-z_][\w-]*)>/g;
-const TEXT_NET = ['name', 'description', 'vlan_name', 'location'];
+const TEXT_NET = ['name', 'description', 'vlan_name', 'location', 'vlan_tpl'];
 const TEXT_ADDR = ['hostname', 'description'];
 const MAX_SEARCH = 200000;
 
@@ -34,6 +34,16 @@ export function createTemplates(db, store) {
       return String(Number(address.split('.')[Number(key[1]) - 1]) + Number(offset || 0));
     });
     return out;
+  }
+
+  // VLAN-Muster nach dem Einsetzen ausrechnen: „200+10“ → 210; muss 1–4094 ergeben
+  function vlanFrom(textValue) {
+    const t = String(textValue).replace(/\s+/g, '');
+    if (/<[A-Za-z_][\w-]*>/.test(t)) return { ok: false, error: 'Variable ohne Wert' };
+    if (!/^\d+([+-]\d+)*$/.test(t)) return { ok: false, error: `„${t}“ ist keine Zahl` };
+    const value = t.match(/[+-]?\d+/g).reduce((sum, part) => sum + Number(part), 0);
+    if (value < 1 || value > 4094) return { ok: false, error: `${value} liegt nicht zwischen 1 und 4094` };
+    return { ok: true, value };
   }
 
   // Alle Variablennamen, die in einer Vorlage vorkommen
@@ -69,7 +79,7 @@ export function createTemplates(db, store) {
     }
     const delta = base - bigOf(src);
     const shift = t => { const a = t ? parseAddr(t) : null; return a ? fmt(fam, a.value + delta) : ''; };
-    const attrsOf = n => ({ name: n.name, description: n.description, status: n.status, vlan_id: n.vlan_id, vlan_name: n.vlan_name, location: n.location, gateway: shift(n.gateway) });
+    const attrsOf = n => ({ name: n.name, description: n.description, status: n.status, vlan_id: n.vlan_id, vlan_tpl: n.vlan_tpl, vlan_name: n.vlan_name, location: n.location, gateway: shift(n.gateway) });
     let root;
     transaction(db, () => {
       root = insertNet(space.id, fam, base, src.prefix, { ...attrsOf(src), name: String(body.name || src.name || 'Vorlage').slice(0, 200) });
@@ -110,6 +120,7 @@ export function createTemplates(db, store) {
     if (existing) db.prepare('UPDATE tpl_links SET tpl_id = ?, vars = ? WHERE net_id = ?').run(tpl.id, JSON.stringify(vars), target.id);
     else db.prepare('INSERT INTO tpl_links (net_id, tpl_id, vars) VALUES (?, ?, ?)').run(target.id, tpl.id, JSON.stringify(vars));
     const result = syncLink(target.id);
+    if (result.warnings.length) log('Vorlage: Hinweise', result.warnings.slice(0, 10).join('; '));
     log('Vorlage angewendet', `${tpl.name || `${tpl.network}/${tpl.prefix}`} → ${target.network}/${target.prefix}: ${result.nets} Netze, ${result.addresses} Adressen`);
     return result;
   }
@@ -119,6 +130,7 @@ export function createTemplates(db, store) {
     if (!link) fail('Dieses Netz ist mit keiner Vorlage verknüpft');
     db.prepare('UPDATE tpl_links SET vars = ? WHERE net_id = ?').run(JSON.stringify(cleanVars(body.vars)), link.net_id);
     const result = syncLink(link.net_id);
+    if (result.warnings.length) log('Vorlage: Hinweise', result.warnings.slice(0, 10).join('; '));
     const target = requireNet(link.net_id);
     log('Vorlagen-Variablen geändert', `${target.network}/${target.prefix}`);
     return result;
@@ -155,13 +167,18 @@ export function createTemplates(db, store) {
     const shift = t => { const a = t ? parseAddr(t) : null; return a ? fmt(fam, a.value + delta) : ''; };
     const seenNets = new Set();
     const seenAddrs = new Set();
+    const warnings = [];
     transaction(db, () => {
       for (const k of insideOf(tpl)) {
         const network = bigOf(k) + delta;
         const address = fmt(fam, network);
         const managed = {};
-        for (const f of TEXT_NET) if (k[f]) managed[f] = render(k[f], link.vars, address, fam);
-        if (k.vlan_id !== null && k.vlan_id !== undefined) managed.vlan_id = k.vlan_id;
+        for (const f of TEXT_NET) if (f !== 'vlan_tpl' && k[f]) managed[f] = render(k[f], link.vars, address, fam);
+        if (k.vlan_tpl) {
+          const vid = vlanFrom(render(k.vlan_tpl, link.vars, address, fam));
+          if (vid.ok) managed.vlan_id = vid.value;
+          else warnings.push(`${address}/${k.prefix}: VLAN „${k.vlan_tpl}“ → ${vid.error}`);
+        } else if (k.vlan_id !== null && k.vlan_id !== undefined) managed.vlan_id = k.vlan_id;
         if (k.status && k.status !== 'free') managed.status = k.status;
         if (k.gateway) managed.gateway = shift(k.gateway);
         let row = db.prepare('SELECT * FROM nets WHERE tpl_link = ? AND tpl_src = ?').get(link.net_id, k.id)
@@ -192,7 +209,7 @@ export function createTemplates(db, store) {
       for (const r of db.prepare('SELECT id FROM nets WHERE tpl_link = ?').all(link.net_id)) if (!seenNets.has(r.id)) db.prepare('DELETE FROM nets WHERE id = ?').run(r.id);
       for (const r of db.prepare('SELECT id FROM addresses WHERE tpl_link = ?').all(link.net_id)) if (!seenAddrs.has(r.id)) db.prepare('DELETE FROM addresses WHERE id = ?').run(r.id);
     });
-    return { nets: seenNets.size, addresses: seenAddrs.size };
+    return { nets: seenNets.size, addresses: seenAddrs.size, warnings };
   }
 
   // Nach jeder Änderung: betraf sie den Vorlagen-Bereich, alle verknüpften Netze angleichen
@@ -200,7 +217,8 @@ export function createTemplates(db, store) {
     const tplSpaces = new Set(db.prepare('SELECT id FROM spaces WHERE is_template = 1').all().map(r => r.id));
     if (![...touchedSpaceIds].some(id => tplSpaces.has(id))) return;
     const links = db.prepare('SELECT net_id FROM tpl_links').all();
-    for (const l of links) syncLink(l.net_id);
+    const warnings = links.flatMap(l => syncLink(l.net_id).warnings);
+    if (warnings.length) log('Vorlage: Hinweise', warnings.slice(0, 10).join('; '));
     if (links.length) log('Vorlagen abgeglichen', `${links.length} verknüpfte Netze`);
   }
 

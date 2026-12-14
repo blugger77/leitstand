@@ -376,3 +376,77 @@
 .cfg-row.drop { box-shadow: inset 0 2px 0 var(--accent); }
 .cfg-grip { color: var(--muted); letter-spacing: -2px; }
 .cfg-row .check { margin: 0; }
+
+/* Bereiche Netze / VLANs / ASNs */
+.ipam-modes { flex: none; }
+.ipam-modes button { padding: 5px 14px; font-size: 13px; }
+.ipam-main[hidden] { display: none; }
+.ipam-main.other:has(> .ipam-detail.full) { grid-template-columns: 1fr; }
+.reg-side-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 6px; }
+.reg-hint { padding: 8px 14px 14px; }
+
+/* VLAN-Verwendung */
+.ipam-table td.vlan-use { display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.use-count {
+  border: 1px solid var(--line); background: var(--faint); color: var(--text); border-radius: 999px;
+  padding: 2px 9px; font: 600 12px/1.4 "JetBrains Mono", "Cascadia Code", Consolas, monospace; cursor: pointer;
+}
+.use-count.warn { border-color: color-mix(in srgb, #c2ad83 55%, transparent); color: #d6c49d; }
+.chip.net-chip { cursor: pointer; font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 11.5px; padding: 1px 8px; }
+.chip.net-chip:hover { border-color: var(--accent); color: var(--accent); }
+.ipam-table col.c-vid { width: 90px; }
+.ipam-table.t-vlans col.c-name { width: 18%; }
+.ipam-table col.c-desc { width: auto; }
+.ipam-table col.c-group { width: 15%; }
+.ipam-table col.c-vstatus { width: 150px; }
+.ipam-table col.c-vuse { width: 34%; }
+.ipam-table col.c-asn { width: 140px; }
+.ipam-table col.c-atype { width: 130px; }
+.ipam-table col.c-ups { width: 20%; }
+.ipam-table col.c-behind { width: 90px; }
+
+/* ASN-Typen */
+.t-public { --c: var(--st-assigned); }
+.t-private { --c: var(--st-reserved); }
+.t-reserved, .t-doc { --c: var(--st-planned); }
+.chip.t-public, .chip.t-private, .chip.t-reserved, .chip.t-doc, .chip.k-transit, .chip.k-peering {
+  color: var(--c); border-color: color-mix(in srgb, var(--c) 40%, transparent); background: color-mix(in srgb, var(--c) 12%, transparent);
+}
+.chip.k-transit { --c: var(--accent); }
+.chip.k-peering { --c: #c2ad83; }
+
+/* ASN-Plan */
+.asn-bar { flex-wrap: wrap; }
+.asn-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; min-height: 0; flex: 1; }
+.asn-canvas { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.18); min-height: 420px; display: grid; place-items: start center; }
+.asn-plan { display: block; margin: 0 auto; }
+.asn-plan .edge { fill: none; stroke: color-mix(in srgb, var(--text) 35%, transparent); stroke-width: 1.6; }
+.asn-plan .edge.peering { stroke: #c2ad83; stroke-dasharray: 5 5; }
+.asn-plan .edge.hi { stroke: var(--accent); stroke-width: 2.4; }
+.asn-plan .edge.dim { opacity: 0.25; }
+.asn-plan .arrow { fill: color-mix(in srgb, var(--text) 45%, transparent); }
+.asn-plan .arrow.hi { fill: var(--accent); }
+.asn-plan .node { cursor: pointer; }
+.asn-plan .node .box { fill: rgba(30, 35, 44, 0.96); stroke: color-mix(in srgb, var(--c) 45%, transparent); stroke-width: 1.2; }
+.asn-plan .node.s-planned .box, .asn-plan .node.s-reserved .box { stroke-dasharray: 5 4; }
+.asn-plan .node.s-deprecated { opacity: 0.55; }
+.asn-plan .node .stripe { fill: var(--c); }
+.asn-plan .node .asn { fill: var(--text); font: 600 13.5px "JetBrains Mono", "Cascadia Code", Consolas, monospace; }
+.asn-plan .node .name { fill: var(--muted); font: 12px system-ui, sans-serif; }
+.asn-plan .node:hover .box { stroke: var(--accent); }
+.asn-plan .node.sel .box { stroke: var(--accent); stroke-width: 2.2; fill: color-mix(in srgb, var(--accent) 14%, rgba(30, 35, 44, 0.96)); }
+.asn-plan .node.dim { opacity: 0.35; }
+.asn-panel { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.14); align-self: start; font-size: 13px; }
+.asn-panel .section-title { margin-top: 8px; }
+.asn-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.asn-name { font-size: 15px; }
+.asn-link-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.asn-link-row .icon-btn { width: 24px; height: 24px; opacity: 0.5; }
+.asn-link-row:hover .icon-btn { opacity: 1; }
+.asn-panel-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.asn-legend { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.asn-legend > div { display: flex; align-items: center; gap: 10px; }
+.lg-line { width: 34px; height: 0; border-top: 2px solid color-mix(in srgb, var(--text) 45%, transparent); }
+.lg-line.peering { border-top: 2px dashed #c2ad83; }
+.lg-box { width: 16px; height: 12px; border-radius: 3px; border: 1px solid var(--c); background: color-mix(in srgb, var(--c) 25%, transparent); }
+.ipam-detail.full { padding-bottom: 18px; }

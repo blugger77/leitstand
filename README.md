@@ -210,6 +210,16 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
   Texte dürfen Variablen enthalten (`<hostname>SW01RB`) und Platzhalter (`{o3}`, `{o4}`, `{net}`). „Vorlage anwenden“ auf ein gleich großes Netz
   legt Unternetze und Adressen an; die Variablenwerte (z. B. `hostname = ESMADES` → `ESMADESSW01RB`) stehen am Zielnetz.
   Jede Änderung an Vorlage oder Variablen wirkt sofort auf alle verknüpften Netze. Gesteuert werden nur Felder, die die Vorlage ausfüllt.
+  Auch die **VLAN-ID** darf in Vorlagen ein Muster sein: `<vlan>`, `<basis>+10`, `{o3}` – beim Anwenden wird daraus eine Zahl (1–4094);
+  ergibt sich keine gültige ID, erscheint ein Hinweis (Meldung und Protokoll), das VLAN-Feld bleibt dann leer.
+- **VLANs** (oben „VLANs“): VLAN-Gruppen (z. B. je Standort oder Switch-Domäne – dieselbe ID darf es in mehreren Gruppen geben),
+  VLANs einzeln oder als Bereich anlegen („100-110, 200“, Name mit `{vid}`). Die Spalte **Verwendung** zeigt, in wie vielen und
+  welchen Netzen eine VLAN-ID eingetragen ist (Klick öffnet das Netz); VLAN-IDs aus Netzen, die nirgends erfasst sind, stehen
+  am Ende der Liste mit „Erfassen“. Abweichende VLAN-Namen in Netzen werden markiert.
+- **ASNs** (oben „ASNs“): AS-Nummern (auch `AS65001` oder asdot `1.10`) mit Typ (öffentlich/privat/reserviert), Status und
+  Beziehungen – **Transit** (AS liegt hinter einem Upstream, auch mehrere Upstreams) und **Peering**. Kreise werden verhindert.
+  Der **Plan** zeichnet die Hierarchie automatisch: Upstreams oben, die ASNs dahinter darunter, Peerings gestrichelt; Klick auf ein AS
+  zeigt Upstreams, Dahinterliegende und Peers samt Hinzufügen/Entfernen, Doppelklick bearbeitet. Daneben die **Liste** zum direkten Bearbeiten.
 - **Ping und Reverse-DNS** („Prüfen“, „Netz scannen …“): laufen auf dem Server, auf dem Leitstand läuft – also aus dessen Netz,
   nicht aus dem Browser. Ergebnis und Zeitpunkt stehen bei der Adresse (Spalten „Ping“, „DNS (aufgelöst)“). Der Scan tastet ein Netz
   bis /20 ab und kann gefundene Adressen eintragen. Im Docker-Container braucht `ping` die Standard-Berechtigung NET_RAW (ist bei Docker
@@ -222,8 +232,8 @@ Aufbau – bewusst vom Rest getrennt, damit man es später herauslösen kann:
 
 | Teil | Ort | Kopplung an Leitstand |
 |---|---|---|
-| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS) | eine Zeile `app.use('/api/ipam', requireAuth, …)` |
-| Oberfläche | `public/ipam/` (eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
+| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `registry.js` VLANs/ASNs) | eine Zeile `app.use('/api/ipam', requireAuth, …)` |
+| Oberfläche | `public/ipam/` (`ipam.js` Netze, `registry-ui.js` VLANs/ASNs, eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
 | Rechnen | `public/ipcore.js` | gemeinsam mit dem Subnetz-Rechner |
 
 ## Überwachung

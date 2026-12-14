@@ -9,6 +9,7 @@ import { createStore } from './store.js';
 import { createJournal } from './journal.js';
 import { createTemplates } from './templates.js';
 import { createChecks } from './checks.js';
+import { createRegistry, REGISTRY_SCHEMA, REGISTRY_TABLES } from './registry.js';
 
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
@@ -75,7 +76,7 @@ const SCHEMA = `
 // Spalten, die nach der ersten Version dazugekommen sind
 const COLUMNS = {
   spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0' },
-  nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER' },
+  nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''" },
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
     ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT'
@@ -92,11 +93,13 @@ function migrate(db) {
 export function createIpamModule({ dataDir, logger = console }) {
   const db = new DatabaseSync(path.join(dataDir, 'ipam.db'));
   db.exec(SCHEMA);
+  db.exec(REGISTRY_SCHEMA);
   migrate(db);
-  const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links']);
+  const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES]);
   const store = createStore(db, { onLog: (action, detail) => journal.setLabel(`${action}: ${detail}`) });
   const templates = createTemplates(db, store);
   const checks = createChecks(db, store, journal);
+  const registry = createRegistry(db, store);
   const router = express.Router();
 
   const isUserError = err => store.isUserError(err) || journal.isUserError(err);
@@ -132,7 +135,24 @@ export function createIpamModule({ dataDir, logger = console }) {
   const read = fn => handle(fn, false);
   const body = req => req.body || {};
 
-  router.get('/', read(() => ({ ...store.dump(), history: journal.history() })));
+  router.get('/', read(() => ({ ...store.dump(), ...registry.dump(), history: journal.history() })));
+
+  // VLANs und ASNs
+  router.post('/vlan-groups', route(req => registry.createGroup(body(req))));
+  router.put('/vlan-groups/:id', route(req => registry.updateGroup(req.params.id, body(req))));
+  router.delete('/vlan-groups/:id', route(req => registry.removeGroup(req.params.id, req.query.mode)));
+  router.post('/vlans', route(req => registry.createVlan(body(req))));
+  router.post('/vlans/range', route(req => registry.createVlans(body(req))));
+  router.post('/vlans/bulk', route(req => registry.updateVlans(body(req).items)));
+  router.post('/vlans/bulk-delete', route(req => registry.removeVlans(body(req).ids)));
+  router.put('/vlans/:id', route(req => registry.updateVlan(req.params.id, body(req))));
+  router.post('/asns', route(req => registry.createAsn(body(req))));
+  router.post('/asns/bulk', route(req => registry.updateAsns(body(req).items)));
+  router.post('/asns/bulk-delete', route(req => registry.removeAsns(body(req).ids)));
+  router.put('/asns/:id', route(req => registry.updateAsn(req.params.id, body(req))));
+  router.post('/asn-links', route(req => registry.linkAsn(body(req))));
+  router.put('/asn-links/:id', route(req => registry.updateLink(req.params.id, body(req))));
+  router.delete('/asn-links/:id', route(req => registry.unlinkAsn(req.params.id)));
   router.get('/history', read(req => journal.history(Number(req.query.limit) || 0)));
   router.post('/undo', read(req => {
     const label = journal.history().undo?.label;
