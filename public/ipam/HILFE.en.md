@@ -14,10 +14,13 @@ At the top left you choose the area to work in:
 | **ASNs** | Autonomous systems with upstreams, peerings and a graphical plan |
 | **AD sites** | Active Directory sites and which networks belong to them |
 | **VRFs** | Routing instances with RD/RT and an overlap check |
+| **Zones** | Security zones (e.g. DMZ, internal, management) and which networks belong to them |
+| **Attributes** | Custom fields for networks and addresses, with usage and clean-up |
 | **Reconcile** | Integrations (OPNsense), differences between plan and reality, schedules |
 
 The data is organised like this:
 
+- **Tenant** (optional) – groups spaces, e.g. “Company A”, “Company B”, “Private”, “Production”, “Development”.
 - **Space** – an independent address space (e.g. “Company”, “Home”, “Lab”). Networks may overlap between spaces.
 - **Network** – a prefix such as `10.20.0.0/16`. Networks nest: `10.20.4.0/24` is automatically a subnet of `10.20.0.0/16`.
 - **Address** – a single IP with hostname, MAC, description and status.
@@ -36,11 +39,19 @@ Almost everything works in three ways: via the **toolbar at the top**, via **rig
 
 Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
 
+## Tenants and spaces
+
+- **Create tenant** – “Tenant” button at the top. In the tree the tenant is at the top, its spaces below it.
+- Below a tenant, create e.g. one space for all **private** and one for all **public** addresses.
+- **Assign a space:** edit the space → “Tenant”. A new space created while a tenant is selected belongs to it straight away.
+- Spaces without a tenant are listed below – tenants are optional.
+- **Delete tenant:** either just the tenant (the spaces are kept, without tenant) or including all spaces, networks and addresses.
+
 ## Tree and search
 
 - **Expand/collapse** with the arrow on the left or by double-clicking the row.
 - The **number in the box** is the prefix (/24). The colour shows the status: free, planned, reserved, assigned. A dashed border means: the network has subnets.
-- Small tags on the right of a row show the **location** (code or “Transit”), **VLAN**, **ASN**, **Site**, **VRF**. They show where something is set – it applies to everything below. A **coloured** tag means: an inherited value is **overridden** here. The tooltip shows the value.
+- Small tags on the right of a row show the **location** (code or “Transit”), **VLAN**, **ASN**, **Site**, **VRF** and the **security zone** (in its colour). They show where something is set – it applies to everything below. A **coloured** tag means: an inherited value is **overridden** here. The tooltip shows the value.
 - **Guide lines:** the button next to the search shows or hides dashed lines. They show where a network range starts and ends. The setting is per browser.
 - **Search** (Ctrl+F): address, network, name, VLAN, location … The tree stays complete, hits are highlighted. **Enter** jumps to the next hit, **Shift+Enter** to the previous one. An address such as `10.0.8.81` finds the network it lies in.
 
@@ -55,18 +66,20 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
 
 ## Editing networks
 
-- **Directly in the table:** click a cell (name, VLAN ID, VLAN name, custom fields …) and type. **Enter** saves and moves one row down, **Tab** to the next field, **Esc** discards. Status, location, VLAN group, ASN, AD site and VRF are chosen directly in the row.
+- **Directly in the table:** click a cell (name, VLAN ID, VLAN name, custom fields …) and type. The row you are working in is highlighted. **Enter** or **↓** saves and moves one row down, **↑** one row up, **Tab** or **→** (at the end of the text) to the next field, **Shift+Tab** or **←** (at the start of the text) to the previous one, **Esc** discards. Status, location, zone, VLAN group, ASN, AD site and VRF are chosen directly in the row.
 - **Complete:** “Edit” (F2) opens all fields including description and gateway.
 - **Right-click** on a row shows all actions for this network.
 - The **info fields** at the top (netmask, wildcard, broadcast, hex …) can be clicked to copy the value.
 
 ### Split, merge, tidy up
 
-- **Split** – into all networks of one size, only into selected ones or into your own lines (e.g. `10.0.4.0/23` and `10.0.6.0/24`). Invalid entries are shown immediately.
+- **Split** – into all networks of one size, only into selected ones or into your own lines (e.g. `10.0.4.0/23` and `10.0.6.0/24`). Invalid entries are shown immediately. Under **Common values** you can set name (with `{n}` for the running number, e.g. `Office-{n}`), description, VLAN ID with step (110, 120, 130 …), VLAN name, location, zone and VRF for all new networks at once.
+- **Create network** inside a selected network offers the same options under **Type**: one network or several subnets at once (all of one size, selected, entered).
 - **Create free ranges** – fills gaps between existing subnets with networks as large as possible. Gaps also appear in the table as “not created” with a “Create” button.
 - **Merge** – combine adjacent subnets into a larger network. Choose start network and size; what lies inside is kept as subnets. Also works starting from a single network (e.g. `10.0.4.0` → with `10.0.5.0` into a /23).
 - **Remove parent network** – the network disappears, its subnets move up one level.
-- **Delete** – asks: only the network (content stays), only the subnets or everything including addresses.
+- **Delete subnets …** (right-click a network with subnets) – deletes all subnets. Their addresses are either **moved into the network** (kept with all their values) or **deleted too**.
+- **Delete** – asks: only the network (content stays), only the subnets or everything including addresses. Selected networks can also be deleted in the network table.
 
 ## Addresses
 
@@ -98,6 +111,14 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
 | `{net}` | the network or address itself |
 
 Example: VLAN ID `{o3}` on `10.0.8.0`, `10.0.9.0`, `10.0.10.0` gives 8, 9, 10.
+
+## Tables: filter, sort, page
+
+- **Filter:** above every larger table there is a filter row – text (searches all columns), status buttons (e.g. only “Used”) and, for addresses, **ping** (online/offline/unchecked) and **DNS** (with/without name). Filters always apply to **all** entries, not just the visible page. “Select all” selects only the filtered rows – e.g. to change all used addresses that answer ping in one go.
+- **Sort:** click a column header to sort ascending, again for descending, a third time to remove the sorting. Addresses and networks sort numerically (`10.0.0.9` before `10.0.0.10`), text naturally (`SW2` before `SW10`). Empty values always go last.
+- **Pages:** very long lists are split into pages (default: up to 4,096 entries – a /20 – on one page). The limit is under **Settings**.
+- **Column headers stay in place** while scrolling – so does the edit row for several rows. The **↑ ↓** buttons at the bottom right jump to the top or bottom.
+- The **network** or **address** column is as wide as the longest address – nothing is cut off.
 
 ## Copy and paste
 
@@ -142,15 +163,23 @@ Networks do not have to belong to a location. For each network (and each address
 - Assign it in the network or space under **VRF** (inherited).
 - **Overlaps:** networks from different spaces that overlap within the same VRF are counted and listed (click the number). “Global” means networks without VRF – this shows which spaces should really have their own VRF.
 
+## Security zones
+
+- Security zones are created in the **Zones** view: name, colour, level (e.g. untrusted, trusted, restricted) and description.
+- A network belongs to **no zone or exactly one** – column “Zone” in the network table, the network dialog, the edit row or when splitting. Zones are **not** inherited.
+- The table shows each zone's networks; at the top you see how many networks have no zone yet.
+- When a zone is deleted, its networks no longer belong to a zone (can be undone).
+
 ## Custom fields
 
-**Data → Custom fields …** creates additional fields, e.g. owner, ticket, cost centre.
+The **Attributes** view (also **Data → Attributes …**) manages additional fields, e.g. owner, ticket, cost centre. The table shows each field's type, scope, API key and **how often it has a value**.
 
 - Type: text, number, date or choice (fixed values).
 - Applies to networks, addresses or both.
 - **Inherit:** subnets and addresses take over the value as long as they have none of their own (faded with ↑).
 - Custom fields appear as columns (can be shown/hidden), in the dialogs, in the edit row, when copying/pasting and in the search.
-- Deleting a field also removes its values – can be undone.
+- **Clean up …** removes all values of a field; the field itself stays.
+- **Delete:** a field that still has values somewhere cannot simply be deleted. It is only possible together with a full clean-up – type the field name to confirm. Everything can be undone.
 
 ## Templates and variables
 
@@ -176,12 +205,17 @@ Result: hostname `ESMADESSW01RB`, VLANs 200 and 210.
 - If a VLAN ID is used in networks but not registered in their group, it appears at the bottom as **“not registered”** with a **Register** button.
 - If the VLAN name in a network differs from the registered name, the number is highlighted in yellow.
 
-## ASNs
+The ASN view helps with backbone planning: which AS lies behind which, who peers with whom and **where traffic is filtered or routed**.
 
 - **Create ASN** – as `65001`, `AS65001` or asdot `1.10`. The type (public, private, reserved) is detected.
-- **Connections:** **transit** = an AS lies behind an upstream (several upstreams possible), **peering** = equal level. Loops in the upstream chain are prevented.
-- **Plan:** draws the hierarchy automatically – upstreams at the top, ASNs behind them below, peerings dashed. **Click** an AS to see its upstreams, the ASNs behind it, peers and assigned networks on the right; everything can be added and removed there. **Double-click** edits the AS.
-- **List:** the same data as a table for direct editing.
+- **Same number several times:** e.g. Cisco Meraki areas with the same ASN. Allowed – the entries are then distinguished by **name** and marked as “duplicate”.
+- **Stages:** P (production), Q (quality assurance), D (development) – multi-select by clicking the letters, in the dialog, the list or the side panel. The **P Q D** buttons at the top show only ASNs of these stages.
+- **Links:** **transit** = an AS lies behind an upstream (several upstreams possible), **peering** = equal level – an AS can have any number of peers (e.g. 123 with 234 and 345). Loops in the upstream chain are prevented.
+- **Connect in the plan:** hover over an AS, drag from the **dot** at the bottom and drop it on another AS – or click the dot and then the target. Then choose the type (A behind B, B behind A or peering). Esc cancels.
+- **Routing and filters:** click a link (or ✎ in the side panel) – protocol (eBGP, iBGP, static, OSPF), **routes learned** (full table, default only, partial table, customer routes) and **filters** in/out (prefix list, route map). The plan shows this as a label on the line, e.g. “eBGP · Default · ⛉” (⛉ = filter set).
+- **List:** click the **Upstreams** or **Peers** column and enter AS numbers separated by commas, e.g. `3320, 1299`. Duplicate ASNs as `65100:Name`. Unknown numbers, duplicates without a name or links to itself are reported while typing.
+- **Search:** in the plan the search field highlights matching ASNs (Enter selects the first match); in the list the filter row filters.
+- **Click** an AS to see its upstreams, the ASNs behind it, peers (with routing/filters) and assigned networks on the right. **Double-click** edits the AS.
 - Networks get their ASN in the network or space (see “Inheritance”).
 
 ## AD sites
@@ -267,6 +301,7 @@ Schedules and integrations keep running on the server even when no browser is op
 
 ## Customising the view
 
+- **Settings** (Data → Settings): **colour theme** (Leitstand, Graphite, Midnight, Forest, Sand, Plum, High contrast – all muted, instant preview), **compact layout** and from how many entries tables are split into **pages**.
 - **Columns:** icon on the right above the table → show/hide columns and sort them by dragging. Column headers can also be moved directly in the table.
 - **Info fields:** gear in the info box, or move the fields directly.
 - The settings are per browser.
@@ -280,5 +315,6 @@ Schedules and integrations keep running on the server even when no browser is op
 | Ctrl+Z / Ctrl+Y | undo / redo |
 | Ctrl+C / Ctrl+V | copy/paste attributes (table) or structure (tree) |
 | Enter / Tab / Esc | while editing: save + next / next field / discard |
+| ↑ ↓ ← → | while editing: row above/below, previous/next field (← → at the start/end of the text) |
 | Ins / F2 / Del | in the tree: create / edit / delete |
 | Esc | close menu or network plan |

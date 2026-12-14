@@ -11,6 +11,7 @@ import { T } from './i18n.js';
 export const NET_STATUS = ['free', 'planned', 'reserved', 'assigned'];
 export const ADDR_STATUS = ['used', 'reserved', 'dhcp'];
 const MAX_SPLIT = 4096;
+const MAX_ADDRESSES = 16384; // Adressen pro Vorgang (z. B. ein ganzes /18)
 
 const str = (v, max = 200) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
 const text = (v, max = 2000) => String(v ?? '').trim().slice(0, max);
@@ -50,10 +51,10 @@ function importStatus(v) {
 // hooks.onLog(action, detail): wird bei jeder protokollierten Änderung aufgerufen (Beschriftung fürs Rückgängigmachen)
 export function createStore(db, hooks = {}) {
   const q = {
-    spaces: db.prepare('SELECT id, name, description, sort, is_template, vlan_group_id, asn_id, ad_site_id, location_id, vrf_id FROM spaces ORDER BY is_template, sort, id'),
+    spaces: db.prepare('SELECT id, name, description, sort, is_template, vlan_group_id, asn_id, ad_site_id, location_id, vrf_id, tenant_id FROM spaces ORDER BY is_template, sort, id'),
     space: db.prepare('SELECT * FROM spaces WHERE id = ?'),
     nets: db.prepare(`SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway, vlan_group_id, asn_id, ad_site_id,
-      location_id, loc_mode, vrf_id, custom, origin_id, edges_usable, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix`),
+      location_id, loc_mode, vrf_id, custom, origin_id, edges_usable, zone_id, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix`),
     net: db.prepare('SELECT * FROM nets WHERE id = ?'),
     netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
     inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
@@ -159,8 +160,8 @@ export function createStore(db, hooks = {}) {
     if (!name) fail(T('Name fehlt'));
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM spaces').get().m ?? 0) + 1;
     const r = refAttrs(body);
-    const info = db.prepare('INSERT INTO spaces (name, description, sort, vlan_group_id, asn_id, ad_site_id, vrf_id, location_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(name, text(body.description), sort, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id, spaceLocation(body));
+    const info = db.prepare('INSERT INTO spaces (name, description, sort, vlan_group_id, asn_id, ad_site_id, vrf_id, location_id, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(name, text(body.description), sort, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id, spaceLocation(body), refOf(body, 'tenant_id', {}, 'tenants', 'Mandant'));
     log('Bereich angelegt', name);
     return q.space.get(Number(info.lastInsertRowid));
   }
@@ -170,9 +171,10 @@ export function createStore(db, hooks = {}) {
     const name = 'name' in body ? str(body.name) : space.name;
     if (!name) fail(T('Name fehlt'));
     const r = refAttrs(body, space);
-    db.prepare('UPDATE spaces SET name = ?, description = ?, vlan_group_id = ?, asn_id = ?, ad_site_id = ?, vrf_id = ?, location_id = ? WHERE id = ?')
+    db.prepare('UPDATE spaces SET name = ?, description = ?, vlan_group_id = ?, asn_id = ?, ad_site_id = ?, vrf_id = ?, location_id = ?, tenant_id = ? WHERE id = ?')
       .run(name, 'description' in body ? text(body.description) : space.description, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id,
-        spaceLocation(body, space), space.id);
+        spaceLocation(body, space), refOf(body, 'tenant_id', space, 'tenants', 'Mandant'), space.id);
+    if (Number.isInteger(body.sort)) db.prepare('UPDATE spaces SET sort = ? WHERE id = ?').run(body.sort, space.id);
     log(name !== space.name ? 'Bereich umbenannt' : 'Bereich geändert', name !== space.name ? `${space.name} → ${name}` : name);
     return q.space.get(space.id);
   }
@@ -256,11 +258,22 @@ export function createStore(db, hooks = {}) {
     return { deleted: nets.length };
   }
 
-  function removeChildren(id) {
+  // Alle Unternetze löschen. mode 'keep': ihre Adressen bleiben und gehören danach direkt zu diesem Netz,
+  // 'all': Adressen, die in einem Unternetz lagen, werden mit gelöscht (Adressen direkt im Netz bleiben)
+  function removeChildren(id, mode = 'keep') {
     const net = requireNet(id);
-    const info = db.prepare('DELETE FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ?').run(net.space_id, net.family, net.skey, net.ekey, net.prefix);
-    log('Unternetze gelöscht', `${info.changes} in ${label(net)}`);
-    return { deleted: info.changes };
+    return transaction(db, () => {
+      const kids = db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ?').all(net.space_id, net.family, net.skey, net.ekey, net.prefix);
+      let addresses = 0;
+      if (mode === 'all') {
+        for (const k of kids) {
+          addresses += db.prepare('DELETE FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ?').run(net.space_id, net.family, k.skey, k.ekey).changes;
+        }
+      }
+      const info = db.prepare('DELETE FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ?').run(net.space_id, net.family, net.skey, net.ekey, net.prefix);
+      log('Unternetze gelöscht', `${info.changes} in ${label(net)}${mode === 'all' ? ` (${addresses} Adressen gelöscht)` : ''}`);
+      return { deleted: info.changes, addresses };
+    });
   }
 
   // Unternetze anlegen: mode 'all' = alle Netze der neuen Länge, 'list' = ausgewählte/eingegebene
@@ -288,10 +301,29 @@ export function createStore(db, hooks = {}) {
     if (!targets.length) fail(T('Keine Unternetze ausgewählt'));
     let created = 0;
     const skipped = [];
+    // Optional gemeinsame Angaben für alle neuen Netze; im Namen zählt {n} hoch (1, 2, 3 …), VLAN-ID mit vlan_step
+    const extra = body.attrs && typeof body.attrs === 'object' ? { ...body.attrs } : null;
+    if (extra) delete extra.gateway;
+    const vlanStart = extra && extra.vlan_id !== undefined && extra.vlan_id !== '' ? vlanOf(extra.vlan_id) : null;
+    const vlanStep = Number.isInteger(Number(extra?.vlan_step)) ? Number(extra.vlan_step) : 0;
     transaction(db, () => {
+      let i = 0;
       for (const [network, prefix] of targets) {
         if (q.netByKey.get(parent.space_id, fam.v, keyOf(network), prefix)) { skipped.push(cidrText(fam, network, prefix)); continue; }
-        insertNet(parent.space_id, fam, network, prefix, { name: '', description: '', status, vlan_id: null, vlan_name: '', location: '', gateway: '' });
+        i++;
+        if (!extra) {
+          insertNet(parent.space_id, fam, network, prefix, { name: '', description: '', status, vlan_id: null, vlan_name: '', location: '', gateway: '' });
+        } else {
+          const own = { ...extra, status, name: String(extra.name ?? '').replace(/\{n\}/g, String(i)) };
+          if (vlanStart) {
+            const vid = vlanStart + (i - 1) * vlanStep;
+            if (vid > 4094) fail(T('VLAN-ID {0} wäre größer als 4094', vid));
+            own.vlan_id = String(vid);
+          }
+          delete own.vlan_step;
+          const net = insertNet(parent.space_id, fam, network, prefix, netAttrs(own, fam, network, prefix, {}, parent.space_id));
+          extras.write('nets', net, own);
+        }
         created++;
       }
     });
@@ -431,7 +463,7 @@ export function createStore(db, hooks = {}) {
         low = a.value;
         high = b.value;
       }
-      if (high - low + 1n > BigInt(MAX_SPLIT)) fail(T('Höchstens {0} Adressen auf einmal', MAX_SPLIT));
+      if (high - low + 1n > BigInt(MAX_ADDRESSES)) fail(T('Höchstens {0} Adressen auf einmal', MAX_ADDRESSES));
       for (let v = low; v <= high; v++) values.push(v);
     }
     if (!values.length) fail(T('Keine Adressen ausgewählt'));
@@ -474,7 +506,7 @@ export function createStore(db, hooks = {}) {
   // Mehrere Adressen auf einmal: items = [{ id, hostname?, mac?, … }] – alles oder nichts
   function updateAddresses(items) {
     if (!Array.isArray(items) || !items.length) fail(T('Keine Adressen ausgewählt'));
-    if (items.length > MAX_SPLIT) fail(T('Höchstens {0} Adressen auf einmal', MAX_SPLIT));
+    if (items.length > MAX_ADDRESSES) fail(T('Höchstens {0} Adressen auf einmal', MAX_ADDRESSES));
     const changed = transaction(db, () => items.map(item => {
       const cur = requireAddress(item?.id);
       try {

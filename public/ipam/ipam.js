@@ -51,6 +51,10 @@ const contains = (a, value) => value >= a.n && value <= a.last;
 function build(data) {
   const spaces = data.spaces.map(s => ({ ...s, kind: 'space', key: `s${s.id}`, roots: { 4: [], 6: [] }, addrs: [], count: 0 }));
   const spaceById = new Map(spaces.map(s => [s.id, s]));
+  // Mandanten gruppieren Bereiche
+  const tenants = (data.tenants || []).map(x => ({ ...x, kind: 'tenant', key: `t${x.id}`, spaces: [] }));
+  const tenantById = new Map(tenants.map(x => [x.id, x]));
+  for (const sp of spaces) { sp.tenant = tenantById.get(sp.tenant_id) || null; sp.tenant?.spaces.push(sp); }
   const nets = new Map();
   const stacks = new Map();
   for (const r of data.nets) {
@@ -91,10 +95,11 @@ function build(data) {
     locLinks.get(k).push(l.location_id);
   }
   const vrfs = new Map((data.vrfs || []).map(x => [x.id, { ...x }]));
+  const zones = new Map((data.zones || []).map(x => [x.id, { ...x }]));
   const seen = new Map((data.seen || []).map(x => [`${x.space_id}:${x.family}:${x.address}`, x]));
   CTX = {
     spaces, spaceById, nets, addrs, vlans, vlanGroups: data.vlan_groups || [], asns, asnLinks: data.asn_links || [], adSites,
-    locations, locLinks, vrfs, customFields: data.custom_fields || [], seen
+    locations, locLinks, vrfs, zones, tenants, tenantById, customFields: data.custom_fields || [], seen
   };
   return CTX;
 }
@@ -261,7 +266,8 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', t('Netze')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')], ['sync', t('Abgleich')]];
+  const MODES = [['nets', t('Netze')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+    ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
   const mainNets = h('div', { class: 'ipam-main' },
@@ -300,6 +306,7 @@ function createView(host, opts) {
       mainNets,
       mainOther));
   document.body.append(overlay);
+  queueMicrotask(() => applyTheme()); // nach dem Aufbau (Konstanten weiter unten)
   requestAnimationFrame(() => overlay.classList.add('show'));
 
   // ---------- Laden ----------
@@ -319,6 +326,7 @@ function createView(host, opts) {
     }
     if (firstLoad) {
       for (const s of model.spaces) { expanded.add(s.key); expanded.add(`f${s.id}-4`); expanded.add(`f${s.id}-6`); }
+      for (const tn of model.tenants) expanded.add(tn.key);
       firstLoad = false;
     }
     if (next) sel = next;
@@ -345,6 +353,7 @@ function createView(host, opts) {
   function resolve(s) {
     if (!s || !model) return null;
     if (s.type === 'space') return model.spaceById.get(s.id) || null;
+    if (s.type === 'tenant') return model.tenantById.get(s.id) || null;
     if (s.type === 'fam') {
       const space = model.spaceById.get(s.id);
       return space ? { kind: 'fam', space, v: s.v, key: `f${s.id}-${s.v}`, children: space.roots[s.v] } : null;
@@ -354,11 +363,13 @@ function createView(host, opts) {
   }
 
   const selFor = node => (node.kind === 'net' ? { type: 'net', id: node.id }
-    : node.kind === 'fam' ? { type: 'fam', id: node.space.id, v: node.v } : { type: 'space', id: node.id });
+    : node.kind === 'fam' ? { type: 'fam', id: node.space.id, v: node.v } : node.kind === 'tenant' ? { type: 'tenant', id: node.id } : { type: 'space', id: node.id });
 
   function revealSel() {
     const node = resolve(sel);
     if (!node) return;
+    const sp = node.kind === 'space' ? node : node.space;
+    if (sp?.tenant) expanded.add(sp.tenant.key);
     if (node.kind === 'net') {
       expanded.add(node.space.key);
       expanded.add(`f${node.space.id}-${node.family}`);
@@ -422,7 +433,7 @@ function createView(host, opts) {
     if (!hitList.length) { searchInfo.append(h('span', { class: 'muted' }, t('Nichts gefunden für „{0}“', query.trim()))); return; }
     searchInfo.append(
       h('span', {}, hitList.length === 1 ? t('1 Treffer') : t('{0}{1} Treffern', hitIndex >= 0 ? t('{0} von ', hitIndex + 1) : '', hitList.length)),
-      hitList.length > 1 ? h('span', { class: 'muted' }, t(' · Enter = nächster, Umschalt+Enter = vorheriger')) : null);
+      ...(hitList.length > 1 ? [h('span', { class: 'muted' }, t(' · Enter = nächster, Umschalt+Enter = vorheriger'))] : []));
   }
 
   function nextHit(dir = 1) {
@@ -437,6 +448,7 @@ function createView(host, opts) {
     hitList = computeHits();
     hitIndex = -1;
     for (const n of hitList.slice(0, 200)) {
+      if (n.space.tenant) expanded.add(n.space.tenant.key);
       expanded.add(n.space.key);
       expanded.add(`f${n.space.id}-${n.family}`);
       for (let p = n.parent; p; p = p.parent) expanded.add(p.key);
@@ -470,7 +482,7 @@ function createView(host, opts) {
   function row(node, depth, { label, sub, iconName, open, hit }) {
     const key = node.key;
     const isSel = (() => { const r = resolve(sel); return r && r.key === key; })();
-    const hasKids = node.kind === 'space' || node.children.length > 0;
+    const hasKids = node.kind === 'space' || (node.kind === 'tenant' ? node.spaces.length > 0 : node.children.length > 0);
     visible.push(node);
     return h('div', {
       class: `ipam-row${isSel ? ' sel' : ''}${hit ? ' hit' : ''} k-${node.kind}`,
@@ -500,22 +512,29 @@ function createView(host, opts) {
         if (open) walk(node.children, depth + 1);
       }
     };
-    for (const space of model?.spaces || []) {
+    const spaceRows = (space, d) => {
       const sOpen = expanded.has(space.key);
-      out.push(row(space, 0, { label: space.name, sub: space.count ? netCount(space.count) : '', iconName: space.is_template ? 'mdi-file-tree-outline' : 'mdi-earth', open: sOpen }));
-      if (!sOpen) continue;
+      out.push(row(space, d, { label: space.name, sub: space.count ? netCount(space.count) : '', iconName: space.is_template ? 'mdi-file-tree-outline' : 'mdi-earth', open: sOpen }));
+      if (!sOpen) return;
       for (const v of [4, 6]) {
         const roots = space.roots[v];
         const fam = { kind: 'fam', space, v, key: `f${space.id}-${v}`, children: roots };
         const fOpen = expanded.has(fam.key);
-        out.push(row(fam, 1, { label: t('IPv{0}', v), sub: roots.length ? '' : t('leer'), iconName: 'mdi-folder-outline', open: fOpen }));
-        if (fOpen) walk(roots, 2);
+        out.push(row(fam, d + 1, { label: t('IPv{0}', v), sub: roots.length ? '' : t('leer'), iconName: 'mdi-folder-outline', open: fOpen }));
+        if (fOpen) walk(roots, d + 2);
       }
+    };
+    // Mit Mandanten: Mandant → Bereiche; Bereiche ohne Mandant (und Vorlagen) folgen darunter
+    for (const tn of model?.tenants || []) {
+      const open = expanded.has(tn.key);
+      out.push(row(tn, 0, { label: tn.name, sub: tn.spaces.length === 1 ? t('1 Bereich') : t('{0} Bereiche', tn.spaces.length), iconName: 'mdi-domain', open }));
+      if (open) tn.spaces.forEach(sp => spaceRows(sp, 1));
     }
+    for (const space of model?.spaces || []) if (!space.tenant) spaceRows(space, 0);
     // Namen bündig in einer Spalte: breiteste sichtbare Adresse und tiefste Ebene bestimmen die Spalte
     const shownNets = visible.filter(n => n.kind === 'net');
     tree.style.setProperty('--lw', String(Math.min(26, Math.max(11, ...shownNets.map(n => n.network.length)))));
-    tree.style.setProperty('--maxd', String(Math.max(0, ...shownNets.map(n => n.depth + 2))));
+    tree.style.setProperty('--maxd', String(Math.max(0, ...shownNets.map(n => n.depth + 2 + (n.space.tenant ? 1 : 0)))));
     tree.replaceChildren(...out);
     clearBtn.hidden = !query;
   }
@@ -524,7 +543,7 @@ function createView(host, opts) {
     const node = resolve(sel);
     const idx = visible.findIndex(n => node && n.key === node.key);
     const go = i => { if (visible[i]) select(visible[i], { keepTab: false }); };
-    const kids = node?.kind === 'net' ? node.children : node?.kind === 'fam' ? node.children : node ? [1] : [];
+    const kids = node?.kind === 'net' ? node.children : node?.kind === 'fam' ? node.children : node?.kind === 'tenant' ? node.spaces : node ? [1] : [];
     switch (e.key) {
       case 'ArrowDown': e.preventDefault(); go(Math.min(visible.length - 1, idx + 1)); break;
       case 'ArrowUp': e.preventDefault(); go(Math.max(0, idx - 1)); break;
@@ -538,7 +557,7 @@ function createView(host, opts) {
         if (node && expanded.has(node.key)) { toggle(node.key, false); break; }
         const parent = node?.kind === 'net'
           ? (node.parent || visible.find(n => n.key === `f${node.space.id}-${node.family}`))
-          : node?.kind === 'fam' ? node.space : null;
+          : node?.kind === 'fam' ? node.space : node?.kind === 'space' ? node.tenant : null;
         if (parent) select(parent);
         break;
       }
@@ -561,11 +580,13 @@ function createView(host, opts) {
     const isNet = node?.kind === 'net';
     const gaps = isNet ? gapsOf(node) : [];
     return [
-      { label: t('Netz anlegen'), icon: 'mdi-plus-network-outline', key: t('Einfg'), on: !!node, run: () => netDialog({ context: node }) },
+      { label: t('Bereich anlegen …'), icon: 'mdi-earth-plus', on: node?.kind === 'tenant', optional: true, bar: false, run: () => spaceDialog(null, { tenant_id: node.id }) },
+      { label: t('Netz anlegen'), icon: 'mdi-plus-network-outline', key: t('Einfg'), on: !!node && node.kind !== 'tenant', run: () => netDialog({ context: node }) },
       { label: t('Aufteilen'), icon: 'mdi-call-split', on: isNet && node.prefix < node.fam.bits, run: () => splitDialog(node) },
       { label: t('Freie Bereiche anlegen'), icon: 'mdi-checkerboard-plus', on: isNet && gaps.length > 0, run: () => gapsDialog(node) },
       { label: t('Zusammenführen'), icon: 'mdi-call-merge', on: isNet && (node.children.length > 0 || !!node.parent), run: () => mergeFrom(node) },
       { label: t('Übergeordnetes Netz entfernen'), icon: 'mdi-arrow-collapse-left', on: isNet && node.children.length > 0, bar: false, run: () => removeParent(node) },
+      { label: t('Unternetze löschen …'), icon: 'mdi-delete-sweep-outline', on: isNet && node.children.length > 0, optional: true, bar: false, run: () => removeChildrenDialog(node) },
       { sep: true },
       { label: t('Adressen hinzufügen'), icon: 'mdi-plus-box-multiple-outline', on: isNet, run: () => addAddressesDialog(node) },
       { label: t('Nächste freie Adresse'), icon: 'mdi-ray-start-arrow', on: isNet, bar: false, run: () => nextFree(node) },
@@ -599,7 +620,8 @@ function createView(host, opts) {
       h('button', { class: 'ipam-tb icon-only', disabled: !hist.redo, title: hist.redo ? t('Wiederholen: {0} (Strg+Y)', trLabel(hist.redo.label) || t('Aktion')) : t('Nichts zum Wiederholen'), onclick: () => redo() }, icon('mdi-redo', 'Wiederholen', 'sm')),
       h('span', { class: 'tb-sep' }),
       ...(mode === 'nets' ? [
-        h('button', { class: 'ipam-tb', onclick: () => spaceDialog() }, icon('mdi-earth-plus', 'Bereich', 'sm'), h('span', {}, t('Bereich'))),
+        h('button', { class: 'ipam-tb', title: t('Mandant anlegen (z. B. Firma, Privat, Produktion)'), onclick: () => tenantDialog() }, icon('mdi-domain-plus', 'Mandant', 'sm'), h('span', {}, t('Mandant'))),
+        h('button', { class: 'ipam-tb', title: t('Bereich anlegen (eigenständiger Adressraum)'), onclick: () => { const n = resolve(sel); spaceDialog(null, { tenant_id: n?.kind === 'tenant' ? n.id : n?.space?.tenant_id ?? (n?.kind === 'space' ? n.tenant_id : null) }); } }, icon('mdi-earth-plus', 'Bereich', 'sm'), h('span', {}, t('Bereich'))),
         h('span', { class: 'tb-sep' })] : []),
       ...acts.map(a => btn(a)),
       h('span', { class: 'tb-space' }),
@@ -613,10 +635,13 @@ function createView(host, opts) {
   // Wird es eng, zuerst die Beschriftungen der Aktionen, dann alle ausblenden (Tooltips bleiben)
   function fitToolbar() {
     toolbar.classList.remove('compact', 'tight');
+    overlay.classList.remove('narrow');
     if (toolbar.scrollWidth > toolbar.clientWidth) toolbar.classList.add('compact');
     if (toolbar.scrollWidth > toolbar.clientWidth) toolbar.classList.add('tight');
+    // Immer noch zu eng: Ansichten und Knöpfe noch schmaler
+    if (toolbar.scrollWidth > toolbar.clientWidth) overlay.classList.add('narrow');
   }
-  new ResizeObserver(() => fitToolbar()).observe(toolbar);
+  new ResizeObserver(() => fitToolbar()).observe(overlay); // Fensterbreite, nicht die Leiste selbst (sonst Schleife)
 
   function goToNet(net) {
     mode = 'nets';
@@ -653,7 +678,7 @@ function createView(host, opts) {
   // Was ein Netz ohne eigenen Wert bekäme
   const inheritText = (node, key) => {
     const up = parentOf(node) ? inherited(parentOf(node), key) : { id: null };
-    return up.id ? `erben: ${refName(key, up.id)}` : t('keine');
+    return up.id ? t('erben: {0}', refName(key, up.id)) : t('keine');
   };
   // Anzeige mit Herkunft, z. B. „AS65010 · Madrid (von Standort Madrid)“
   const refText = (node, key) => {
@@ -672,7 +697,7 @@ function createView(host, opts) {
   const locNames = ids => ids.map(id => refName('location_id', id)).join(' + ');
   function locText(eff, long = true) {
     if (eff.mode === 'single') return refName('location_id', eff.id);
-    if (eff.mode === 'multi') return long ? `mehrere: ${locNames(eff.ids)}` : eff.ids.map(locShort).join('+');
+    if (eff.mode === 'multi') return long ? t('mehrere: {0}', locNames(eff.ids)) : eff.ids.map(locShort).join('+');
     if (eff.mode === 'none') return t('kein Standort (Transit)');
     return '';
   }
@@ -684,10 +709,10 @@ function createView(host, opts) {
     const up = parentOf(item) ? effLocation(parentOf(item)) : { mode: null };
     const cur = locValue(item);
     return [
-      ['', up.mode ? `erben: ${locText(up, false)}` : t('nicht zugeordnet')],
+      ['', up.mode ? t('erben: {0}', locText(up, false)) : t('nicht zugeordnet')],
       ...refOptions('location_id'),
       ['none', t('kein Standort (Transit)')],
-      [cur.startsWith('multi:') ? cur : 'multi', cur.startsWith('multi:') ? `mehrere: ${locNames(cur.slice(6).split(',').map(Number))}` : t('mehrere Standorte …')]
+      [cur.startsWith('multi:') ? cur : 'multi', cur.startsWith('multi:') ? t('mehrere: {0}', locNames(cur.slice(6).split(',').map(Number))) : t('mehrere Standorte …')]
     ];
   }
   // Mehrere Standorte (Linknetz zwischen Standorten, Anycast)
@@ -712,7 +737,7 @@ function createView(host, opts) {
         const preset = s.value.startsWith('multi:') ? s.value.slice(6).split(',').map(Number) : [];
         multiLocDialog(t('Standorte für {0}', item.address || `${item.network || ''}/${item.prefix || ''}`), preset, ids => {
           const v = `multi:${ids.join(',')}`;
-          if (![...s.options].some(o => o.value === v)) s.append(h('option', { value: v }, `mehrere: ${locNames(ids)}`));
+          if (![...s.options].some(o => o.value === v)) s.append(h('option', { value: v }, t('mehrere: {0}', locNames(ids))));
           s.value = v;
           last = v;
           onPick(locBody(v));
@@ -756,6 +781,8 @@ function createView(host, opts) {
         title: t('{0}: {1}{2} · gilt für alles darunter, solange dort nichts anderes gesetzt ist', REFS[key], refName(key, node[key], true), ov ? t(' – überschreibt {0} von {1}', refName(key, ov.id), fromLabel(ov.from)) : '')
       }, TAG_SHORT[key]));
     }
+    const z = node.kind === 'net' ? zoneOf(node.zone_id) : null;
+    if (z) tags.push(h('span', { class: 'tree-tag k-zone', style: z.color ? { borderColor: z.color, color: z.color } : {}, title: t('Sicherheitszone {0}', z.name) }, z.name.slice(0, 8)));
     return tags.length ? h('span', { class: 'tree-tags' }, tags) : null;
   }
 
@@ -778,6 +805,29 @@ function createView(host, opts) {
     return h('td', {}, s);
   }
 
+  // --- Sicherheitszone (keine oder genau eine, wird nicht vererbt) ---
+  const zoneOf = id => (id ? model.zones.get(id) || null : null);
+  const zoneOptions = () => [...model.zones.values()].map(z => [String(z.id), z.level ? `${z.name} (${z.level})` : z.name]);
+  const zoneDot = z => h('span', { class: 'zone-dot', style: { background: z?.color || 'var(--muted)' } });
+  function zoneSelect(n) {
+    return selectEl([['', t('keine Zone')], ...zoneOptions()], String(n?.zone_id ?? ''));
+  }
+  function zoneCell(n) {
+    const z = zoneOf(n.zone_id);
+    const s = zoneSelect(n);
+    s.className = `ref-sel zone-sel${z ? '' : ' inherited'}`;
+    if (z?.color) s.style.borderLeft = `3px solid ${z.color}`;
+    s.title = z ? t('Sicherheitszone {0}{1}', z.name, z.level ? ` · ${z.level}` : '') : t('Keiner Sicherheitszone zugeordnet');
+    s.addEventListener('click', e => e.stopPropagation());
+    s.addEventListener('change', async () => {
+      try {
+        applyLocal('nets', [await api('PUT', `${API}/nets/${n.id}`, { zone_id: s.value ? Number(s.value) : null })]);
+        render();
+      } catch (err) { toast(err.message, 'error'); s.value = String(n.zone_id ?? ''); }
+    });
+    return h('td', {}, s);
+  }
+
   // --- Eigene Felder ---
   const cfFor = kind => model.customFields.filter(f => f.target === 'both' || f.target === kind);
   const CF_TYPE = { text: t('Text'), number: t('Zahl'), date: t('Datum'), select: t('Auswahl') };
@@ -794,7 +844,7 @@ function createView(host, opts) {
     return cfFor(kind).map(f => {
       const own = item?.cf?.[f.key] ?? '';
       const r = item ? cfValue(item, f) : { value: '' };
-      const ph = !own && r.value ? `erbt: ${r.value}` : f.type === 'date' ? t('JJJJ-MM-TT') : '';
+      const ph = !own && r.value ? t('erbt: {0}', r.value) : f.type === 'date' ? t('JJJJ-MM-TT') : '';
       const el = f.type === 'select'
         ? selectEl([['', ph || '–'], ...f.options.split(',').map(o => o.trim()).filter(Boolean).map(o => [o, o])], own)
         : input(own, { type: f.type === 'date' ? 'date' : f.type === 'number' ? 'number' : 'text', placeholder: ph });
@@ -817,7 +867,7 @@ function createView(host, opts) {
     h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText,
     API, REG_STATUS, REG_STATUS_CLASS,
     model: () => model, act, reload, gridTable, editCell, statusCell, footer, field, input, selectEl, menuAt, showMenu, goToNet,
-    customizeColumns: kind => customizeColumns(kind), inherited, effLocation, goToSpace, refName, refOptions, locText, fromLabel,
+    customizeColumns: kind => customizeColumns(kind), inherited, effLocation, goToSpace, refName, refOptions, locText, fromLabel, zoneDot, setMode: m => setMode(m),
     templateSpaceIds: () => new Set(model.spaces.filter(sp => sp.is_template).map(sp => sp.id))
   }));
 
@@ -1071,7 +1121,8 @@ function createView(host, opts) {
       { label: t('Export alle Netze'), icon: 'mdi-file-delimited-outline', run: () => dl('nets') },
       { label: t('Export alle Adressen'), icon: 'mdi-file-delimited-outline', run: () => dl('addresses') },
       { sep: true },
-      { label: t('Eigene Felder …'), icon: 'mdi-form-textbox', run: () => getRegistryUI().fieldsDialog() },
+      { label: t('Attribute (eigene Felder) …'), icon: 'mdi-form-textbox', run: () => setMode('fields') },
+      { label: t('Einstellungen: Farbthema, Dichte, Seitengröße'), icon: 'mdi-palette-outline', run: () => settingsDialog() },
       { label: t('Integrationen und Zeitpläne …'), icon: 'mdi-sync', run: () => setMode('sync') },
       { sep: true },
       { label: t('Protokoll'), icon: 'mdi-history', run: () => logDialog() }
@@ -1087,7 +1138,8 @@ function createView(host, opts) {
 
   function showMenu(x, y, items) {
     closeMenu();
-    const list = items.filter((a, i, arr) => !(a.sep && (i === 0 || arr[i - 1].sep)));
+    // Einträge, die nur in bestimmten Fällen passen (optional), ausblenden statt ausgegraut zeigen
+    const list = items.filter(a => !(a.optional && a.on === false)).filter((a, i, arr) => !(a.sep && (i === 0 || arr[i - 1].sep || i === arr.length - 1)));
     menu = h('div', { class: 'ipam-menu glass', onmousedown: e => e.stopPropagation() },
       list.map(a => (a.sep ? h('div', { class: 'menu-sep' }) : h('button', {
         class: `menu-item${a.danger ? ' danger' : ''}`, disabled: a.on === false,
@@ -1122,9 +1174,11 @@ function createView(host, opts) {
 
   function breadcrumb(node) {
     const parts = [];
+    if (node.kind === 'tenant') parts.push(h('button', { class: 'crumb', onclick: () => select(node) }, node.name));
     const space = node.kind === 'space' ? node : node.space;
-    parts.push(h('button', { class: 'crumb', onclick: () => select(space) }, space.name));
-    if (node.kind !== 'space') {
+    if (space?.tenant) parts.push(h('button', { class: 'crumb', onclick: () => select(space.tenant) }, space.tenant.name));
+    if (space) parts.push(h('button', { class: 'crumb', onclick: () => select(space) }, space.name));
+    if (node.kind !== 'space' && node.kind !== 'tenant') {
       const v = node.kind === 'fam' ? node.v : node.family;
       parts.push(h('button', { class: 'crumb', onclick: () => select({ kind: 'fam', space, v, key: `f${space.id}-${v}`, children: space.roots[v] }) }, t('IPv{0}', v)));
     }
@@ -1150,14 +1204,15 @@ function createView(host, opts) {
       get moreFields() { return [['location', t('Interface/Ort')], ...cfFor('nets').map(f => [`cf:${f.key}`, f.name])]; },
       get copy() {
         return [['name', t('Name')], ['status', t('Status')], ['vlan_id', t('VLAN-ID')], ['vlan_name', t('VLAN-Name')], ['location_ref', t('Standort')], ['location', t('Interface/Ort')],
-          ['description', t('Beschreibung')], ['vlan_group_id', t('VLAN-Gruppe')], ['asn_id', 'ASN'], ['ad_site_id', t('AD-Site')], ['vrf_id', 'VRF'],
+          ['description', t('Beschreibung')], ['vlan_group_id', t('VLAN-Gruppe')], ['asn_id', 'ASN'], ['ad_site_id', t('AD-Site')], ['vrf_id', 'VRF'], ['zone_id', t('Zone')],
           ...cfFor('nets').map(f => [`cf:${f.key}`, f.name])];
       },
       copyDefault: ['status', 'vlan_id', 'vlan_name', 'location_ref', 'location', 'vlan_group_id', 'asn_id', 'ad_site_id', 'vrf_id'],
       attrs: ['name', 'description', 'status', 'vlan_id', 'vlan_tpl', 'vlan_name', 'location', 'gateway', 'vlan_group_id', 'asn_id', 'ad_site_id',
-        'vrf_id', 'location_id', 'loc_mode', 'custom', 'origin_id', 'edges_usable', 'updated_at'],
+        'vrf_id', 'location_id', 'loc_mode', 'custom', 'origin_id', 'edges_usable', 'zone_id', 'updated_at'],
       refs: ['vlan_group_id', 'asn_id', 'ad_site_id', 'vrf_id'],
       loc: true,
+      zone: true,
       label: n => `${n.network}/${n.prefix}`,
       find: id => model.nets.get(id),
       word: [1, t('Netz'), t('Netze')]
@@ -1200,9 +1255,9 @@ function createView(host, opts) {
     edit: ['asn', 'name', 'description'],
     mono: ['asn'],
     fields: [['name', t('Name')], ['description', t('Beschreibung')]],
-    copy: [['name', t('Name')], ['status', t('Status')], ['description', t('Beschreibung')]],
-    copyDefault: ['status', 'description'],
-    attrs: ['asn', 'name', 'description', 'status', 'updated_at'],
+    copy: [['name', t('Name')], ['status', t('Status')], ['description', t('Beschreibung')], ['stages', t('Stages')]],
+    copyDefault: ['status', 'description', 'stages'],
+    attrs: ['asn', 'name', 'description', 'status', 'stages', 'updated_at'],
     label: a => `AS${a.asn}`,
     find: id => model.asns.get(id),
     word: [1, 'ASN', t('ASNs')]
@@ -1234,6 +1289,19 @@ function createView(host, opts) {
     label: x => x.name,
     find: id => model.locations.get(id),
     word: [1, t('Standort'), t('Standorte')]
+  };
+  GRID.zones = {
+    endpoint: 'zones',
+    statuses: {},
+    edit: ['name', 'level', 'description', 'color'],
+    mono: ['color'],
+    fields: [['level', t('Stufe')], ['description', t('Beschreibung')]],
+    copy: [['level', t('Stufe')], ['color', t('Farbe')], ['description', t('Beschreibung')]],
+    copyDefault: ['level', 'color'],
+    attrs: ['name', 'level', 'color', 'description', 'updated_at'],
+    label: x => x.name,
+    find: id => model.zones.get(id),
+    word: [1, t('Zone'), t('Zonen')]
   };
   GRID.vrfs = {
     endpoint: 'vrfs',
@@ -1288,6 +1356,8 @@ function createView(host, opts) {
     const cur = fieldValue(item, field);
     const old = cur === null || cur === undefined ? '' : String(cur);
     const inp = h('input', { type: 'text', class: `cell-input${GRID[kind].mono.includes(field) ? ' mono' : ''}`, value: old, spellcheck: false });
+    const row = td.closest('tr');
+    if (row) { markActive(row, pickedFor, item.id); row.classList.add('editing-row'); }
     td.classList.add('editing');
     td.append(inp);
     inp.focus();
@@ -1305,11 +1375,19 @@ function createView(host, opts) {
         }
       }
       const fresh = editCell(item, field, kind);
+      td.closest('tr')?.classList.remove('editing-row');
       td.replaceWith(fresh);
       if (move) moveEdit(fresh, move);
     };
+    // Enter/↓ nächste Zeile, ↑ vorherige, Tab/→ (am Textende) nächstes Feld, Umschalt+Tab/← (am Textanfang) vorheriges
     inp.addEventListener('keydown', e => {
+      const atStart = inp.selectionStart === 0 && inp.selectionEnd === 0;
+      const atEnd = inp.selectionStart === inp.value.length && inp.selectionEnd === inp.value.length;
       if (e.key === 'Enter') { e.preventDefault(); finish(true, e.shiftKey ? 'up' : 'down'); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); finish(true, 'down'); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); finish(true, 'up'); }
+      else if (e.key === 'ArrowRight' && atEnd) { e.preventDefault(); finish(true, 'next'); }
+      else if (e.key === 'ArrowLeft' && atStart) { e.preventDefault(); finish(true, 'prev'); }
       else if (e.key === 'Tab') { e.preventDefault(); finish(true, e.shiftKey ? 'prev' : 'next'); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
     });
@@ -1348,10 +1426,11 @@ function createView(host, opts) {
   // Sammelleiste: zeigt gemeinsame Werte, „unterschiedlich“ bei abweichenden; nur geänderte Felder werden gespeichert
   // Welche Spalte welches Feld bearbeitet (für die Bearbeitungszeile über den Spalten)
   const BULK_COLS = {
-    nets: { name: 'name', status: 'status', vid: 'vlan_id', vname: 'vlan_name', locobj: 'location_ref', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vrf: 'vrf_id', loc: 'location' },
+    nets: { name: 'name', status: 'status', vid: 'vlan_id', vname: 'vlan_name', locobj: 'location_ref', zone: 'zone_id', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vrf: 'vrf_id', loc: 'location' },
+    zones: { level: 'level', desc: 'description', zcolor: 'color' },
     addresses: { host: 'hostname', mac: 'mac', desc: 'description', astatus: 'status', aloc: 'location_ref' },
     vlans: { name: 'name', desc: 'description', vstatus: 'status' },
-    asns: { name: 'name', desc: 'description', vstatus: 'status' },
+    asns: { name: 'name', desc: 'description', vstatus: 'status', stages: 'stages' },
     sites: { desc: 'description', sloc: 'location', vstatus: 'status' },
     locations: { code: 'code', laddr: 'address', contact: 'contact', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vstatus: 'status' },
     vrfs: { rti: 'rt_import', rte: 'rt_export', desc: 'description', vstatus: 'status' }
@@ -1397,8 +1476,11 @@ function createView(host, opts) {
     // Alle Felder, die sich gemeinsam ändern lassen
     const controls = new Map();
     const labels = new Map();
-    controls.set('status', choice('status', Object.entries(cfg.statuses)));
-    labels.set('status', 'Status');
+    if (Object.keys(cfg.statuses).length) {
+      controls.set('status', choice('status', Object.entries(cfg.statuses)));
+      labels.set('status', t('Status'));
+    }
+    if (cfg.zone) { controls.set('zone_id', choice('zone_id', [['', t('keine Zone')], ...zoneOptions()])); labels.set('zone_id', t('Zone')); }
     for (const [f, label] of [...cfg.fields, ...(cfg.moreFields || [])]) { controls.set(f, textInput(f)); labels.set(f, label); }
     for (const key of cfg.refs || []) { controls.set(key, choice(key, [['', t('erben / keine')], ...refOptions(key)])); labels.set(key, REFS[key]); }
     if (cfg.loc) {
@@ -1408,7 +1490,7 @@ function createView(host, opts) {
         locSel.value = locSel.dataset.initial;
         multiLocDialog(t('Standorte für {0} {1}', chosen.length, cfg.word[2]), [], ids => {
           const v = `multi:${ids.join(',')}`;
-          locSel.append(h('option', { value: v }, `mehrere: ${locNames(ids)}`));
+          locSel.append(h('option', { value: v }, t('mehrere: {0}', locNames(ids))));
           locSel.value = v;
           locSel.classList.add('dirty');
         });
@@ -1425,7 +1507,7 @@ function createView(host, opts) {
         changes++;
         chosen.forEach((n, i) => {
           if (f === 'location_ref') Object.assign(items[i], locBody(el.value));
-          else if (f in REFS || (cfg.refs || []).includes(f)) items[i][f] = el.value ? Number(el.value) : null;
+          else if (f in REFS || (cfg.refs || []).includes(f) || f === 'zone_id') items[i][f] = el.value ? Number(el.value) : null;
           else if (el.tagName === 'SELECT') items[i][f] = el.value;
           else items[i][f] = expandPattern(el.value.trim(), n, i);
         });
@@ -1519,8 +1601,9 @@ function createView(host, opts) {
     if (f === 'location_ref') {
       if (!v) return t('erben');
       if (v === 'none') return t('kein Standort (Transit)');
-      return String(v).startsWith('multi:') ? `mehrere: ${locNames(String(v).slice(6).split(',').map(Number))}` : refName('location_id', Number(v));
+      return String(v).startsWith('multi:') ? t('mehrere: {0}', locNames(String(v).slice(6).split(',').map(Number))) : refName('location_id', Number(v));
     }
+    if (f === 'zone_id') return v ? zoneOf(Number(v))?.name || '?' : t('keine Zone');
     if (v === '' || v === null || v === undefined) return f in REFS ? t('erben') : t('leer');
     return f === 'status' ? GRID[kind].statuses[v] : f in REFS ? refName(f, Number(v), true) : String(v);
   };
@@ -1581,40 +1664,200 @@ function createView(host, opts) {
   let pickedFor = null;
 
   // Gemeinsamer Tabellenaufbau. cols: [{ head, cls, col, cell(item) }]; extraRows: z. B. freie Lücken
-  function gridTable({ kind, list, ownerKey, cols: allCols, extraRows = [], rowClass = () => '', rowMenu = () => [] }) {
+  // ---------- Tabellen: Filter, Sortierung, Seiten ----------
+
+  const PAGE_KEY = 'leitstand.ipam.pagesize';
+  const THEME_KEY = 'leitstand.ipam.theme';
+  const DENSE_KEY = 'leitstand.ipam.dense';
+  // Gedämpfte Farbthemen: [id, Name, Hintergrund, Text, Akzent]
+  const THEMES = () => [
+    ['', t('Leitstand (Standard)'), '#14181f', '#dde2e8', '#8ea3c0'],
+    ['graphite', t('Graphit'), '#18191b', '#e1e2e4', '#a3a8b0'],
+    ['midnight', t('Mitternacht'), '#0e1320', '#dbe3f0', '#7f9cc9'],
+    ['forest', t('Wald'), '#111815', '#dde6df', '#8fb39a'],
+    ['sand', t('Sand'), '#1b1713', '#ebe3d8', '#c4a67e'],
+    ['plum', t('Pflaume'), '#18131d', '#e6dfec', '#b39ac4'],
+    ['contrast', t('Hoher Kontrast'), '#08090b', '#ffffff', '#9fc3ff']
+  ];
+  const loadPref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+  function applyTheme() {
+    const theme = loadPref(THEME_KEY, '');
+    overlay.className = overlay.className.split(' ').filter(c => !c.startsWith('theme-') && c !== 'dense').join(' ');
+    if (theme) overlay.classList.add(`theme-${theme}`);
+    if (loadPref(DENSE_KEY, '0') === '1') overlay.classList.add('dense');
+  }
+  const PAGE_SIZES = [256, 512, 1024, 2048, 4096, 8192];
+  const pageSize = () => { try { return Number(localStorage.getItem(PAGE_KEY)) || 4096; } catch { return 4096; } };
+  const views = new Map(); // je Tabellenart: Filter, Sortierung, Seite
+  const viewOf = kind => {
+    if (!views.has(kind)) views.set(kind, { q: '', status: new Set(), ping: '', dns: '', sort: null, page: 0 });
+    return views.get(kind);
+  };
+  const STATUS_ORDER = { free: 0, planned: 1, reserved: 2, assigned: 3, used: 3, dhcp: 4, active: 0, deprecated: 3 };
+  const seenAt = a => { const x = model.seen.get(`${a.space_id}:${a.family}:${a.address}`); return [x?.last_seen, a.ping_ok === 1 ? a.ping_at : null].filter(Boolean).sort().pop() || ''; };
+  // Sortierwert einer Spalte: Netze/Adressen numerisch, sonst Feldwert bzw. Anzeigename
+  function sortValue(kind, col, item) {
+    if (col === 'net') return item.n;
+    if (col === 'addr') return item.v;
+    if (col === 'size') return item.size;
+    if (col === 'use' && kind === 'nets') return usage(item).pct;
+    if (col === 'ping') return item.ping_ok === 1 ? item.ping_ms ?? 0 : item.ping_ok === 0 ? 1e9 : 2e9;
+    if (col === 'dns') return item.dns_name || '';
+    if (col === 'seen') return seenAt(item);
+    if (['status', 'astatus', 'vstatus'].includes(col)) return STATUS_ORDER[item.status] ?? 9;
+    if (col === 'vid') return item.vid ?? item.vlan_id ?? null;
+    if (col === 'asn' && kind === 'asns') return item.asn;
+    if (col === 'locobj' || col === 'aloc') return locText(effLocation(item)) || '';
+    if (col === 'zone') return zoneOf(item.zone_id)?.name || '';
+    if (col === 'stages') return item.stages || '';
+    if (col === 'ups' || col === 'peers' || col === 'behind') {
+      const ls = model.asnLinks.filter(l => (col === 'ups' ? l.asn_id === item.id && l.kind === 'transit' : col === 'behind' ? l.upstream_id === item.id && l.kind === 'transit'
+        : l.kind === 'peering' && (l.asn_id === item.id || l.upstream_id === item.id)));
+      return col === 'behind' ? ls.length : ls.map(l => model.asns.get(l.asn_id === item.id ? l.upstream_id : l.asn_id)?.asn).sort().join(',');
+    }
+    if (col === 'znets') return [...model.nets.values()].filter(n => n.zone_id === item.id).length;
+    const f = bulkFieldOf(kind, col);
+    if (f) {
+      if (f in REFS) return refName(f, inherited(item, f).id) || '';
+      if (f.startsWith('cf:')) return cfValue(item, cfFor(kind).find(x => `cf:${x.key}` === f) || { key: f.slice(3) }).value || '';
+      return fieldValue(item, f) ?? '';
+    }
+    return item[col] ?? item.name ?? '';
+  }
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  function compare(a, b) {
+    const empty = v => v === null || v === undefined || v === '';
+    if (empty(a) && empty(b)) return 0;
+    if (empty(a)) return 1; // Leere immer ans Ende
+    if (empty(b)) return -1;
+    if (typeof a === 'bigint' || typeof b === 'bigint' || (typeof a === 'number' && typeof b === 'number')) return a < b ? -1 : a > b ? 1 : 0;
+    return collator.compare(String(a), String(b));
+  }
+  // Volltext über die Werte eines Eintrags (inkl. eigener Felder und Standort)
+  function matches(item, q) {
+    const parts = [item.network ? `${item.network}/${item.prefix}` : '', item.address || ''];
+    for (const v of Object.values(item)) if (typeof v === 'string' || typeof v === 'number') parts.push(v);
+    parts.push(...Object.values(item.cf || {}));
+    if (item.kind === 'net' || item.kind === 'addr') parts.push(locText(effLocation(item)));
+    if (item.asn) parts.push(`AS${item.asn}`);
+    return parts.join(' ').toLowerCase().includes(q);
+  }
+
+  // Netz- bzw. Adress-Spalte so breit wie die längste Adresse
+  const addrWidth = (list, kind) => {
+    const len = Math.max(9, ...list.map(x => (kind === 'nets' ? x.network : x.address)?.length || 0));
+    return `${Math.ceil(len * 8.4) + (kind === 'nets' ? 58 : 22)}px`;
+  };
+
+  function gridTable({ kind, list: fullList, ownerKey, cols: allCols, extraRows = [], rowClass = () => '', rowMenu = () => [] }) {
     const defaults = hiddenDefaults(kind);
     const cols = arrange(`table-${kind}`, allCols.map(c => ({ ...c, id: c.col, hidden: defaults.get(c.col) })));
     const key = `${kind}:${ownerKey}`;
-    if (pickedFor !== key) { picked.clear(); pickedFor = key; }
-    for (const id of [...picked]) if (!list.some(n => n.id === id)) picked.delete(id);
+    if (pickedFor !== key) { picked.clear(); pickedFor = key; viewOf(kind).page = 0; }
+    for (const id of [...picked]) if (!fullList.some(n => n.id === id)) picked.delete(id);
+    const view = viewOf(kind);
     const wrap = h('div', { class: 'net-table-block' });
+    const body = h('div', { class: 'grid-body' });
     let lastIndex = null;
+    let list = fullList;
     tableCtx = { kind, list, picked, active: activeRow.owner === key ? activeRow.id : null };
     const ctx = tableCtx;
     const fullMenu = item => [
       ...rowMenu(item),
       { sep: true },
       { label: t('Attribute kopieren'), icon: 'mdi-content-copy', key: t('Strg+C'), run: () => copyAttrs(item, kind) },
-      { label: picked.size ? t('Attribute in {0} ausgewählte einfügen …', picked.size) : t('Attribute einfügen …'), icon: 'mdi-content-paste', key: t('Strg+V'), on: clip?.kind === kind, run: () => pasteDialog(kind, picked.size ? list.filter(x => picked.has(x.id)) : [item]) }
+      { label: picked.size ? t('Attribute in {0} ausgewählte einfügen …', picked.size) : t('Attribute einfügen …'), icon: 'mdi-content-paste', key: t('Strg+V'), on: clip?.kind === kind, run: () => pasteDialog(kind, picked.size ? fullList.filter(x => picked.has(x.id)) : [item]) }
     ];
+
+    // Filterleiste (bleibt stehen, damit die Eingabe nicht den Fokus verliert)
+    const statuses = GRID[kind].statuses;
+    const qInput = input(view.q, { class: 'grid-filter', placeholder: t('Filtern …'), type: 'search' });
+    qInput.addEventListener('input', () => { view.q = qInput.value; view.page = 0; repaint(); });
+    const statusChips = h('div', { class: 'filter-chips' });
+    const paintChips = () => statusChips.replaceChildren(...Object.entries(statuses).map(([k, label]) => h('button', {
+      class: `chip${view.status.has(k) ? ' on' : ''}`,
+      onclick: () => { if (view.status.has(k)) view.status.delete(k); else view.status.add(k); view.page = 0; paintChips(); repaint(); }
+    }, label)));
+    paintChips();
+    const extraFilters = kind === 'addresses' ? [
+      selectEl([['', t('Ping: alle')], ['up', t('Ping: online')], ['down', t('Ping: offline')], ['none', t('Ping: ungeprüft')]], view.ping),
+      selectEl([['', t('DNS: alle')], ['name', t('DNS: mit Name')], ['noname', t('DNS: ohne Name')]], view.dns)
+    ] : [];
+    if (extraFilters.length) {
+      extraFilters[0].addEventListener('change', e => { view.ping = e.target.value; view.page = 0; repaint(); });
+      extraFilters[1].addEventListener('change', e => { view.dns = e.target.value; view.page = 0; repaint(); });
+    }
+    const countInfo = h('span', { class: 'muted small grid-count' });
+    const resetBtn = h('button', {
+      class: 'btn small-btn', onclick: () => {
+        view.q = ''; view.status.clear(); view.ping = ''; view.dns = ''; view.sort = null; view.page = 0;
+        qInput.value = ''; extraFilters.forEach(x => { x.value = ''; }); paintChips(); repaint();
+      }
+    }, t('Filter zurücksetzen'));
+    const filterBar = h('div', { class: 'grid-filterbar' }, qInput, statusChips, ...extraFilters, h('span', { class: 'tb-space' }), countInfo, resetBtn);
+
     const repaint = () => {
+      // Filtern (immer über die ganze Liste) und sortieren
+      const q = view.q.trim().toLowerCase();
+      list = fullList.filter(item => (!q || matches(item, q))
+        && (!view.status.size || view.status.has(item.status))
+        && (!view.ping || (view.ping === 'up' ? item.ping_ok === 1 : view.ping === 'down' ? item.ping_ok === 0 : item.ping_ok !== 0 && item.ping_ok !== 1))
+        && (!view.dns || (view.dns === 'name' ? !!item.dns_name : !item.dns_name)));
+      ctx.list = list;
+      const filtered = list.length !== fullList.length;
+      const sorted = view.sort && cols.some(c => c.col === view.sort.col);
+      let rows;
+      if (sorted) {
+        const dir = view.sort.dir === 'desc' ? -1 : 1;
+        rows = list.map(item => ({ item, v: sortValue(kind, view.sort.col, item) })).sort((a, b) => {
+          const c = compare(a.v, b.v);
+          return c === 0 ? 0 : (a.v === '' || a.v === null || b.v === '' || b.v === null) ? c : c * dir;
+        });
+      } else {
+        // Lücken/Netz- und Broadcast-Zeilen nur in der normalen Ansicht
+        rows = [...list.map(item => ({ item })), ...(filtered ? [] : extraRows)]
+          .sort((a, b) => { const x = a.sortKey ?? a.item.n ?? a.item.v; const y = b.sortKey ?? b.item.n ?? b.item.v; return x < y ? -1 : x > y ? 1 : 0; });
+      }
+      // Seiten
+      const size = pageSize();
+      const pages = Math.max(1, Math.ceil(rows.length / size));
+      view.page = Math.min(view.page, pages - 1);
+      const shown = pages > 1 ? rows.slice(view.page * size, (view.page + 1) * size) : rows;
+      countInfo.textContent = filtered ? t('{0} von {1}', num(list.length), num(fullList.length)) : t('{0} Einträge', num(fullList.length));
+      resetBtn.hidden = !filtered && !view.sort;
+
       const allBox = h('input', {
-        type: 'checkbox', title: t('Alle auswählen'),
-        checked: list.length > 0 && picked.size === list.length,
+        type: 'checkbox', title: filtered ? t('Alle gefilterten auswählen') : t('Alle auswählen'),
+        checked: list.length > 0 && list.every(n => picked.has(n.id)),
         onchange: e => { picked.clear(); if (e.target.checked) list.forEach(n => picked.add(n.id)); repaint(); }
       });
-      allBox.indeterminate = picked.size > 0 && picked.size < list.length;
-      const rows = [...list.map(item => ({ item })), ...extraRows]
-        .sort((a, b) => { const x = a.sortKey ?? a.item.n ?? a.item.v; const y = b.sortKey ?? b.item.n ?? b.item.v; return x < y ? -1 : x > y ? 1 : 0; });
-      const be = picked.size ? bulkEditor(kind, list, picked, repaint, cols) : null;
-      wrap.replaceChildren(...[
+      allBox.indeterminate = picked.size > 0 && !list.every(n => picked.has(n.id));
+      const be = picked.size ? bulkEditor(kind, fullList, picked, repaint, cols) : null;
+      const sortMark = c => (view.sort?.col === c.col ? (view.sort.dir === 'desc' ? ' ▼' : ' ▲') : '');
+      const pager = pages > 1 ? h('div', { class: 'pager' },
+        h('button', { class: 'btn small-btn', disabled: view.page === 0, onclick: () => { view.page = 0; repaint(); } }, '«'),
+        h('button', { class: 'btn small-btn', disabled: view.page === 0, onclick: () => { view.page--; repaint(); } }, '‹'),
+        h('span', { class: 'small' }, t('Seite {0} von {1} · {2} je Seite', view.page + 1, pages, num(size))),
+        h('button', { class: 'btn small-btn', disabled: view.page >= pages - 1, onclick: () => { view.page++; repaint(); } }, '›'),
+        h('button', { class: 'btn small-btn', disabled: view.page >= pages - 1, onclick: () => { view.page = pages - 1; repaint(); } }, '»')) : null;
+      body.replaceChildren(...[
         be?.bar,
         be?.more,
+        pager,
         h('div', { class: 'ipam-table-wrap' },
           h('table', { class: `ipam-table fixed t-${kind}` },
-            h('colgroup', {}, h('col', { class: 'c-pick' }), cols.map(c => h('col', { class: `c-${c.col}` }))),
+            h('colgroup', {}, h('col', { class: 'c-pick' }), cols.map(c => h('col', {
+              class: `c-${c.col}`, style: (c.col === 'net' && kind === 'nets') || (c.col === 'addr' && kind === 'addresses') ? { width: addrWidth(fullList, kind, extraRows) } : {}
+            }))),
             h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, allBox), cols.map(c => h('th', {
-              class: `${c.cls || ''} movable`, draggable: 'true', title: t('Ziehen zum Verschieben'),
+              class: `${c.cls || ''} movable sortable${view.sort?.col === c.col ? ' sorted' : ''}`, draggable: 'true',
+              title: t('Klick: sortieren (auf-/absteigend) · Ziehen: Spalte verschieben'),
+              onclick: () => {
+                const cur = view.sort?.col === c.col ? view.sort.dir : null;
+                view.sort = cur === null ? { col: c.col, dir: 'asc' } : cur === 'asc' ? { col: c.col, dir: 'desc' } : null;
+                view.page = 0;
+                repaint();
+              },
               ondragstart: e => { e.dataTransfer.setData('text/x-ipam-col', c.id); e.dataTransfer.effectAllowed = 'move'; },
               ondragover: e => { if (e.dataTransfer.types.includes('text/x-ipam-col')) { e.preventDefault(); e.currentTarget.classList.add('drop'); } },
               ondragleave: e => e.currentTarget.classList.remove('drop'),
@@ -1623,9 +1866,21 @@ function createView(host, opts) {
                 const from = e.dataTransfer.getData('text/x-ipam-col');
                 moveItem(`table-${kind}`, allCols.map(x => ({ id: x.col, hidden: defaults.get(x.col) })), from, c.id);
               }
-            }, c.head)))),
-            h('tbody', {}, be?.row, rows.map(r => {
-              if (r.cellFor) return h('tr', { class: r.cls || '' }, h('td', { class: 'pick' }), cols.map(c => r.cellFor(c.id)));
+            }, c.head, h('span', { class: 'sort-mark' }, sortMark(c)))))),
+            h('tbody', {}, be?.row, shown.map(r => {
+              if (r.cellFor) {
+                // Zelle mit colspan überdeckt die nächste Spalte; ist diese ausgeblendet, normal weiter
+                const cells = []; let skip = 0;
+                cols.forEach((c, i) => {
+                  if (skip) { skip--; return; }
+                  let td = r.cellFor(c.id);
+                  if (td === null) td = h('td', {});
+                  if (td.colSpan > 1 && cols[i + 1]?.col !== 'mac') td.colSpan = 1;
+                  if (td.colSpan > 1) skip = td.colSpan - 1;
+                  cells.push(td);
+                });
+                return h('tr', { class: r.cls || '' }, h('td', { class: 'pick' }), cells);
+              }
               const item = r.item;
               const idx = list.indexOf(item);
               const box = h('input', {
@@ -1644,23 +1899,70 @@ function createView(host, opts) {
               });
               const tr = h('tr', {
                 class: `row ${rowClass(item)}${picked.has(item.id) ? ' picked' : ''}${ctx.active === item.id ? ' active' : ''}`, dataset: { id: String(item.id) },
-                onmousedown: () => {
-                  ctx.active = item.id;
-                  activeRow = { owner: key, id: item.id };
-                  wrap.querySelectorAll('tr.active').forEach(x => x.classList.remove('active'));
-                  tr.classList.add('active');
-                },
+                onmousedown: () => markActive(tr, key, item.id),
                 oncontextmenu: e => { e.preventDefault(); showMenu(e.clientX, e.clientY, fullMenu(item)); }
               },
                 h('td', { class: 'pick', onclick: e => { if (e.target === e.currentTarget) box.click(); } }, box),
                 cols.map(c => c.cell(item)));
               return tr;
             })))),
-        extraRows.overflow ? h('div', { class: 'muted small' }, extraRows.overflow) : null
+        !shown.length && filtered ? h('div', { class: 'ipam-empty muted' }, t('Nichts in dieser Auswahl.')) : null,
+        pager && shown.length > 40 ? pager.cloneNode(true) : null,
+        extraRows.overflow && !filtered ? h('div', { class: 'muted small' }, extraRows.overflow) : null,
+        rows.length > 40 ? h('div', { class: 'jump-btns' },
+          h('button', { class: 'icon-btn', title: t('Ganz nach oben'), onclick: e => e.currentTarget.closest('.ipam-detail')?.scrollTo({ top: 0, behavior: 'smooth' }) }, '↑'),
+          h('button', { class: 'icon-btn', title: t('Ganz nach unten'), onclick: e => { const d = e.currentTarget.closest('.ipam-detail'); d?.scrollTo({ top: d.scrollHeight, behavior: 'smooth' }); } }, '↓')) : null
       ].filter(Boolean));
+      // Die zweite Seitenleiste (unten) braucht eigene Klick-Handler
+      const pagers = body.querySelectorAll('.pager');
+      if (pagers.length > 1) {
+        const btns = pagers[1].querySelectorAll('button');
+        const acts = [() => { view.page = 0; }, () => { view.page--; }, () => { view.page++; }, () => { view.page = pages - 1; }];
+        btns.forEach((b, i) => b.addEventListener('click', () => { acts[i](); repaint(); body.closest('.ipam-detail')?.scrollTo({ top: 0 }); }));
+      }
     };
+    wrap.append(fullList.length > 5 || view.q || view.status.size ? filterBar : h('span', { hidden: true }), body);
     repaint();
     return wrap;
+  }
+
+  // Einstellungen des Netzplans (pro Browser): Theme, Dichte, Seitengröße
+  function settingsDialog() {
+    const size = selectEl(PAGE_SIZES.map(n => [String(n), t('{0} Zeilen ({1})', num(n), `/${32 - Math.log2(n)}`)]), String(pageSize()));
+    const before = loadPref(THEME_KEY, '');
+    let theme = before;
+    const dense = h('input', { type: 'checkbox', checked: loadPref(DENSE_KEY, '0') === '1' });
+    const list = h('div', { class: 'theme-list' });
+    const paint = () => list.replaceChildren(...THEMES().map(([id, name, bg, fg, ac]) => h('button', {
+      type: 'button', class: `theme-card${id === theme ? ' on' : ''}`, style: { '--tb': bg, '--tt': fg, '--ta': ac },
+      onclick: () => { theme = id; try { localStorage.setItem(THEME_KEY, id); } catch { /* egal */ } applyTheme(); paint(); }
+    }, h('span', {}, name), h('span', { class: 'tc-bar' }, h('span', { style: { background: ac } }), h('span', { style: { background: fg, opacity: 0.6 } }), h('span', { style: { background: '#7aa37a' } }), h('span', { style: { background: '#c2ad83' } })))));
+    paint();
+    let saved = false;
+    const m = openModal({
+      title: t('Einstellungen'), wide: true,
+      // Abbrechen/Schließen: Theme-Vorschau zurücknehmen
+      onClose: () => { if (!saved) { try { localStorage.setItem(THEME_KEY, before); } catch { /* egal */ } applyTheme(); } },
+      body: h('div', {},
+        field(t('Farbthema'), list, t('Gilt nur für den Netzplan in diesem Browser. Vorschau sofort, Abbrechen stellt das vorherige wieder her.')),
+        h('label', { class: 'check-row' }, dense, h('span', {}, t('Kompakte Darstellung (mehr Zeilen auf einmal sichtbar)'))),
+        field(t('Seitenweise ab'), size, t('Tabellen mit mehr Einträgen werden auf Seiten verteilt. Filter und Suche wirken immer auf alle Einträge.')))
+    });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), () => {
+      saved = true;
+      try { localStorage.setItem(PAGE_KEY, size.value); localStorage.setItem(DENSE_KEY, dense.checked ? '1' : '0'); } catch { /* egal */ }
+      applyTheme();
+      m.close();
+      render();
+    })));
+  }
+
+  // Aktive Zeile (auch beim Bearbeiten) hervorheben
+  function markActive(tr, owner, id) {
+    if (tableCtx) tableCtx.active = id;
+    activeRow = { owner, id };
+    tr.closest('tbody')?.querySelectorAll('tr.active').forEach(x => x.classList.remove('active'));
+    tr.classList.add('active');
   }
 
   // Status-Auswahl in der Zeile: speichert sofort
@@ -1683,14 +1985,16 @@ function createView(host, opts) {
 
   // Spaltenköpfe je Tabelle (für „Spalten anpassen“; Reihenfolge = Standard). Dritter Wert true = anfangs ausgeblendet
   const COLUMN_HEADS = {
-    nets: [['net', t('Netz')], ['name', t('Name')], ['status', t('Status')], ['vid', t('VLAN-ID')], ['vname', t('VLAN-Name')], ['locobj', t('Standort')],
+    nets: [['net', t('Netz')], ['name', t('Name')], ['status', t('Status')], ['vid', t('VLAN-ID')], ['vname', t('VLAN-Name')], ['locobj', t('Standort')], ['zone', t('Zone')],
       ['vgrp', t('VLAN-Gruppe'), true], ['asn', 'ASN', true], ['site', t('AD-Site'), true], ['vrf', 'VRF', true], ['loc', t('Interface/Ort'), true],
       ['size', t('Größe')], ['use', t('Belegung')]],
     vlans: [['vid', t('VLAN-ID')], ['name', t('Name')], ['desc', t('Beschreibung')], ['group', t('Gruppe')], ['vstatus', t('Status')], ['vuse', t('Verwendung')]],
-    asns: [['asn', 'ASN'], ['name', t('Name')], ['desc', t('Beschreibung')], ['atype', t('Typ')], ['vstatus', t('Status')], ['ups', t('Upstreams')], ['behind', t('Dahinter')], ['anets', t('Netze')]],
+    asns: [['asn', 'ASN'], ['name', t('Name')], ['desc', t('Beschreibung')], ['atype', t('Typ')], ['stages', t('Stages')], ['vstatus', t('Status')], ['ups', t('Upstreams')], ['peers', t('Peers')],
+      ['behind', t('Dahinter')], ['anets', t('Netze')]],
     sites: [['name', t('Name')], ['desc', t('Beschreibung')], ['sloc', t('Standort')], ['vstatus', t('Status')], ['snets', t('Netze')], ['stotal', t('Gilt für')]],
     locations: [['name', t('Name')], ['code', t('Kürzel')], ['laddr', t('Adresse')], ['contact', t('Kontakt')], ['vgrp', t('VLAN-Gruppe')], ['asn', 'ASN'], ['site', t('AD-Site')],
       ['vstatus', t('Status')], ['lnets', t('Netze')], ['ltotal', t('Gilt für')]],
+    zones: [['name', t('Name')], ['zcolor', t('Farbe')], ['level', t('Stufe')], ['desc', t('Beschreibung')], ['znets', t('Netze')]],
     vrfs: [['name', t('Name')], ['rd', 'RD'], ['rti', t('RT Import')], ['rte', t('RT Export')], ['desc', t('Beschreibung')], ['vstatus', t('Status')], ['vnets', t('Netze')], ['conf', t('Überschneidungen')]],
     addresses: [['addr', t('Adresse')], ['host', t('Hostname')], ['mac', 'MAC'], ['desc', t('Beschreibung')], ['astatus', t('Status')], ['ping', t('Ping')], ['dns', t('DNS (aufgelöst)')],
       ['seen', t('Zuletzt gesehen')], ['aloc', t('Standort'), true]]
@@ -1701,7 +2005,7 @@ function createView(host, opts) {
   ];
   const COLUMN_TITLES = {
     nets: t('Spalten der Netz-Tabelle'), addresses: t('Spalten der Adress-Tabelle'), vlans: t('Spalten der VLAN-Tabelle'), asns: t('Spalten der ASN-Tabelle'),
-    sites: t('Spalten der AD-Site-Tabelle'), locations: t('Spalten der Standort-Tabelle'), vrfs: t('Spalten der VRF-Tabelle')
+    sites: t('Spalten der AD-Site-Tabelle'), locations: t('Spalten der Standort-Tabelle'), vrfs: t('Spalten der VRF-Tabelle'), zones: t('Spalten der Zonen-Tabelle')
   };
   const customizeColumns = kind => customizeDialog(`table-${kind}`, COLUMN_TITLES[kind], headsOf(kind));
   // Standardmäßig ausgeblendete Spalten aus der Spaltenliste übernehmen
@@ -1712,6 +2016,7 @@ function createView(host, opts) {
     if (!list.length && !gaps.length) return h('div', { class: 'ipam-empty muted' }, parent ? t('Noch keine Unternetze – mit „Aufteilen“ oder „Netz anlegen“ beginnen.') : t('Noch keine Netze – mit „Netz anlegen“ oder „Import“ beginnen.'));
     const extraRows = gaps.slice(0, 500).map(g => ({
       sortKey: g.network,
+      addrText: fmt(parent.fam, g.network),
       cls: 'gap',
       cellFor: id => {
         if (id === 'net') return h('td', {}, h('span', { class: 'pfx gap' }, String(g.prefix)), h('span', { class: 'mono' }, fmt(parent.fam, g.network)));
@@ -1733,6 +2038,7 @@ function createView(host, opts) {
         { head: t('VLAN-ID'), col: 'vid', cell: n => editCell(n, 'vlan_id', 'nets') },
         { head: t('VLAN-Name'), col: 'vname', cell: n => editCell(n, 'vlan_name', 'nets') },
         { head: t('Standort'), col: 'locobj', cell: n => locCell(n, 'nets') },
+        { head: t('Zone'), col: 'zone', cell: n => zoneCell(n) },
         { head: t('VLAN-Gruppe'), col: 'vgrp', cell: n => refCell(n, 'vlan_group_id') },
         { head: 'ASN', col: 'asn', cell: n => refCell(n, 'asn_id') },
         { head: t('AD-Site'), col: 'site', cell: n => refCell(n, 'ad_site_id') },
@@ -1765,10 +2071,10 @@ function createView(host, opts) {
   }
 
   function dnsCell(a) {
-    if (!a.dns_at) return h('td', { class: 'muted', title: t('Noch nicht geprüft') }, '–');
+    if (!a.dns_at) return h('td', { class: 'faint', title: t('Noch nicht geprüft') }, '–');
     const differs = a.dns_name && a.hostname && !a.dns_name.toLowerCase().startsWith(a.hostname.toLowerCase());
     return h('td', { class: `mono${differs ? ' dns-diff' : ''}`, title: t('{0} – aufgelöst {1} ({2}){3}', a.dns_name ? t('Reverse-DNS: {0}', a.dns_name) : t('Kein PTR-Eintrag'), ago(a.dns_at), when(a.dns_at), differs ? t(' · weicht vom Hostnamen ab') : '') },
-      a.dns_name || h('span', { class: 'muted' }, t('kein Name')));
+      a.dns_name || h('span', { class: 'faint' }, t('kein Name')));
   }
 
   // Von einer Integration (z. B. OPNsense) gesehen: Zeitpunkt, Quelle, MAC/Hostname laut Firewall
@@ -1952,8 +2258,10 @@ function createView(host, opts) {
       sortKey: v, cls: 'gap edge-row',
       cellFor: id => {
         if (id === 'addr') return h('td', { class: 'mono muted' }, fmtV4(v));
-        if (id === 'host') return h('td', { class: 'muted', title: t('Bei IPv4 bis /30 normalerweise nicht als Host-Adresse nutzbar') }, t('{0} – nicht nutzbar', label));
-        if (id === 'desc') return h('td', {}, h('button', { class: 'btn small-btn', title: t('Netz- und Broadcast-Adresse als normale Adressen nutzen, z. B. für NAT-Pools'), onclick: () => enableEdges(node) }, t('Nutzbar machen …')));
+        if (id === 'host') return h('td', { class: 'edge-cell', colspan: 2, title: t('Bei IPv4 bis /30 normalerweise nicht als Host-Adresse nutzbar') },
+          h('span', { class: 'muted' }, t('{0} – nicht nutzbar', label)),
+          h('button', { class: 'btn small-btn', title: t('Netz- und Broadcast-Adresse als normale Adressen nutzen, z. B. für NAT-Pools'), onclick: () => enableEdges(node) }, t('Nutzbar machen …')));
+        if (id === 'mac') return null;
         return h('td', {});
       }
     }));
@@ -1976,7 +2284,7 @@ function createView(host, opts) {
       ];
     items.push(['type', t('Adresstyp'), t(rangeLabel(fam, node.n))]);
     items.push(['vgroup', t('VLAN-Gruppe'), refText(node, 'vlan_group_id')], ['asn', 'ASN', refText(node, 'asn_id')], ['adsite', t('AD-Site'), refText(node, 'ad_site_id')],
-      ['standort', t('Standort'), locFull(node)], ['vrf', 'VRF', refText(node, 'vrf_id')],
+      ['standort', t('Standort'), locFull(node)], ['vrf', 'VRF', refText(node, 'vrf_id')], ['zone', t('Sicherheitszone'), zoneOf(node.zone_id)?.name || '–'],
       ...cfFor('nets').map(f => { const r = cfValue(node, f); return [`cf-${f.key}`, f.name, r.value ? `${r.value}${r.own ? '' : t(' (von {0})', fromLabel(r.from))}` : '–']; }));
     items.push(['changed', t('Geändert'), node.updated_at ? when(node.updated_at) : '–']);
     const all = items.map(([id, label, value]) => ({ id, head: label, value }));
@@ -2070,6 +2378,33 @@ function createView(host, opts) {
     const node = resolve(sel);
     if (!node) { detail.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Links einen Bereich oder ein Netz auswählen.'))); return; }
 
+    if (node.kind === 'tenant') {
+      const nets = node.spaces.reduce((n, sp) => n + sp.count, 0);
+      const addrs = node.spaces.reduce((n, sp) => n + sp.addrs.length, 0);
+      detail.replaceChildren(...[
+        breadcrumb(node),
+        h('div', { class: 'ipam-dhead' },
+          h('div', { class: 'ipam-dtitle' }, icon('mdi-domain', '', 'sm'), h('span', { class: 'dt-net' }, node.name), h('span', { class: 'dt-name' }, t('Mandant'))),
+          h('div', { class: 'net-chips' },
+            h('span', { class: 'chip' }, node.spaces.length === 1 ? t('1 Bereich') : t('{0} Bereiche', node.spaces.length)),
+            h('span', { class: 'chip' }, netCount(nets)),
+            h('span', { class: 'chip' }, t('{0} Adressen', addrs)),
+            h('button', { class: 'btn small-btn', onclick: () => tenantDialog(node) }, t('Bearbeiten')))),
+        node.description ? h('p', { class: 'ipam-desc' }, node.description) : null,
+        h('div', { class: 'ipam-tabbar' },
+          h('span', { class: 'section-title' }, t('Bereiche')),
+          h('span', { class: 'tb-space' }),
+          h('button', { class: 'btn small-btn', onclick: () => spaceDialog(null, { tenant_id: node.id }) }, t('Bereich anlegen …'))),
+        node.spaces.length
+          ? h('div', { class: 'tenant-spaces' }, node.spaces.map(sp => h('button', { class: 'tenant-space', onclick: () => select(sp) },
+            icon('mdi-earth', '', 'sm'), h('span', { class: 'ts-name' }, sp.name),
+            h('span', { class: 'muted small' }, netCount(sp.count)), h('span', { class: 'muted small' }, t('{0} Adressen', sp.addrs.length)),
+            sp.description ? h('span', { class: 'muted small ts-desc' }, sp.description) : null)))
+          : h('div', { class: 'ipam-empty muted' }, t('Noch keine Bereiche – „Bereich anlegen …“ oder einen vorhandenen Bereich bearbeiten und diesem Mandanten zuordnen.'))
+      ].filter(Boolean));
+      return;
+    }
+
     if (node.kind === 'space' || node.kind === 'fam') {
       const space = node.kind === 'space' ? node : node.space;
       const list = node.kind === 'space' ? [...space.roots[4], ...space.roots[6]] : space.roots[node.v];
@@ -2082,6 +2417,7 @@ function createView(host, opts) {
             h('span', { class: 'dt-net' }, node.kind === 'space' ? space.name : t('IPv{0}', node.v)),
             node.kind === 'fam' ? h('span', { class: 'dt-name' }, space.name) : null),
           h('div', { class: 'net-chips' },
+            space.tenant ? h('button', { class: 'chip', title: t('Mandant'), onclick: () => select(space.tenant) }, space.tenant.name) : null,
             h('span', { class: 'chip' }, netCount(space.count)),
             h('span', { class: 'chip' }, t('{0} IPv4-, {1} IPv6-Wurzelnetze', v4, v6)),
             h('span', { class: 'chip' }, t('{0} Adressen', space.addrs.length)),
@@ -2158,6 +2494,8 @@ function createView(host, opts) {
       else if (mode === 'sites') getRegistryUI().renderSites(mainOther);
       else if (mode === 'locations') getRegistryUI().renderLocations(mainOther);
       else if (mode === 'vrfs') getRegistryUI().renderVrfs(mainOther);
+      else if (mode === 'zones') getRegistryUI().renderZones(mainOther);
+      else if (mode === 'fields') getRegistryUI().renderFields(mainOther);
       else if (mode === 'sync') getSyncUI().then(ui => { if (mode === 'sync') ui.render(mainOther); });
       else getRegistryUI().renderAsns(mainOther);
     }
@@ -2199,8 +2537,25 @@ function createView(host, opts) {
 
   // ---------- Bereich ----------
 
-  function spaceDialog(space = null) {
+  function tenantDialog(tenant = null) {
+    const name = input(tenant?.name, { placeholder: t('z. B. Firma A, Privat, Produktion') });
+    const desc = h('textarea', { rows: 3 }, tenant?.description || '');
+    const save = () => act(
+      () => (tenant ? api('PUT', `${API}/tenants/${tenant.id}`, { name: name.value, description: desc.value }) : api('POST', `${API}/tenants`, { name: name.value, description: desc.value })),
+      tenant ? t('Mandant gespeichert') : t('Mandant angelegt'),
+      r => { modal.close(); expanded.add(`t${r.id}`); return { type: 'tenant', id: r.id }; });
+    const modal = openModal({
+      title: tenant ? t('Mandant bearbeiten') : t('Mandant anlegen'),
+      body: h('div', {}, field(t('Name'), name), field(t('Beschreibung'), desc, t('Ein Mandant fasst Bereiche zusammen, z. B. je Firma oder Umgebung. Darunter z. B. ein Bereich für private und einer für öffentliche Adressen.')))
+    });
+    modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Speichern'), save)));
+    name.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
+    setTimeout(() => name.focus(), 50);
+  }
+
+  function spaceDialog(space = null, preset = {}) {
     const name = input(space?.name, { placeholder: t('z. B. Zuhause, Firma, Test') });
+    const tenantSel = selectEl([['', t('– kein Mandant –')], ...model.tenants.map(x => [String(x.id), x.name])], String(space ? space.tenant_id ?? '' : preset.tenant_id ?? ''));
     const desc = h('textarea', { rows: 3 }, space?.description || '');
     const group = refSelect(space || { kind: 'space' }, 'vlan_group_id');
     const asn = refSelect(space || { kind: 'space' }, 'asn_id');
@@ -2209,13 +2564,15 @@ function createView(host, opts) {
     const vrf = refSelect(space || { kind: 'space' }, 'vrf_id');
     const values = () => ({
       name: name.value, description: desc.value, vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null,
-      location_id: loc.value || null, vrf_id: vrf.value || null
+      location_id: loc.value || null, vrf_id: vrf.value || null, tenant_id: tenantSel.value || null
     });
     const save = () => act(
       () => (space ? api('PUT', `${API}/spaces/${space.id}`, values()) : api('POST', `${API}/spaces`, values())),
       space ? t('Bereich gespeichert') : t('Bereich angelegt'),
       r => { modal.close(); return { type: 'space', id: r.id }; });
-    const modal = openModal({ title: space ? t('Bereich bearbeiten') : t('Bereich anlegen'), body: h('div', {}, field(t('Name'), name), field(t('Beschreibung'), desc, t('Ein Bereich ist ein eigenständiger Adressraum (wie „Autonomous Network“ in EasyIP) – Netze dürfen sich zwischen Bereichen überschneiden.')),
+    const modal = openModal({ title: space ? t('Bereich bearbeiten') : t('Bereich anlegen'), body: h('div', {}, field(t('Name'), name),
+      space?.is_template ? null : field(t('Mandant'), tenantSel),
+      field(t('Beschreibung'), desc, t('Ein Bereich ist ein eigenständiger Adressraum (wie „Autonomous Network“ in EasyIP) – Netze dürfen sich zwischen Bereichen überschneiden.')),
       h('div', { class: 'ipam-two' }, field(t('Standort'), loc), field('VRF', vrf)),
       h('div', { class: 'ipam-two' }, field(t('VLAN-Gruppe'), group), field('ASN', asn)),
       field(t('AD-Site'), site),
@@ -2230,7 +2587,7 @@ function createView(host, opts) {
     const space = node?.space || (context?.kind === 'space' ? context : context?.space) || model.spaces[0];
     if (!space) return spaceDialog();
     const firstGap = context?.kind === 'net' && !cidr ? gapsOf(context)[0] : null;
-    const spaceSel = selectEl(model.spaces.map(s => [String(s.id), s.name]), String(space.id));
+    const spaceSel = selectEl(model.spaces.map(s => [String(s.id), s.tenant ? `${s.tenant.name} / ${s.name}` : s.name]), String(space.id));
     const cidrIn = input(cidr || (firstGap ? cidrText(context.fam, firstGap.network, firstGap.prefix) : ''), { class: 'mono', placeholder: '192.168.10.0/24' });
     const cidrInfo = h('div', { class: 'help' });
     const name = input(node?.name, { placeholder: t('z. B. Home-1') });
@@ -2250,7 +2607,17 @@ function createView(host, opts) {
     let locPick = {};
     const locSel = locSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space, loc_mode: '', location_id: null }, b => { locPick = b; });
     const cfs = cfInputs(node, 'nets');
+    const zone = zoneSelect(node);
     const edges = h('input', { type: 'checkbox', checked: !!node?.edges_usable });
+    // Anlegen in einem Netz: statt einem Netz gleich mehrere Unternetze (wie „Aufteilen“)
+    const parentNet = !node && context?.kind === 'net' && context.prefix < context.fam.bits ? context : null;
+    const kindSel = parentNet ? selectEl([['single', t('Ein Netz')], ['all', t('Alle Unternetze einer Größe')], ['selected', t('Ausgewählte Unternetze')], ['enter', t('Unternetze eingeben')]], 'single') : null;
+    kindSel?.addEventListener('change', () => {
+      if (kindSel.value === 'single') return;
+      const v = values();
+      modal.close();
+      splitDialog(parentNet, { mode: kindSel.value, attrs: { name: v.name, description: v.description, vlan_id: v.vlan_id, vlan_name: v.vlan_name, zone_id: v.zone_id, vrf_id: v.vrf_id, ...locPick }, status: v.status });
+    });
     const edgesRow = h('label', { class: 'check-row' }, edges, h('span', {}, t('Netz- und Broadcast-Adresse nutzbar (z. B. NAT-Pool) – bei /31 und /32 sind ohnehin alle Adressen nutzbar')));
 
     const checkCidr = () => {
@@ -2281,7 +2648,7 @@ function createView(host, opts) {
       name: name.value, description: desc.value, status: status.value,
       vlan_id: vlanId.value, vlan_name: vlanName.value, location: location.value, gateway: gateway.value,
       vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null, vrf_id: vrf.value || null,
-      ...locPick, ...cfValues(cfs), edges_usable: edges.checked ? 1 : 0
+      ...locPick, ...cfValues(cfs), edges_usable: edges.checked ? 1 : 0, zone_id: zone.value ? Number(zone.value) : null
     });
     const save = () => act(
       () => (node
@@ -2292,12 +2659,14 @@ function createView(host, opts) {
 
     const left = h('div', { class: 'form-col' },
       node ? field(t('Netz'), h('div', { class: 'static mono' }, `${node.network}/${node.prefix}`))
-        : h('div', {}, model.spaces.length > 1 ? field(t('Bereich'), spaceSel) : null, field(t('Netz'), cidrIn), cidrInfo),
+        : h('div', {}, kindSel ? field(t('Art'), kindSel, t('Mehrere Unternetze von {0}/{1} auf einmal anlegen – wie „Aufteilen“.', parentNet.network, parentNet.prefix)) : null,
+          model.spaces.length > 1 ? field(t('Bereich'), spaceSel) : null, field(t('Netz'), cidrIn), cidrInfo),
       field(t('Name'), name), field(t('Beschreibung'), desc));
     const right = h('div', { class: 'form-col' },
       field(t('Status'), status.el),
       h('div', { class: 'ipam-two' }, field(t('VLAN-ID'), vlanId), field(t('VLAN-Name'), vlanName)),
       h('div', { class: 'ipam-two' }, field(t('Standort'), locSel), field('VRF', vrf)),
+      field(t('Sicherheitszone'), zone),
       h('details', { class: 'more-fields', open: !!(node && (node.vlan_group_id || node.asn_id || node.ad_site_id)) },
         h('summary', {}, t('VLAN-Gruppe, ASN, AD-Site (sonst vom Standort)')),
         h('div', { class: 'ipam-two' }, field(t('VLAN-Gruppe'), group), field('ASN', asn)),
@@ -2314,6 +2683,7 @@ function createView(host, opts) {
 
   function editNode(node) {
     if (node.kind === 'space') spaceDialog(node);
+    else if (node.kind === 'tenant') tenantDialog(node);
     else if (node.kind === 'net') netDialog({ node });
   }
 
@@ -2334,16 +2704,40 @@ function createView(host, opts) {
 
   // ---------- Aufteilen (EasyIP: Add Subnets) ----------
 
-  function splitDialog(node) {
+  function splitDialog(node, preset = {}) {
     const { fam } = node;
     const maxP = Math.min(fam.bits, node.prefix + 12);
     const def = Math.min(maxP, fam.v === 4 ? (node.prefix < 24 ? 24 : node.prefix + 1) : (node.prefix < 64 ? 64 : node.prefix + 1));
     let prefix = def;
-    let mode = 'all';
+    let mode = preset.mode || 'all';
     const checked = new Set();
     const modeSel = selectEl([['all', t('Alle Unternetze')], ['selected', t('Ausgewählte Unternetze')], ['enter', t('Unternetze eingeben')]], mode);
     const prefixSel = selectEl(prefixOptions(fam, node.prefix + 1, maxP), String(prefix));
-    const statusSel = selectEl(Object.entries(NET_STATUS), 'free');
+    const statusSel = selectEl(Object.entries(NET_STATUS), preset.status || 'free');
+    // Gemeinsame Angaben für alle neuen Unternetze
+    const pa = preset.attrs || {};
+    const cName = input(pa.name || '', { placeholder: t('z. B. Office-{n}') });
+    const cDesc = input(pa.description || '', { placeholder: 'optional' });
+    const cVlan = input(pa.vlan_id || '', { type: 'number', min: 1, max: 4094, placeholder: t('z. B. 110') });
+    const cStep = input('', { type: 'number', min: 0, max: 1000, placeholder: t('z. B. 10') });
+    const cVname = input(pa.vlan_name || '', { placeholder: t('z. B. Clients') });
+    const cZone = zoneSelect({ zone_id: pa.zone_id ?? null });
+    const cVrf = selectEl([['', inheritText({ kind: 'net', parent: node, space: node.space }, 'vrf_id')], ...refOptions('vrf_id')], String(pa.vrf_id ?? ''));
+    let cLoc = pa.location_ref !== undefined ? { location_ref: pa.location_ref, location_ids: pa.location_ids } : {};
+    const cLocSel = locSelect({ kind: 'net', parent: node, space: node.space, loc_mode: '', location_id: null }, b => { cLoc = b; });
+    if (pa.location_ref && !String(pa.location_ref).startsWith('multi')) cLocSel.value = String(pa.location_ref);
+    const anyCommon = () => !!(cName.value.trim() || cDesc.value.trim() || cVlan.value || cVname.value.trim() || cZone.value || cVrf.value || cLoc.location_ref);
+    const commonAttrs = () => (anyCommon() ? {
+      name: cName.value.trim(), description: cDesc.value.trim(), vlan_name: cVname.value.trim(),
+      ...(cVlan.value ? { vlan_id: cVlan.value, vlan_step: Number(cStep.value) || 0 } : {}),
+      zone_id: cZone.value ? Number(cZone.value) : null, vrf_id: cVrf.value ? Number(cVrf.value) : null, ...cLoc
+    } : null);
+    const common = h('details', { class: 'more-fields split-common', open: anyCommon() },
+      h('summary', {}, t('Gemeinsame Angaben für alle neuen Netze (optional)')),
+      h('div', { class: 'split-common-grid' },
+        field(t('Name'), cName, t('{n} = laufende Nummer (1, 2, 3 …)')), field(t('Beschreibung'), cDesc),
+        field(t('VLAN-ID (erstes Netz)'), cVlan), field(t('VLAN-ID erhöhen um'), cStep, t('je weiterem Netz, z. B. 110, 120, 130 …')),
+        field(t('VLAN-Name'), cVname), field(t('Standort'), cLocSel), field(t('Sicherheitszone'), cZone), field('VRF', cVrf)));
     const list = h('div', { class: 'split-list' });
     const info = h('div', {});
     const existing = new Set([...model.nets.values()].filter(n => n.space === node.space && n.family === node.family).map(n => `${n.n}/${n.prefix}`));
@@ -2421,6 +2815,8 @@ function createView(host, opts) {
         if (!results.length) return toast(t('Bitte Unternetze eingeben'), 'error');
         body = { mode: 'list', status: statusSel.value, list: results.map(r => r.cidr) };
       }
+      const attrs = commonAttrs();
+      if (attrs) body.attrs = attrs;
       act(() => api('POST', `${API}/nets/${node.id}/split`, body),
         r => t('{0} Unternetze angelegt{1}', r.created, r.skipped.length ? t(' ({0} schon vorhanden)', r.skipped.length) : ''),
         () => { modal.close(); expanded.add(node.key); return { type: 'net', id: node.id }; });
@@ -2430,7 +2826,7 @@ function createView(host, opts) {
       title: t('Aufteilen: {0}/{1}', node.network, node.prefix), wide: true,
       body: h('div', { class: 'split-dialog' },
         h('div', { class: 'split-controls' }, field(t('Art'), modeSel), field(t('Neue Präfixlänge'), prefixSel), field(t('Status'), statusSel)),
-        list, info)
+        list, info, common)
     });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Anlegen'), save)));
     paint();
@@ -2667,7 +3063,45 @@ function createView(host, opts) {
     act(() => api('DELETE', `${API}/nets/${node.id}`), t('Netz entfernt'), () => (node.parent ? { type: 'net', id: node.parent.id } : { type: 'fam', id: node.space.id, v: node.family }));
   }
 
+  // Unternetze löschen: Adressen darin behalten (gehören dann direkt zu diesem Netz) oder mitlöschen
+  function removeChildrenDialog(node) {
+    const kids = [...model.nets.values()].filter(n => n.space === node.space && n.family === node.family && n.prefix > node.prefix && n.n >= node.n && n.last <= node.last);
+    const inKids = addrsIn(node).filter(a => kids.some(k => a.v >= k.n && a.v <= k.last)).length;
+    const keep = h('input', { type: 'radio', name: 'kidmode', checked: true });
+    const drop = h('input', { type: 'radio', name: 'kidmode' });
+    const modal = openModal({
+      title: t('Unternetze von {0}/{1} löschen', node.network, node.prefix),
+      body: h('div', {},
+        h('p', {}, t('{0} Unternetze (alle Ebenen) werden gelöscht. Darin sind {1} Adressen eingetragen.', kids.length, inKids)),
+        h('label', { class: 'check-row radio' }, keep, h('span', {}, h('b', {}, t('Adressen ins Netz übernehmen')), h('br'), h('span', { class: 'muted small' }, t('Die Adressen bleiben mit allen Angaben erhalten und gehören danach direkt zu {0}/{1}.', node.network, node.prefix)))),
+        h('label', { class: 'check-row radio' }, drop, h('span', {}, h('b', {}, t('Adressen mitlöschen')), h('br'), h('span', { class: 'muted small' }, t('Alle {0} Adressen in den Unternetzen werden gelöscht. Adressen direkt in {1}/{2} bleiben.', inKids, node.network, node.prefix)))),
+        h('div', { class: 'help' }, t('Rückgängig ist jederzeit möglich (Strg+Z).')))
+    });
+    modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Unternetze löschen'), () => act(
+      () => api('DELETE', `${API}/nets/${node.id}/children?mode=${drop.checked ? 'all' : 'keep'}`),
+      r => (r.addresses ? t('{0} Unternetze und {1} Adressen gelöscht', r.deleted, r.addresses) : t('{0} Unternetze gelöscht', r.deleted)),
+      () => { modal.close(); tab = 'addresses'; return { type: 'net', id: node.id }; }))));
+    modal.overlay.querySelector('.modal-foot .btn.primary')?.classList.add('danger');
+  }
+
   function deleteMenu(node, anchor) {
+    if (node.kind === 'tenant') {
+      return menuAt(anchor, [{
+        label: t('Mandant „{0}“ löschen – Bereiche behalten', node.name), icon: 'mdi-domain-off',
+        run: async () => {
+          if (await confirmDialog({ message: t('Mandant „{0}“ löschen? Seine {1} Bereiche bleiben erhalten (ohne Mandant).', node.name, node.spaces.length), confirmText: t('Löschen') })) {
+            act(() => api('DELETE', `${API}/tenants/${node.id}`), t('Mandant gelöscht'), () => null);
+          }
+        }
+      }, {
+        label: t('Mandant mit allen Bereichen, Netzen und Adressen löschen'), icon: 'mdi-trash-can-outline', danger: true, on: node.spaces.length > 0,
+        run: async () => {
+          if (await confirmDialog({ message: t('Mandant „{0}“ mit {1} Bereichen und allem darin endgültig löschen?', node.name, node.spaces.length) })) {
+            act(() => api('DELETE', `${API}/tenants/${node.id}?mode=all`), t('Mandant gelöscht'), () => null);
+          }
+        }
+      }]);
+    }
     if (node.kind === 'space') {
       return menuAt(anchor, [{
         label: t('Bereich „{0}“ mit allen Netzen löschen', node.name), icon: 'mdi-trash-can-outline', danger: true,
@@ -2691,19 +3125,15 @@ function createView(host, opts) {
           }
         }
       }, {
-        label: t('Nur Unternetze löschen'), icon: 'mdi-delete-sweep-outline',
-        run: async () => {
-          if (await confirmDialog({ message: t('Alle Unternetze von {0} löschen? Eingetragene Adressen bleiben erhalten.', cidr) })) {
-            act(() => api('DELETE', `${API}/nets/${node.id}/children`), r => t('{0} Unternetze gelöscht', r.deleted), { type: 'net', id: node.id });
-          }
-        }
+        label: t('Nur Unternetze löschen …'), icon: 'mdi-delete-sweep-outline',
+        run: () => removeChildrenDialog(node)
       });
     }
     items.push({
       label: node.children.length || addrCount ? t('Netz mit allen Unternetzen und Adressen löschen') : t('Netz löschen'), icon: 'mdi-trash-can-outline', danger: true,
       run: async () => {
-        const what = [node.children.length ? t('{0} Unternetze', node.children.length) : '', addrCount ? t('{0} Adressen', addrCount) : ''].filter(Boolean).join(' und ');
-        if (await confirmDialog({ message: t('{0}{1}{2} endgültig löschen?', cidr, node.name ? ` (${node.name})` : '', what ? ` samt ${what}` : '') })) {
+        const what = [node.children.length ? t('{0} Unternetze', node.children.length) : '', addrCount ? t('{0} Adressen', addrCount) : ''].filter(Boolean).join(t(' und '));
+        if (await confirmDialog({ message: t('{0}{1}{2} endgültig löschen?', cidr, node.name ? ` (${node.name})` : '', what ? t(' samt {0}', what) : '') })) {
           act(() => api('DELETE', `${API}/nets/${node.id}?mode=all`), t('Netz gelöscht'), () => (node.parent ? { type: 'net', id: node.parent.id } : { type: 'fam', id: node.space.id, v: node.family }));
         }
       }

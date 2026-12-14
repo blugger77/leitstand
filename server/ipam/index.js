@@ -77,10 +77,12 @@ const SCHEMA = `
 
 // Spalten, die nach der ersten Version dazugekommen sind
 const COLUMNS = {
-  spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER' },
+  spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER', tenant_id: 'INTEGER' },
   nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
     location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", vrf_id: 'INTEGER', custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER',
-    edges_usable: 'INTEGER NOT NULL DEFAULT 0' },
+    edges_usable: 'INTEGER NOT NULL DEFAULT 0', zone_id: 'INTEGER' },
+  asns: { stages: "TEXT NOT NULL DEFAULT ''" },
+  asn_links: { proto: "TEXT NOT NULL DEFAULT ''", routes: "TEXT NOT NULL DEFAULT ''", policy_in: "TEXT NOT NULL DEFAULT ''", policy_out: "TEXT NOT NULL DEFAULT ''" },
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
     ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT',
@@ -89,6 +91,19 @@ const COLUMNS = {
 };
 
 function migrate(db) {
+  // Ältere Datenbanken: AS-Nummer war eindeutig – jetzt darf sie mehrfach vorkommen (Tabelle neu aufbauen)
+  const asnSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'asns'").get()?.sql || '';
+  if (/asn\s+INTEGER\s+NOT\s+NULL\s+UNIQUE/i.test(asnSql)) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec(`BEGIN;
+      CREATE TABLE asns_new (id INTEGER PRIMARY KEY AUTOINCREMENT, asn INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active', updated_at TEXT NOT NULL DEFAULT '');
+      INSERT INTO asns_new (id, asn, name, description, status, updated_at) SELECT id, asn, name, description, status, updated_at FROM asns;
+      DROP TABLE asns;
+      ALTER TABLE asns_new RENAME TO asns;
+      COMMIT;`);
+    db.exec('PRAGMA foreign_keys = ON');
+  }
   for (const [table, cols] of Object.entries(COLUMNS)) {
     const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
     for (const [col, def] of Object.entries(cols)) if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
@@ -163,7 +178,16 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   router.put('/vrfs/:id', route(req => registry.updateVrf(req.params.id, body(req))));
   router.post('/fields', route(req => registry.createField(body(req))));
   router.put('/fields/:id', route(req => registry.updateField(req.params.id, body(req))));
-  router.delete('/fields/:id', route(req => registry.removeField(req.params.id)));
+  router.delete('/fields/:id', route(req => registry.removeField(req.params.id, req.query.mode)));
+  router.post('/fields/:id/clear', route(req => registry.clearField(req.params.id)));
+  router.post('/tenants', route(req => registry.createTenant(body(req))));
+  router.put('/tenants/:id', route(req => registry.updateTenant(req.params.id, body(req))));
+  router.delete('/tenants/:id', route(req => registry.removeTenant(req.params.id, req.query.mode === 'all' ? 'all' : 'keep')));
+  router.post('/zones', route(req => registry.createZone(body(req))));
+  router.post('/zones/bulk', route(req => registry.updateZones(body(req).items)));
+  router.post('/zones/bulk-delete', route(req => registry.removeZones(body(req).ids)));
+  router.put('/zones/:id', route(req => registry.updateZone(req.params.id, body(req))));
+  router.put('/asns/:id/links', route(req => registry.setLinks(req.params.id, body(req))));
 
   // Integrationen (Abgleich) und Zeitpläne – Konfiguration nicht im Rückgängig-Verlauf, Übernahmen schon
   router.get('/sync', read(() => ({ kinds: sync.kinds(), integrations: sync.list(), schedules: sync.schedules() })));
@@ -233,7 +257,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   router.post('/nets/bulk-delete', route(req => store.removeMany(body(req).ids, body(req).mode === 'all' ? 'all' : 'net')));
   router.put('/nets/:id', route(req => store.updateNet(req.params.id, body(req))));
   router.delete('/nets/:id', route(req => store.removeNet(req.params.id, req.query.mode === 'all' ? 'all' : 'net')));
-  router.delete('/nets/:id/children', route(req => store.removeChildren(req.params.id)));
+  router.delete('/nets/:id/children', route(req => store.removeChildren(req.params.id, req.query.mode === 'all' ? 'all' : 'keep')));
   router.post('/nets/:id/split', route(req => store.split(req.params.id, body(req))));
   router.post('/nets/:id/merge', route(req => store.merge(req.params.id, body(req))));
   router.post('/nets/:id/copy-structure', route(req => store.copyStructure(req.params.id, body(req))));

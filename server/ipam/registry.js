@@ -1,4 +1,4 @@
-// Verwaltung von VLANs, ASNs, AD-Sites, Standorten, VRFs und eigenen Feldern des Netzplans.
+// Verwaltung von Mandanten, Sicherheitszonen, VLANs, ASNs, AD-Sites, Standorten, VRFs und eigenen Feldern des Netzplans.
 // VLANs sind in Gruppen organisiert (z. B. je Standort/Switch-Domäne), dieselbe VLAN-ID darf es in
 // verschiedenen Gruppen geben. ASNs haben Beziehungen: Transit (Upstream → dahinterliegendes AS) oder Peering.
 import { transaction } from './tx.js';
@@ -7,6 +7,10 @@ import { T } from './i18n.js';
 export const VLAN_STATUS = ['active', 'planned', 'reserved', 'deprecated'];
 export const ASN_STATUS = ['active', 'planned', 'reserved', 'deprecated'];
 const LINK_KINDS = ['transit', 'peering'];
+// Was über eine Verbindung gelernt wird (Sicht des AS dahinter bzw. beider Peers)
+const LINK_ROUTES = ['', 'full', 'default', 'partial', 'customer', 'none'];
+const LINK_PROTOS = ['', 'ebgp', 'ibgp', 'static', 'ospf', 'other'];
+export const STAGES = ['P', 'Q', 'D'];
 const MAX_BULK = 4096;
 
 export const REGISTRY_SCHEMA = `
@@ -27,7 +31,7 @@ export const REGISTRY_SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS asns (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    asn         INTEGER NOT NULL UNIQUE,
+    asn         INTEGER NOT NULL,
     name        TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
     status      TEXT NOT NULL DEFAULT 'active',
@@ -82,6 +86,23 @@ export const REGISTRY_SCHEMA = `
     inherit  INTEGER NOT NULL DEFAULT 0,
     sort     INTEGER NOT NULL DEFAULT 0
   );
+  -- Mandanten (Firma A, Privat, Produktion …) gruppieren die Bereiche
+  CREATE TABLE IF NOT EXISTS tenants (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    sort        INTEGER NOT NULL DEFAULT 0
+  );
+  -- Sicherheitszonen: ein Netz gehört keiner oder genau einer Zone an
+  CREATE TABLE IF NOT EXISTS zones (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    color       TEXT NOT NULL DEFAULT '',
+    level       TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    sort        INTEGER NOT NULL DEFAULT 0,
+    updated_at  TEXT NOT NULL DEFAULT ''
+  );
   CREATE TABLE IF NOT EXISTS asn_links (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     asn_id      INTEGER NOT NULL REFERENCES asns(id) ON DELETE CASCADE,
@@ -92,7 +113,7 @@ export const REGISTRY_SCHEMA = `
   );
 `;
 
-export const REGISTRY_TABLES = ['vlan_groups', 'vlans', 'asns', 'asn_links', 'ad_sites', 'locations', 'loc_links', 'vrfs', 'custom_fields'];
+export const REGISTRY_TABLES = ['tenants', 'zones', 'vlan_groups', 'vlans', 'asns', 'asn_links', 'ad_sites', 'locations', 'loc_links', 'vrfs', 'custom_fields'];
 const FIELD_TYPES = ['text', 'number', 'date', 'select'];
 const FIELD_TARGETS = ['nets', 'addresses', 'both'];
 
@@ -240,29 +261,37 @@ export function createRegistry(db, store) {
 
   const requireAsn = id => db.prepare('SELECT * FROM asns WHERE id = ?').get(Number(id)) || fail(T('ASN nicht gefunden'));
   const asnLabel = a => `AS${a.asn}${a.name ? ` (${a.name})` : ''}`;
+  // Stages als Liste aus P, Q, D (Komma, Leerzeichen oder Array)
+  const stagesOf = v => {
+    const list = (Array.isArray(v) ? v : String(v ?? '').split(/[\s,;]+/)).map(x => String(x).trim().toUpperCase()).filter(Boolean);
+    for (const x of list) if (!STAGES.includes(x)) fail(T('Stage „{0}“ unbekannt – erlaubt sind {1}', x, STAGES.join(', ')));
+    return STAGES.filter(x => list.includes(x)).join(',');
+  };
 
   function asnAttrs(body, cur = {}) {
     const a = {
       asn: 'asn' in body ? parseAsn(body.asn) : cur.asn,
       name: 'name' in body ? str(body.name, 100) : cur.name ?? '',
       description: 'description' in body ? text(body.description) : cur.description ?? '',
-      status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active'
+      status: 'status' in body ? statusOf(body.status, ASN_STATUS, 'active') : cur.status ?? 'active',
+      stages: 'stages' in body ? stagesOf(body.stages) : cur.stages ?? ''
     };
     if (!a.asn) fail(T('Ungültige AS-Nummer (1–4294967295, auch „AS65001“ oder „1.10“)'));
-    const dup = db.prepare('SELECT id FROM asns WHERE asn = ? AND id != ?').get(a.asn, cur.id ?? -1);
-    if (dup) fail(T('AS{0} gibt es bereits', a.asn));
+    // Dieselbe AS-Nummer darf mehrfach vorkommen (z. B. Meraki-Areas), muss dann aber am Namen unterscheidbar sein
+    const dup = db.prepare('SELECT id FROM asns WHERE asn = ? AND lower(name) = lower(?) AND id != ?').get(a.asn, a.name, cur.id ?? -1);
+    if (dup) fail(T('AS{0} mit diesem Namen gibt es bereits – mehrfach vergebene ASNs am Namen unterscheiden', a.asn));
     return a;
   }
 
   function writeAsn(cur, body) {
     const a = asnAttrs(body, cur);
-    db.prepare('UPDATE asns SET asn = ?, name = ?, description = ?, status = ?, updated_at = ? WHERE id = ?').run(a.asn, a.name, a.description, a.status, now(), cur.id);
+    db.prepare('UPDATE asns SET asn = ?, name = ?, description = ?, status = ?, stages = ?, updated_at = ? WHERE id = ?').run(a.asn, a.name, a.description, a.status, a.stages, now(), cur.id);
     return { ...cur, ...a };
   }
 
   function createAsn(body) {
     const a = asnAttrs(body);
-    const id = Number(db.prepare('INSERT INTO asns (asn, name, description, status, updated_at) VALUES (?, ?, ?, ?, ?)').run(a.asn, a.name, a.description, a.status, now()).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO asns (asn, name, description, status, stages, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(a.asn, a.name, a.description, a.status, a.stages, now()).lastInsertRowid);
     if (body.upstream_id) linkAsn({ asn_id: id, upstream_id: body.upstream_id, kind: body.kind || 'transit' });
     log('ASN angelegt', asnLabel(a));
     return requireAsn(id);
@@ -515,16 +544,132 @@ export function createRegistry(db, store) {
     return requireField(f.id);
   }
 
-  // Werte des Felds werden mit entfernt (über Rückgängig wiederherstellbar)
-  function removeField(id) {
+  // Wie oft ist ein Feld befüllt (Netze, Adressen)?
+  const fieldUsage = f => Object.fromEntries(['nets', 'addresses'].map(t => [t,
+    db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE json_extract(custom, ?) IS NOT NULL`).get(`$."${f.key}"`).n]));
+
+  function clearValues(f) {
+    let n = 0;
+    for (const t of ['nets', 'addresses']) {
+      n += db.prepare(`UPDATE ${t} SET custom = json_remove(custom, ?) WHERE json_extract(custom, ?) IS NOT NULL`).run(`$."${f.key}"`, `$."${f.key}"`).changes;
+    }
+    return n;
+  }
+
+  // Alle Werte eines Felds entfernen (das Feld selbst bleibt)
+  function clearField(id) {
     const f = requireField(id);
+    const cleared = transaction(db, () => clearValues(f));
+    log('Werte eines eigenen Felds bereinigt', `${f.name}: ${cleared}`);
+    return { cleared };
+  }
+
+  // Ein benutztes Feld lässt sich nur zusammen mit einer Bereinigung aller Werte löschen (mode = 'cleanup')
+  function removeField(id, mode = '') {
+    const f = requireField(id);
+    const use = fieldUsage(f);
+    const used = use.nets + use.addresses;
+    if (used && mode !== 'cleanup') fail(T('„{0}“ ist bei {1} Netzen und {2} Adressen befüllt – zuerst bereinigen oder mit Bereinigung löschen', f.name, use.nets, use.addresses));
     transaction(db, () => {
-      for (const t of ['nets', 'addresses']) {
-        db.prepare(`UPDATE ${t} SET custom = json_remove(custom, ?) WHERE json_extract(custom, ?) IS NOT NULL`).run(`$.${f.key}`, `$.${f.key}`);
-      }
+      clearValues(f);
       db.prepare('DELETE FROM custom_fields WHERE id = ?').run(f.id);
     });
-    log('Eigenes Feld gelöscht', f.name);
+    log('Eigenes Feld gelöscht', used ? `${f.name} (${used} Werte bereinigt)` : f.name);
+    return { cleared: used };
+  }
+
+  // ---------- Mandanten ----------
+
+  const requireTenant = id => db.prepare('SELECT * FROM tenants WHERE id = ?').get(Number(id)) || fail(T('Mandant nicht gefunden'));
+
+  function createTenant(body) {
+    const name = str(body.name, 100);
+    if (!name) fail(T('Name fehlt'));
+    if (db.prepare('SELECT 1 FROM tenants WHERE lower(name) = lower(?)').get(name)) fail(T('Mandant „{0}“ gibt es bereits', name));
+    const sort = (db.prepare('SELECT MAX(sort) AS m FROM tenants').get().m ?? 0) + 1;
+    const id = Number(db.prepare('INSERT INTO tenants (name, description, sort) VALUES (?, ?, ?)').run(name, text(body.description), sort).lastInsertRowid);
+    log('Mandant angelegt', name);
+    return requireTenant(id);
+  }
+
+  function updateTenant(id, body) {
+    const tn = requireTenant(id);
+    const name = 'name' in body ? str(body.name, 100) : tn.name;
+    if (!name) fail(T('Name fehlt'));
+    if (db.prepare('SELECT 1 FROM tenants WHERE lower(name) = lower(?) AND id != ?').get(name, tn.id)) fail(T('Mandant „{0}“ gibt es bereits', name));
+    db.prepare('UPDATE tenants SET name = ?, description = ? WHERE id = ?').run(name, 'description' in body ? text(body.description) : tn.description, tn.id);
+    if (Number.isInteger(body.sort)) db.prepare('UPDATE tenants SET sort = ? WHERE id = ?').run(body.sort, tn.id);
+    log('Mandant geändert', name);
+    return requireTenant(tn.id);
+  }
+
+  // mode 'keep': Bereiche bleiben (ohne Mandant), 'all': Bereiche samt Netzen und Adressen löschen
+  function removeTenant(id, mode = 'keep') {
+    const tn = requireTenant(id);
+    transaction(db, () => {
+      if (mode === 'all') db.prepare('DELETE FROM spaces WHERE tenant_id = ?').run(tn.id);
+      else db.prepare('UPDATE spaces SET tenant_id = NULL WHERE tenant_id = ?').run(tn.id);
+      db.prepare('DELETE FROM tenants WHERE id = ?').run(tn.id);
+    });
+    log(mode === 'all' ? 'Mandant samt Bereichen gelöscht' : 'Mandant gelöscht', tn.name);
+  }
+
+  // ---------- Sicherheitszonen ----------
+
+  const requireZone = id => db.prepare('SELECT * FROM zones WHERE id = ?').get(Number(id)) || fail(T('Sicherheitszone nicht gefunden'));
+  const ZONE_COLS = ['name', 'color', 'level', 'description'];
+
+  function zoneAttrs(body, cur = {}) {
+    const a = {
+      name: 'name' in body ? str(body.name, 64) : cur.name ?? '',
+      color: 'color' in body ? str(body.color, 20) : cur.color ?? '',
+      level: 'level' in body ? str(body.level, 40) : cur.level ?? '',
+      description: 'description' in body ? text(body.description) : cur.description ?? ''
+    };
+    if (!a.name) fail(T('Name fehlt'));
+    if (a.color && !/^#[0-9a-f]{6}$/i.test(a.color)) fail(T('Farbe als #rrggbb angeben'));
+    if (db.prepare('SELECT 1 FROM zones WHERE lower(name) = lower(?) AND id != ?').get(a.name, cur.id ?? -1)) fail(T('Zone „{0}“ gibt es bereits', a.name));
+    return a;
+  }
+
+  function writeZone(cur, body) {
+    const a = zoneAttrs(body, cur);
+    db.prepare(`UPDATE zones SET ${ZONE_COLS.map(c => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...ZONE_COLS.map(c => a[c]), now(), cur.id);
+    return { ...cur, ...a };
+  }
+
+  function createZone(body) {
+    const a = zoneAttrs(body);
+    const sort = (db.prepare('SELECT MAX(sort) AS m FROM zones').get().m ?? 0) + 1;
+    const id = Number(db.prepare(`INSERT INTO zones (${ZONE_COLS.join(', ')}, sort, updated_at) VALUES (${ZONE_COLS.map(() => '?').join(', ')}, ?, ?)`)
+      .run(...ZONE_COLS.map(c => a[c]), sort, now()).lastInsertRowid);
+    log('Sicherheitszone angelegt', a.name);
+    return requireZone(id);
+  }
+
+  function updateZone(id, body) {
+    const a = writeZone(requireZone(id), body);
+    log('Sicherheitszone geändert', a.name);
+    return requireZone(a.id);
+  }
+
+  function updateZones(items) {
+    if (!Array.isArray(items) || !items.length) fail(T('Keine Zonen ausgewählt'));
+    const changed = transaction(db, () => items.slice(0, MAX_BULK).map(it => writeZone(requireZone(it?.id), it)));
+    log('Sicherheitszonen geändert', changed.map(x => x.name).slice(0, 5).join(', '));
+    return { updated: changed.length };
+  }
+
+  // Netze der Zone werden „ohne Zone“
+  function removeZones(ids) {
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine Zonen ausgewählt'));
+    const list = ids.map(requireZone);
+    transaction(db, () => list.forEach(z => {
+      db.prepare('UPDATE nets SET zone_id = NULL WHERE zone_id = ?').run(z.id);
+      db.prepare('DELETE FROM zones WHERE id = ?').run(z.id);
+    }));
+    log('Sicherheitszonen gelöscht', list.map(x => x.name).join(', '));
+    return { deleted: list.length };
   }
 
   // Liegt "target" (über Transit-Beziehungen) hinter "from"? – verhindert Kreise
@@ -541,6 +686,60 @@ export function createRegistry(db, store) {
     return false;
   }
 
+  // Routing/Filter einer Verbindung: Protokoll, was gelernt wird, Filter eingehend/ausgehend (aus Sicht von asn_id)
+  function linkPolicy(body, cur = {}) {
+    const pick = (k, list) => (k in body ? (list.includes(String(body[k] ?? '')) ? String(body[k] ?? '') : fail(T('Ungültiger Wert für {0}', k))) : cur[k] ?? '');
+    return {
+      proto: pick('proto', LINK_PROTOS),
+      routes: pick('routes', LINK_ROUTES),
+      policy_in: 'policy_in' in body ? str(body.policy_in, 200) : cur.policy_in ?? '',
+      policy_out: 'policy_out' in body ? str(body.policy_out, 200) : cur.policy_out ?? ''
+    };
+  }
+
+  // "65001", "AS65001", "65001:Name" → ASN-Eintrag; bei mehrfach vergebenen Nummern ist der Name nötig
+  function resolveAsn(token) {
+    const s = String(token ?? '').trim();
+    const m = s.match(/^(?:as)?([\d.]+)(?:\s*[:/]\s*(.+))?$/i);
+    const n = m ? parseAsn(m[1]) : null;
+    if (!n) fail(T('„{0}“ ist keine AS-Nummer', s));
+    let list = db.prepare('SELECT * FROM asns WHERE asn = ?').all(n);
+    if (m[2]) list = list.filter(x => x.name.toLowerCase() === m[2].trim().toLowerCase());
+    if (!list.length) fail(T('AS{0} ist nicht angelegt', m[2] ? `${n}:${m[2].trim()}` : n));
+    if (list.length > 1) fail(T('AS{0} gibt es mehrfach – als „{0}:Name“ angeben', n));
+    return list[0];
+  }
+
+  // Upstreams und Peers eines AS als Liste setzen (Liste in der Tabelle: "65001, 65002")
+  // upstreams: Transit-Verbindungen, bei denen dieses AS hinter dem anderen liegt; peers: Peerings in beide Richtungen
+  function setLinks(id, body) {
+    const a = requireAsn(id);
+    const parse = v => [...new Map((Array.isArray(v) ? v : String(v ?? '').split(/[,;\s]+(?=(?:as)?\d)/i)).map(x => String(x).trim()).filter(Boolean)
+      .map(resolveAsn).map(x => [x.id, x])).values()];
+    return transaction(db, () => {
+      const changes = [];
+      const sync = (kind, want, mine) => {
+        if (want.some(x => x.id === a.id)) fail(T('Ein AS kann nicht mit sich selbst verbunden sein'));
+        const have = mine();
+        for (const l of have) {
+          const other = l.asn_id === a.id ? l.upstream_id : l.asn_id;
+          if (!want.some(x => x.id === other)) { db.prepare('DELETE FROM asn_links WHERE id = ?').run(l.id); changes.push(`-${kind}`); }
+        }
+        for (const x of want) {
+          if (have.some(l => (l.asn_id === a.id ? l.upstream_id : l.asn_id) === x.id)) continue;
+          const other = db.prepare('SELECT * FROM asn_links WHERE (asn_id = ? AND upstream_id = ?) OR (asn_id = ? AND upstream_id = ?)').get(a.id, x.id, x.id, a.id);
+          if (other) fail(T('Zwischen AS{0} und AS{1} gibt es schon eine andere Verbindung ({2})', a.asn, x.asn, other.kind === 'transit' ? (other.asn_id === a.id ? 'Upstream' : T('dahinter')) : 'Peering'));
+          linkAsn({ asn_id: a.id, upstream_id: x.id, kind });
+          changes.push(`+${kind}`);
+        }
+      };
+      if ('upstreams' in body) sync('transit', parse(body.upstreams), () => db.prepare("SELECT * FROM asn_links WHERE asn_id = ? AND kind = 'transit'").all(a.id));
+      if ('peers' in body) sync('peering', parse(body.peers), () => db.prepare("SELECT * FROM asn_links WHERE kind = 'peering' AND (asn_id = ? OR upstream_id = ?)").all(a.id, a.id));
+      log('ASN-Verbindungen gesetzt', `${asnLabel(a)}: ${changes.length}`);
+      return { changed: changes.length };
+    });
+  }
+
   // asn_id liegt hinter upstream_id (Transit) bzw. ist Peer von upstream_id
   function linkAsn(body) {
     const a = requireAsn(body.asn_id);
@@ -551,7 +750,9 @@ export function createRegistry(db, store) {
       fail(T('Zwischen AS{0} und AS{1} gibt es bereits eine Verbindung', a.asn, up.asn));
     }
     if (kind === 'transit' && isBehind(a.id, up.id)) fail(T('AS{0} liegt bereits hinter AS{1} – das ergäbe einen Kreis', up.asn, a.asn));
-    const id = Number(db.prepare('INSERT INTO asn_links (asn_id, upstream_id, kind, note) VALUES (?, ?, ?, ?)').run(a.id, up.id, kind, str(body.note)).lastInsertRowid);
+    const p = linkPolicy(body);
+    const id = Number(db.prepare('INSERT INTO asn_links (asn_id, upstream_id, kind, note, proto, routes, policy_in, policy_out) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(a.id, up.id, kind, str(body.note), p.proto, p.routes, p.policy_in, p.policy_out).lastInsertRowid);
     log('ASN-Verbindung angelegt', `AS${a.asn} ${kind === 'transit' ? 'hinter' : 'peert mit'} AS${up.asn}`);
     return db.prepare('SELECT * FROM asn_links WHERE id = ?').get(id);
   }
@@ -560,7 +761,9 @@ export function createRegistry(db, store) {
     const l = db.prepare('SELECT * FROM asn_links WHERE id = ?').get(Number(id)) || fail(T('Verbindung nicht gefunden'));
     const kind = LINK_KINDS.includes(body.kind) ? body.kind : l.kind;
     if (kind === 'transit' && l.kind !== 'transit' && isBehind(l.asn_id, l.upstream_id)) fail(T('Das ergäbe einen Kreis'));
-    db.prepare('UPDATE asn_links SET kind = ?, note = ? WHERE id = ?').run(kind, 'note' in body ? str(body.note) : l.note, l.id);
+    const p = linkPolicy(body, l);
+    db.prepare('UPDATE asn_links SET kind = ?, note = ?, proto = ?, routes = ?, policy_in = ?, policy_out = ? WHERE id = ?')
+      .run(kind, 'note' in body ? str(body.note) : l.note, p.proto, p.routes, p.policy_in, p.policy_out, l.id);
     log('ASN-Verbindung geändert', `#${l.id}`);
     return db.prepare('SELECT * FROM asn_links WHERE id = ?').get(l.id);
   }
@@ -577,13 +780,15 @@ export function createRegistry(db, store) {
     return {
       vlan_groups: db.prepare('SELECT * FROM vlan_groups ORDER BY sort, id').all(),
       vlans: db.prepare('SELECT * FROM vlans ORDER BY group_id, vid').all(),
-      asns: db.prepare('SELECT * FROM asns ORDER BY asn').all(),
+      tenants: db.prepare('SELECT * FROM tenants ORDER BY sort, id').all(),
+      zones: db.prepare('SELECT * FROM zones ORDER BY sort, id').all(),
+      asns: db.prepare('SELECT * FROM asns ORDER BY asn, lower(name)').all(),
       asn_links: db.prepare('SELECT * FROM asn_links ORDER BY id').all(),
       ad_sites: db.prepare('SELECT * FROM ad_sites ORDER BY lower(name)').all(),
       locations: db.prepare('SELECT * FROM locations ORDER BY lower(name)').all(),
       loc_links: db.prepare('SELECT kind, ref_id, location_id FROM loc_links').all(),
       vrfs: db.prepare('SELECT * FROM vrfs ORDER BY lower(name)').all(),
-      custom_fields: db.prepare('SELECT * FROM custom_fields ORDER BY sort, id').all().map(f => ({ ...f, inherit: !!f.inherit }))
+      custom_fields: db.prepare('SELECT * FROM custom_fields ORDER BY sort, id').all().map(f => ({ ...f, inherit: !!f.inherit, usage: fieldUsage(f) }))
     };
   }
 
@@ -595,6 +800,9 @@ export function createRegistry(db, store) {
     createSite, updateSite, updateSites, removeSites,
     createLocation, updateLocation, updateLocations, removeLocations,
     createVrf, updateVrf, updateVrfs, removeVrfs,
-    createField, updateField, removeField
+    createField, updateField, removeField, clearField,
+    createTenant, updateTenant, removeTenant,
+    createZone, updateZone, updateZones, removeZones,
+    setLinks
   };
 }

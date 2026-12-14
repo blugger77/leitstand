@@ -184,10 +184,17 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 Öffnen als Kachel (Typ „Tool“ → Netzplan) oder über die Suche („10.0.0.0/8 im Netzplan suchen“).
 **Nur angemeldet sichtbar** – auch wenn `PUBLIC_VIEW` die Startseite öffentlich macht.
 
+- **Mandanten** (z. B. Firma A, Privat, Produktion) fassen Bereiche zusammen – im Baum Mandant › Bereich › IPv4/IPv6 › Netze; optional
 - **Bereiche** = eigenständige Adressräume (wie „Autonomous Network“), Netze dürfen sich zwischen Bereichen überschneiden
 - **Netz anlegen**, **Aufteilen** (alle / ausgewählte / eingegebene Unternetze, jede Zeile wird geprüft),
   **Freie Bereiche anlegen** (Lücken als Netze erfassen), **Zusammenführen** (mit „Unternetze behalten“)
 - **Löschen**: nur das Netz (Unternetze rücken nach oben), nur die Unternetze oder alles samt Adressen
+- **Unternetze löschen …** (Rechtsklick): Adressen darin ins übrige Netz übernehmen oder mitlöschen
+- **Netz anlegen** in einem Netz auch gleich als mehrere Unternetze (wie Aufteilen); beim Aufteilen gemeinsame Angaben für alle neuen Netze
+  (Name mit `{n}`, VLAN-ID mit Schrittweite, VLAN-Name, Standort, Zone, VRF)
+- **Tabellen**: Filter (Text, Status, Ping, DNS – immer über alle Einträge), Sortieren per Klick auf den Spaltenkopf (IP-Adressen numerisch),
+  Seiten ab einstellbarer Größe (Standard 4 096 = /20), fixierte Spaltenköpfe, Sprung nach oben/unten, aktive Zeile hervorgehoben,
+  Pfeiltasten auch im Bearbeitungsmodus
 - **Direkt in der Tabelle bearbeiten** – Netze (Name, VLAN-ID, VLAN-Name, Standort) und Adressen (Hostname, MAC, Beschreibung) gleich:
   Klick ins Feld; Enter = nächste Zeile, Tab = nächstes Feld, Esc = abbrechen; Status per Auswahlfeld. Spaltenbreiten bleiben fest.
 - **Mehrfachauswahl** (Häkchen, Umschalt+Klick für Bereiche): Die Leiste zeigt gemeinsame Werte, bei abweichenden „unterschiedlich“;
@@ -227,8 +234,11 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 - **Standorte**: Name, Kürzel, Adresse, Kontakt; bündeln VLAN-Gruppe, ASN und AD-Site. Netze/Adressen: erben, ein Standort,
   **mehrere Standorte** (Linknetz, Anycast) oder **kein Standort** (Transit). Kürzel als Marke im Baum.
 - **VRFs** mit RD/RT, Zuordnung mit Vererbung und **Überschneidungsprüfung** (gleiche Adressen in verschiedenen Bereichen im selben VRF).
-- **Eigene Felder** (Daten → Eigene Felder): Text, Zahl, Datum, Auswahl; für Netze und/oder Adressen, optional vererbt –
-  als Spalten, in Dialogen, Bearbeitungszeile, Kopieren/Einfügen und Suche.
+- **Attribute** (eigene Felder, eigene Ansicht): Text, Zahl, Datum, Auswahl; für Netze und/oder Adressen, optional vererbt –
+  als Spalten, in Dialogen, Bearbeitungszeile, Kopieren/Einfügen und Suche. Zeigt die Verwendung; befüllte Felder lassen sich nur mit
+  vollständiger Bereinigung löschen, „Bereinigen“ entfernt alle Werte und behält das Feld.
+- **Sicherheitszonen** (Ansicht „Zonen“): Name, Farbe, Stufe, Beschreibung; ein Netz gehört keiner oder genau einer Zone an (nicht vererbt).
+- **Farbthemen** (gedämpft) und kompakte Darstellung unter Daten → Einstellungen.
 - **Mehrfach bearbeiten** über eine Bearbeitungszeile direkt über den Spalten; Felder ausgeblendeter Spalten unter „Mehr …“.
 - **Leitlinien** im Baum (ein-/ausschaltbar) zeigen, wo ein Netzbereich beginnt und endet.
 - **Abgleich mit OPNsense** (Ansicht „Abgleich“): eigene Integration des Netzplans – DHCP-Leases (Dnsmasq/Kea/ISC), ARP, NDP
@@ -238,8 +248,11 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 - **Zeitpläne** für Ping/DNS-Prüfungen und Abtasten, laufen auf dem Server.
 - **Hilfe** (Knopf „Hilfe“ oder F1): komplette Anleitung als Popup, öffnet passend zur aktuellen Ansicht.
   Dieselbe Anleitung liegt in [`public/ipam/HILFE.md`](public/ipam/HILFE.md).
-- **ASNs** (oben „ASNs“): AS-Nummern (auch `AS65001` oder asdot `1.10`) mit Typ (öffentlich/privat/reserviert), Status und
-  Beziehungen – **Transit** (AS liegt hinter einem Upstream, auch mehrere Upstreams) und **Peering**. Kreise werden verhindert.
+- **ASNs** (oben „ASNs“): AS-Nummern (auch `AS65001` oder asdot `1.10`) mit Typ (öffentlich/privat/reserviert), Status, **Stages P/Q/D**
+  (Mehrfachauswahl, Filter) und Beziehungen – **Transit** (AS liegt hinter einem Upstream, auch mehrere Upstreams) und **Peering**
+  (beliebig viele Peers). Kreise werden verhindert. Dieselbe AS-Nummer darf mehrfach vorkommen (z. B. Meraki-Areas, am Namen unterschieden).
+  Im Plan per Ziehen/Klick verbinden; jede Verbindung trägt Protokoll, gelernte Routen und Filter ein-/ausgehend (Backbone-Planung).
+  In der Liste Upstreams/Peers als Komma-Liste mit Prüfung; Suche im Plan.
   Der **Plan** zeichnet die Hierarchie automatisch: Upstreams oben, die ASNs dahinter darunter, Peerings gestrichelt; Klick auf ein AS
   zeigt Upstreams, Dahinterliegende und Peers samt Hinzufügen/Entfernen, Doppelklick bearbeitet. Daneben die **Liste** zum direkten Bearbeiten.
   Plan, Seitenleiste und Liste zeigen außerdem, welche Netze bzw. Bereiche einem AS zugeordnet sind (Klick öffnet das Netz).
@@ -255,7 +268,7 @@ Aufbau – bewusst vom Rest getrennt, damit man es später herauslösen kann:
 
 | Teil | Ort | Kopplung an Leitstand |
 |---|---|---|
-| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `registry.js` VLANs/ASNs/AD-Sites/Standorte/VRFs/Felder, `extras.js` Standort-Zuordnung/eigene Felder, `sync/` Integrationen + Zeitpläne) | `createIpamModule({ dataDir, secrets, http })` + eine Zeile `app.use('/api/ipam', requireAuth, …)`; `secrets` (verschlüsseln) und `http` (requestJson) stellt der Gastgeber bereit |
+| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `registry.js` Mandanten/Zonen/VLANs/ASNs/AD-Sites/Standorte/VRFs/Felder, `extras.js` Standort-Zuordnung/Zone/eigene Felder, `sync/` Integrationen + Zeitpläne) | `createIpamModule({ dataDir, secrets, http })` + eine Zeile `app.use('/api/ipam', requireAuth, …)`; `secrets` (verschlüsseln) und `http` (requestJson) stellt der Gastgeber bereit |
 | Oberfläche | `public/ipam/` (`ipam.js` Netze, `registry-ui.js` Verwaltungen, `sync-ui.js` Abgleich, `help.js` + `HILFE.md` Anleitung, eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
 | Rechnen | `public/ipcore.js` | gemeinsam mit dem Subnetz-Rechner |
 

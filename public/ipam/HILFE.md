@@ -14,10 +14,13 @@ Oben links wählst du den Bereich der Arbeit:
 | **ASNs** | Autonome Systeme mit Upstreams, Peerings und grafischem Plan |
 | **AD-Sites** | Active-Directory-Sites und welche Netze dazugehören |
 | **VRFs** | Routing-Instanzen mit RD/RT und Prüfung auf Überschneidungen |
+| **Zonen** | Sicherheitszonen (z. B. DMZ, Intern, Management) und welche Netze dazugehören |
+| **Attribute** | Eigene Felder für Netze und Adressen, mit Verwendung und Bereinigung |
 | **Abgleich** | Integrationen (OPNsense), Abweichungen zwischen Plan und Wirklichkeit, Zeitpläne |
 
 Die Daten sind so gegliedert:
 
+- **Mandant** (optional) – fasst Bereiche zusammen, z. B. „Firma A“, „Firma B“, „Privat“, „Produktion“, „Entwicklung“.
 - **Bereich** – ein eigenständiger Adressraum (z. B. „Firma“, „Zuhause“, „Labor“). Netze dürfen sich zwischen Bereichen überschneiden.
 - **Netz** – ein Präfix wie `10.20.0.0/16`. Netze liegen ineinander: `10.20.4.0/24` ist automatisch ein Unternetz von `10.20.0.0/16`.
 - **Adresse** – eine einzelne IP mit Hostname, MAC, Beschreibung und Status.
@@ -36,11 +39,19 @@ Fast alles geht auf drei Wegen: über die **Knopfleiste oben**, per **Rechtsklic
 
 Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (CSV)** herein.
 
+## Mandanten und Bereiche
+
+- **Mandant anlegen** – Knopf „Mandant“ oben. Im Baum steht der Mandant ganz oben, seine Bereiche darunter.
+- Unter einem Mandanten z. B. einen Bereich für alle **privaten** und einen für alle **öffentlichen** Adressen anlegen.
+- **Bereich zuordnen:** Bereich bearbeiten → „Mandant“. Ein neuer Bereich, der bei markiertem Mandanten angelegt wird, gehört gleich dazu.
+- Bereiche ohne Mandant stehen im Baum darunter – Mandanten sind kein Muss.
+- **Mandant löschen:** wahlweise nur den Mandanten (die Bereiche bleiben, ohne Mandant) oder samt allen Bereichen, Netzen und Adressen.
+
 ## Baum und Suche
 
 - **Aufklappen/Zuklappen** mit dem Pfeil links oder Doppelklick auf die Zeile.
 - Die **Zahl im Kästchen** ist das Präfix (/24). Die Farbe zeigt den Status: frei, geplant, reserviert, zugewiesen. Ein gestrichelter Rahmen bedeutet: Netz hat Unternetze.
-- Rechts in der Zeile stehen kleine Marken: der **Standort** (Kürzel bzw. „Transit“), **VLAN**, **ASN**, **Site**, **VRF**. Sie zeigen, wo etwas gesetzt ist – es gilt für alles darunter. Eine **farbige** Marke heißt: Hier wird ein geerbter Wert **überschrieben**. Den Wert zeigt der Tooltip.
+- Rechts in der Zeile stehen kleine Marken: der **Standort** (Kürzel bzw. „Transit“), **VLAN**, **ASN**, **Site**, **VRF** und die **Sicherheitszone** (in ihrer Farbe). Sie zeigen, wo etwas gesetzt ist – es gilt für alles darunter. Eine **farbige** Marke heißt: Hier wird ein geerbter Wert **überschrieben**. Den Wert zeigt der Tooltip.
 - **Leitlinien:** Der Knopf neben der Suche blendet gestrichelte Linien ein bzw. aus. Sie zeigen, wo ein Netzbereich beginnt und endet. Die Einstellung gilt pro Browser.
 - **Suche** (Strg+F): Adresse, Netz, Name, VLAN, Standort … Der Baum bleibt vollständig, Treffer werden hervorgehoben. **Enter** springt zum nächsten Treffer, **Umschalt+Enter** zum vorherigen. Eine Adresse wie `10.0.8.81` findet das Netz, in dem sie liegt.
 
@@ -55,18 +66,20 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 
 ## Netze bearbeiten
 
-- **Direkt in der Tabelle:** Auf eine Zelle (Name, VLAN-ID, VLAN-Name, eigene Felder …) klicken und tippen. **Enter** speichert und geht eine Zeile nach unten, **Tab** zum nächsten Feld, **Esc** verwirft. Status, Standort, VLAN-Gruppe, ASN, AD-Site und VRF werden direkt in der Zeile ausgewählt.
+- **Direkt in der Tabelle:** Auf eine Zelle (Name, VLAN-ID, VLAN-Name, eigene Felder …) klicken und tippen. Die Zeile, in der du arbeitest, ist hervorgehoben. **Enter** oder **↓** speichert und geht eine Zeile nach unten, **↑** nach oben, **Tab** oder **→** (am Textende) zum nächsten Feld, **Umschalt+Tab** oder **←** (am Textanfang) zum vorherigen, **Esc** verwirft. Status, Standort, Zone, VLAN-Gruppe, ASN, AD-Site und VRF werden direkt in der Zeile ausgewählt.
 - **Vollständig:** „Bearbeiten“ (F2) öffnet alle Felder samt Beschreibung und Gateway.
 - **Rechtsklick** auf eine Zeile zeigt alle Aktionen für dieses Netz.
 - Die **Info-Felder** oben (Netzmaske, Wildcard, Broadcast, Hex …) lassen sich anklicken, um den Wert zu kopieren.
 
 ### Aufteilen, Zusammenführen, Aufräumen
 
-- **Aufteilen** – in alle Netze einer Größe, nur in ausgewählte oder in eigene Zeilen (z. B. `10.0.4.0/23` und `10.0.6.0/24`). Ungültiges wird sofort angezeigt.
+- **Aufteilen** – in alle Netze einer Größe, nur in ausgewählte oder in eigene Zeilen (z. B. `10.0.4.0/23` und `10.0.6.0/24`). Ungültiges wird sofort angezeigt. Unter **Gemeinsame Angaben** lassen sich Name (mit `{n}` für die laufende Nummer, z. B. `Office-{n}`), Beschreibung, VLAN-ID mit Schrittweite (110, 120, 130 …), VLAN-Name, Standort, Zone und VRF gleich für alle neuen Netze setzen.
+- **Netz anlegen** in einem markierten Netz bietet unter **Art** dieselben Möglichkeiten: ein einzelnes Netz oder gleich mehrere Unternetze (alle einer Größe, ausgewählte, eingegebene).
 - **Freie Bereiche anlegen** – füllt Lücken zwischen vorhandenen Unternetzen mit möglichst großen Netzen auf. Lücken stehen in der Tabelle auch als „nicht angelegt“ mit Knopf „Anlegen“.
 - **Zusammenführen** – benachbarte Unternetze zu einem größeren Netz zusammenfassen. Startnetz und Größe wählen; was darin liegt, bleibt als Unternetz erhalten. Geht auch von einem einzelnen Netz aus (z. B. `10.0.4.0` → mit `10.0.5.0` zu /23).
 - **Übergeordnetes Netz entfernen** – das Netz verschwindet, seine Unternetze rücken eine Ebene nach oben.
-- **Löschen** – fragt nach: nur das Netz (Inhalt bleibt), nur die Unternetze oder alles samt Adressen.
+- **Unternetze löschen …** (Rechtsklick auf ein Netz mit Unternetzen) – löscht alle Unternetze. Die Adressen darin werden entweder **ins Netz übernommen** (sie bleiben mit allen Angaben erhalten) oder **mitgelöscht**.
+- **Löschen** – fragt nach: nur das Netz (Inhalt bleibt), nur die Unternetze oder alles samt Adressen. Auch in der Netz-Tabelle lassen sich ausgewählte Netze löschen.
 
 ## Adressen
 
@@ -98,6 +111,14 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 | `{net}` | das Netz bzw. die Adresse selbst |
 
 Beispiel: VLAN-ID `{o3}` auf `10.0.8.0`, `10.0.9.0`, `10.0.10.0` ergibt 8, 9, 10.
+
+## Tabellen: filtern, sortieren, blättern
+
+- **Filtern:** Über jeder größeren Tabelle steht eine Filterzeile – Text (sucht in allen Spalten), Status-Knöpfe (z. B. nur „Belegt“) und bei Adressen **Ping** (online/offline/ungeprüft) und **DNS** (mit/ohne Namen). Filter wirken immer auf **alle** Einträge, nicht nur auf die sichtbare Seite. „Alle auswählen“ wählt nur die gefilterten Zeilen – so lassen sich z. B. alle belegten Adressen, die auf Ping antworten, gezielt gemeinsam ändern.
+- **Sortieren:** Klick auf einen Spaltenkopf sortiert aufsteigend, noch ein Klick absteigend, ein dritter hebt die Sortierung auf. Adressen und Netze werden numerisch richtig sortiert (`10.0.0.9` vor `10.0.0.10`), Texte natürlich (`SW2` vor `SW10`). Leere Werte stehen immer am Ende.
+- **Seiten:** Sehr große Listen werden auf Seiten verteilt (Standard: bis 4 096 Einträge – ein /20 – auf einer Seite). Die Grenze steht unter **Einstellungen**.
+- Die **Spaltenköpfe bleiben stehen**, wenn du scrollst – auch die Bearbeitungszeile für mehrere Zeilen. Die Knöpfe **↑ ↓** unten rechts springen ganz nach oben bzw. unten.
+- Die Spalte **Netz** bzw. **Adresse** ist so breit wie die längste Adresse – nichts wird abgeschnitten.
 
 ## Kopieren und Einfügen
 
@@ -142,15 +163,23 @@ Netze müssen keinem Standort gehören. Für jedes Netz (und jede Adresse) wähl
 - Zuordnen im Netz oder Bereich unter **VRF** (wird vererbt).
 - **Überschneidungen:** Netze aus verschiedenen Bereichen, die sich im selben VRF überlappen, werden gezählt und aufgelistet (Klick auf die Zahl). „Global“ sind Netze ohne VRF – hier zeigt sich, welche Bereiche eigentlich eigene VRFs bräuchten.
 
+## Sicherheitszonen
+
+- In der Ansicht **Zonen** werden Sicherheitszonen angelegt: Name, Farbe, Stufe (z. B. untrusted, trusted, restricted) und Beschreibung.
+- Ein Netz gehört **keiner oder genau einer** Zone an – Spalte „Zone“ in der Netz-Tabelle, im Netz-Dialog, in der Bearbeitungszeile oder beim Aufteilen. Zonen werden **nicht** vererbt.
+- Die Tabelle zeigt je Zone ihre Netze; oben steht, wie viele Netze noch ohne Zone sind.
+- Wird eine Zone gelöscht, sind ihre Netze danach keiner Zone zugeordnet (rückgängig machbar).
+
 ## Eigene Felder
 
-**Daten → Eigene Felder …** legt zusätzliche Felder an, z. B. Verantwortlich, Ticket, Kostenstelle.
+In der Ansicht **Attribute** (auch über **Daten → Attribute …**) werden zusätzliche Felder verwaltet, z. B. Verantwortlich, Ticket, Kostenstelle. Die Tabelle zeigt je Feld Typ, Geltung, API-Schlüssel und **wie oft es befüllt ist**.
 
 - Typ: Text, Zahl, Datum oder Auswahl (feste Werte).
 - Gilt für Netze, Adressen oder beides.
 - **Vererben:** Unternetze und Adressen übernehmen den Wert, solange sie keinen eigenen haben (blass mit ↑).
 - Eigene Felder erscheinen als Spalten (ein-/ausblendbar), in den Dialogen, in der Bearbeitungszeile, beim Kopieren/Einfügen und in der Suche.
-- Ein Feld zu löschen entfernt auch seine Werte – rückgängig machbar.
+- **Bereinigen …** entfernt alle Werte eines Felds, das Feld bleibt.
+- **Löschen:** Ein Feld, das noch irgendwo befüllt ist, lässt sich nicht einfach löschen. Es geht nur zusammen mit einer vollständigen Bereinigung – zur Bestätigung wird der Feldname eingegeben. Alles ist rückgängig machbar.
 
 ## Vorlagen und Variablen
 
@@ -176,12 +205,17 @@ Ergebnis: Hostname `ESMADESSW01RB`, VLANs 200 und 210.
 - Steht eine VLAN-ID in Netzen, ist in deren Gruppe aber nicht erfasst, erscheint sie unten als **„nicht erfasst“** mit Knopf **Erfassen**.
 - Weicht der VLAN-Name in einem Netz vom erfassten Namen ab, ist die Zahl gelb markiert.
 
-## ASNs
+Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt, wer mit wem peert und **was wo gefiltert bzw. geroutet** wird.
 
 - **ASN anlegen** – als `65001`, `AS65001` oder asdot `1.10`. Der Typ (öffentlich, privat, reserviert) wird erkannt.
-- **Verbindungen:** **Transit** = ein AS liegt hinter einem Upstream (mehrere Upstreams möglich), **Peering** = gleichrangig. Kreise in der Upstream-Kette werden verhindert.
-- **Plan:** zeichnet die Hierarchie automatisch – Upstreams oben, dahinterliegende ASNs darunter, Peerings gestrichelt. **Klick** auf ein AS zeigt rechts Upstreams, Dahinterliegende, Peers und zugeordnete Netze; dort lässt sich alles hinzufügen und entfernen. **Doppelklick** bearbeitet das AS.
-- **Liste:** dieselben Daten als Tabelle zum direkten Bearbeiten.
+- **Dieselbe Nummer mehrfach:** z. B. Cisco-Meraki-Areas mit gleichem ASN. Erlaubt – die Einträge werden dann am **Namen** unterschieden und als „mehrfach“ markiert.
+- **Stages:** P (Produktion), Q (Qualitätssicherung), D (Entwicklung) – Mehrfachauswahl per Klick auf die Buchstaben, im Dialog, in der Liste oder im Seitenbereich. Die Knöpfe **P Q D** oben blenden nur ASNs dieser Stages ein.
+- **Verbindungen:** **Transit** = ein AS liegt hinter einem Upstream (mehrere Upstreams möglich), **Peering** = gleichrangig – ein AS kann beliebig viele Peers haben (z. B. 123 mit 234 und 345). Kreise in der Upstream-Kette werden verhindert.
+- **Verbinden im Plan:** Mit der Maus über ein AS fahren, am **Punkt** unten ziehen und auf einem anderen AS loslassen – oder den Punkt anklicken und danach das Ziel. Dann die Art wählen (A hinter B, B hinter A oder Peering). Esc bricht ab.
+- **Routing und Filter:** Klick auf eine Verbindung (oder ✎ im Seitenbereich) – Protokoll (eBGP, iBGP, statisch, OSPF), **gelernte Routen** (volle Tabelle, nur Default, Teil-Tabelle, Kundennetze) und **Filter** eingehend/ausgehend (Prefix-Liste, Route-Map). Im Plan steht das als Beschriftung an der Linie, z. B. „eBGP · Default · ⛉“ (⛉ = Filter gesetzt).
+- **Liste:** In den Spalten **Upstreams** und **Peers** einfach klicken und die AS-Nummern mit Komma eintragen, z. B. `3320, 1299`. Mehrfach vergebene ASNs als `65100:Name`. Unbekannte Nummern, Doppelte ohne Namen oder Verbindungen mit sich selbst werden schon beim Tippen gemeldet.
+- **Suche:** Im Plan hebt das Suchfeld passende ASNs hervor (Enter wählt den ersten Treffer), in der Liste filtert die Filterzeile.
+- **Klick** auf ein AS zeigt rechts Upstreams, Dahinterliegende, Peers (mit Routing/Filter) und zugeordnete Netze. **Doppelklick** bearbeitet das AS.
 - Netze bekommen ihr ASN im Netz oder Bereich (siehe „Vererbung“).
 
 ## AD-Sites
@@ -267,6 +301,7 @@ Zeitpläne und Integrationen laufen auf dem Server weiter, auch wenn kein Browse
 
 ## Ansicht anpassen
 
+- **Einstellungen** (Daten → Einstellungen): **Farbthema** (Leitstand, Graphit, Mitternacht, Wald, Sand, Pflaume, Hoher Kontrast – alle gedämpft, Vorschau sofort), **kompakte Darstellung** und ab wie vielen Einträgen Tabellen auf **Seiten** verteilt werden.
 - **Spalten:** Symbol rechts über der Tabelle → Spalten ein-/ausblenden und per Ziehen sortieren. Spaltenköpfe lassen sich auch direkt in der Tabelle verschieben.
 - **Info-Felder:** Zahnrad im Info-Kasten oder die Felder direkt verschieben.
 - Die Einstellungen gelten pro Browser.
@@ -280,5 +315,6 @@ Zeitpläne und Integrationen laufen auf dem Server weiter, auch wenn kein Browse
 | Strg+Z / Strg+Y | rückgängig / wiederholen |
 | Strg+C / Strg+V | Attribute (Tabelle) bzw. Struktur (Baum) kopieren/einfügen |
 | Enter / Tab / Esc | beim Bearbeiten: speichern + weiter / nächstes Feld / verwerfen |
+| ↑ ↓ ← → | beim Bearbeiten: Zeile darüber/darunter, vorheriges/nächstes Feld (← → am Textanfang bzw. -ende) |
 | Einfg / F2 / Entf | im Baum: anlegen / bearbeiten / löschen |
 | Esc | Menü bzw. Netzplan schließen |

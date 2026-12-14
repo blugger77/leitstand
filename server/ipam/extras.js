@@ -1,4 +1,4 @@
-// Zusatzangaben für Netze und Adressen: Standort-Zuordnung, eigene Felder, Herkunft (Integration).
+// Zusatzangaben für Netze und Adressen: Standort-Zuordnung, Sicherheitszone, eigene Felder, Herkunft (Integration).
 //
 // Standort (loc_mode / location_id):
 //   ''      + location_id = NULL  → vom übergeordneten Netz bzw. Bereich erben
@@ -76,6 +76,12 @@ export function createExtras(db, { fail }) {
     if (custom !== null) { sets.push('custom = ?'); vals.push(custom); }
     // Netz- und Broadcast-Adresse als normale Adressen nutzbar (NAT-Pool u. ä.)
     if (tbl === 'nets' && 'edges_usable' in body) { sets.push('edges_usable = ?'); vals.push(body.edges_usable ? 1 : 0); }
+    // Sicherheitszone: keine oder genau eine (wird nicht vererbt)
+    if (tbl === 'nets' && 'zone_id' in body) {
+      const z = body.zone_id === null || body.zone_id === '' || body.zone_id === undefined ? null : Number(body.zone_id);
+      if (z !== null && !db.prepare('SELECT 1 FROM zones WHERE id = ?').get(z)) fail(T('Sicherheitszone nicht gefunden'));
+      sets.push('zone_id = ?'); vals.push(z);
+    }
     if (userEdit && cur.origin_id) sets.push('origin_id = NULL');
     if (sets.length) db.prepare(`UPDATE ${tbl} SET ${sets.join(', ')} WHERE id = ?`).run(...vals, cur.id);
   }
@@ -84,7 +90,7 @@ export function createExtras(db, { fail }) {
   function copy(tbl, fromRow, toId) {
     const kind = tbl === 'nets' ? 'net' : 'addr';
     db.prepare(`UPDATE ${tbl} SET loc_mode = ?, location_id = ?, custom = ? WHERE id = ?`).run(fromRow.loc_mode || '', fromRow.location_id ?? null, fromRow.custom || '{}', toId);
-    if (tbl === 'nets') db.prepare('UPDATE nets SET edges_usable = ? WHERE id = ?').run(fromRow.edges_usable ? 1 : 0, toId);
+    if (tbl === 'nets') db.prepare('UPDATE nets SET edges_usable = ?, zone_id = ? WHERE id = ?').run(fromRow.edges_usable ? 1 : 0, fromRow.zone_id ?? null, toId);
     db.prepare('DELETE FROM loc_links WHERE kind = ? AND ref_id = ?').run(kind, toId);
     for (const l of db.prepare('SELECT location_id FROM loc_links WHERE kind = ? AND ref_id = ?').all(kind, fromRow.id)) {
       db.prepare('INSERT INTO loc_links (kind, ref_id, location_id) VALUES (?, ?, ?)').run(kind, toId, l.location_id);

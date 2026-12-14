@@ -20,7 +20,7 @@ const asdot = asn => (asn > 65535 ? `${Math.floor(asn / 65536)}.${asn % 65536}` 
 export function createRegistryUI(ctx) {
   const { h, api, toast, openModal, confirmDialog, icon, copyText, API, REG_STATUS, REG_STATUS_CLASS,
     act, gridTable, editCell, statusCell, footer, field, input, selectEl, showMenu, goToNet, goToSpace, customizeColumns, inherited,
-    effLocation, refName, refOptions } = ctx;
+    effLocation, refName, refOptions, zoneDot } = ctx;
   const model = () => ctx.model();
   const load = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
@@ -244,58 +244,131 @@ export function createRegistryUI(ctx) {
   const downstreamsOf = a => linksOf().filter(l => l.upstream_id === a.id && l.kind === 'transit');
   const peersOf = a => linksOf().filter(l => l.kind === 'peering' && (l.asn_id === a.id || l.upstream_id === a.id));
   const asLabel = a => `AS${a.asn}`;
+  // Dieselbe AS-Nummer kann mehrfach vorkommen (z. B. Meraki-Areas) – dann zählt der Name dazu
+  const isDup = a => [...model().asns.values()].some(x => x.id !== a.id && x.asn === a.asn);
+  const asToken = a => (isDup(a) ? `${a.asn}:${a.name}` : String(a.asn));
+  const asFull = a => `AS${a.asn}${a.name ? ` · ${a.name}` : ''}`;
+  const STAGES = ['P', 'Q', 'D'];
+  const STAGE_NAMES = () => ({ P: t('Produktion'), Q: t('Qualitätssicherung'), D: t('Entwicklung') });
+  const stagesOf = a => (a.stages || '').split(',').filter(Boolean);
+  const ROUTES = () => ({ '': t('– nicht angegeben –'), full: t('volle Tabelle'), default: t('nur Default-Route'), partial: t('Teil-Tabelle'), customer: t('Kundennetze'), none: t('nichts (nur Verbindung)') });
+  const ROUTES_SHORT = () => ({ full: t('Full'), default: t('Default'), partial: t('Teil'), customer: t('Kunden'), none: '–' });
+  const PROTOS = () => ({ '': t('– nicht angegeben –'), ebgp: 'eBGP', ibgp: 'iBGP', static: t('statisch'), ospf: 'OSPF', other: t('anderes') });
+  // Kurztext einer Verbindung für Plan und Liste, z. B. „eBGP · Default · in: PL-X“
+  const linkSummary = l => [PROTOS()[l.proto] && l.proto ? PROTOS()[l.proto] : '', l.routes ? ROUTES_SHORT()[l.routes] : '',
+    l.policy_in ? t('in: {0}', l.policy_in) : '', l.policy_out ? t('out: {0}', l.policy_out) : ''].filter(Boolean).join(' · ');
+
+  // Stages als kleine Schalter (Mehrfachauswahl); onChange bekommt die neue Liste
+  function stageToggles(current, onChange) {
+    const set = new Set(current);
+    const wrap = h('span', { class: 'stage-toggles' });
+    const paint = () => wrap.replaceChildren(...STAGES.map(st => h('button', {
+      class: `stage-btn st-${st}${set.has(st) ? ' on' : ''}`, title: STAGE_NAMES()[st], type: 'button',
+      onclick: e => { e.stopPropagation(); if (set.has(st)) set.delete(st); else set.add(st); paint(); onChange(STAGES.filter(x => set.has(x))); }
+    }, st)));
+    paint();
+    return wrap;
+  }
 
   function asnDialog(a = null, preset = {}) {
     const asn = input(a ? String(a.asn) : '', { class: 'mono', placeholder: t('z. B. 65001, AS65001 oder 1.10') });
     const name = input(a?.name, { placeholder: t('z. B. Core, Standort Madrid, Telekom') });
     const desc = h('textarea', { rows: 3 }, a?.description || '');
     const status = selectEl(Object.entries(REG_STATUS), a?.status || 'active');
+    let stages = a ? stagesOf(a) : [];
+    const stageEl = stageToggles(stages, v => { stages = v; });
     const typeInfo = h('div', { class: 'help' });
     const paintType = () => {
       const n = Number(String(asn.value).replace(/^as/i, '').trim());
-      typeInfo.textContent = Number.isInteger(n) && n > 0 ? `${asnType(n).label}${asdot(n) ? t(' · asdot {0}', asdot(n)) : ''}` : '';
+      const dups = Number.isInteger(n) && n > 0 ? [...model().asns.values()].filter(x => x.asn === n && x.id !== a?.id) : [];
+      typeInfo.textContent = Number.isInteger(n) && n > 0
+        ? `${asnType(n).label}${asdot(n) ? t(' · asdot {0}', asdot(n)) : ''}${dups.length ? t(' · gibt es schon als {0} – mit eigenem Namen unterscheiden', dups.map(x => x.name || '?').join(', ')) : ''}`
+        : '';
     };
     asn.addEventListener('input', paintType);
     paintType();
     const others = [...model().asns.values()].filter(x => x.id !== a?.id);
-    const up = !a ? selectEl([['', t('– keiner –')], ...others.map(x => [String(x.id), `${asLabel(x)}${x.name ? ` · ${x.name}` : ''}`])], preset.upstream_id ? String(preset.upstream_id) : '') : null;
+    const up = !a ? selectEl([['', t('– keiner –')], ...others.map(x => [String(x.id), asFull(x)])], preset.upstream_id ? String(preset.upstream_id) : '') : null;
     modal(a ? t('{0} bearbeiten', asLabel(a)) : t('ASN anlegen'),
-      h('div', {}, field(t('AS-Nummer'), asn), typeInfo, field(t('Name'), name), field(t('Beschreibung'), desc), field(t('Status'), status),
-        up ? field(t('Liegt hinter (Transit-Upstream)'), up, t('Weitere Upstreams und Peerings im Plan beim ASN hinzufügen.')) : null),
+      h('div', {}, field(t('AS-Nummer'), asn, t('Dieselbe Nummer darf mehrfach vorkommen (z. B. Meraki-Areas) – dann am Namen unterscheiden.')), typeInfo,
+        field(t('Name'), name), field(t('Beschreibung'), desc),
+        h('div', { class: 'ipam-two' }, field(t('Status'), status), field(t('Stages'), stageEl, t('P = Produktion, Q = Qualitätssicherung, D = Entwicklung'))),
+        up ? field(t('Liegt hinter (Transit-Upstream)'), up, t('Weitere Upstreams und Peerings im Plan per Ziehen verbinden oder in der Liste eintragen.')) : null),
       t('Speichern'), m => act(() => (a
-        ? api('PUT', `${API}/asns/${a.id}`, { asn: asn.value, name: name.value, description: desc.value, status: status.value })
-        : api('POST', `${API}/asns`, { asn: asn.value, name: name.value, description: desc.value, status: status.value, upstream_id: up.value || null })),
+        ? api('PUT', `${API}/asns/${a.id}`, { asn: asn.value, name: name.value, description: desc.value, status: status.value, stages })
+        : api('POST', `${API}/asns`, { asn: asn.value, name: name.value, description: desc.value, status: status.value, stages, upstream_id: up.value || null })),
       a ? t('ASN gespeichert') : t('ASN angelegt'), r => { m.close(); asnSel = r.id; return null; }));
     setTimeout(() => (a ? name : asn).focus(), 50);
+  }
+
+  // Routing und Filter einer Verbindung
+  function policyFields(l = {}) {
+    const proto = selectEl(Object.entries(PROTOS()), l.proto || '');
+    const routes = selectEl(Object.entries(ROUTES()), l.routes || '');
+    const pin = input(l.policy_in || '', { class: 'mono', placeholder: t('z. B. PL-DEFAULT-IN, RM-FROM-ISP') });
+    const pout = input(l.policy_out || '', { class: 'mono', placeholder: t('z. B. RM-TO-ISP, nur eigene Präfixe') });
+    const note = input(l.note || '', { placeholder: t('optional, z. B. 10G, IXP, Leitung 4711') });
+    return {
+      els: h('div', {},
+        h('div', { class: 'ipam-two' }, field(t('Routing-Protokoll'), proto), field(t('Gelernte Routen'), routes, t('Was das AS dahinter (bzw. die Peers) über diese Verbindung lernt'))),
+        h('div', { class: 'ipam-two' }, field(t('Filter eingehend'), pin, t('Prefix-Liste / Route-Map, aus Sicht des AS dahinter')), field(t('Filter ausgehend'), pout)),
+        field(t('Notiz'), note)),
+      values: () => ({ proto: proto.value, routes: routes.value, policy_in: pin.value, policy_out: pout.value, note: note.value })
+    };
   }
 
   function linkDialog(preset = {}) {
     const all = [...model().asns.values()];
     if (all.length < 2) return toast(t('Es braucht mindestens zwei ASNs'), 'error');
-    const opts = all.map(x => [String(x.id), `${asLabel(x)}${x.name ? ` · ${x.name}` : ''}`]);
+    const opts = all.map(x => [String(x.id), asFull(x)]);
     const kind = selectEl([['transit', t('Transit – liegt hinter (Upstream oben, dahinter unten)')], ['peering', t('Peering – gleichrangig')]], preset.kind || 'transit');
     const down = selectEl(opts, String(preset.asn_id ?? all[0].id));
     const up = selectEl(opts, String(preset.upstream_id ?? all[1].id));
-    const note = input('', { placeholder: t('optional, z. B. 10G, IXP, eBGP') });
+    const pol = policyFields();
     const labels = h('div', { class: 'ipam-two' }, field('AS', down), field(t('liegt hinter / peert mit'), up));
-    modal(t('Verbindung anlegen'), h('div', {}, field(t('Art'), kind), labels, field(t('Notiz'), note)), t('Anlegen'),
-      m => act(() => api('POST', `${API}/asn-links`, { asn_id: Number(down.value), upstream_id: Number(up.value), kind: kind.value, note: note.value }),
+    modal(t('Verbindung anlegen'), h('div', {}, field(t('Art'), kind), labels, pol.els), t('Anlegen'),
+      m => act(() => api('POST', `${API}/asn-links`, { asn_id: Number(down.value), upstream_id: Number(up.value), kind: kind.value, ...pol.values() }),
         t('Verbindung angelegt'), () => { m.close(); return null; }), { wide: true });
+  }
+
+  function linkEditDialog(l) {
+    const a = asnById(l.asn_id);
+    const b = asnById(l.upstream_id);
+    const kind = selectEl([['transit', t('Transit – {0} liegt hinter {1}', asFull(a), asFull(b))], ['peering', t('Peering – gleichrangig')]], l.kind);
+    const pol = policyFields(l);
+    const del = h('button', { class: 'btn danger left', onclick: () => { m.close(); removeLink(l); } }, t('Verbindung entfernen'));
+    const m = modal(t('Verbindung {0} – {1}', asLabel(a), asLabel(b)), h('div', {}, field(t('Art'), kind), pol.els), t('Speichern'),
+      mm => act(() => api('PUT', `${API}/asn-links/${l.id}`, { kind: kind.value, ...pol.values() }), t('Verbindung gespeichert'), () => { mm.close(); return null; }),
+      { wide: true, extra: [del] });
   }
 
   async function removeLink(l) {
     const a = asnById(l.asn_id);
     const b = asnById(l.upstream_id);
-    if (await confirmDialog({ message: t('Verbindung {0} {1} {2} entfernen?', asLabel(a), l.kind === 'transit' ? 'hinter' : '↔', asLabel(b)), confirmText: t('Entfernen') })) {
+    if (await confirmDialog({ message: t('Verbindung {0} {1} {2} entfernen?', asLabel(a), l.kind === 'transit' ? t('hinter') : '↔', asLabel(b)), confirmText: t('Entfernen') })) {
       act(() => api('DELETE', `${API}/asn-links/${l.id}`), t('Verbindung entfernt'));
     }
   }
 
+  // Zwei AS im Plan verbunden (Ziehen oder Klick auf den Punkt, dann aufs Ziel): Art auswählen
+  function connectMenu(x, y, from, to) {
+    if (from.id === to.id) return;
+    const exists = linksOf().find(l => (l.asn_id === from.id && l.upstream_id === to.id) || (l.asn_id === to.id && l.upstream_id === from.id));
+    if (exists) { toast(t('Zwischen {0} und {1} gibt es schon eine Verbindung', asLabel(from), asLabel(to)), 'error'); return; }
+    const make = (asnId, upId, kind) => act(() => api('POST', `${API}/asn-links`, { asn_id: asnId, upstream_id: upId, kind }), t('Verbindung angelegt'), () => null);
+    showMenu(x, y, [
+      { label: t('{0} liegt hinter {1} (Transit)', asFull(to), asFull(from)), icon: 'mdi-arrow-down', run: () => make(to.id, from.id, 'transit') },
+      { label: t('{0} liegt hinter {1} (Transit)', asFull(from), asFull(to)), icon: 'mdi-arrow-up', run: () => make(from.id, to.id, 'transit') },
+      { label: t('Peering {0} ↔ {1}', asLabel(from), asLabel(to)), icon: 'mdi-swap-horizontal', run: () => make(from.id, to.id, 'peering') }
+    ]);
+  }
+
   // ---------- grafischer Plan: Ebenen nach Transit-Beziehungen ----------
 
-  function layout() {
-    const asns = [...model().asns.values()].sort((a, b) => a.asn - b.asn);
-    const transit = linksOf().filter(l => l.kind === 'transit');
+  function layout(asns) {
+    asns = [...asns].sort((a, b) => a.asn - b.asn || a.name.localeCompare(b.name));
+    const ids = new Set(asns.map(a => a.id));
+    const transit = linksOf().filter(l => l.kind === 'transit' && ids.has(l.asn_id) && ids.has(l.upstream_id));
     const ups = new Map(asns.map(a => [a.id, transit.filter(l => l.asn_id === a.id).map(l => l.upstream_id)]));
     const level = new Map();
     const levelOf = (id, guard = new Set()) => {
@@ -310,7 +383,7 @@ export function createRegistryUI(ctx) {
     asns.forEach(a => levelOf(a.id));
     const rows = [];
     for (const a of asns) (rows[level.get(a.id)] ||= []).push(a);
-    const W = 176; const H = 54; const GX = 34; const GY = 96; const PAD = 30;
+    const W = 176; const H = 58; const GX = 40; const GY = 110; const PAD = 30;
     const pos = new Map();
     rows.forEach((row, li) => {
       // Reihenfolge: Mittelwert der Upstream-Positionen (weniger Kreuzungen)
@@ -319,7 +392,6 @@ export function createRegistryUI(ctx) {
         row.sort((a, b) => bary(a) - bary(b) || a.asn - b.asn);
       }
       row.forEach((a, i) => pos.set(a.id, { i, li }));
-      // vorläufige x-Position für die nächste Ebene
       row.forEach((a, i) => { pos.get(a.id).cx = i * (W + GX); });
     });
     const maxCount = Math.max(1, ...rows.map(r => r?.length || 0));
@@ -337,8 +409,10 @@ export function createRegistryUI(ctx) {
     return { asns, pos, W, H, width, height: PAD * 2 + rows.length * H + Math.max(0, rows.length - 1) * GY };
   }
 
-  function planSvg(onSelect, onOpen) {
-    const { asns, pos, W, H, width, height } = layout();
+  let pendingFrom = null; // Klick-Verbinden: erster Punkt gewählt
+
+  function planSvg(list, matches, onSelect, onOpen) {
+    const { asns, pos, W, H, width, height } = layout(list);
     const NS = 'http://www.w3.org/2000/svg';
     const el = (tag, attrs = {}, ...kids) => {
       const n = document.createElementNS(NS, tag);
@@ -358,42 +432,100 @@ export function createRegistryUI(ctx) {
       el('defs', {},
         el('marker', { id: 'asn-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, el('path', { d: 'M0,0 L10,5 L0,10 z', class: 'arrow' })),
         el('marker', { id: 'asn-arrow-hi', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, el('path', { d: 'M0,0 L10,5 L0,10 z', class: 'arrow hi' }))));
-    // Verbindungen
+    const edgeLayer = el('g', {});
+    const labelLayer = el('g', {});
+    svg.append(edgeLayer, labelLayer);
+    // Verbindungen (mit Routing/Filter als Beschriftung)
     for (const l of linksOf()) {
       const a = pos.get(l.upstream_id);
       const b = pos.get(l.asn_id);
       if (!a || !b) continue;
       const hi = selLinks.has(l.id);
       const dim = asnSel && !hi;
-      let d;
+      let d; let mx; let my;
       if (l.kind === 'transit') {
         const x1 = a.cx; const y1 = a.y + H; const x2 = b.cx; const y2 = b.y - 2;
-        d = t('M{0},{1} C{2},{3} {4},{5} {6},{7}', x1, y1, x1, y1 + 46, x2, y2 - 46, x2, y2);
+        d = `M${x1},${y1} C${x1},${y1 + 50} ${x2},${y2 - 50} ${x2},${y2}`;
+        mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
       } else {
         const left = a.cx <= b.cx ? a : b;
         const right = left === a ? b : a;
         const x1 = left.x + W; const y1 = left.y + H / 2; const x2 = right.x; const y2 = right.y + H / 2;
         const lift = left.li === right.li ? -34 : 0;
-        d = t('M{0},{1} C{2},{3} {4},{5} {6},{7}', x1, y1, x1 + 30, y1 + lift, x2 - 30, y2 + lift, x2, y2);
+        d = `M${x1},${y1} C${x1 + 30},${y1 + lift} ${x2 - 30},${y2 + lift} ${x2},${y2}`;
+        mx = (x1 + x2) / 2; my = (y1 + y2) / 2 + lift * 0.75;
       }
+      const tip = t('AS{0} {1} AS{2}{3}', asnById(l.asn_id)?.asn, l.kind === 'transit' ? t('liegt hinter') : t('peert mit'), asnById(l.upstream_id)?.asn,
+        [linkSummary(l), l.note].filter(Boolean).map(x => ` · ${x}`).join(''));
       const path = el('path', { d, class: `edge ${l.kind}${hi ? ' hi' : ''}${dim ? ' dim' : ''}`, 'marker-end': l.kind === 'transit' ? (hi ? 'url(#asn-arrow-hi)' : 'url(#asn-arrow)') : null });
-      path.append(el('title', {}, t('AS{0} {1} AS{2}{3}', asnById(l.asn_id)?.asn, l.kind === 'transit' ? t('liegt hinter') : t('peert mit'), asnById(l.upstream_id)?.asn, l.note ? ` · ${l.note}` : '')));
-      svg.append(path);
+      const hit = el('path', { d, class: 'edge-hit' }, el('title', {}, `${tip}\n${t('Klick: Routing/Filter bearbeiten')}`));
+      hit.addEventListener('click', e => { e.stopPropagation(); linkEditDialog(l); });
+      edgeLayer.append(path, hit);
+      const sum = [l.proto ? PROTOS()[l.proto] : '', l.routes ? ROUTES_SHORT()[l.routes] : '', l.policy_in || l.policy_out ? '⛉' : ''].filter(Boolean).join(' · ');
+      if (sum) {
+        const g = el('g', { class: `edge-label${dim ? ' dim' : ''}`, transform: `translate(${mx},${my})` });
+        const txt = el('text', { 'text-anchor': 'middle', y: 4 }, sum);
+        g.append(el('rect', { x: -(sum.length * 3.4 + 8), y: -9, width: sum.length * 6.8 + 16, height: 18, rx: 9 }), txt, el('title', {}, tip));
+        g.addEventListener('click', e => { e.stopPropagation(); linkEditDialog(l); });
+        labelLayer.append(g);
+      }
     }
+    // Ziehen zum Verbinden: Linie vom Punkt unter dem AS bis zur Maus
+    const ghost = el('path', { class: 'edge ghost', d: '' });
+    svg.append(ghost);
+    let drag = null;
+    const svgPoint = e => { const r = svg.getBoundingClientRect(); return { x: (e.clientX - r.left) * (width / r.width), y: (e.clientY - r.top) * (height / r.height) }; };
+    const nodeAt = e => { const g = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('g.node'); return g ? asnById(Number(g.dataset.id)) : null; };
+    svg.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const p = svgPoint(e);
+      ghost.setAttribute('d', `M${drag.x},${drag.y} L${p.x},${p.y}`);
+    });
+    svg.addEventListener('pointerup', e => {
+      if (!drag) return;
+      const target = nodeAt(e);
+      const from = drag.a;
+      const moved = drag.moved;
+      drag = null;
+      ghost.setAttribute('d', '');
+      if (target && target.id !== from.id) { pendingFrom = null; connectMenu(e.clientX, e.clientY, from, target); return; }
+      if (!moved) { pendingFrom = pendingFrom?.id === from.id ? null : from; rerender(); }
+    });
     // Knoten
     for (const a of asns) {
       const p = pos.get(a.id);
       const at = asnType(a.asn);
       const related = !asnSel || a.id === asnSel || linksOf().some(l => (l.asn_id === asnSel && l.upstream_id === a.id) || (l.upstream_id === asnSel && l.asn_id === a.id));
-      const g = el('g', { class: `node t-${at.id} s-${a.status}${a.id === asnSel ? ' sel' : ''}${related ? '' : ' dim'}`, transform: `translate(${p.x},${p.y})`, tabindex: 0 },
+      const match = !matches || matches.has(a.id);
+      const g = el('g', { class: `node t-${at.id} s-${a.status}${a.id === asnSel ? ' sel' : ''}${related && match ? '' : ' dim'}${matches && match ? ' match' : ''}${pendingFrom?.id === a.id ? ' pending' : ''}`, transform: `translate(${p.x},${p.y})`, tabindex: 0, 'data-id': a.id },
         el('rect', { width: W, height: H, rx: 10, class: 'box' }),
         el('rect', { width: 4, height: H - 16, x: 8, y: 8, rx: 2, class: 'stripe' }),
         el('text', { x: 20, y: 22, class: 'asn' }, `AS${a.asn}`),
         el('text', { x: 20, y: 40, class: 'name' }, (a.name || at.label).slice(0, 24)));
       const nc = netCount.get(a.id);
       if (nc) g.append(el('text', { x: W - 10, y: 22, class: 'nets', 'text-anchor': 'end' }, nc));
+      stagesOf(a).forEach((st, i, arr) => {
+        const x = W - 10 - (arr.length - i) * 17 + 3;
+        g.append(el('rect', { x, y: H - 21, width: 15, height: 14, rx: 3, class: `stage st-${st}` }), el('text', { x: x + 7.5, y: H - 10.5, class: 'stage-t', 'text-anchor': 'middle' }, st));
+      });
+      if (isDup(a)) g.append(el('text', { x: W - 10, y: 38, class: 'dup', 'text-anchor': 'end' }, t('mehrfach')));
       g.append(el('title', {}, t('AS{0}{1} · {2} · {3}', a.asn, a.name ? ` · ${a.name}` : '', at.label, REG_STATUS[a.status] || a.status)));
-      g.addEventListener('click', () => onSelect(a));
+      // Verbindungspunkt: ziehen oder anklicken, dann Ziel anklicken
+      const handle = el('circle', { cx: W / 2, cy: H, r: 6, class: 'handle' }, el('title', {}, t('Ziehen oder anklicken, um {0} mit einem anderen AS zu verbinden', asLabel(a))));
+      handle.addEventListener('pointerdown', e => {
+        e.stopPropagation();
+        e.preventDefault();
+        drag = { a, x: p.cx, y: p.y + H, moved: false };
+        const start = { x: e.clientX, y: e.clientY };
+        const mv = ev => { if (Math.abs(ev.clientX - start.x) + Math.abs(ev.clientY - start.y) > 4 && drag) drag.moved = true; };
+        window.addEventListener('pointermove', mv);
+        window.addEventListener('pointerup', () => window.removeEventListener('pointermove', mv), { once: true });
+      });
+      g.append(handle);
+      g.addEventListener('click', e => {
+        if (pendingFrom && pendingFrom.id !== a.id) { const from = pendingFrom; pendingFrom = null; connectMenu(e.clientX, e.clientY, from, a); return; }
+        onSelect(a);
+      });
       g.addEventListener('dblclick', () => onOpen(a));
       svg.append(g);
     }
@@ -405,23 +537,29 @@ export function createRegistryUI(ctx) {
       return h('div', { class: 'asn-panel muted' },
         h('div', { class: 'section-title' }, t('ASN-Plan')),
         h('p', {}, t('Ein AS anklicken zeigt seine Upstreams, die ASNs dahinter und Peers. Doppelklick bearbeitet es.')),
+        h('p', {}, t('Verbinden: am Punkt unter einem AS ziehen und auf einem anderen AS loslassen – oder den Punkt anklicken und danach das Ziel. Klick auf eine Verbindung bearbeitet Routing und Filter.')),
         h('div', { class: 'asn-legend' },
           h('div', {}, h('span', { class: 'lg-line transit' }), t('Transit – Pfeil vom Upstream zum AS dahinter')),
           h('div', {}, h('span', { class: 'lg-line peering' }), t('Peering – gleichrangig')),
+          h('div', {}, h('span', { class: 'lg-chip' }, 'eBGP · Default · ⛉'), t('Protokoll · gelernte Routen · Filter gesetzt')),
           h('div', {}, h('span', { class: 'lg-box t-public' }), t('öffentliches AS')),
           h('div', {}, h('span', { class: 'lg-box t-private' }), t('privates AS (64512–65534, 4200000000+)')),
-          h('div', {}, h('span', { class: 'lg-box t-reserved' }), t('reserviert / Dokumentation'))));
+          h('div', {}, h('span', { class: 'lg-box t-reserved' }), t('reserviert / Dokumentation')),
+          h('div', {}, h('span', { class: 'stage-toggles' }, STAGES.map(st => h('span', { class: `stage-btn on st-${st}` }, st))), t('Stages: Produktion, QS, Entwicklung'))));
     }
     const at = asnType(a.asn);
     const linkRow = (l, otherId, kindText) => {
       const o = asnById(otherId);
-      return h('div', { class: 'asn-link-row' },
-        h('button', { class: 'crumb mono', onclick: () => { asnSel = o.id; rerender(); } }, asLabel(o)),
-        h('span', { class: 'muted' }, o.name || ''),
-        h('span', { class: `chip tiny k-${l.kind}` }, kindText),
-        l.note ? h('span', { class: 'muted small' }, l.note) : null,
-        h('span', { class: 'tb-space' }),
-        h('button', { class: 'icon-btn', title: t('Verbindung entfernen'), onclick: () => removeLink(l) }, ctx.svgIcon('close')));
+      const sum = linkSummary(l);
+      return h('div', { class: 'asn-link' },
+        h('div', { class: 'asn-link-row' },
+          h('button', { class: 'crumb mono', onclick: () => { asnSel = o.id; rerender(); } }, asLabel(o)),
+          h('span', { class: 'muted' }, o.name || ''),
+          h('span', { class: `chip tiny k-${l.kind}` }, kindText),
+          h('span', { class: 'tb-space' }),
+          h('button', { class: 'icon-btn', title: t('Routing/Filter bearbeiten'), onclick: () => linkEditDialog(l) }, icon('mdi-pencil-outline', '', 'sm')),
+          h('button', { class: 'icon-btn', title: t('Verbindung entfernen'), onclick: () => removeLink(l) }, ctx.svgIcon('close'))),
+        sum || l.note ? h('div', { class: 'asn-link-policy muted small' }, [sum, l.note].filter(Boolean).join(' · ')) : null);
     };
     const ups = upstreamsOf(a);
     const downs = downstreamsOf(a);
@@ -433,6 +571,8 @@ export function createRegistryUI(ctx) {
       h('div', { class: 'net-chips' },
         h('span', { class: `chip t-${at.id}` }, at.label),
         h('span', { class: `chip st-${REG_STATUS_CLASS[a.status] || 'free'}` }, REG_STATUS[a.status] || a.status),
+        stageToggles(stagesOf(a), v => act(() => api('PUT', `${API}/asns/${a.id}`, { stages: v }), null)),
+        isDup(a) ? h('span', { class: 'chip warn', title: t('Diese AS-Nummer ist mehrfach vergeben') }, t('mehrfach')) : null,
         asdot(a.asn) ? h('span', { class: 'chip' }, `asdot ${asdot(a.asn)}`) : null),
       a.name ? h('div', { class: 'asn-name' }, a.name) : null,
       a.description ? h('p', { class: 'ipam-desc' }, a.description) : null,
@@ -458,29 +598,106 @@ export function createRegistryUI(ctx) {
         h('button', { class: 'btn small-btn', onclick: async () => { await copyText(`AS${a.asn}`); toast(t('Kopiert')); } }, t('Kopieren'))));
   }
 
+  // Upstreams/Peers in der Liste als Komma-Liste bearbeiten („65001, 65002“; mehrfach vergebene als „65100:Name“)
+  function linkListCell(a, which) {
+    const ls = which === 'ups' ? upstreamsOf(a) : peersOf(a);
+    const others = ls.map(l => asnById(which === 'ups' ? l.upstream_id : (l.asn_id === a.id ? l.upstream_id : l.asn_id))).filter(Boolean);
+    const td = h('td', { class: 'ed link-list', title: t('Klicken zum Bearbeiten – AS-Nummern mit Komma, z. B. 3320, 1299') },
+      others.length ? others.map(o => h('span', { class: 'chip tiny mono', title: asFull(o) }, asToken(o))) : h('span', { class: 'faint' }, '–'));
+    td.addEventListener('click', e => {
+      e.stopPropagation();
+      if (td.querySelector('input')) return;
+      const old = others.map(asToken).join(', ');
+      const inp = h('input', { type: 'text', class: 'cell-input mono', value: old, spellcheck: false });
+      const hint = h('div', { class: 'link-hint' });
+      td.replaceChildren(inp, hint);
+      inp.focus();
+      // Prüfen während der Eingabe: unbekannt, mehrfach (Name nötig), sich selbst
+      const check = () => {
+        const bad = [];
+        for (const tok of inp.value.split(/[,;\s]+(?=(?:as)?\d)/i).map(x => x.trim()).filter(Boolean)) {
+          const m = tok.match(/^(?:as)?([\d.]+)(?:\s*[:/]\s*(.+))?$/i);
+          const n = m ? Number(m[1].includes('.') ? Number(m[1].split('.')[0]) * 65536 + Number(m[1].split('.')[1]) : m[1]) : NaN;
+          let hits = [...model().asns.values()].filter(x => x.asn === n);
+          if (m?.[2]) hits = hits.filter(x => x.name.toLowerCase() === m[2].trim().toLowerCase());
+          if (!m) bad.push(t('„{0}“ ist keine AS-Nummer', tok));
+          else if (!hits.length) bad.push(t('AS{0} ist nicht angelegt', tok.replace(/^as/i, '')));
+          else if (hits.length > 1) bad.push(t('AS{0} gibt es mehrfach – als „{0}:Name“ angeben', n));
+          else if (hits[0].id === a.id) bad.push(t('Ein AS kann nicht mit sich selbst verbunden sein'));
+        }
+        hint.textContent = bad.join(' · ');
+        inp.classList.toggle('bad', bad.length > 0);
+        return !bad.length;
+      };
+      inp.addEventListener('input', check);
+      let done = false;
+      const finish = async save => {
+        if (done) return;
+        done = true;
+        if (!save || inp.value.trim() === old) { rerender(); return; }
+        if (!check()) { done = false; toast(hint.textContent, 'error'); inp.focus(); return; }
+        await act(() => api('PUT', `${API}/asns/${a.id}/links`, { [which === 'ups' ? 'upstreams' : 'peers']: inp.value }), t('Verbindungen von {0} gespeichert', asLabel(a)));
+      };
+      inp.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(false); }
+      });
+      inp.addEventListener('blur', () => finish(true));
+    });
+    return td;
+  }
+
   let lastContainer = null;
+  let asnQuery = '';
+  const stageFilter = new Set();
   const rerender = () => lastContainer && renderAsns(lastContainer);
 
   function renderAsns(container) {
     lastContainer = container;
-    const asns = [...model().asns.values()];
+    const all = [...model().asns.values()];
     if (asnSel && !model().asns.has(asnSel)) asnSel = null;
+    if (pendingFrom && !model().asns.has(pendingFrom.id)) pendingFrom = null;
     const sel = asnSel ? asnById(asnSel) : null;
+    // Stage-Filter blendet aus, die Suche hebt hervor (Plan) bzw. filtert (Liste)
+    const asns = stageFilter.size ? all.filter(a => stagesOf(a).some(st => stageFilter.has(st))) : all;
+    const q = asnQuery.trim().toLowerCase().replace(/^as(?=\d)/, '');
+    const matches = q ? new Set(asns.filter(a => `${a.asn} ${a.name} ${a.description} ${asdot(a.asn) || ''}`.toLowerCase().includes(q)).map(a => a.id)) : null;
     const viewSeg = h('div', { class: 'seg' },
       ...[['plan', t('Plan')], ['list', t('Liste')]].map(([id, label]) => h('button', { class: asnView === id ? 'on' : '', onclick: () => { asnView = id; store(ASN_VIEW_KEY, id); rerender(); } }, label)));
+    const searchEl = h('input', { type: 'search', class: 'grid-filter asn-search', value: asnQuery, placeholder: t('ASN suchen: Nummer, Name …'), spellcheck: false });
+    searchEl.addEventListener('input', () => {
+      asnQuery = searchEl.value;
+      const pos = searchEl.selectionStart;
+      if (asnView === 'plan') { rerender(); const again = lastContainer.querySelector('.asn-search'); again?.focus(); again?.setSelectionRange(pos, pos); }
+    });
+    searchEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && matches?.size) { asnSel = [...matches][0]; rerender(); }
+      if (e.key === 'Escape' && asnQuery) { e.stopPropagation(); asnQuery = ''; rerender(); }
+    });
+    const stageChips = h('div', { class: 'filter-chips', title: t('Nur ASNs dieser Stages zeigen') }, STAGES.map(st => h('button', {
+      class: `chip stage-chip st-${st}${stageFilter.has(st) ? ' on' : ''}`, title: STAGE_NAMES()[st],
+      onclick: () => { if (stageFilter.has(st)) stageFilter.delete(st); else stageFilter.add(st); rerender(); }
+    }, st)));
     const head = h('div', { class: 'ipam-tabbar asn-bar' },
       viewSeg,
+      asnView === 'plan' ? searchEl : null,
+      stageChips,
       h('span', { class: 'muted small' }, t('{0} ASNs · {1} Transit · {2} Peering', asns.length, linksOf().filter(l => l.kind === 'transit').length, linksOf().filter(l => l.kind === 'peering').length)),
+      matches && asnView === 'plan' ? h('span', { class: 'muted small' }, matches.size === 1 ? t('1 Treffer') : t('{0} Treffer', matches.size)) : null,
+      pendingFrom ? h('span', { class: 'chip warn' }, t('Verbinden: Ziel für {0} anklicken (Esc bricht ab)', asLabel(pendingFrom))) : null,
       h('span', { class: 'tb-space' }),
       h('button', { class: 'btn small-btn', onclick: () => asnDialog() }, t('ASN anlegen …')),
       h('button', { class: 'btn small-btn', onclick: () => linkDialog(asnSel ? { asn_id: asnSel } : {}) }, t('Verbindung anlegen …')),
       asnView === 'list' ? h('button', { class: 'icon-btn', title: t('Spalten anpassen'), onclick: () => customizeColumns('asns') }, icon('mdi-table-cog', 'Spalten', 'sm')) : null);
     let body;
-    if (!asns.length) {
+    if (!all.length) {
       body = h('div', { class: 'ipam-empty muted' }, t('Noch keine ASNs – „ASN anlegen …“. Danach Upstreams verbinden, der Plan zeichnet sich von selbst.'));
     } else if (asnView === 'plan') {
-      const canvas = h('div', { class: 'asn-canvas', onclick: e => { if (e.target === e.currentTarget || e.target.tagName === 'svg') { asnSel = null; rerender(); } } },
-        planSvg(a => { asnSel = a.id; rerender(); }, a => asnDialog(a)));
+      const canvas = h('div', {
+        class: 'asn-canvas', tabindex: 0,
+        onclick: e => { if (e.target === e.currentTarget || e.target.tagName === 'svg') { asnSel = null; pendingFrom = null; rerender(); } },
+        onkeydown: e => { if (e.key === 'Escape' && pendingFrom) { e.stopPropagation(); pendingFrom = null; rerender(); } }
+      }, planSvg(asns, matches, a => { asnSel = a.id; rerender(); }, a => asnDialog(a)));
       body = h('div', { class: 'asn-layout' }, canvas, asnPanel(sel));
     } else {
       body = h('div', { class: 'asn-layout' },
@@ -496,9 +713,11 @@ export function createRegistryUI(ctx) {
             { head: 'ASN', col: 'asn', cell: a => editCell(a, 'asn', 'asns') },
             { head: t('Name'), col: 'name', cell: a => editCell(a, 'name', 'asns') },
             { head: t('Beschreibung'), col: 'desc', cell: a => editCell(a, 'description', 'asns') },
-            { head: t('Typ'), col: 'atype', cell: a => { const at = asnType(a.asn); return h('td', {}, h('span', { class: `chip tiny t-${at.id}` }, at.label)); } },
+            { head: t('Typ'), col: 'atype', cell: a => { const at = asnType(a.asn); return h('td', {}, h('span', { class: `chip tiny t-${at.id}` }, at.label), isDup(a) ? h('span', { class: 'chip tiny warn', title: t('Diese AS-Nummer ist mehrfach vergeben') }, t('mehrfach')) : null); } },
+            { head: t('Stages'), col: 'stages', cell: a => h('td', {}, stageToggles(stagesOf(a), v => act(() => api('PUT', `${API}/asns/${a.id}`, { stages: v }), null))) },
             { head: t('Status'), col: 'vstatus', cell: a => statusCell(a, 'asns') },
-            { head: t('Upstreams'), col: 'ups', cell: a => h('td', {}, ...upstreamsOf(a).map(l => h('button', { class: 'chip net-chip', onclick: e => { e.stopPropagation(); asnSel = l.upstream_id; rerender(); } }, asLabel(asnById(l.upstream_id))))) },
+            { head: t('Upstreams'), col: 'ups', cell: a => linkListCell(a, 'ups') },
+            { head: t('Peers'), col: 'peers', cell: a => linkListCell(a, 'peers') },
             { head: t('Dahinter'), col: 'behind', cell: a => h('td', { class: 'num muted' }, String(downstreamsOf(a).length)) },
             { head: t('Netze'), col: 'anets', cell: a => h('td', {}, ...assignedChips(assignedTo('asn_id', a.id))) }
           ]
@@ -673,7 +892,7 @@ export function createRegistryUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon('mdi-map-marker-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Standorte'))),
         h('div', { class: 'net-chips' },
           h('span', { class: 'chip' }, t('{0} Standorte', list.length)),
-          counts.multi ? h('span', { class: 'chip', title: t('Linknetze zwischen Standorten, Anycast') }, t('{0} Netze an mehreren Standorten', counts.multi)) : null,
+          counts.multi ? h('span', { class: 'chip', title: t('Linknetze zwischen Standorten, Anycast') }, counts.multi === 1 ? t('1 Netz an mehreren Standorten') : t('{0} Netze an mehreren Standorten', counts.multi)) : null,
           counts.none ? h('span', { class: 'chip transit', title: t('Bewusst ohne Standort (Transit/Provider)') }, t('{0} Transit-Netze', counts.none)) : null,
           counts.unassigned ? h('span', { class: 'chip warn', title: t('Weder selbst noch geerbt einem Standort zugeordnet') }, t('{0} Netze ohne Zuordnung', counts.unassigned)) : null)),
       h('div', { class: 'ipam-tabbar' },
@@ -812,32 +1031,128 @@ export function createRegistryUI(ctx) {
     setTimeout(() => name.focus(), 50);
   }
 
-  function fieldsDialog() {
-    const body = h('div', {});
-    const paint = () => {
-      const list = model().customFields;
-      body.replaceChildren(
-        h('p', { class: 'muted small' }, t('Eigene Felder erscheinen als Spalten (ein-/ausblendbar), in den Dialogen, der Sammelleiste und beim Kopieren/Einfügen.')),
-        list.length ? h('div', { class: 'cfg-list' }, list.map(f => h('div', { class: 'cfg-row' },
-          h('span', { class: 'cfg-name' }, f.name),
-          h('span', { class: 'muted small' }, `${FIELD_TYPES[f.type]} · ${FIELD_TARGETS[f.target]}${f.inherit ? t(' · vererbt') : ''}`),
-          h('span', { class: 'tb-space' }),
-          h('button', { class: 'btn small-btn', onclick: () => fieldEditDialog(f, () => setTimeout(paint, 300)) }, t('Bearbeiten')),
-          h('button', {
-            class: 'icon-btn', title: t('Löschen'), onclick: async () => {
-              if (!await confirmDialog({ message: t('Feld „{0}“ samt allen eingetragenen Werten löschen? (Rückgängig möglich)', f.name) })) return;
-              await act(() => api('DELETE', `${API}/fields/${f.id}`), t('Feld gelöscht'));
-              paint();
-            }
-          }, ctx.svgIcon('close')))))
-          : h('div', { class: 'muted' }, t('Noch keine eigenen Felder.')));
+  // Attribut-Verwaltung: eigene Felder mit Verwendung. Ein befülltes Feld lässt sich nur zusammen mit einer
+  // Bereinigung aller Werte löschen.
+  function renderFields(container) {
+    const list = model().customFields;
+    const used = f => (f.usage?.nets || 0) + (f.usage?.addresses || 0);
+    const clearDialog = f => modal(t('Werte von „{0}“ bereinigen', f.name),
+      h('div', {}, h('p', {}, t('Entfernt den Wert von „{0}“ bei {1} Netzen und {2} Adressen. Das Feld selbst bleibt bestehen.', f.name, f.usage?.nets || 0, f.usage?.addresses || 0)),
+        h('div', { class: 'help' }, t('Rückgängig ist jederzeit möglich (Strg+Z).'))),
+      t('Bereinigen'), m => act(() => api('POST', `${API}/fields/${f.id}/clear`), r => t('{0} Werte entfernt', r.cleared), () => { m.close(); return null; }));
+    const deleteDialog = f => {
+      const n = used(f);
+      if (!n) {
+        return confirmDialog({ message: t('Feld „{0}“ löschen? Es ist nirgends befüllt.', f.name) })
+          .then(ok => ok && act(() => api('DELETE', `${API}/fields/${f.id}`), t('Feld gelöscht')));
+      }
+      const confirmIn = input('', { placeholder: f.name });
+      const m = modal(t('Feld „{0}“ löschen', f.name),
+        h('div', {},
+          h('p', { class: 'warn-text' }, t('„{0}“ wird noch verwendet: bei {1} Netzen und {2} Adressen ist ein Wert eingetragen.', f.name, f.usage?.nets || 0, f.usage?.addresses || 0)),
+          h('p', {}, t('Löschen geht nur zusammen mit einer vollständigen Bereinigung: alle {0} Werte werden entfernt, danach das Feld.', n)),
+          field(t('Zur Bestätigung den Feldnamen eingeben'), confirmIn),
+          h('div', { class: 'help' }, t('Rückgängig ist jederzeit möglich (Strg+Z).'))),
+        t('Bereinigen und löschen'), mm => {
+          if (confirmIn.value.trim() !== f.name) return toast(t('Bitte den Feldnamen genau eingeben'), 'error');
+          act(() => api('DELETE', `${API}/fields/${f.id}?mode=cleanup`), r => t('Feld gelöscht, {0} Werte bereinigt', r.cleared), () => { mm.close(); return null; });
+        });
+      m.overlay.querySelector('.modal-foot .btn.primary')?.classList.add('danger');
+      setTimeout(() => confirmIn.focus(), 50);
+      return m;
     };
-    paint();
-    const m = openModal({ title: t('Eigene Felder'), body });
-    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' },
-      h('button', { class: 'btn', onclick: () => m.close() }, t('Schließen')),
-      h('button', { class: 'btn primary', onclick: () => fieldEditDialog(null, () => setTimeout(paint, 300)) }, t('Feld anlegen …'))));
+    const rows = list.map(f => {
+      const n = used(f);
+      return h('tr', { class: 'row' },
+        h('td', {}, h('b', {}, f.name)),
+        h('td', { class: 'mono muted' }, f.key),
+        h('td', {}, FIELD_TYPES[f.type]),
+        h('td', {}, FIELD_TARGETS[f.target]),
+        h('td', {}, f.inherit ? t('ja') : h('span', { class: 'faint' }, t('nein'))),
+        h('td', { class: 'small' }, f.type === 'select' ? f.options : h('span', { class: 'faint' }, '–')),
+        h('td', {}, n
+          ? h('span', { class: 'use-count' }, [f.usage.nets ? (f.usage.nets === 1 ? t('1 Netz') : t('{0} Netze', f.usage.nets)) : '', f.usage.addresses ? (f.usage.addresses === 1 ? t('1 Adresse') : t('{0} Adressen', f.usage.addresses)) : ''].filter(Boolean).join(' · '))
+          : h('span', { class: 'faint' }, t('nicht verwendet'))),
+        h('td', { class: 'field-actions' },
+          h('button', { class: 'btn small-btn', onclick: () => fieldEditDialog(f) }, t('Bearbeiten')),
+          h('button', { class: 'btn small-btn', disabled: !n, title: t('Alle Werte entfernen, Feld behalten'), onclick: () => clearDialog(f) }, t('Bereinigen …')),
+          h('button', { class: `btn small-btn${n ? '' : ' danger'}`, title: n ? t('Wird verwendet – Löschen nur mit Bereinigung') : t('Löschen'), onclick: () => deleteDialog(f) },
+            n ? t('Löschen (mit Bereinigung) …') : t('Löschen …'))));
+    });
+    container.replaceChildren(h('div', { class: 'ipam-detail full' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-form-textbox', '', 'sm'), h('span', { class: 'dt-net' }, t('Attribute'))),
+        h('div', { class: 'net-chips' }, h('span', { class: 'chip' }, list.length === 1 ? t('1 Feld') : t('{0} Felder', list.length)))),
+      h('div', { class: 'ipam-tabbar' },
+        h('span', { class: 'muted small' }, t('Eigene Felder für Netze und Adressen. Sie erscheinen als Spalten, in den Dialogen, der Sammelleiste und beim Kopieren/Einfügen. Befüllte Felder lassen sich nur mit Bereinigung löschen.')),
+        h('span', { class: 'tb-space' }),
+        h('button', { class: 'btn small-btn', onclick: () => fieldEditDialog() }, t('Feld anlegen …'))),
+      list.length
+        ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table fields-table' },
+          h('thead', {}, h('tr', {}, [t('Name'), t('Schlüssel (API)'), t('Typ'), t('Gilt für'), t('Vererbt'), t('Auswahlwerte'), t('Verwendung'), ''].map(x => h('th', {}, x)))),
+          h('tbody', {}, rows)))
+        : h('div', { class: 'ipam-empty muted' }, t('Noch keine eigenen Felder – „Feld anlegen …“, z. B. Verantwortlich, Ticket oder Kostenstelle.'))));
   }
 
-  return { renderVlans, renderAsns, renderSites, renderLocations, renderVrfs, fieldsDialog };
+  // ====================================================================
+  // Sicherheitszonen
+  // ====================================================================
+
+  const ZONE_COLORS = ['#6f8fb0', '#7aa37a', '#c2ad83', '#b07a6f', '#9a7fb0', '#6fa8a3', '#a3a3a3', '#b0906f'];
+  function zoneDialog(z = null) {
+    const name = input(z?.name, { placeholder: t('z. B. DMZ, Intern, Management, Gäste') });
+    const level = input(z?.level || '', { placeholder: t('z. B. untrusted, trusted, restricted') });
+    const desc = h('textarea', { rows: 3 }, z?.description || '');
+    let color = z?.color || ZONE_COLORS[model().zones.size % ZONE_COLORS.length];
+    const swatches = h('div', { class: 'swatches' });
+    const paint = () => swatches.replaceChildren(...ZONE_COLORS.map(c => h('button', { type: 'button', class: `swatch${c === color ? ' on' : ''}`, style: { background: c }, onclick: () => { color = c; paint(); } })),
+      h('input', { type: 'color', value: color, class: 'swatch-custom', title: t('Eigene Farbe'), oninput: e => { color = e.target.value; } }));
+    paint();
+    modal(z ? t('Zone „{0}“ bearbeiten', z.name) : t('Sicherheitszone anlegen'), h('div', {},
+      h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Stufe / Vertrauen'), level)),
+      field(t('Farbe'), swatches),
+      field(t('Beschreibung'), desc, t('Was die Zone ausmacht (Regeln, Firewall-Zone, Verantwortliche …) – wird später erweitert.'))),
+    t('Speichern'), m => act(() => (z ? api('PUT', `${API}/zones/${z.id}`, { name: name.value, level: level.value, color, description: desc.value })
+      : api('POST', `${API}/zones`, { name: name.value, level: level.value, color, description: desc.value })), z ? t('Zone gespeichert') : t('Zone angelegt'), () => { m.close(); return null; }));
+    setTimeout(() => name.focus(), 50);
+  }
+
+  function renderZones(container) {
+    const list = [...model().zones.values()];
+    const netsOf = z => [...model().nets.values()].filter(n => n.zone_id === z.id);
+    const without = [...model().nets.values()].filter(n => !n.zone_id && !n.space.is_template).length;
+    const tableEl = gridTable({
+      kind: 'zones', list, ownerKey: 'zones',
+      rowClass: () => 'net',
+      rowMenu: z => [
+        { label: t('Bearbeiten …'), icon: 'mdi-pencil-outline', run: () => zoneDialog(z) },
+        { label: t('Löschen …'), icon: 'mdi-trash-can-outline', danger: true, run: async () => { if (await confirmDialog({ message: t('Zone „{0}“ löschen? {1} Netze sind dann keiner Zone mehr zugeordnet (Rückgängig möglich).', z.name, netsOf(z).length) })) act(() => api('POST', `${API}/zones/bulk-delete`, { ids: [z.id] }), t('Zone gelöscht')); } }
+      ],
+      cols: [
+        { head: t('Name'), col: 'name', cell: z => { const td = editCell(z, 'name', 'zones'); td.prepend(zoneDot(z)); return td; } },
+        { head: t('Farbe'), col: 'zcolor', cell: z => h('td', {}, h('button', { class: 'swatch small on', style: { background: z.color || 'var(--muted)' }, title: t('Farbe ändern'), onclick: e => { e.stopPropagation(); zoneDialog(z); } })) },
+        { head: t('Stufe'), col: 'level', cell: z => editCell(z, 'level', 'zones') },
+        { head: t('Beschreibung'), col: 'desc', cell: z => editCell(z, 'description', 'zones') },
+        {
+          head: t('Netze'), col: 'znets', cell: z => {
+            const nets = netsOf(z);
+            return nets.length ? h('td', {}, ...nets.slice(0, 12).map(n => h('button', { class: 'chip net-chip', title: `${n.space.name}${n.name ? ` · ${n.name}` : ''}`, onclick: e => { e.stopPropagation(); goToNet(n); } }, `${n.network}/${n.prefix}`)),
+              nets.length > 12 ? h('span', { class: 'muted small' }, t('+{0} weitere', nets.length - 12)) : null) : h('td', { class: 'faint' }, t('keine Netze'));
+          }
+        }
+      ]
+    });
+    container.replaceChildren(h('div', { class: 'ipam-detail full' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-shield-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Sicherheitszonen'))),
+        h('div', { class: 'net-chips' }, h('span', { class: 'chip' }, list.length === 1 ? t('1 Zone') : t('{0} Zonen', list.length)), h('span', { class: 'chip' }, t('{0} Netze ohne Zone', without)))),
+      h('div', { class: 'ipam-tabbar' },
+        h('span', { class: 'muted small' }, t('Ein Netz gehört keiner oder genau einer Zone an (Spalte „Zone“ in der Netz-Tabelle, Netz-Dialog oder Sammelleiste). Zonen werden nicht vererbt.')),
+        h('span', { class: 'tb-space' }),
+        h('button', { class: 'btn small-btn', onclick: () => zoneDialog() }, t('Zone anlegen …')),
+        h('button', { class: 'icon-btn', title: t('Spalten anpassen'), onclick: () => customizeColumns('zones') }, icon('mdi-table-cog', 'Spalten', 'sm'))),
+      list.length ? tableEl : h('div', { class: 'ipam-empty muted' }, t('Noch keine Zonen – „Zone anlegen …“, z. B. DMZ, Intern, Management.'))));
+  }
+
+  return { renderVlans, renderAsns, renderSites, renderLocations, renderVrfs, renderFields, renderZones };
 }
