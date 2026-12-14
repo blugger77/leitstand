@@ -131,11 +131,12 @@ Beispiel: VLAN-ID `{o3}` auf `10.0.8.0`, `10.0.9.0`, `10.0.10.0` ergibt 8, 9, 10
 
 ## Tabellen: filtern, sortieren, blättern
 
-- **Filtern:** Über jeder größeren Tabelle steht eine Filterzeile – Text (sucht in allen Spalten), Status-Knöpfe (z. B. nur „Belegt“) und bei Adressen **Ping** (online/offline/ungeprüft) und **DNS** (mit/ohne Namen). Filter wirken immer auf **alle** Einträge, nicht nur auf die sichtbare Seite. „Alle auswählen“ wählt nur die gefilterten Zeilen – so lassen sich z. B. alle belegten Adressen, die auf Ping antworten, gezielt gemeinsam ändern.
+- **Spaltenfilter:** Unter jedem Spaltenkopf steht ein Filterfeld nur für diese Spalte. Mehrere Spaltenfilter gelten gemeinsam (und). `Text` = enthält, `=Text` = genau, `!Text` = enthält nicht, `-` = leer, `*` = nicht leer. Esc leert das Feld.
+- **Filtern:** Über jeder größeren Tabelle steht außerdem eine Filterzeile – Text (sucht in allen Spalten), Status-Knöpfe (z. B. nur „Belegt“) und bei Adressen **Ping** (online/offline/ungeprüft) und **DNS** (mit/ohne Namen). Filter wirken immer auf **alle** Einträge, nicht nur auf die sichtbare Seite. „Alle auswählen“ wählt nur die gefilterten Zeilen – so lassen sich z. B. alle belegten Adressen, die auf Ping antworten, gezielt gemeinsam ändern.
 - **Sortieren:** Klick auf einen Spaltenkopf sortiert aufsteigend, noch ein Klick absteigend, ein dritter hebt die Sortierung auf. Adressen und Netze werden numerisch richtig sortiert (`10.0.0.9` vor `10.0.0.10`), Texte natürlich (`SW2` vor `SW10`). Leere Werte stehen immer am Ende.
 - **Seiten:** Sehr große Listen werden auf Seiten verteilt (Standard: bis 4 096 Einträge – ein /20 – auf einer Seite). Die Grenze steht unter **Einstellungen**.
 - Die **Spaltenköpfe bleiben stehen**, wenn du scrollst – auch die Bearbeitungszeile für mehrere Zeilen. Die Knöpfe **↑ ↓** unten rechts springen ganz nach oben bzw. unten.
-- Die Spalte **Netz** bzw. **Adresse** ist so breit wie die längste Adresse – nichts wird abgeschnitten.
+- Die Spalten richten sich nach ihrem Inhalt – nichts wird umgebrochen oder abgeschnitten. Reicht der Platz nicht, lässt sich die Ansicht waagrecht scrollen.
 
 ## Kopieren und Einfügen
 
@@ -332,8 +333,9 @@ Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpf
 
 ## Ansicht anpassen
 
-- **Einstellungen** (Daten → Einstellungen): **Farbthema** (Leitstand, Graphit, Mitternacht, Wald, Sand, Pflaume, Hoher Kontrast – alle gedämpft, Vorschau sofort), **kompakte Darstellung** und ab wie vielen Einträgen Tabellen auf **Seiten** verteilt werden.
+- **Einstellungen** (Daten → Einstellungen): **Farbthema** (Leitstand, Graphit, Mitternacht, Wald, Sand, Pflaume, Hoher Kontrast – alle gedämpft, Vorschau sofort), **kompakte Darstellung**, **Textgröße links (Baum) und rechts (Ansicht)** getrennt und ab wie vielen Einträgen Tabellen auf **Seiten** verteilt werden.
 - **Spalten:** Symbol rechts über der Tabelle → Spalten ein-/ausblenden und per Ziehen sortieren. Spaltenköpfe lassen sich auch direkt in der Tabelle verschieben.
+- **Breite des Baums:** die Trennleiste zwischen Baum und Ansicht ziehen; Doppelklick passt sie so an, dass alle Namen im Baum lesbar sind.
 - **Info-Felder:** Zahnrad im Info-Kasten oder die Felder direkt verschieben.
 - Die Einstellungen gelten pro Browser.
 

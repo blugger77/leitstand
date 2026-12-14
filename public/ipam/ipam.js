@@ -340,9 +340,47 @@ function createView(host, opts) {
     const sp = model.spaces.find(x => spaceVisible(x) && !x.is_template) || model.spaces.find(spaceVisible);
     return sp ? { type: 'space', id: sp.id } : null;
   };
+  // Trennleiste zwischen Baum und Ansicht: ziehen ändert die Breite (gemerkt), Doppelklick passt sie an den Baum an
+  const SIDE_KEY = 'leitstand.ipam.sidew';
+  const splitter = h('div', { class: 'ipam-splitter', title: t('Ziehen: Breite ändern · Doppelklick: an den Inhalt anpassen'), role: 'separator', 'aria-orientation': 'vertical' });
+  const setSideW = w => {
+    const max = Math.max(320, (mainNetsEl()?.clientWidth || window.innerWidth) * 0.7);
+    const v = Math.round(Math.min(max, Math.max(240, w)));
+    overlay.style.setProperty('--side-w', `${v}px`);
+    return v;
+  };
+  const mainNetsEl = () => splitter.parentElement;
+  splitter.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const side = splitter.previousElementSibling;
+    const startX = e.clientX;
+    const startW = side.getBoundingClientRect().width;
+    splitter.setPointerCapture(e.pointerId);
+    splitter.classList.add('drag');
+    const mv = ev => setSideW(startW + ev.clientX - startX);
+    const up = () => {
+      splitter.removeEventListener('pointermove', mv);
+      splitter.classList.remove('drag');
+      try { localStorage.setItem(SIDE_KEY, String(Math.round(side.getBoundingClientRect().width))); } catch { /* egal */ }
+      fitToolbar();
+    };
+    splitter.addEventListener('pointermove', mv);
+    splitter.addEventListener('pointerup', up, { once: true });
+  });
+  // Doppelklick: so breit, dass die sichtbaren Zeilen im Baum ganz lesbar sind
+  splitter.addEventListener('dblclick', () => {
+    const side = splitter.previousElementSibling;
+    tree.classList.add('measure');
+    const need = Math.max(...[...tree.querySelectorAll('.ipam-row')].map(r => r.scrollWidth), 0);
+    tree.classList.remove('measure');
+    const zoomL = Number(loadPref(ZOOM_L_KEY, '100')) / 100;
+    const w = setSideW(need * zoomL + (side.getBoundingClientRect().width - tree.clientWidth * zoomL) + 4);
+    try { localStorage.setItem(SIDE_KEY, String(w)); } catch { /* egal */ }
+  });
   const mainNets = h('div', { class: 'ipam-main' },
     h('div', { class: 'ipam-side' }, h('div', { class: 'ipam-search-wrap' }, h('div', { class: 'search-line' }, h('div', { class: 'search-box' }, searchInput, clearBtn), guidesBtn), searchInfo), tree),
-    detail);
+    splitter, detail);
   const mainOther = h('div', { class: 'ipam-main other' });
   function paintModes() {
     paintTenantPick();
@@ -1804,6 +1842,8 @@ function createView(host, opts) {
   const PAGE_KEY = 'leitstand.ipam.pagesize';
   const THEME_KEY = 'leitstand.ipam.theme';
   const DENSE_KEY = 'leitstand.ipam.dense';
+  const ZOOM_L_KEY = 'leitstand.ipam.zoom-left';
+  const ZOOM_R_KEY = 'leitstand.ipam.zoom-right';
   // Gedämpfte Farbthemen: [id, Name, Hintergrund, Text, Akzent]
   const THEMES = () => [
     ['', t('Leitstand (Standard)'), '#14181f', '#dde2e8', '#8ea3c0'],
@@ -1820,12 +1860,17 @@ function createView(host, opts) {
     overlay.className = overlay.className.split(' ').filter(c => !c.startsWith('theme-') && c !== 'dense').join(' ');
     if (theme) overlay.classList.add(`theme-${theme}`);
     if (loadPref(DENSE_KEY, '0') === '1') overlay.classList.add('dense');
+    const sideW = Number(loadPref('leitstand.ipam.sidew', '0'));
+    if (sideW) overlay.style.setProperty('--side-w', `${sideW}px`);
+    // Textgröße links (Baum) und rechts (Ansicht), in Prozent
+    overlay.style.setProperty('--zoom-l', String(Number(loadPref(ZOOM_L_KEY, '100')) / 100));
+    overlay.style.setProperty('--zoom-r', String(Number(loadPref(ZOOM_R_KEY, '100')) / 100));
   }
   const PAGE_SIZES = [256, 512, 1024, 2048, 4096, 8192];
   const pageSize = () => { try { return Number(localStorage.getItem(PAGE_KEY)) || 4096; } catch { return 4096; } };
   const views = new Map(); // je Tabellenart: Filter, Sortierung, Seite
   const viewOf = kind => {
-    if (!views.has(kind)) views.set(kind, { q: '', status: new Set(), ping: '', dns: '', sort: null, page: 0 });
+    if (!views.has(kind)) views.set(kind, { q: '', status: new Set(), ping: '', dns: '', sort: null, page: 0, colq: {} });
     return views.get(kind);
   };
   const STATUS_ORDER = { free: 0, planned: 1, reserved: 2, assigned: 3, used: 3, dhcp: 4, active: 0, deprecated: 3 };
@@ -1869,6 +1914,28 @@ function createView(host, opts) {
     if (typeof a === 'bigint' || typeof b === 'bigint' || (typeof a === 'number' && typeof b === 'number')) return a < b ? -1 : a > b ? 1 : 0;
     return collator.compare(String(a), String(b));
   }
+  // Text einer Zelle für den Spaltenfilter (so, wie er in der Tabelle zu sehen ist)
+  function filterText(kind, col, item) {
+    if (col === 'net') return `${item.network}/${item.prefix}`;
+    if (col === 'addr') return item.address || '';
+    if (['status', 'astatus', 'vstatus'].includes(col)) return GRID[kind]?.statuses?.[item.status] || item.status || '';
+    if (col === 'ping') return item.ping_ok === 1 ? `online ${item.ping_ms ?? ''} ms` : item.ping_ok === 0 ? 'offline' : '';
+    if (col === 'seen') { const v = seenAt(item); return v ? new Date(v).toLocaleString(locale()) : ''; }
+    if (col === 'asn' && kind === 'asns') return `AS${item.asn}`;
+    if (col === 'use' && kind === 'nets') return `${usage(item).pct} %`;
+    const v = sortValue(kind, col, item);
+    return v === null || v === undefined ? '' : String(v);
+  }
+  // Spaltenfilter: Text enthält · =Text genau · !Text enthält nicht · - leer · * nicht leer
+  function colMatch(value, q) {
+    const v = String(value).toLowerCase();
+    if (q === '-') return v === '';
+    if (q === '*') return v !== '';
+    if (q.startsWith('!')) return !v.includes(q.slice(1));
+    if (q.startsWith('=')) return v === q.slice(1);
+    return v.includes(q);
+  }
+
   // Volltext über die Werte eines Eintrags (inkl. eigener Felder und Standort)
   function matches(item, q) {
     const parts = [item.network ? `${item.network}/${item.prefix}` : '', item.address || ''];
@@ -1907,7 +1974,7 @@ function createView(host, opts) {
 
     // Filterleiste (bleibt stehen, damit die Eingabe nicht den Fokus verliert)
     const statuses = GRID[kind].statuses;
-    const qInput = input(view.q, { class: 'grid-filter', placeholder: t('Filtern …'), type: 'search' });
+    const qInput = input(view.q, { class: 'grid-filter', placeholder: t('Alle Spalten durchsuchen …'), type: 'search' });
     qInput.addEventListener('input', () => { view.q = qInput.value; view.page = 0; repaint(); });
     const statusChips = h('div', { class: 'filter-chips' });
     const paintChips = () => statusChips.replaceChildren(...Object.entries(statuses).map(([k, label]) => h('button', {
@@ -1926,7 +1993,7 @@ function createView(host, opts) {
     const countInfo = h('span', { class: 'muted small grid-count' });
     const resetBtn = h('button', {
       class: 'btn small-btn', onclick: () => {
-        view.q = ''; view.status.clear(); view.ping = ''; view.dns = ''; view.sort = null; view.page = 0;
+        view.q = ''; view.status.clear(); view.ping = ''; view.dns = ''; view.sort = null; view.page = 0; view.colq = {};
         qInput.value = ''; extraFilters.forEach(x => { x.value = ''; }); paintChips(); repaint();
       }
     }, t('Filter zurücksetzen'));
@@ -1935,7 +2002,10 @@ function createView(host, opts) {
     const repaint = () => {
       // Filtern (immer über die ganze Liste) und sortieren
       const q = view.q.trim().toLowerCase();
+      view.colq ||= {};
+      const colFilters = Object.entries(view.colq).map(([col, v]) => [col, String(v).trim().toLowerCase()]).filter(([col, v]) => v && cols.some(c => c.col === col));
       list = fullList.filter(item => (!q || matches(item, q))
+        && colFilters.every(([col, v]) => colMatch(filterText(kind, col, item), v))
         && (!view.status.size || view.status.has(item.status))
         && (!view.ping || (view.ping === 'up' ? item.ping_ok === 1 : view.ping === 'down' ? item.ping_ok === 0 : item.ping_ok !== 0 && item.ping_ok !== 1))
         && (!view.dns || (view.dns === 'name' ? !!item.dns_name : !item.dns_name)));
@@ -1976,6 +2046,19 @@ function createView(host, opts) {
         h('span', { class: 'small' }, t('Seite {0} von {1} · {2} je Seite', view.page + 1, pages, num(size))),
         h('button', { class: 'btn small-btn', disabled: view.page >= pages - 1, onclick: () => { view.page++; repaint(); } }, '›'),
         h('button', { class: 'btn small-btn', disabled: view.page >= pages - 1, onclick: () => { view.page = pages - 1; repaint(); } }, '»')) : null;
+      // Filterzeile unter den Spaltenköpfen; Fokus und Cursor überleben das Neuzeichnen
+      const focused = document.activeElement?.dataset?.colf;
+      const caret = focused ? document.activeElement.selectionStart : null;
+      const filterRow = h('tr', { class: 'col-filter-row' }, h('th', { class: 'pick' }), cols.map(c => {
+        const inp = h('input', {
+          type: 'search', size: 1, class: `col-filter${view.colq[c.col] ? ' on' : ''}`, value: view.colq[c.col] || '', spellcheck: false,
+          placeholder: '…', title: t('Spalte filtern: Text enthält · =Text genau · !Text enthält nicht · - leer · * nicht leer'),
+          dataset: { colf: c.col }
+        });
+        inp.addEventListener('input', () => { view.colq[c.col] = inp.value; view.page = 0; repaint(); });
+        inp.addEventListener('keydown', e => { if (e.key === 'Escape' && inp.value) { e.stopPropagation(); inp.value = ''; view.colq[c.col] = ''; repaint(); } });
+        return h('th', {}, inp);
+      }));
       body.replaceChildren(...[
         be?.bar,
         be?.more,
@@ -2002,7 +2085,7 @@ function createView(host, opts) {
                 const from = e.dataTransfer.getData('text/x-ipam-col');
                 moveItem(`table-${kind}`, allCols.map(x => ({ id: x.col, hidden: defaults.get(x.col) })), from, c.id);
               }
-            }, c.head, h('span', { class: 'sort-mark' }, sortMark(c)))))),
+            }, c.head, h('span', { class: 'sort-mark' }, sortMark(c))))), filterRow),
             h('tbody', {}, be?.row, shown.map(r => {
               if (r.cellFor) {
                 // Zelle mit colspan überdeckt die nächste Spalte; ist diese ausgeblendet, normal weiter
@@ -2049,6 +2132,11 @@ function createView(host, opts) {
           h('button', { class: 'icon-btn', title: t('Ganz nach oben'), onclick: e => e.currentTarget.closest('.ipam-detail')?.scrollTo({ top: 0, behavior: 'smooth' }) }, '↑'),
           h('button', { class: 'icon-btn', title: t('Ganz nach unten'), onclick: e => { const d = e.currentTarget.closest('.ipam-detail'); d?.scrollTo({ top: d.scrollHeight, behavior: 'smooth' }); } }, '↓')) : null
       ].filter(Boolean));
+      if (focused) {
+        const again = body.querySelector(`input[data-colf="${CSS.escape(focused)}"]`);
+        again?.focus();
+        if (again && caret !== null) again.setSelectionRange(caret, caret);
+      }
       // Die zweite Seitenleiste (unten) braucht eigene Klick-Handler
       const pagers = body.querySelectorAll('.pager');
       if (pagers.length > 1) {
@@ -2057,7 +2145,7 @@ function createView(host, opts) {
         btns.forEach((b, i) => b.addEventListener('click', () => { acts[i](); repaint(); body.closest('.ipam-detail')?.scrollTo({ top: 0 }); }));
       }
     };
-    wrap.append(fullList.length > 5 || view.q || view.status.size ? filterBar : h('span', { hidden: true }), body);
+    wrap.append(fullList.length > 5 || view.q || view.status.size || Object.values(view.colq || {}).some(Boolean) ? filterBar : h('span', { hidden: true }), body);
     repaint();
     return wrap;
   }
@@ -2068,6 +2156,14 @@ function createView(host, opts) {
     const before = loadPref(THEME_KEY, '');
     let theme = before;
     const dense = h('input', { type: 'checkbox', checked: loadPref(DENSE_KEY, '0') === '1' });
+    const ZOOMS = [80, 90, 100, 110, 120, 130, 140].map(z => [String(z), `${z} %`]);
+    const zoomBefore = [loadPref(ZOOM_L_KEY, '100'), loadPref(ZOOM_R_KEY, '100')];
+    const zoomL = selectEl(ZOOMS, zoomBefore[0]);
+    const zoomR = selectEl(ZOOMS, zoomBefore[1]);
+    // Vorschau sofort
+    const previewZoom = () => { try { localStorage.setItem(ZOOM_L_KEY, zoomL.value); localStorage.setItem(ZOOM_R_KEY, zoomR.value); } catch { /* egal */ } applyTheme(); };
+    zoomL.addEventListener('change', previewZoom);
+    zoomR.addEventListener('change', previewZoom);
     const list = h('div', { class: 'theme-list' });
     const paint = () => list.replaceChildren(...THEMES().map(([id, name, bg, fg, ac]) => h('button', {
       type: 'button', class: `theme-card${id === theme ? ' on' : ''}`, style: { '--tb': bg, '--tt': fg, '--ta': ac },
@@ -2078,10 +2174,15 @@ function createView(host, opts) {
     const m = openModal({
       title: t('Einstellungen'), wide: true,
       // Abbrechen/Schließen: Theme-Vorschau zurücknehmen
-      onClose: () => { if (!saved) { try { localStorage.setItem(THEME_KEY, before); } catch { /* egal */ } applyTheme(); } },
+      onClose: () => {
+        if (saved) return;
+        try { localStorage.setItem(THEME_KEY, before); localStorage.setItem(ZOOM_L_KEY, zoomBefore[0]); localStorage.setItem(ZOOM_R_KEY, zoomBefore[1]); } catch { /* egal */ }
+        applyTheme();
+      },
       body: h('div', {},
         field(t('Farbthema'), list, t('Gilt nur für den Netzplan in diesem Browser. Vorschau sofort, Abbrechen stellt das vorherige wieder her.')),
         h('label', { class: 'check-row' }, dense, h('span', {}, t('Kompakte Darstellung (mehr Zeilen auf einmal sichtbar)'))),
+        h('div', { class: 'ipam-two' }, field(t('Textgröße links (Baum)'), zoomL), field(t('Textgröße rechts (Ansicht)'), zoomR)),
         field(t('Seitenweise ab'), size, t('Tabellen mit mehr Einträgen werden auf Seiten verteilt. Filter und Suche wirken immer auf alle Einträge.')))
     });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), () => {

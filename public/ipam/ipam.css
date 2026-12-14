@@ -809,3 +809,33 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .asn-plan .node.movable { cursor: grab; touch-action: none; }
 .asn-plan .node.dragging { cursor: grabbing; }
 .asn-plan .node.dragging .box { stroke-width: 2; }
+
+/* Verschiebbare Trennleiste Baum | Ansicht */
+.ipam-main:not(.other) { grid-template-columns: var(--side-w, 360px) 7px minmax(0, 1fr); }
+.ipam-main:not(.other) > .ipam-side { border-right: 0; }
+.ipam-splitter { cursor: col-resize; position: relative; touch-action: none; border-left: 1px solid var(--line); }
+.ipam-splitter::after { content: ''; position: absolute; top: 50%; left: 1px; width: 3px; height: 36px; margin-top: -18px; border-radius: 2px; background: var(--line); transition: background 0.15s; }
+.ipam-splitter:hover::after, .ipam-splitter.drag::after { background: color-mix(in srgb, var(--accent) 70%, transparent); }
+.ipam-splitter.drag { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.ipam-tree.measure .ipam-row, .ipam-tree.measure .ipam-sub { overflow: visible; flex-shrink: 0; }
+
+/* Textgröße links/rechts (Einstellungen) */
+.ipam-side { zoom: var(--zoom-l, 1); }
+.ipam-detail { zoom: var(--zoom-r, 1); }
+
+/* Tabellen passen sich dem Platz an: keine Umbrüche, nichts abgeschnitten – notfalls waagrecht scrollen */
+.ipam-table.fixed { table-layout: auto; width: max-content; min-width: 100%; }
+.ipam-table.fixed td, .ipam-table.fixed th { white-space: nowrap; overflow: visible; text-overflow: clip; }
+.ipam-table.fixed col:not(.c-pick) { width: auto !important; }
+
+/* Spaltenfilter unter den Spaltenköpfen (ganzer Kopf bleibt oben stehen) */
+.ipam-table thead { position: sticky; top: 0; z-index: 2; }
+.ipam-table thead th { position: static; }
+.ipam-table tr.col-filter-row th { padding: 0 6px 6px; text-transform: none; letter-spacing: 0; }
+.ipam-table input.col-filter {
+  width: 100%; min-width: 44px; box-sizing: border-box; padding: 3px 7px; font-size: 12px; border-radius: 6px;
+  background: var(--faint); border: 1px solid var(--line); color: var(--text); font-weight: 400;
+}
+.ipam-table input.col-filter::placeholder { color: var(--muted); opacity: 0.5; }
+.ipam-table input.col-filter:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.ipam-table input.col-filter.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }

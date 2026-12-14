@@ -1292,5 +1292,10 @@ export default {
   'Automatisch anordnen': 'Auto-arrange',
   'ASN-Plan angeordnet': 'ASN plan arranged',
   'ASN-Plan automatisch angeordnet': 'ASN plan arranged automatically',
-  'In der Vorlage und in Variablenwerten: {name} = Name dieses Netzes, {parent} = Name des Netzes darüber. Ändert sich ein Name, ziehen die Unternetze nach.': 'In the template and in variable values: {name} = name of this network, {parent} = name of the network above. If a name changes, the subnets follow.'
+  'In der Vorlage und in Variablenwerten: {name} = Name dieses Netzes, {parent} = Name des Netzes darüber. Ändert sich ein Name, ziehen die Unternetze nach.': 'In the template and in variable values: {name} = name of this network, {parent} = name of the network above. If a name changes, the subnets follow.',
+  'Ziehen: Breite ändern · Doppelklick: an den Inhalt anpassen': 'Drag: change width · Double-click: fit to content',
+  'Alle Spalten durchsuchen …': 'Search all columns …',
+  'Spalte filtern: Text enthält · =Text genau · !Text enthält nicht · - leer · * nicht leer': 'Filter column: text contains · =text exact · !text does not contain · - empty · * not empty',
+  'Textgröße links (Baum)': 'Text size left (tree)',
+  'Textgröße rechts (Ansicht)': 'Text size right (view)'
 };

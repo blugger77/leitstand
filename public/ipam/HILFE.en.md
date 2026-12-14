@@ -131,12 +131,15 @@ Example: VLAN ID `{o3}` on `10.0.8.0`, `10.0.9.0`, `10.0.10.0` gives 8, 9, 10.
 
 ## Tables: filter, sort, page
 
+- **Column filters:** below each column header there is a filter field for that column only. Several column filters apply together (and). `text` = contains, `=text` = exact, `!text` = does not contain, `-` = empty, `*` = not empty. Esc clears the field.
 - **Filter:** above every larger table there is a filter row – text (searches all columns), status buttons (e.g. only “Used”) and, for addresses, **ping** (online/offline/unchecked) and **DNS** (with/without name). Filters always apply to **all** entries, not just the visible page. “Select all” selects only the filtered rows – e.g. to change all used addresses that answer ping in one go.
 - **Sort:** click a column header to sort ascending, again for descending, a third time to remove the sorting. Addresses and networks sort numerically (`10.0.0.9` before `10.0.0.10`), text naturally (`SW2` before `SW10`). Empty values always go last.
 - **Pages:** very long lists are split into pages (default: up to 4,096 entries – a /20 – on one page). The limit is under **Settings**.
 - **Column headers stay in place** while scrolling – so does the edit row for several rows. The **↑ ↓** buttons at the bottom right jump to the top or bottom.
 - The **network** or **address** column is as wide as the longest address – nothing is cut off.
 
+- Columns size to their content – nothing wraps or gets cut off. If space runs out, the view scrolls horizontally.
+- **Tree width:** drag the divider between tree and view; double-click fits it so that all names in the tree are readable. **Text size** for the tree (left) and the view (right) is set separately under Data → Settings.
 ## Copy and paste
 
 - **Attributes (table):** click a row, **Ctrl+C**, click or select the target row(s), **Ctrl+V**. A window asks which fields to apply (e.g. only status and VLAN).
