@@ -4,18 +4,7 @@
 import {
   FAM, parseCidr, parseAddr, parseNetwork, keyOf, lastOf, cidrText, fmt, maskOf
 } from '../../public/ipcore.js';
-
-function transaction(db, fn) {
-  db.exec('BEGIN');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-}
+import { transaction } from './tx.js';
 
 export const NET_STATUS = ['free', 'planned', 'reserved', 'assigned'];
 export const ADDR_STATUS = ['used', 'reserved', 'dhcp'];
@@ -51,15 +40,17 @@ function importStatus(v) {
   return null;
 }
 
-export function createStore(db) {
+// hooks.onLog(action, detail): wird bei jeder protokollierten Änderung aufgerufen (Beschriftung fürs Rückgängigmachen)
+export function createStore(db, hooks = {}) {
   const q = {
-    spaces: db.prepare('SELECT id, name, description, sort FROM spaces ORDER BY sort, id'),
+    spaces: db.prepare('SELECT id, name, description, sort, is_template FROM spaces ORDER BY is_template, sort, id'),
     space: db.prepare('SELECT * FROM spaces WHERE id = ?'),
-    nets: db.prepare('SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_name, location, gateway, updated_at FROM nets ORDER BY space_id, family, skey, prefix'),
+    nets: db.prepare('SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_name, location, gateway, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix'),
     net: db.prepare('SELECT * FROM nets WHERE id = ?'),
     netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
     inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
-    addresses: db.prepare('SELECT id, space_id, family, address, hostname, mac, description, status, updated_at FROM addresses ORDER BY space_id, family, skey'),
+    addresses: db.prepare(`SELECT id, space_id, family, address, hostname, mac, description, status, updated_at, tpl_link, tpl_src,
+      ping_ok, ping_ms, ping_at, dns_name, dns_at FROM addresses ORDER BY space_id, family, skey`),
     address: db.prepare('SELECT * FROM addresses WHERE id = ?'),
     insertNet: db.prepare(`INSERT INTO nets (space_id, family, network, prefix, skey, ekey, name, description, status, vlan_id, vlan_name, location, gateway, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -68,7 +59,10 @@ export function createStore(db) {
     logTrim: db.prepare('DELETE FROM log WHERE id < (SELECT MIN(id) FROM (SELECT id FROM log ORDER BY id DESC LIMIT 5000))')
   };
 
-  const log = (action, detail) => q.log.run(now(), action, detail);
+  const log = (action, detail) => {
+    q.log.run(now(), action, detail);
+    hooks.onLog?.(action, detail);
+  };
   const label = n => `${n.network}/${n.prefix}${n.name ? ` (${n.name})` : ''}`;
 
   function requireSpace(id) {
@@ -273,6 +267,54 @@ export function createStore(db) {
     });
     log('Unternetze zusammengeführt', `${label(net)}${body.preserve ? ' (Unternetze behalten)' : ` (${removed} ersetzt)`}`);
     return net;
+  }
+
+  // Unternetz-Struktur (und optional Adressen) von einem Netz auf ein gleich großes Netz übertragen.
+  // Alles wird um den Abstand der beiden Netze verschoben; vorhandene Netze/Adressen werden aktualisiert.
+  function copyStructure(targetId, body) {
+    const target = requireNet(targetId);
+    const src = requireNet(body.source_id);
+    if (src.id === target.id) fail('Quelle und Ziel sind dasselbe Netz');
+    if (src.family !== target.family || src.prefix !== target.prefix) fail(`Nur zwischen gleich großen Netzen möglich (Quelle /${src.prefix}, Ziel /${target.prefix})`);
+    const fam = famOf(src);
+    const delta = bigOf(target) - bigOf(src);
+    const shift = text => {
+      const a = text ? parseAddr(text) : null;
+      return a ? fmt(fam, a.value + delta) : '';
+    };
+    const withAttrs = body.attrs !== false;
+    const result = { created: 0, updated: 0, addresses: 0 };
+    transaction(db, () => {
+      for (const k of insideOf(src)) {
+        const network = bigOf(k) + delta;
+        const attrs = withAttrs
+          ? { name: k.name, description: k.description, status: k.status, vlan_id: k.vlan_id, vlan_name: k.vlan_name, location: k.location, gateway: shift(k.gateway) }
+          : { name: '', description: '', status: 'free', vlan_id: null, vlan_name: '', location: '', gateway: '' };
+        const existing = q.netByKey.get(target.space_id, fam.v, keyOf(network), k.prefix);
+        if (existing) {
+          if (withAttrs) { applyUpdate(existing, attrs); result.updated++; }
+        } else {
+          insertNet(target.space_id, fam, network, k.prefix, attrs);
+          result.created++;
+        }
+      }
+      if (body.addresses) {
+        const list = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ?').all(src.space_id, src.family, src.skey, src.ekey);
+        for (const a of list) {
+          const value = parseAddr(a.address).value + delta;
+          const values = { hostname: a.hostname, description: a.description, status: a.status };
+          const existing = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(target.space_id, fam.v, keyOf(value));
+          if (existing) applyAddress(existing, values);
+          else {
+            db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(target.space_id, fam.v, fmt(fam, value), keyOf(value), values.hostname, values.description, values.status, now());
+          }
+          result.addresses++;
+        }
+      }
+    });
+    log('Struktur kopiert', `${label(src)} → ${label(target)}: ${result.created} neu, ${result.updated} aktualisiert${body.addresses ? `, ${result.addresses} Adressen` : ''}`);
+    return result;
   }
 
   // ---------- Adressen ----------
@@ -540,7 +582,12 @@ export function createStore(db) {
       createSpace({ name: 'Mein Netz' });
       return dump();
     }
-    return { spaces, nets: q.nets.all(), addresses: q.addresses.all(), statuses: NET_STATUS, addressStatuses: ADDR_STATUS };
+    return {
+      spaces: spaces.map(sp => ({ ...sp, is_template: !!sp.is_template })),
+      nets: q.nets.all(), addresses: q.addresses.all(),
+      links: db.prepare('SELECT net_id, tpl_id, vars FROM tpl_links').all().map(l => ({ ...l, vars: JSON.parse(l.vars || '{}') })),
+      statuses: NET_STATUS, addressStatuses: ADDR_STATUS
+    };
   }
 
   function logList(limit = 300) {
@@ -549,9 +596,11 @@ export function createStore(db) {
   }
 
   return {
-    dump, logList,
+    // Bausteine für Erweiterungen (Vorlagen, Prüfungen)
+    internal: { fail, log, requireNet, requireAddress, famOf, bigOf, insertNet, insideOf, applyUpdate, applyAddress, netAttrs, now },
+    dump, logList, note: log,
     createSpace, updateSpace, removeSpace,
-    createNet, updateNet, updateMany, removeNet, removeMany, removeChildren, split, merge,
+    createNet, updateNet, updateMany, removeNet, removeMany, removeChildren, split, merge, copyStructure,
     createAddress, addAddresses, updateAddress, updateAddresses, removeAddress, removeAddresses,
     importCsv, exportCsv,
     isUserError: e => e instanceof IpamError

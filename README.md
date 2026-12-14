@@ -199,13 +199,30 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 - Attribute: Name, Beschreibung, Status (Frei/Geplant/Reserviert/Zugewiesen), VLAN-ID/-Name, Standort/Interface, Gateway
 - **Adressen**: einzeln, als Bereich, alle fehlenden oder als Liste; Hostname, MAC, Status (Belegt/Reserviert/DHCP); „Nächste freie Adresse“
 - Suche nach Adresse (zeigt das umschließende Netz), Netz, Name, VLAN; Kontextmenü (Rechtsklick), Tastatur ↑↓←→, F2, Entf, Einfg
-- **CSV-Import** (auch EasyIP-Export: „Subnet“, „Subnet Mask“, „Subnet Type“, „Comment“, „Vlan ID“ …), **CSV-Export**, **Protokoll** aller Änderungen
+- **Suche**: Der Baum bleibt vollständig; Treffer werden aufgeklappt und markiert, Enter springt zum nächsten (Umschalt+Enter zurück).
+  Eine Adresse (z. B. `10.0.8.81`) springt direkt zum Netz, in dem sie liegt.
+- **Rückgängig / Wiederholen** (Strg+Z / Strg+Y, beliebig viele Schritte) für jede Aktion – auch Löschen, Import, Vorlagen.
+- **Zeitmaschine**: Stand mit Namen sichern und jederzeit dorthin zurückkehren (selbst wieder rückgängig machbar);
+  vor der ersten Änderung des Tages wird automatisch gesichert. „Bis hierher zurück“ in der Liste der letzten Aktionen.
+- **Struktur kopieren**: Netz im Baum anklicken, Strg+C, gleich großes Netz anklicken, Strg+V – überträgt die Unternetze,
+  wahlweise mit Attributen und IP-Adressen (ohne MAC).
+- **Vorlagen** (Menü „Vorlagen“): Ein Netz „Als Vorlage speichern“ legt es im Bereich „Vorlagen“ ab; dort wird es wie jedes Netz bearbeitet.
+  Texte dürfen Variablen enthalten (`<hostname>SW01RB`) und Platzhalter (`{o3}`, `{o4}`, `{net}`). „Vorlage anwenden“ auf ein gleich großes Netz
+  legt Unternetze und Adressen an; die Variablenwerte (z. B. `hostname = ESMADES` → `ESMADESSW01RB`) stehen am Zielnetz.
+  Jede Änderung an Vorlage oder Variablen wirkt sofort auf alle verknüpften Netze. Gesteuert werden nur Felder, die die Vorlage ausfüllt.
+- **Ping und Reverse-DNS** („Prüfen“, „Netz scannen …“): laufen auf dem Server, auf dem Leitstand läuft – also aus dessen Netz,
+  nicht aus dem Browser. Ergebnis und Zeitpunkt stehen bei der Adresse (Spalten „Ping“, „DNS (aufgelöst)“). Der Scan tastet ein Netz
+  bis /20 ab und kann gefundene Adressen eintragen. Im Docker-Container braucht `ping` die Standard-Berechtigung NET_RAW (ist bei Docker
+  voreingestellt); für DNS wird der im Container eingetragene DNS-Server gefragt.
+- **Spalten und Info-Felder anpassen**: Spaltenköpfe bzw. Info-Felder per Ziehen umsortieren; „Spalten anpassen“ (Symbol neben den Reitern)
+  bzw. das Zahnrad im Info-Kasten zum Ein-/Ausblenden. Gespeichert pro Browser.
+- **CSV-Import** (auch EasyIP-Export: „Subnet“, „Subnet Mask“, „Subnet Type“, „Comment“, „Vlan ID“ …), **CSV-Export**, **Protokoll** aller Änderungen (Menü „Daten“)
 
 Aufbau – bewusst vom Rest getrennt, damit man es später herauslösen kann:
 
 | Teil | Ort | Kopplung an Leitstand |
 |---|---|---|
-| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`) | eine Zeile `app.use('/api/ipam', requireAuth, …)` |
+| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS) | eine Zeile `app.use('/api/ipam', requireAuth, …)` |
 | Oberfläche | `public/ipam/` (eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
 | Rechnen | `public/ipcore.js` | gemeinsam mit dem Subnetz-Rechner |
 

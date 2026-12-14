@@ -1,0 +1,125 @@
+// Erreichbarkeit (Ping) und Namensauflösung (Reverse-DNS) von Adressen.
+// Läuft auf dem Server, auf dem der Netzplan läuft – nicht im Browser des Benutzers.
+import { execFile } from 'node:child_process';
+import dns from 'node:dns';
+import { parseAddr, keyOf, fmt } from '../../public/ipcore.js';
+
+const CONCURRENCY = 32;
+const MAX_SCAN = 4096;
+
+function ping(address, v6) {
+  return new Promise(resolve => {
+    const args = ['-c', '1', '-W', '1', ...(v6 ? ['-6'] : []), address];
+    execFile('ping', args, { timeout: 4000 }, (err, stdout) => {
+      const m = /time[=<]\s*([\d.]+)\s*ms/.exec(String(stdout || ''));
+      resolve(!err && m ? { ok: true, ms: Number(m[1]) } : { ok: !err, ms: null });
+    });
+  });
+}
+
+async function reverse(address) {
+  const resolver = new dns.promises.Resolver({ timeout: 2000, tries: 1 });
+  try {
+    const names = await resolver.reverse(address);
+    return names[0] || '';
+  } catch {
+    return '';
+  }
+}
+
+async function pool(items, worker) {
+  const out = new Array(items.length);
+  let i = 0;
+  const run = async () => { while (i < items.length) { const idx = i++; out[idx] = await worker(items[idx]); } };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, run));
+  return out;
+}
+
+export function createChecks(db, store, journal) {
+  const { fail, requireNet, famOf, bigOf } = store.internal;
+
+  async function probe(addresses, v6, what) {
+    return pool(addresses, async address => {
+      const [p, name] = await Promise.all([what.ping ? ping(address, v6) : null, what.dns ? reverse(address) : null]);
+      return { address, ping: p, dns: name };
+    });
+  }
+
+  function saveResult(id, r, at) {
+    if (r.ping) db.prepare('UPDATE addresses SET ping_ok = ?, ping_ms = ?, ping_at = ? WHERE id = ?').run(r.ping.ok ? 1 : 0, r.ping.ms, at, id);
+    if (r.dns !== null) db.prepare('UPDATE addresses SET dns_name = ?, dns_at = ? WHERE id = ?').run(r.dns, at, id);
+  }
+
+  // Eingetragene Adressen prüfen: ids oder alle Adressen eines Netzes
+  async function check(body) {
+    const what = { ping: body.ping !== false, dns: body.dns !== false };
+    let rows;
+    if (Array.isArray(body.ids) && body.ids.length) {
+      rows = body.ids.slice(0, MAX_SCAN).map(id => db.prepare('SELECT * FROM addresses WHERE id = ?').get(Number(id))).filter(Boolean);
+    } else if (body.net_id) {
+      const net = requireNet(body.net_id);
+      rows = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? ORDER BY skey').all(net.space_id, net.family, net.skey, net.ekey);
+    } else fail('Keine Adressen angegeben');
+    if (!rows.length) fail('Keine eingetragenen Adressen zum Prüfen');
+    if (rows.length > MAX_SCAN) fail(`Höchstens ${MAX_SCAN} Adressen auf einmal`);
+    const at = new Date().toISOString();
+    const results = [];
+    for (const fam of [4, 6]) {
+      const subset = rows.filter(r => r.family === fam);
+      if (!subset.length) continue;
+      const res = await probe(subset.map(r => r.address), fam === 6, what);
+      subset.forEach((r, i) => { saveResult(r.id, res[i], at); results.push(res[i]); });
+    }
+    return summary(results, 0);
+  }
+
+  // Ganzes Netz abtasten (auch nicht eingetragene Adressen); gefundene optional eintragen
+  async function scan(netId, body) {
+    const net = requireNet(netId);
+    const fam = famOf(net);
+    const base = bigOf(net);
+    const size = 1n << BigInt(fam.bits - net.prefix);
+    const first = fam.v === 4 && net.prefix < 31 ? base + 1n : base;
+    const last = fam.v === 4 && net.prefix < 31 ? base + size - 2n : base + size - 1n;
+    if (last - first + 1n > BigInt(MAX_SCAN)) fail(`Netz zu groß zum Abtasten (höchstens ${MAX_SCAN} Adressen, z. B. /20)`);
+    const list = [];
+    for (let v = first; v <= last; v++) list.push(fmt(fam, v));
+    const results = await probe(list, fam.v === 6, { ping: true, dns: body.dns !== false });
+    const at = new Date().toISOString();
+    const existing = new Map(db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ?')
+      .all(net.space_id, net.family, net.skey, net.ekey).map(r => [r.address, r]));
+    const found = results.filter(r => r.ping?.ok || r.dns);
+    let added = 0;
+    if (body.add) {
+      const fresh = found.filter(r => !existing.has(r.address));
+      if (fresh.length) {
+        journal.run(null, () => {
+          const ins = db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+          for (const r of fresh) {
+            const v = parseAddr(r.address).value;
+            ins.run(net.space_id, fam.v, r.address, keyOf(v), r.dns || '', 'gefunden beim Netz-Scan', 'used', at);
+            added++;
+          }
+          store.note('Netz-Scan', `${net.network}/${net.prefix}: ${added} Adressen eingetragen`);
+        });
+      }
+    }
+    // Ergebnisse bei allen (jetzt) eingetragenen Adressen speichern
+    for (const r of results) {
+      const row = db.prepare('SELECT id FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(net.space_id, fam.v, keyOf(parseAddr(r.address).value));
+      if (row) saveResult(row.id, r, at);
+    }
+    return { ...summary(results, added), found: found.map(r => ({ address: r.address, ms: r.ping?.ms ?? null, reachable: !!r.ping?.ok, dns: r.dns || '', known: existing.has(r.address) })) };
+  }
+
+  function summary(results, added) {
+    return {
+      checked: results.length,
+      reachable: results.filter(r => r.ping?.ok).length,
+      resolved: results.filter(r => r.dns).length,
+      added
+    };
+  }
+
+  return { check, scan };
+}

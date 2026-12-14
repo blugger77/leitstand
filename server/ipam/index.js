@@ -6,6 +6,9 @@ import express from 'express';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createStore } from './store.js';
+import { createJournal } from './journal.js';
+import { createTemplates } from './templates.js';
+import { createChecks } from './checks.js';
 
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
@@ -53,6 +56,14 @@ const SCHEMA = `
     UNIQUE (space_id, family, skey)
   );
 
+  -- Vorlagen: Zielnetz -> Vorlagen-Netz, mit den Variablenwerten dieses Zielnetzes
+  CREATE TABLE IF NOT EXISTS tpl_links (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    net_id  INTEGER NOT NULL UNIQUE REFERENCES nets(id) ON DELETE CASCADE,
+    tpl_id  INTEGER NOT NULL REFERENCES nets(id) ON DELETE CASCADE,
+    vars    TEXT NOT NULL DEFAULT '{}'
+  );
+
   CREATE TABLE IF NOT EXISTS log (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     at      TEXT NOT NULL,
@@ -61,26 +72,89 @@ const SCHEMA = `
   );
 `;
 
+// Spalten, die nach der ersten Version dazugekommen sind
+const COLUMNS = {
+  spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0' },
+  nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER' },
+  addresses: {
+    tpl_link: 'INTEGER', tpl_src: 'INTEGER',
+    ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT'
+  }
+};
+
+function migrate(db) {
+  for (const [table, cols] of Object.entries(COLUMNS)) {
+    const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
+    for (const [col, def] of Object.entries(cols)) if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  }
+}
+
 export function createIpamModule({ dataDir, logger = console }) {
   const db = new DatabaseSync(path.join(dataDir, 'ipam.db'));
   db.exec(SCHEMA);
-  const store = createStore(db);
+  migrate(db);
+  const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links']);
+  const store = createStore(db, { onLog: (action, detail) => journal.setLabel(`${action}: ${detail}`) });
+  const templates = createTemplates(db, store);
+  const checks = createChecks(db, store, journal);
   const router = express.Router();
 
-  // Fehler aus der Eingabeprüfung als 400 melden, alles andere als echten Fehler
-  const route = fn => (req, res) => {
+  const isUserError = err => store.isUserError(err) || journal.isUserError(err);
+  // Fehler aus der Eingabeprüfung als 400 melden, alles andere als echten Fehler.
+  // Schreibende Aufrufe laufen als eine Aktion, die sich rückgängig machen lässt.
+  const handle = (fn, write) => (req, res) => {
     try {
-      res.json(fn(req) ?? { ok: true });
+      const result = write
+        ? journal.run(null, () => {
+          const r = fn(req);
+          templates.afterWrite(journal.touchedSpaces()); // Vorlage geändert -> verknüpfte Netze angleichen
+          return r;
+        })
+        : fn(req);
+      res.json(result ?? { ok: true });
     } catch (err) {
-      if (store.isUserError(err)) return res.status(400).json({ error: err.message });
+      if (isUserError(err)) return res.status(400).json({ error: err.message });
       logger.error('Netzplan:', err);
       res.status(500).json({ error: 'Interner Fehler im Netzplan' });
     }
   };
+  // Länger laufende Prüfungen (Ping/DNS) – asynchron, Ergebnisse werden nicht ins Rückgängig-Journal geschrieben
+  const slow = fn => async (req, res) => {
+    try {
+      res.json(await fn(req));
+    } catch (err) {
+      if (isUserError(err)) return res.status(400).json({ error: err.message });
+      logger.error('Netzplan:', err);
+      res.status(500).json({ error: 'Interner Fehler im Netzplan' });
+    }
+  };
+  const route = fn => handle(fn, true);
+  const read = fn => handle(fn, false);
   const body = req => req.body || {};
 
-  router.get('/', route(() => store.dump()));
-  router.get('/log', route(req => store.logList(req.query.limit)));
+  router.get('/', read(() => ({ ...store.dump(), history: journal.history() })));
+  router.get('/history', read(req => journal.history(Number(req.query.limit) || 0)));
+  router.post('/undo', read(req => {
+    const label = journal.history().undo?.label;
+    const result = journal.undo(body(req).to ?? null);
+    store.note('Rückgängig gemacht', result.undone > 1 ? `${result.undone} Aktionen` : label || '');
+    return result;
+  }));
+  router.post('/redo', read(() => {
+    const label = journal.history().redo?.label;
+    const result = journal.redo();
+    store.note('Wiederholt', label || '');
+    return result;
+  }));
+  router.post('/snapshots/:id/restore', read(req => {
+    const result = journal.restoreSnapshot(req.params.id);
+    store.note('Zeitmaschine', `zurück zu „${result.restored}“`);
+    return result;
+  }));
+  router.get('/snapshots', read(() => journal.listSnapshots()));
+  router.post('/snapshots', read(req => ({ id: journal.createSnapshot(body(req).name) })));
+  router.delete('/snapshots/:id', read(req => journal.removeSnapshot(req.params.id)));
+  router.get('/log', read(req => store.logList(req.query.limit)));
   router.post('/spaces', route(req => store.createSpace(body(req))));
   router.put('/spaces/:id', route(req => store.updateSpace(req.params.id, body(req))));
   router.delete('/spaces/:id', route(req => store.removeSpace(req.params.id)));
@@ -92,6 +166,14 @@ export function createIpamModule({ dataDir, logger = console }) {
   router.delete('/nets/:id/children', route(req => store.removeChildren(req.params.id)));
   router.post('/nets/:id/split', route(req => store.split(req.params.id, body(req))));
   router.post('/nets/:id/merge', route(req => store.merge(req.params.id, body(req))));
+  router.post('/nets/:id/copy-structure', route(req => store.copyStructure(req.params.id, body(req))));
+  router.post('/check', slow(req => checks.check(body(req))));
+  router.post('/nets/:id/scan', slow(req => checks.scan(req.params.id, body(req))));
+  router.get('/templates', read(() => templates.list()));
+  router.post('/nets/:id/save-template', route(req => templates.saveAsTemplate(req.params.id, body(req))));
+  router.post('/nets/:id/template', route(req => templates.applyTemplate(req.params.id, body(req))));
+  router.put('/nets/:id/template', route(req => templates.setVariables(req.params.id, body(req))));
+  router.delete('/nets/:id/template', route(req => templates.unlink(req.params.id, { remove: req.query.remove === '1' })));
   router.post('/nets/:id/addresses', route(req => store.addAddresses(req.params.id, body(req))));
   router.post('/addresses', route(req => store.createAddress(body(req))));
   router.post('/addresses/bulk', route(req => store.updateAddresses(body(req).items)));
