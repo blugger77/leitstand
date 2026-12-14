@@ -1726,5 +1726,11 @@ export default {
   'Nur angehakte Felder werden geändert (Häkchen setzt sich beim Bearbeiten von selbst). Eine Aktion – rückgängig machbar. Bei „sofort übertragen“ geht es danach gleich zur Firewall.': 'Only ticked fields are changed (the tick sets itself when you edit). One action – can be undone. With “push immediately” it goes to the firewall right away.',
   '{0} Scopes geändert': '{0} scopes changed',
   'Zum Filtern und um mehrere Scopes gemeinsam zu ändern (z. B. alle IoT-Netze).': 'For filtering and to change several scopes together (e.g. all IoT networks).',
-  'ohne Gruppe': 'no group'
+  'ohne Gruppe': 'no group',
+  ' (davon {0} reserviert)': ' (of which {0} reserved)',
+  'dynamisch vergeben': 'leased dynamically',
+  'reserviert im Pool': 'reserved in pool',
+  'davon {0} reserviert': 'of which {0} reserved',
+  '{0} davon reserviert – für dynamische Geräte bleiben {1}': '{0} of them reserved – {1} remain for dynamic devices',
+  '{0} dynamisch vergeben, {1} reserviert im Pool': '{0} leased dynamically, {1} reserved in pool'
 };

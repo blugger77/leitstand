@@ -1064,3 +1064,11 @@ tr:hover .res-add { visibility: visible; }
 .dhcp-table tr.picked td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .dhcp-table .lvl-near { color: #c2ad83; }
 .dhcp-table .lvl-warn { color: #c48f86; }
+/* Reservierungen im Pool (immer gesperrt) – gedämpftes Violett wie die RES-Marke */
+.dhcp-chart .area.res { fill: color-mix(in srgb, var(--a-reserved) 45%, transparent); }
+.dhcp-days-svg rect.b.res { fill: color-mix(in srgb, var(--a-reserved) 75%, transparent); }
+.dhcp-legend { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); margin-right: 10px; }
+.dhcp-legend .sw { width: 12px; height: 10px; display: inline-block; margin-left: 6px; }
+.dhcp-legend .sw:first-child { margin-left: 0; }
+.dhcp-legend .sw.dyn { background: color-mix(in srgb, var(--accent) 30%, transparent); border-top: 2px solid var(--accent); }
+.dhcp-legend .sw.res { background: color-mix(in srgb, var(--a-reserved) 55%, transparent); }

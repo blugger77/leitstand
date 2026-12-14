@@ -91,6 +91,8 @@ const COLUMNS = {
   asn_links: { proto: "TEXT NOT NULL DEFAULT ''", routes: "TEXT NOT NULL DEFAULT ''", policy_in: "TEXT NOT NULL DEFAULT ''", policy_out: "TEXT NOT NULL DEFAULT ''" },
   log: { user: "TEXT NOT NULL DEFAULT ''" },
   dhcp_scopes: { grp: "TEXT NOT NULL DEFAULT ''" },
+  dhcp_usage: { max_res: 'INTEGER NOT NULL DEFAULT 0' },
+  dhcp_current: { res: 'INTEGER NOT NULL DEFAULT 0' },
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
     ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT',

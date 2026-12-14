@@ -198,7 +198,7 @@ export function createDhcpUI(ctx) {
       onclick: () => { if (sortKey === key) sortDir = -sortDir; else { sortKey = key; sortDir = ['network', 'name', 'server'].includes(key) ? 1 : -1; } paint(); }
     }, label, sortKey === key ? h('span', { class: 'sort-arrow' }, sortDir > 0 ? ' ▲' : ' ▼') : null);
     const pctCell = (u, s, withBar = true) => (u
-      ? h('td', { class: 'nowrap num', title: t('{0} von {1} Adressen im Pool', u.used, u.size) }, h('span', { class: `mono${withBar ? '' : ` lvl-${!s.full_ok && u.pct >= s.warn_pct ? 'warn' : !s.full_ok && u.pct >= s.warn_pct * 0.8 ? 'near' : 'ok'}`}` }, pctText(u.pct)), withBar ? bar(u.pct, s) : null)
+      ? h('td', { class: 'nowrap num', title: `${t('{0} von {1} Adressen im Pool', u.used, u.size)}${u.res ? t(' (davon {0} reserviert)', u.res) : ''}` }, h('span', { class: `mono${withBar ? '' : ` lvl-${!s.full_ok && u.pct >= s.warn_pct ? 'warn' : !s.full_ok && u.pct >= s.warn_pct * 0.8 ? 'near' : 'ok'}`}` }, pctText(u.pct)), withBar ? bar(u.pct, s) : null)
       : h('td', { class: 'muted num' }, '–'));
     return h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
@@ -272,7 +272,8 @@ export function createDhcpUI(ctx) {
     let view = { ...full };
     let fixed100 = false;
     const HOUR = 3600000;
-    let pts = points.map(p => ({ at: Date.parse(p.hour), pct: p.pct, used: p.used, size: p.size }));
+    const mapPt = p => ({ at: Date.parse(p.hour), pct: p.pct, used: p.used, size: p.size, res: p.res || 0, resPct: p.resPct || 0 });
+    let pts = points.map(mapPt);
     // Ab einem Monat: Tageshöchstwerte (Stufen je Tag), sonst je Stunde
     const step = () => (view.to - view.from > 45 * 86400000 ? 86400000 : HOUR);
     const series = () => {
@@ -331,19 +332,24 @@ export function createDhcpUI(ctx) {
       if (!s.full_ok && s.warn_pct <= ymax) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(s.warn_pct), y2: y(s.warn_pct), class: 'warn-line' }));
       // Stufen: jede Stunde (bzw. jeder Tag) ein waagrechtes Stück; Lücken bleiben offen
       const st = step();
+      // Gestapelt: unten Reservierungen im Pool (immer gesperrt), darüber dynamisch vergeben; Linie = gesamt
       let line = '';
       let area = '';
+      let resArea = '';
       let prevEnd = null;
       for (const p of vis) {
         const x0 = clip(x(p.at));
         const x1 = clip(x(p.at + st));
         const yy = y(p.pct).toFixed(1);
+        const yr = y(Math.min(p.resPct, p.pct)).toFixed(1);
         if (prevEnd !== null && Math.abs(p.at - prevEnd) < 1000) line += ` L${x0.toFixed(1)},${yy}`;
         else { line += ` M${x0.toFixed(1)},${yy}`; }
         line += ` L${x1.toFixed(1)},${yy}`;
-        area += ` M${x0.toFixed(1)},${y(0)} L${x0.toFixed(1)},${yy} L${x1.toFixed(1)},${yy} L${x1.toFixed(1)},${y(0)} Z`;
+        area += ` M${x0.toFixed(1)},${yr} L${x0.toFixed(1)},${yy} L${x1.toFixed(1)},${yy} L${x1.toFixed(1)},${yr} Z`;
+        if (p.resPct > 0) resArea += ` M${x0.toFixed(1)},${y(0)} L${x0.toFixed(1)},${yr} L${x1.toFixed(1)},${yr} L${x1.toFixed(1)},${y(0)} Z`;
         prevEnd = p.at + st;
       }
+      if (resArea) kids.push(S('path', { d: resArea, class: 'area res' }));
       if (area) kids.push(S('path', { d: area, class: 'area' }));
       if (line) kids.push(S('path', { d: line, class: 'line' }));
       const sel = S('rect', { class: 'sel', x: 0, y: pad.t, width: 0, height: ih, visibility: 'hidden' });
@@ -364,7 +370,7 @@ export function createDhcpUI(ctx) {
         tip.hidden = false;
         tip.style.left = `${Math.min(W - 160, Math.max(100, x(at)))}px`;
         const from = new Date(p.at);
-        tip.textContent = `${st === HOUR ? `${from.toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })}–${new Date(p.at + st).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}` : from.toLocaleDateString(locale(), { dateStyle: 'medium' })} · ${t('max. {0} von {1}', p.used, p.size)} · ${pctText(p.pct)}`;
+        tip.textContent = `${st === HOUR ? `${from.toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })}–${new Date(p.at + st).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}` : from.toLocaleDateString(locale(), { dateStyle: 'medium' })} · ${t('max. {0} von {1}', p.used, p.size)}${p.res ? t(' (davon {0} reserviert)', p.res) : ''} · ${pctText(p.pct)}`;
       };
       svg.onmouseleave = () => { tip.hidden = true; hover.setAttribute('visibility', 'hidden'); };
       svg.onwheel = e => {
@@ -413,6 +419,7 @@ export function createDhcpUI(ctx) {
       const zoomed = Math.abs(view.from - full.from) > 60000 || Math.abs(view.to - full.to) > 60000;
       wrap.onView?.(zoomed);
       tools.replaceChildren(...[
+        h('span', { class: 'dhcp-legend small' }, h('span', { class: 'sw dyn' }), t('dynamisch vergeben'), h('span', { class: 'sw res' }), t('reserviert im Pool')),
         h('span', { class: 'muted small' }, t('Mausrad: zoomen · Ziehen: verschieben · Umschalt+Ziehen: Bereich · Doppelklick: zurück')),
         h('span', { class: 'tb-space' }),
         firstAt && firstAt > view.from + (view.to - view.from) * 0.3
@@ -425,7 +432,7 @@ export function createDhcpUI(ctx) {
     requestAnimationFrame(draw);
     wrap.zoomTo = (from, to) => setView(from, to);
     // Neue Werte übernehmen, Zoom bleibt
-    wrap.setPoints = list => { pts = list.map(p => ({ at: Date.parse(p.hour), pct: p.pct, used: p.used, size: p.size })); draw(); };
+    wrap.setPoints = list => { pts = list.map(mapPt); draw(); };
     return wrap;
   }
 
@@ -480,7 +487,7 @@ export function createDhcpUI(ctx) {
     for (const p of points) {
       const k = dayKey(Date.parse(p.hour));
       const c = days.get(k);
-      if (!c || p.pct > c.pct) days.set(k, { pct: p.pct, used: p.used, size: p.size });
+      if (!c || p.pct > c.pct) days.set(k, { pct: p.pct, used: p.used, size: p.size, res: p.res || 0, resPct: p.resPct || 0 });
     }
     const box = h('div', { class: 'dhcp-days-box' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
@@ -513,7 +520,11 @@ export function createDhcpUI(ctx) {
       for (const [k, v] of vals) {
         const i = Math.round((k - first) / DAY);
         const hh = Math.max(1.5, (Math.min(top, v.pct) / top) * ih);
-        kids.push(S('rect', { x: (pad.l + i * bw + (bw > 3 ? 0.5 : 0)).toFixed(2), width: Math.max(1, bw - (bw > 3 ? 1 : 0)).toFixed(2), y: (pad.t + ih - hh).toFixed(1), height: hh.toFixed(1), class: `b ${lvl(v.pct)}${picked === k ? ' picked' : ''}` }));
+        const hr = Math.min(hh, (Math.min(top, v.resPct) / top) * ih);
+        const bx = (pad.l + i * bw + (bw > 3 ? 0.5 : 0)).toFixed(2);
+        const bwid = Math.max(1, bw - (bw > 3 ? 1 : 0)).toFixed(2);
+        kids.push(S('rect', { x: bx, width: bwid, y: (pad.t + ih - hh).toFixed(1), height: (hh - hr).toFixed(1), class: `b ${lvl(v.pct)}${picked === k ? ' picked' : ''}` }));
+        if (hr > 0) kids.push(S('rect', { x: bx, width: bwid, y: (pad.t + ih - hr).toFixed(1), height: hr.toFixed(1), class: 'b res' }));
       }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       const dayAt = e => { const i = Math.floor((e.clientX - svg.getBoundingClientRect().left - pad.l) / bw); return i >= 0 && i < 365 ? first + i * DAY : null; };
@@ -523,7 +534,7 @@ export function createDhcpUI(ctx) {
         if (k === null) { tip.hidden = true; return; }
         tip.hidden = false;
         tip.style.left = `${Math.min(W - 140, Math.max(90, e.clientX - svg.getBoundingClientRect().left))}px`;
-        tip.textContent = `${new Date(k).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })} · ${v ? `${t('max. {0} von {1}', v.used, v.size)} · ${pctText(v.pct)}` : t('keine Werte')}`;
+        tip.textContent = `${new Date(k).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })} · ${v ? `${t('max. {0} von {1}', v.used, v.size)}${v.res ? t(' (davon {0} reserviert)', v.res) : ''} · ${pctText(v.pct)}` : t('keine Werte')}`;
       };
       svg.onmouseleave = () => { tip.hidden = true; };
       svg.onclick = e => {
@@ -542,7 +553,7 @@ export function createDhcpUI(ctx) {
       for (const p of list) {
         const k = dayKey(Date.parse(p.hour));
         const c = days.get(k);
-        if (!c || p.pct > c.pct) days.set(k, { pct: p.pct, used: p.used, size: p.size });
+        if (!c || p.pct > c.pct) days.set(k, { pct: p.pct, used: p.used, size: p.size, res: p.res || 0, resPct: p.resPct || 0 });
       }
       draw();
     };
@@ -613,7 +624,8 @@ export function createDhcpUI(ctx) {
         return { node: h('div', {}, el, h('datalist', { id: 'dhcp-groups-one' }, groupsOf(scopes()).map(g => h('option', { value: g })))), focus: el, value: () => ({ grp: el.value }) };
       })],
       [t('Pool'), editable ? h('button', { class: 'dhcp-edit', title: t('Pools bearbeiten …'), onclick: () => scopeDialog(netOf(s), s) }, h('span', {}, s.pools.map(p => h('div', { class: 'mono' }, `${p[0]} – ${p[1]}`))), h('span', { class: 'dhcp-edit-ico' }, '✎')) : s.pools.map(p => h('div', { class: 'mono' }, `${p[0]} – ${p[1]}`))],
-      [t('Größe'), t('{0} Adressen', s.size)],
+      [t('Größe'), h('span', {}, t('{0} Adressen', s.size),
+        s.resInPool ? h('div', { class: 'muted small' }, t('{0} davon reserviert – für dynamische Geräte bleiben {1}', s.resInPool, s.size - s.resInPool)) : null)],
       [t('Gateway'), inline(h('span', { class: 'mono' }, s.gateway || '–'), textEd('gateway', s.gateway, t('leer = keine Router-Option')))],
       [t('DNS-Server'), inline(h('span', { class: 'mono' }, s.dns.join(', ') || '–'), textEd('dns', s.dns.join(', '), t('z. B. 10.0.8.1, 1.1.1.1')))],
       [t('Domain'), inline(h('span', {}, s.domain || '–'), textEd('domain', s.domain, t('z. B. home.lan'), false))],
@@ -621,7 +633,7 @@ export function createDhcpUI(ctx) {
       [t('Warnschwelle'), inline(h('span', {}, s.full_ok ? t('aus – voll ist normal') : `${s.warn_pct} %`), warnEd)],
       [t('Server'), inline(h('span', {}, s.server || t('keiner – nur im Plan')), serverEd)]
     ];
-    const peaks = [[t('Jetzt'), s.current], [t('Spitze 24 h'), s.peak24], [t('Spitze 7 Tage'), s.peak7d], [t('Spitze 30 Tage'), s.peak30d],
+    const peaks = [[t('Jetzt'), s.current, s.current?.res ? t('davon {0} reserviert', s.current.res) : ''], [t('Spitze 24 h'), s.peak24], [t('Spitze 7 Tage'), s.peak7d], [t('Spitze 30 Tage'), s.peak30d],
       [t('Spitze gesamt'), s.peakAll, s.since ? t('seit {0}', new Date(`${s.since}:00:00Z`).toLocaleDateString(locale())) : '']];
     return h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },

@@ -252,6 +252,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       out.reserved++;
     }
     note('DHCP-Reservierung', `${out.reserved}${out.moved.length ? ` (${out.moved.length} auf neue Adresse)` : ''}`);
+    refreshAll();
     return out;
   }
 
@@ -261,6 +262,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     if (!a) return;
     if (on && !a.dhcp_res) reserve({ ids: [a.id], mode: 'keep' });
     if ((!on || !a.mac) && a.dhcp_res) db.prepare('UPDATE addresses SET dhcp_res = 0 WHERE id = ?').run(a.id);
+    refreshAll();
   }
 
   function unreserve(body) {
@@ -268,6 +270,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     let n = 0;
     for (const id of ids) n += db.prepare('UPDATE addresses SET dhcp_res = 0 WHERE id = ? AND dhcp_res = 1').run(Number(id)).changes;
     note('DHCP-Reservierung entfernt', String(n));
+    refreshAll();
     return { removed: n };
   }
 
@@ -288,8 +291,11 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   }
 
   // Nach jedem Abruf: aktuelle Auslastung und das Maximum der laufenden Stunde je Scope
-  function updateUsage(spaceId) {
-    const scopes = db.prepare('SELECT s.* FROM dhcp_scopes s JOIN nets n ON n.id = s.net_id WHERE n.space_id = ?').all(spaceId);
+  // Belegung je Pool: dynamisch vergebene Leases (ohne reservierte Adressen) plus Reservierungen im Pool.
+  // Reservierungen im Pool zählen immer – die Adresse ist für andere Geräte gesperrt, auch wenn das Gerät aus ist.
+  // Gespeichert wird je Stunde der höchste Gesamtwert, dazu der Anteil der Reservierungen in diesem Moment.
+  function updateUsage(spaceId, { hourly = true } = {}) {
+    const scopes = db.prepare('SELECT s.*, n.space_id, n.skey AS nskey, n.ekey AS nekey FROM dhcp_scopes s JOIN nets n ON n.id = s.net_id WHERE n.space_id = ?').all(spaceId);
     if (!scopes.length) return;
     const leases = activeLeaseValues(spaceId);
     const at = nowIso();
@@ -297,26 +303,35 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     for (const s of scopes) {
       const pools = poolsOf(s);
       const size = poolSize(pools);
-      let used = 0;
-      for (const v of leases) if (inPools(pools, v)) used++;
-      db.prepare('INSERT INTO dhcp_current (scope_id, at, used, size) VALUES (?, ?, ?, ?) ON CONFLICT (scope_id) DO UPDATE SET at = excluded.at, used = excluded.used, size = excluded.size').run(s.id, at, used, size);
-      db.prepare(`INSERT INTO dhcp_usage (scope_id, hour, max_used, size) VALUES (?, ?, ?, ?)
-        ON CONFLICT (scope_id, hour) DO UPDATE SET max_used = max(max_used, excluded.max_used), size = excluded.size`).run(s.id, hour, used, size);
+      const reserved = new Set(db.prepare("SELECT address FROM addresses WHERE space_id = ? AND family = 4 AND skey >= ? AND skey <= ? AND dhcp_res = 1 AND mac != ''")
+        .all(s.space_id, s.nskey, s.nekey).map(r => v4(r.address).value).filter(v => inPools(pools, v)));
+      let dyn = 0;
+      for (const v of leases) if (inPools(pools, v) && !reserved.has(v)) dyn++;
+      const res = reserved.size;
+      const used = Math.min(size, dyn + res);
+      db.prepare(`INSERT INTO dhcp_current (scope_id, at, used, size, res) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (scope_id) DO UPDATE SET at = excluded.at, used = excluded.used, size = excluded.size, res = excluded.res`).run(s.id, at, used, size, res);
+      if (!hourly) continue;
+      db.prepare(`INSERT INTO dhcp_usage (scope_id, hour, max_used, size, max_res) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (scope_id, hour) DO UPDATE SET
+          max_res = CASE WHEN excluded.max_used >= max_used THEN excluded.max_res ELSE max_res END,
+          max_used = max(max_used, excluded.max_used), size = excluded.size`).run(s.id, hour, used, size, res);
     }
     const cut = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 13);
     db.prepare('DELETE FROM dhcp_usage WHERE hour < ?').run(cut);
   }
 
-  // Nach Pool-Änderungen die aktuelle Belegung gleich neu zählen (Stundenwerte nur, wenn schon Leases da sind)
+  // Nach Änderungen (Pool, Reservierung) die aktuelle Belegung gleich neu zählen; Stundenwerte nur mit Leases
+  const refreshAll = () => { for (const r of db.prepare('SELECT DISTINCT n.space_id FROM dhcp_scopes s JOIN nets n ON n.id = s.net_id').all()) refreshCurrent(r.space_id); };
   function refreshCurrent(spaceId) {
-    if (activeLeaseValues(spaceId).size) updateUsage(spaceId);
+    updateUsage(spaceId, { hourly: activeLeaseValues(spaceId).size > 0 });
   }
 
   const pct = (used, size) => (size > 0 ? Math.round((used / size) * 1000) / 10 : 0);
   function peak(scopeId, hours) {
     const from = new Date(Date.now() - hours * 3600000).toISOString().slice(0, 13);
-    const r = db.prepare('SELECT max_used, size FROM dhcp_usage WHERE scope_id = ? AND hour >= ? ORDER BY max_used * 1.0 / max(size, 1) DESC LIMIT 1').get(scopeId, from);
-    return r ? { used: r.max_used, size: r.size, pct: pct(r.max_used, r.size) } : null;
+    const r = db.prepare('SELECT max_used, max_res, size FROM dhcp_usage WHERE scope_id = ? AND hour >= ? ORDER BY max_used * 1.0 / max(size, 1) DESC LIMIT 1').get(scopeId, from);
+    return r ? { used: r.max_used, res: r.max_res, size: r.size, pct: pct(r.max_used, r.size) } : null;
   }
 
   // Stundenwerte für die Grafik (fehlende Stunden bleiben leer)
@@ -324,8 +339,8 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     const s = requireScope(id);
     const h = Math.max(1, Math.min(24 * KEEP_DAYS, Number(hours) || 24));
     const from = new Date(Date.now() - h * 3600000).toISOString().slice(0, 13);
-    const rows = db.prepare('SELECT hour, max_used, size FROM dhcp_usage WHERE scope_id = ? AND hour >= ? ORDER BY hour').all(s.id, from);
-    return { scope_id: s.id, hours: h, points: rows.map(r => ({ hour: `${r.hour}:00:00Z`, used: r.max_used, size: r.size, pct: pct(r.max_used, r.size) })) };
+    const rows = db.prepare('SELECT hour, max_used, max_res, size FROM dhcp_usage WHERE scope_id = ? AND hour >= ? ORDER BY hour').all(s.id, from);
+    return { scope_id: s.id, hours: h, points: rows.map(r => ({ hour: `${r.hour}:00:00Z`, used: r.max_used, res: r.max_res, size: r.size, pct: pct(r.max_used, r.size), resPct: pct(r.max_res, r.size) })) };
   }
 
   // ---------- Übersicht ----------
@@ -355,7 +370,8 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       pools, size: poolSize(pools), warn_pct: s.warn_pct, full_ok: !!s.full_ok, server_id: s.server_id,
       server: s.server_id ? db.prepare('SELECT name FROM integrations WHERE id = ?').get(s.server_id)?.name || '' : '',
       reservations: d.reservations.length,
-      current: cur ? { at: cur.at, used: cur.used, size: cur.size, pct: pct(cur.used, cur.size) } : null,
+      current: cur ? { at: cur.at, used: cur.used, res: cur.res, dyn: cur.used - cur.res, size: cur.size, pct: pct(cur.used, cur.size), resPct: pct(cur.res, cur.size) } : null,
+      resInPool: cur ? cur.res : null,
       peak24: peak(s.id, 24), peak7d: peak(s.id, 168), peak30d: peak(s.id, 720), peakAll: peak(s.id, 24 * KEEP_DAYS),
       since: db.prepare('SELECT MIN(hour) AS h FROM dhcp_usage WHERE scope_id = ?').get(s.id)?.h || null,
       spark: spark.map(p => ({ hour: p.hour, pct: p.pct })),
