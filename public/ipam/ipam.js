@@ -1772,7 +1772,7 @@ function createView(host, opts) {
         }
       }, t('Löschen …'));
     const checkBtn = kind === 'addresses'
-      ? h('button', { class: 'btn small-btn', title: t('Ping und Reverse-DNS vom Leitstand-Server aus'), onclick: e => runCheck(null, chosen.map(a => a.id), e.currentTarget) }, t('Prüfen'))
+      ? h('button', { class: 'btn small-btn', title: t('Markierte Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – ändert keine Werte'), onclick: () => checkDialog(null, chosen.map(a => a.id)) }, t('Prüfen'))
       : null;
     const owner = kind === 'nets' ? chosen[0]?.parent : null;
     const mergeBtn = owner && chosen.every(n => n.parent === owner)
@@ -2480,6 +2480,54 @@ function createView(host, opts) {
     }
   }
 
+  // Erklärung für Prüfen/Scannen – gleiche Bausteine in beiden Dialogen
+  const probeInfo = items => h('ul', { class: 'probe-info' }, items.map(x => h('li', {}, x)));
+  const probeNotes = () => [
+    t('Läuft auf dem Leitstand-Server (Docker-Container), nicht in diesem Browser – Ping und Reverse-DNS aus dessen Netz.'),
+    t('„offline“ heißt nur: keine Antwort auf Ping. Viele Geräte (Windows, Handys, manches IoT) antworten grundsätzlich nicht, oder die Firewall blockt ICMP zwischen VLANs. Ob ein Gerät da ist, zeigen DHCP-Leases, ARP und UniFi im Abgleich verlässlicher.'),
+    t('„DNS (aufgelöst)“ fragt den DNS-Server des Containers und ist nur Anzeige. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit eigenen DNS-Servern, „Domain abschneiden“ und Vorrang).')
+  ];
+
+  // Eingetragene Adressen prüfen (Ping + Reverse-DNS) – nur Anzeige, ändert keine Werte
+  function checkDialog(node, ids = null) {
+    const count = ids ? ids.length : addrsIn(node).length;
+    if (!count) return toast(t('Keine eingetragenen Adressen zum Prüfen'), 'error');
+    const result = h('div', {});
+    const okBtn = h('button', { class: 'btn primary' }, t('Prüfen'));
+    okBtn.onclick = async () => {
+      okBtn.disabled = true;
+      okBtn.textContent = t('Prüfe …');
+      result.replaceChildren(h('div', { class: 'muted' }, t('Prüfe {0} {1} vom Leitstand-Server aus …', count, count === 1 ? t('Adresse') : t('Adressen'))));
+      try {
+        const r = await api('POST', `${API}/check`, ids ? { ids } : { net_id: node.id });
+        result.replaceChildren(h('div', {}, t('{0} geprüft: {1} erreichbar, {2} mit DNS-Namen', r.checked, r.reachable, r.resolved)));
+        okBtn.textContent = t('Fertig');
+        okBtn.disabled = false;
+        okBtn.onclick = () => modal.close();
+        await reload();
+      } catch (err) {
+        result.replaceChildren(h('div', { class: 'kv-error' }, err.message));
+        okBtn.disabled = false;
+        okBtn.textContent = t('Prüfen');
+      }
+    };
+    const modal = openModal({
+      title: ids ? t('{0} {1} prüfen', count, count === 1 ? t('Adresse') : t('Adressen')) : t('Adressen prüfen: {0}/{1}', node.network, node.prefix),
+      body: h('div', { class: 'paste-dialog' },
+        h('p', {}, t('Prüft nur die eingetragenen Adressen{0} – nicht eingetragene nicht (dafür „Netz scannen“).', ids ? t(' (die markierten)') : '')),
+        probeInfo([
+          t('Ping: einmal, mit 1 Sekunde Wartezeit → Spalte „Ping“ (online mit Antwortzeit oder offline).'),
+          t('Reverse-DNS → Spalte „DNS (aufgelöst)“.'),
+          t('Ändert keine Werte: Hostname, Status und alles andere bleiben, es wird nichts angelegt.'),
+          t('Höchstens 4096 Adressen auf einmal. Regelmäßig: Rechtsklick auf ein Netz → „Regelmäßig prüfen (Ping/DNS) …“.'),
+          ...probeNotes()
+        ]),
+        result)
+    });
+    modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' },
+      h('span', { class: 'tb-space' }), h('button', { class: 'btn', onclick: () => modal.close() }, t('Schließen')), okBtn));
+  }
+
   function scanDialog(node) {
     const hosts = hostRange(node).count;
     if (hosts > 4096n) return toast(t('Netz zu groß zum Abtasten (höchstens 4096 Adressen, z. B. /20)'), 'error');
@@ -2515,7 +2563,14 @@ function createView(host, opts) {
     const modal = openModal({
       title: t('Netz scannen: {0}/{1}', node.network, node.prefix),
       body: h('div', { class: 'paste-dialog' },
-        h('p', { class: 'muted small' }, t('Der Scan läuft auf dem Server, auf dem Leitstand läuft (Ping und Reverse-DNS aus dessen Netz), nicht in diesem Browser.')),
+        h('p', {}, t('Tastet jede Adresse des Netzes ab – auch die nicht eingetragenen (ohne Netz- und Broadcast-Adresse).')),
+        probeInfo([
+          t('Ping und (wenn gewählt) Reverse-DNS für alle {0} Adressen; gefunden ist, was antwortet oder einen DNS-Namen hat.', num(hosts)),
+          t('Mit „Gefundene Adressen eintragen“: neue Adressen werden mit Status „Belegt“, dem DNS-Namen als Hostname und der Beschreibung „gefunden beim Netz-Scan“ angelegt – rückgängig machbar.'),
+          t('Bei schon eingetragenen Adressen werden wie bei „Prüfen“ die Spalten „Ping“ und „DNS (aufgelöst)“ aktualisiert; sonst ändert sich nichts.'),
+          t('Höchstens 4096 Adressen (bis /20). Regelmäßig: Abgleich → Zeitpläne („Netze abtasten“).'),
+          ...probeNotes()
+        ]),
         h('label', { class: 'check' }, add, h('span', {}, t('Gefundene Adressen eintragen (Hostname aus DNS)'))),
         h('label', { class: 'check' }, dnsBox, h('span', {}, t('Reverse-DNS abfragen'))),
         result)
@@ -2827,8 +2882,8 @@ function createView(host, opts) {
         h('button', { class: 'btn small-btn', onclick: () => netDialog({ context: node }) }, t('Netz anlegen'))
       ]
       : [
-        h('button', { class: 'btn small-btn', title: t('Ping und Reverse-DNS für alle eingetragenen Adressen – vom Leitstand-Server aus'), onclick: e => runCheck(node, null, e.currentTarget) }, t('Prüfen')),
-        h('button', { class: 'btn small-btn', title: t('Alle Adressen des Netzes vom Leitstand-Server aus abtasten'), onclick: () => scanDialog(node) }, t('Netz scannen …')),
+        h('button', { class: 'btn small-btn', title: t('Eingetragene Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – füllt die Spalten Ping und DNS, ändert keine Werte'), onclick: () => checkDialog(node) }, t('Prüfen')),
+        h('button', { class: 'btn small-btn', title: t('Jede Adresse des Netzes anpingen – auch nicht eingetragene – und Gefundene auf Wunsch eintragen (vom Leitstand-Server aus)'), onclick: () => scanDialog(node) }, t('Netz scannen …')),
         h('button', { class: 'btn small-btn', onclick: () => nextFree(node) }, t('Nächste freie Adresse')),
         h('button', { class: 'btn small-btn', onclick: () => addAddressesDialog(node) }, t('Adressen hinzufügen')),
         node.fam.v === 4 && node.size <= 1024n ? h('button', {

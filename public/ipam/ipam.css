@@ -922,3 +922,4 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .web-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .web-row select { width: 140px; }
 .web-row input { width: 110px; }
+.probe-info { margin: 4px 0 12px; padding-left: 18px; display: grid; gap: 5px; font-size: 12.5px; color: var(--muted); }
