@@ -1314,5 +1314,13 @@ export default {
   'übernimmt Neues automatisch': 'applies new entries automatically',
   'übernimmt Neues und überschreibt laut Vorrang': 'applies new entries and overwrites according to precedence',
   'Laut Vorrang darf {0} den Wert von {1} überschreiben': 'By precedence, {0} may overwrite the value from {1}',
-  'Laut Vorrang hat {0} Vorrang vor {1} – wird nicht automatisch überschrieben': 'By precedence, {0} comes before {1} – not overwritten automatically'
+  'Laut Vorrang hat {0} Vorrang vor {1} – wird nicht automatisch überschrieben': 'By precedence, {0} comes before {1} – not overwritten automatically',
+  'Vorhandene Werte, die genau dem entsprechen, was die Firewall meldet, der Quelle zuordnen': 'Assign existing values that exactly match what the firewall reports to that source',
+  'Herkunft zuordnen': 'Assign origin',
+  'Zuordnen': 'Assign',
+  'Alle Hostnamen, MACs, Status und VLANs im Bereich „{0}“, die genau dem entsprechen, was {1} gerade meldet, gelten ab jetzt als von dort übernommen (Marke DHCP/ARP/NDP/IF). Bei „Neues + überschreiben“ folgen sie dann künftigen Änderungen der Quelle – ohne dass du Einträge löschen musst. Abweichende Werte bleiben manuell; die überschreibt die Quelle nur, wenn sie im Vorrang vor „Manuell“ steht. Lässt sich rückgängig machen.': 'All hostnames, MACs, statuses and VLANs in space “{0}” that exactly match what {1} currently reports count as taken from there from now on (tag DHCP/ARP/NDP/IF). With “new + overwrite” they then follow future changes of the source – without you having to delete entries. Differing values stay manual; the source only overwrites them if it is ahead of “Manual” in the precedence. Can be undone.',
+  '{0} Einträge zugeordnet': '{0} entries assigned',
+  'Herkunft zuordnen …': 'Assign origin …',
+  '{0}: Herkunft zugeordnet': '{0}: origin assigned',
+  'Herkunft zugeordnet': 'origin assigned'
 };

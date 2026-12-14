@@ -290,6 +290,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
           state.sources[source] = { at, ok: false, error: err.message, count: 0 };
         }
       }
+      backfillSources(row);
       // Alte Beobachtungen vergessen
       const cutoff = new Date(Date.now() - settings.keepDays * DAY).toISOString();
       db.prepare('DELETE FROM observations WHERE integration_id = ? AND last_seen < ?').run(row.id, cutoff);
@@ -318,6 +319,72 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       running.delete(row.id);
       db.prepare('UPDATE integrations SET state = ? WHERE id = ?').run(JSON.stringify(state), row.id);
     }
+  }
+
+  // ---------- Herkunft nachtragen ----------
+  // Einträge, die die Integration früher angelegt hat (origin_id, seitdem nicht von Hand geändert), bekommen die
+  // Herkunft ihrer Werte nachträglich – sofern der Wert noch zu einer Beobachtung passt. Kein Eintrag im Verlauf.
+  // all: alle Einträge des Bereichs (nicht nur von der Integration angelegte) – „Herkunft zuordnen“
+  function backfillSources(row, all = false) {
+    const settings = settingsOf(json(row.settings, {}));
+    const rank = (attr, x) => { const i = settings.priority[attr].indexOf(x); return i < 0 ? 99 : i; };
+    const obsAt = db.prepare('SELECT * FROM observations WHERE integration_id = ? AND family = ? AND skey = ?');
+    const save = (tbl, id, tags) => db.prepare(`UPDATE ${tbl} SET field_src = ? WHERE id = ?`).run(JSON.stringify(tags), id);
+    let n = 0;
+    const addrList = all ? db.prepare('SELECT * FROM addresses WHERE space_id = ?').all(row.space_id) : db.prepare('SELECT * FROM addresses WHERE origin_id = ?').all(row.id);
+    for (const a of addrList) {
+      let tags;
+      try { tags = JSON.parse(a.field_src || '{}') || {}; } catch { tags = {}; }
+      const obs = obsAt.all(row.id, a.family, a.skey);
+      if (!obs.length) continue;
+      let changed = false;
+      for (const field of ['hostname', 'mac']) {
+        if (!a[field] || tags[field]) continue;
+        const same = v => (field === 'mac' ? v === a.mac : firstLabel(v) === firstLabel(a.hostname));
+        const o = obs.filter(x => x[field] && same(x[field])).sort((x, y) => rank(field, x.source) - rank(field, y.source))[0];
+        if (o) { tags[field] = { s: o.source, i: row.id, at: o.last_seen }; changed = true; }
+      }
+      if (!tags.status && ['used', 'dhcp'].includes(a.status)) {
+        const o = [...obs].sort((x, y) => rank('status', x.source) - rank('status', y.source))[0];
+        tags.status = { s: o.source, i: row.id, at: o.last_seen };
+        changed = true;
+      }
+      if (changed) { save('addresses', a.id, tags); n++; }
+    }
+    // Netze mit gleichem Präfix wie ein Interface-Netz: VLAN/Gateway, wenn sie übereinstimmen
+    if (all) {
+      for (const on of db.prepare('SELECT * FROM observed_nets WHERE integration_id = ?').all(row.id)) {
+        const net = db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?').get(row.space_id, on.family, on.skey, on.prefix);
+        if (!net || net.origin_id === row.id) continue;
+        let tags;
+        try { tags = JSON.parse(net.field_src || '{}') || {}; } catch { tags = {}; }
+        let changed = false;
+        if (!tags.vlan_id && on.vlan && net.vlan_id === on.vlan) { tags.vlan_id = { s: 'interfaces', i: row.id, at: on.last_seen }; changed = true; }
+        if (!tags.gateway && on.gateway && net.gateway === on.gateway) { tags.gateway = { s: 'interfaces', i: row.id, at: on.last_seen }; changed = true; }
+        if (changed) { save('nets', net.id, tags); n++; }
+      }
+    }
+    for (const net of db.prepare('SELECT * FROM nets WHERE origin_id = ?').all(row.id)) {
+      let tags;
+      try { tags = JSON.parse(net.field_src || '{}') || {}; } catch { tags = {}; }
+      let changed = false;
+      for (const f of ['name', 'vlan_id', 'gateway', 'status']) {
+        if (tags[f] || net[f] === null || net[f] === '' || net[f] === undefined) continue;
+        tags[f] = { s: 'interfaces', i: row.id, at: net.updated_at };
+        changed = true;
+      }
+      if (changed) { save('nets', net.id, tags); n++; }
+    }
+    return n;
+  }
+
+  // Herkunft zuordnen: Werte im Bereich, die genau dem entsprechen, was die Quellen melden, gelten ab jetzt als von
+  // dort übernommen – bei „Neues + überschreiben“ folgen sie künftigen Änderungen der Quelle. Rückgängig machbar.
+  function adoptSources(id) {
+    const row = requireIntegration(id);
+    const n = journal.run(`${row.name}: Herkunft zugeordnet`, () => backfillSources(row, true));
+    store.note(`${row.name}: Herkunft zugeordnet`, `${n} Einträge`);
+    return { tagged: n };
   }
 
   // ---------- Abgleich ----------
@@ -593,6 +660,9 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   let busy = false;
   function start() {
     if (timer) return;
+    for (const r of db.prepare('SELECT * FROM integrations').all()) {
+      try { const n = backfillSources(r); if (n) logger.log?.(`Netzplan: Herkunft für ${n} Einträge von „${r.name}“ nachgetragen`); } catch (err) { logger.error(err.message); }
+    }
     timer = setInterval(async () => {
       if (busy) return;
       busy = true;
@@ -602,7 +672,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   }
 
   return {
-    kinds, list, create, update, remove, test, fetchNow, findings, applyFindings, ignore, seen,
+    kinds, list, create, update, remove, test, fetchNow, findings, applyFindings, ignore, seen, adoptSources,
     schedules, createSchedule, updateSchedule, removeSchedule, runSchedule, start
   };
 }

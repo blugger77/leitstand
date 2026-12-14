@@ -309,6 +309,16 @@ export function createSyncUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon('mdi-compare-horizontal', '', 'sm'), h('span', { class: 'dt-net' }, t('Abgleich: {0}', row.name)), h('span', { class: 'dt-name' }, t('Bereich {0}', spaceName(row.space_id)))),
         h('div', { class: 'net-chips' },
           h('button', { class: 'btn small-btn', onclick: e => fetchNow(row, e.currentTarget) }, t('Jetzt abrufen')),
+          h('button', {
+            class: 'btn small-btn', title: t('Vorhandene Werte, die genau dem entsprechen, was die Firewall meldet, der Quelle zuordnen'),
+            onclick: async () => {
+              if (!await confirmDialog({
+                title: t('Herkunft zuordnen'), danger: false, confirmText: t('Zuordnen'),
+                message: t('Alle Hostnamen, MACs, Status und VLANs im Bereich „{0}“, die genau dem entsprechen, was {1} gerade meldet, gelten ab jetzt als von dort übernommen (Marke DHCP/ARP/NDP/IF). Bei „Neues + überschreiben“ folgen sie dann künftigen Änderungen der Quelle – ohne dass du Einträge löschen musst. Abweichende Werte bleiben manuell; die überschreibt die Quelle nur, wenn sie im Vorrang vor „Manuell“ steht. Lässt sich rückgängig machen.', spaceName(row.space_id), row.name)
+              })) return;
+              act(() => api('POST', `${API}/sync/integrations/${row.id}/adopt`, {}), r => t('{0} Einträge zugeordnet', r.tagged), () => { refresh(); return null; });
+            }
+          }, t('Herkunft zuordnen …')),
           h('button', { class: 'btn small-btn', onclick: () => integrationDialog(row) }, t('Einstellungen')))),
       sourceLine(row, kind),
       h('div', { class: 'ipam-tabbar' },

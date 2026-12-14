@@ -273,6 +273,7 @@ The secret is stored encrypted and never sent to the browser.
 - **Differences per source:** “report only”, “apply new” (new addresses, missing MACs/hostnames, missing networks) or **“new + overwrite”** – then existing values are changed automatically as well, without selecting and applying them yourself.
 - **Precedence per attribute** (hostname, MAC, status, VLAN): a chain like `Manual › DHCP › ARP › NDP`, reordered with the arrows. Left wins: if several sources deliver a value, the first one applies. If “Manual” is in front of a source, that source never overwrites what you entered; if the source is in front, it may. Example: `ARP › DHCP › Manual` for the MAC.
 - **Origin of values:** a small tag (**DHCP**, **ARP**, **NDP**, for networks **IF**) next to hostname, MAC and status shows that the value came from reconciliation. No tag = entered by hand. Editing a value yourself removes the tag.
+- **Assign origin:** values that were in the plan before this feature count as manual. The **Assign origin …** button in the reconcile view assigns all values that exactly match what the firewall currently reports to their source. Afterwards they follow changes of the source with “new + overwrite” – no need to delete entries. Differing values are overwritten once the source is ahead of “Manual” in the precedence. Entries the integration created itself are assigned automatically.
 
 ### Differences
 

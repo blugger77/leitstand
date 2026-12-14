@@ -263,6 +263,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const r = sync.applyFindings(req.params.id, body(req).keys);
     return { ...r, errors: (r.errors || []).map(e => translate(e, langOf(req))) };
   }));
+  router.post('/sync/integrations/:id/adopt', read(req => { need(req, integrationScope(req.params.id)); return sync.adoptSources(req.params.id); }));
   router.post('/sync/integrations/:id/ignore', read(req => { need(req, integrationScope(req.params.id)); return sync.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
   const scheduleOf = id => db.prepare('SELECT target FROM schedules WHERE id = ?').get(Number(id));
   const needSchedule = (req, target) => { for (const k of scheduleScopes(target)) (k === 'su' ? needSuper(req) : need(req, k)); };

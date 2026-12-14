@@ -272,6 +272,8 @@ API-Key und Secret werden verschlüsselt gespeichert und nie an den Browser gesc
 
 **Herkunft der Werte:** Neben Hostname, MAC und Status steht eine kleine Marke (**DHCP**, **ARP**, **NDP**, bei Netzen **IF**), wenn der Wert aus dem Abgleich stammt – Tooltip mit Datum. Ohne Marke ist der Wert von Hand eingetragen. Änderst du einen Wert selbst, verschwindet die Marke: er gilt dann als manuell.
 
+**Herkunft zuordnen:** Werte, die schon vor dieser Funktion im Plan standen, gelten als manuell. Der Knopf **Herkunft zuordnen …** in der Abgleich-Ansicht ordnet alle Werte, die genau dem entsprechen, was die Firewall gerade meldet, ihrer Quelle zu. Danach folgen sie bei „Neues + überschreiben“ den Änderungen der Quelle – Einträge löschen ist nicht nötig. Abweichende Werte überschreibt die Quelle, sobald sie im Vorrang vor „Manuell“ steht. Was die Integration selbst angelegt hat, wird automatisch zugeordnet.
+
 ### Abweichungen
 
 | Abweichung | Übernehmen bedeutet |

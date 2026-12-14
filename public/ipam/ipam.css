@@ -658,8 +658,8 @@ details.more-fields > summary { cursor: pointer; font-size: 12.5px; color: var(-
 
 /* Tabellen: fixierte Spaltenköpfe (relativ zum scrollenden Detailbereich), Filter, Sortierung, Seiten */
 .ipam-table-wrap { overflow: visible; }
-.ipam-detail .ipam-table th { top: -16px; }
-.ipam-detail .ipam-table tr.bulk-row td { position: sticky; top: 17px; z-index: 1; background: color-mix(in srgb, var(--accent) 14%, var(--ipam-solid, #151920)); }
+.ipam-detail .ipam-table thead { top: -16px; } /* bündig mit der Oberkante (Innenabstand der Ansicht) */
+.ipam-detail .ipam-table tr.bulk-row td { position: sticky; top: calc(var(--thead-h, 66px) - 16px); z-index: 1; background: color-mix(in srgb, var(--accent) 14%, var(--ipam-solid, #151920)); }
 .ipam-table th.sortable { cursor: pointer; user-select: none; }
 .ipam-table th.sortable:hover { color: var(--text); }
 .ipam-table th.sorted { color: var(--text); }

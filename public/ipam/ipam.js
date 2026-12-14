@@ -2178,6 +2178,9 @@ function createView(host, opts) {
           h('button', { class: 'icon-btn', title: t('Ganz nach oben'), onclick: e => e.currentTarget.closest('.ipam-detail')?.scrollTo({ top: 0, behavior: 'smooth' }) }, '↑'),
           h('button', { class: 'icon-btn', title: t('Ganz nach unten'), onclick: e => { const d = e.currentTarget.closest('.ipam-detail'); d?.scrollTo({ top: d.scrollHeight, behavior: 'smooth' }); } }, '↓')) : null
       ].filter(Boolean));
+      // Höhe des Tabellenkopfs: die Bearbeitungszeile (mehrere Zeilen) klebt direkt darunter
+      const headH = () => { const th = body.querySelector('table.ipam-table > thead'); if (th?.offsetHeight) th.closest('table').style.setProperty('--thead-h', `${th.offsetHeight}px`); };
+      if (body.isConnected) headH(); else requestAnimationFrame(headH);
       // Breiten ohne Filter merken (Spaltenköpfe der ersten Zeile, in Reihenfolge der Spalten)
       // (beim ersten Aufbau ist die Tabelle noch nicht im Dokument – dann gleich danach messen)
       const measure = () => {
