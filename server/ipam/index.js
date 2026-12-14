@@ -238,9 +238,11 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // Integration einrichten/ändern/entfernen (Zugangsdaten) = Admin des Mandanten bzw. global RW
   router.get('/sync', read(req => {
     const acc = accOf(req);
+    const all = sync.list();
     return {
       kinds: sync.kinds(),
-      integrations: sync.list().filter(i => acl.readScope(acc, acl.scopeOfSpace(i.space_id))),
+      integrations: all.filter(i => acl.readScope(acc, acl.scopeOfSpace(i.space_id))),
+      priorities: [...new Set(all.map(i => i.space_id))].filter(sp => acl.readScope(acc, acl.scopeOfSpace(sp))).map(sp => sync.priorityView(sp)),
       schedules: sync.schedules().filter(sc => scheduleScopes(sc.target).every(k => (k === 'su' ? acc.superuser : acl.readScope(acc, k))))
     };
   }));
@@ -263,6 +265,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const r = sync.applyFindings(req.params.id, body(req).keys);
     return { ...r, errors: (r.errors || []).map(e => translate(e, langOf(req))) };
   }));
+  // Vorrang je Bereich (über alle Integrationen): lesen mit Leserecht, ändern als Admin des Bereichs
+  router.get('/sync/priority/:space', read(req => { needRead(req, acl.scopeOfSpace(req.params.space)); return sync.priorityView(Number(req.params.space)); }));
+  router.put('/sync/priority/:space', read(req => { need(req, `A:${acl.scopeOfSpace(req.params.space)}`); return sync.setPriority(Number(req.params.space), body(req)); }));
   router.post('/sync/integrations/:id/adopt', read(req => { need(req, integrationScope(req.params.id)); return sync.adoptSources(req.params.id); }));
   router.post('/sync/integrations/:id/ignore', read(req => { need(req, integrationScope(req.params.id)); return sync.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
   const scheduleOf = id => db.prepare('SELECT target FROM schedules WHERE id = ?').get(Number(id));

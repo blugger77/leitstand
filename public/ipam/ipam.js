@@ -1513,8 +1513,8 @@ function createView(host, opts) {
   };
 
   // Herkunft eines Werts: von einer Integration übernommen (Marke DHCP/ARP/NDP/Interface) – ohne Marke = manuell
-  const SRC_TAG = { leases: 'DHCP', arp: 'ARP', ndp: 'NDP', interfaces: 'IF' };
-  const SRC_NAME = { leases: 'DHCP-Lease', arp: 'ARP', ndp: 'NDP', interfaces: 'Interface' };
+  const SRC_TAG = { leases: 'DHCP', arp: 'ARP', ndp: 'NDP', interfaces: 'IF', clients: 'UniFi', fixed: 'UniFi', networks: 'UniFi', ptr: 'DNS' };
+  const SRC_NAME = { leases: 'OPNsense DHCP-Lease', arp: 'OPNsense ARP', ndp: 'OPNsense NDP', interfaces: 'OPNsense Interface', clients: 'UniFi (Client)', fixed: 'UniFi (feste IP)', networks: 'UniFi (Netz)', ptr: 'DNS (Reverse-Lookup)' };
   function fieldSrc(item, field) {
     if (!item?.field_src) return null;
     try { return (typeof item.field_src === 'string' ? JSON.parse(item.field_src) : item.field_src)?.[field] || null; } catch { return null; }
@@ -1927,6 +1927,18 @@ function createView(host, opts) {
     if (typeof a === 'bigint' || typeof b === 'bigint' || (typeof a === 'number' && typeof b === 'number')) return a < b ? -1 : a > b ? 1 : 0;
     return collator.compare(String(a), String(b));
   }
+  // Gemerkte Spaltenbreiten je Tabellenart: beim Wechsel zwischen Netzen bleiben die Spalten so breit wie zuletzt
+  // und werden nur breiter, wenn der Inhalt nicht hineinpasst („Spalten anpassen → Zurücksetzen“ vergisst sie)
+  const COLW_KEY = 'leitstand.ipam.colw';
+  function stableWidths(kind, next) {
+    let all;
+    try { all = JSON.parse(localStorage.getItem(COLW_KEY) || '{}') || {}; } catch { all = {}; }
+    if (next === undefined) return all[kind] || {};
+    if (next === null) delete all[kind]; else all[kind] = next;
+    try { localStorage.setItem(COLW_KEY, JSON.stringify(all)); } catch { /* egal */ }
+    return next;
+  }
+
   // Text einer Zelle für den Spaltenfilter (so, wie er in der Tabelle zu sehen ist)
   function filterText(kind, col, item) {
     if (col === 'net') return `${item.network}/${item.prefix}`;
@@ -2048,6 +2060,11 @@ function createView(host, opts) {
       // Mit Filter behalten die Spalten die Breiten von vorher (ohne Filter gemessen)
       const anyFilter = !!(q || view.status.size || view.ping || view.dns || colFilters.length);
       const lockW = anyFilter && view.widths && cols.every(c => view.widths[c.col]) ? view.widths : null;
+      // Gemerkte Breiten nur, wenn sie zusammen in die Ansicht passen – sonst richtet sich die Tabelle nach dem Inhalt
+      const remembered = stableWidths(kind);
+      // (beim ersten Aufbau hängt die Tabelle noch nicht im Dokument – dann die sichtbare Ansicht messen)
+      const avail = ((body.closest('.ipam-detail') || overlay.querySelector('.ipam-main:not([hidden]) .ipam-detail'))?.clientWidth || 0) - 50;
+      const keepW = cols.reduce((sum, c) => sum + (remembered[c.col] || 0), 40) <= avail ? remembered : null;
       const sorted = view.sort && cols.some(c => c.col === view.sort.col);
       let rows;
       if (sorted) {
@@ -2116,6 +2133,7 @@ function createView(host, opts) {
             }))),
             h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, allBox), cols.map(c => h('th', {
               class: `${c.cls || ''} movable sortable${view.sort?.col === c.col ? ' sorted' : ''}`, draggable: 'true',
+              style: !lockW && keepW?.[c.col] ? { minWidth: `${keepW[c.col]}px` } : {},
               title: t('Klick: sortieren (auf-/absteigend) · Ziehen: Spalte verschieben'),
               onclick: () => {
                 const cur = view.sort?.col === c.col ? view.sort.dir : null;
@@ -2188,6 +2206,11 @@ function createView(host, opts) {
         if (ths.length !== cols.length + 1 || !ths[0].offsetWidth) return;
         view.widths = { _pick: ths[0].offsetWidth };
         cols.forEach((c, i) => { view.widths[c.col] = ths[i + 1].offsetWidth; });
+        // nur wachsen lassen (der Inhalt eines anderen Netzes passt dann auch hinein)
+        const rem = stableWidths(kind);
+        let grew = false;
+        for (const c of cols) if ((view.widths[c.col] || 0) > (rem[c.col] || 0)) { rem[c.col] = view.widths[c.col]; grew = true; }
+        if (grew) stableWidths(kind, rem);
       };
       if (!anyFilter && shown.length) { if (body.isConnected) measure(); else requestAnimationFrame(measure); }
       if (focused) {
@@ -2662,7 +2685,7 @@ function createView(host, opts) {
       modal.close();
       render();
     };
-    const reset = () => { saveLayout(name, null); modal.close(); render(); };
+    const reset = () => { saveLayout(name, null); if (name.startsWith('table-')) stableWidths(name.slice(6), null); modal.close(); render(); };
     const modal = openModal({ title, body: h('div', {}, h('p', { class: 'muted small' }, t('Häkchen = sichtbar. Zum Sortieren die Zeilen ziehen – Spaltenköpfe lassen sich auch direkt in der Tabelle ziehen.')), list) });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' },
       footer(modal, t('Übernehmen'), save, [h('button', { class: 'btn', onclick: reset }, t('Zurücksetzen'))])));

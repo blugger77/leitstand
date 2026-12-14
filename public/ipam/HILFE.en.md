@@ -247,7 +247,7 @@ The ASN view helps with backbone planning: which AS lies behind which, who peers
 - The table shows the assigned networks per site and how many networks it applies to in total. At the top you see how many networks still have **no site**.
 - **PowerShell …** creates a script that creates or updates the subnets in AD (`New-/Set-ADReplicationSubnet`). Exported is the network where a site begins – AD itself picks the most specific subnet. The sites must already exist in AD.
 
-## Reconciliation with OPNsense
+## Reconciliation: OPNsense, UniFi, DNS
 
 The network plan can look at an OPNsense firewall to see what is really going on in the network and compare it with the plan. The queries are made **by the Leitstand server**, not by the browser.
 
@@ -274,6 +274,18 @@ The secret is stored encrypted and never sent to the browser.
 - **Precedence per attribute** (hostname, MAC, status, VLAN): a chain like `Manual › DHCP › ARP › NDP`, reordered with the arrows. Left wins: if several sources deliver a value, the first one applies. If “Manual” is in front of a source, that source never overwrites what you entered; if the source is in front, it may. Example: `ARP › DHCP › Manual` for the MAC.
 - **Origin of values:** a small tag (**DHCP**, **ARP**, **NDP**, for networks **IF**) next to hostname, MAC and status shows that the value came from reconciliation. No tag = entered by hand. Editing a value yourself removes the tag.
 - **Assign origin:** values that were in the plan before this feature count as manual. The **Assign origin …** button in the reconcile view assigns all values that exactly match what the firewall currently reports to their source. Afterwards they follow changes of the source with “new + overwrite” – no need to delete entries. Differing values are overwritten once the source is ahead of “Manual” in the precedence. Entries the integration created itself are assigned automatically.
+
+### UniFi
+
+**Connect UniFi …**: address of the UniFi console (e.g. `https://192.168.1.1`) and an **API key** (UniFi OS → Settings → Control Plane → Integrations) – or a local user with read access (no two-factor). Empty site = `default`. Sources: **connected clients** (name/alias, hostname, MAC – shows “in use”), **fixed IPs** (known clients with a fixed IP, also offline) and **networks** (networks and VLANs from the UniFi settings).
+
+### DNS
+
+**Connect DNS …**: one or two DNS servers (IP, optionally with port). Every address **in the plan** is looked up via reverse lookup (PTR); the second server steps in if the first does not answer. Options: **strip the domain** (`nas.home.lan` → `nas`) and **capitalize** (`nas` → `Nas`). DNS only delivers hostnames – it never adds addresses or changes a status.
+
+### Precedence (Reconcile → Precedence)
+
+Per space and attribute (hostname, MAC, status, VLAN) a ranking across **all** integrations – reorder by dragging or ↑/↓, then **Save**. **Top wins**: if UniFi and OPNsense both deliver a hostname, the upper one applies. **“Manual” is the boundary**: sources above it may overwrite values entered by hand (with “new + overwrite”), sources below only fill empty fields. If a value belongs to an integration further up, one below does not report a difference.
 
 ### Differences
 

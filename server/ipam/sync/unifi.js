@@ -1,0 +1,133 @@
+// UniFi Network als Datenquelle für den Netzplan (nur lesend).
+// UniFi OS (Cloud Gateway, UDM, Cloud Key, UniFi OS Server) oder klassischer Network-Controller.
+// Anmeldung entweder mit API-Key (UniFi OS: Einstellungen → Control Plane → Integrationen) oder mit einem
+// lokalen Benutzer mit Leserechten.
+import { parseAddr, maskOf, fmt } from '../../../public/ipcore.js';
+
+export const NAME = 'UniFi';
+export const DESCRIPTION = 'UniFi Network: verbundene Clients, feste IPs und Netze/VLANs';
+export const SOURCES = {
+  clients: { name: 'Clients', label: 'Verbundene Clients', help: 'Geräte, die gerade im LAN/WLAN sind – mit Name (Alias), Hostname und MAC', short: 'UniFi', type: 'addresses', attrs: ['hostname', 'mac', 'status'], usage: true, defaults: { every: 15, mode: 'auto' } },
+  fixed: { name: 'Feste IPs', label: 'Feste IPs', help: 'Bekannte Clients mit fester IP-Zuweisung (auch wenn gerade offline)', short: 'UniFi', type: 'addresses', attrs: ['hostname', 'mac'], defaults: { every: 360, mode: 'manual' } },
+  networks: { name: 'Netze', label: 'Netze', help: 'Netze und VLANs aus den UniFi-Einstellungen', short: 'UniFi', type: 'nets', attrs: ['vlan'], defaults: { every: 1440, mode: 'manual' } }
+};
+
+export const FIELDS = [
+  { key: 'url', label: 'Adresse der UniFi-Konsole', placeholder: 'https://192.168.1.1', required: true },
+  { key: 'apikey', label: 'API-Key (empfohlen) – oder Benutzer/Passwort', secret: true },
+  { key: 'username', label: 'Benutzer (wenn kein API-Key)' },
+  { key: 'password', label: 'Passwort', secret: true },
+  { key: 'site', label: 'Site (leer = default)', placeholder: 'default' },
+  { key: 'insecure', label: 'Zertifikat nicht prüfen (selbst signiert)', type: 'checkbox' }
+];
+
+export const HINT = 'Leserechte genügen. API-Key: UniFi OS → Einstellungen → Control Plane → Integrationen. Alternativ ein lokaler Benutzer (keine Zwei-Faktor-Anmeldung, kein UI-Konto).';
+
+export function validate(cfg) {
+  if (!cfg.apikey && !(cfg.username && cfg.password)) return 'API-Key oder Benutzer und Passwort angeben';
+  return '';
+}
+
+const macOf = v => {
+  const hex = String(v || '').replace(/[^0-9a-f]/gi, '');
+  return hex.length === 12 ? hex.toLowerCase().match(/../g).join(':') : '';
+};
+const cookieHeader = setCookie => (setCookie || []).map(c => c.split(';')[0]).join('; ');
+const clean = v => String(v || '').replace(/\.$/, '').trim().slice(0, 253);
+
+export function createClient(cfg, { request }) {
+  if (!cfg?.url) throw new Error('URL fehlt');
+  const base = String(cfg.url).replace(/\/+$/, '');
+  const site = encodeURIComponent(cfg.site || 'default');
+  const insecure = !!cfg.insecure;
+  let session = null; // { headers, prefix }
+
+  async function login() {
+    if (cfg.apikey) {
+      // API-Key: UniFi OS mit /proxy/network, sonst klassischer Pfad
+      for (const prefix of ['/proxy/network', '']) {
+        const res = await request(`${base}${prefix}/api/s/${site}/stat/health`, { headers: { 'X-API-KEY': cfg.apikey }, insecure, timeout: 15000 });
+        if (res.status === 200) return { headers: { 'X-API-KEY': cfg.apikey }, prefix };
+        if (res.status === 401 || res.status === 403) throw new Error('API-Key abgelehnt – Key und Rechte prüfen');
+      }
+      throw new Error('UniFi Network nicht gefunden – Adresse prüfen');
+    }
+    const body = { username: cfg.username, password: cfg.password, remember: true };
+    let res = await request(`${base}/api/auth/login`, { method: 'POST', body, insecure, timeout: 15000 });
+    const denied = 'Anmeldung fehlgeschlagen – Benutzer/Passwort prüfen (lokaler Benutzer ohne Zwei-Faktor)';
+    // UniFi OS kennt den Benutzer nicht bzw. Passwort falsch – nicht erst den klassischen Pfad probieren
+    if ([400, 401, 403, 429].includes(res.status)) throw new Error(res.status === 429 ? 'Zu viele Anmeldeversuche – kurz warten' : denied);
+    if (res.status === 200) {
+      const csrf = res.headers['x-csrf-token'] || res.headers['x-updated-csrf-token'] || '';
+      return { headers: { Cookie: cookieHeader(res.headers['set-cookie']), ...(csrf ? { 'X-CSRF-Token': csrf } : {}) }, prefix: '/proxy/network' };
+    }
+    res = await request(`${base}/api/login`, { method: 'POST', body, insecure, timeout: 15000 });
+    if (res.status === 200) return { headers: { Cookie: cookieHeader(res.headers['set-cookie']) }, prefix: '' };
+    if ([400, 401, 403].includes(res.status)) throw new Error(denied);
+    throw new Error(`Anmeldung fehlgeschlagen (HTTP ${res.status})`);
+  }
+
+  async function get(path) {
+    session ||= await login();
+    const res = await request(`${base}${session.prefix}/api/s/${site}${path}`, { headers: session.headers, insecure, timeout: 20000, maxBytes: 30_000_000 });
+    if (res.status === 401 || res.status === 403) throw new Error('Zugriff verweigert – Zugangsdaten prüfen');
+    if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+    const j = res.json();
+    return Array.isArray(j?.data) ? j.data : [];
+  }
+
+  const entry = (ip, row, source, fixed) => {
+    const a = parseAddr(String(ip || '').trim());
+    if (!a) return null;
+    return {
+      address: fmt(a.fam, a.value), family: a.fam.v, source,
+      mac: macOf(row.mac),
+      // Alias aus UniFi („Name“) vor dem gemeldeten Hostnamen
+      hostname: clean(row.name || row.hostname),
+      iface: String(row.network || row.essid || row.last_connection_network_name || '').slice(0, 60),
+      fixed
+    };
+  };
+
+  return {
+    async clients() {
+      const rows = await get('/stat/sta');
+      const out = [];
+      for (const r of rows) {
+        const e = entry(r.ip || r.last_ip, r, 'clients', !!r.use_fixedip);
+        if (e) out.push(e);
+        for (const v6 of r.ipv6_addresses || []) {
+          const e6 = entry(v6, r, 'clients', false);
+          if (e6 && !/^fe80:/i.test(e6.address)) out.push(e6);
+        }
+      }
+      return { items: out, note: `${rows.length} Clients` };
+    },
+
+    async fixed() {
+      const rows = (await get('/rest/user')).filter(r => r.use_fixedip && r.fixed_ip);
+      return { items: rows.map(r => entry(r.fixed_ip, r, 'fixed', true)).filter(Boolean) };
+    },
+
+    // Netze aus networkconf: ip_subnet ist „Gateway/Präfix“ (z. B. 192.168.10.1/24); WAN/VPN ohne Subnetz entfallen
+    async networks() {
+      const rows = await get('/rest/networkconf');
+      const out = [];
+      for (const r of rows) {
+        if (/^wan|vpn/i.test(String(r.purpose || ''))) continue;
+        for (const subnet of [r.ip_subnet, r.ipv6_interface_type === 'static' ? r.ipv6_subnet : null].filter(Boolean)) {
+          const [ip, bitsRaw] = String(subnet).split('/');
+          const a = parseAddr(ip);
+          const bits = Number(bitsRaw);
+          if (!a || !Number.isInteger(bits) || bits >= (a.fam.v === 4 ? 31 : 127)) continue;
+          const vlan = r.vlan_enabled !== false && Number(r.vlan) >= 1 && Number(r.vlan) <= 4094 ? Number(r.vlan) : null;
+          out.push({
+            network: fmt(a.fam, a.value & maskOf(a.fam, bits)), prefix: bits, family: a.fam.v,
+            gateway: fmt(a.fam, a.value), iface: String(r.name || '').slice(0, 60), vlan
+          });
+        }
+      }
+      return { items: out };
+    }
+  };
+}

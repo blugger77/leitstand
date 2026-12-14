@@ -245,7 +245,7 @@ Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt,
 - Die Tabelle zeigt je Site die zugeordneten Netze und für wie viele Netze sie insgesamt gilt. Oben steht, wie viele Netze noch **ohne Site** sind.
 - **PowerShell …** erzeugt ein Skript, das die Subnetze im AD anlegt oder aktualisiert (`New-/Set-ADReplicationSubnet`). Exportiert wird jeweils das Netz, an dem eine Site beginnt – das AD wählt selbst das genaueste Subnetz. Die Sites müssen im AD bereits existieren.
 
-## Abgleich mit OPNsense
+## Abgleich: OPNsense, UniFi, DNS
 
 Der Netzplan kann bei einer OPNsense-Firewall nachsehen, was im Netz wirklich los ist, und das mit dem Plan vergleichen. Abgefragt wird **vom Leitstand-Server**, nicht vom Browser.
 
@@ -273,6 +273,24 @@ API-Key und Secret werden verschlüsselt gespeichert und nie an den Browser gesc
 **Herkunft der Werte:** Neben Hostname, MAC und Status steht eine kleine Marke (**DHCP**, **ARP**, **NDP**, bei Netzen **IF**), wenn der Wert aus dem Abgleich stammt – Tooltip mit Datum. Ohne Marke ist der Wert von Hand eingetragen. Änderst du einen Wert selbst, verschwindet die Marke: er gilt dann als manuell.
 
 **Herkunft zuordnen:** Werte, die schon vor dieser Funktion im Plan standen, gelten als manuell. Der Knopf **Herkunft zuordnen …** in der Abgleich-Ansicht ordnet alle Werte, die genau dem entsprechen, was die Firewall gerade meldet, ihrer Quelle zu. Danach folgen sie bei „Neues + überschreiben“ den Änderungen der Quelle – Einträge löschen ist nicht nötig. Abweichende Werte überschreibt die Quelle, sobald sie im Vorrang vor „Manuell“ steht. Was die Integration selbst angelegt hat, wird automatisch zugeordnet.
+
+### UniFi
+
+**UniFi anbinden …**: Adresse der UniFi-Konsole (z. B. `https://192.168.1.1`) und **API-Key** (UniFi OS → Einstellungen → Control Plane → Integrationen) – oder ein lokaler Benutzer mit Leserechten (ohne Zwei-Faktor). Site leer = `default`. Quellen:
+
+| Quelle | Inhalt |
+| --- | --- |
+| Verbundene Clients | Geräte im LAN/WLAN mit Name (Alias aus UniFi), Hostname und MAC – zeigt „in Benutzung“ |
+| Feste IPs | bekannte Clients mit fester IP-Zuweisung, auch wenn offline (nur Name und MAC) |
+| Netze | Netze und VLANs aus den UniFi-Einstellungen |
+
+### DNS
+
+**DNS anbinden …**: ein oder zwei DNS-Server (IP, optional mit Port wie `192.168.1.1:5353`). Für jede **eingetragene** Adresse des Bereichs wird der Name per Reverse-Lookup (PTR) nachgeschlagen; der zweite Server springt ein, wenn der erste nicht antwortet. Optionen: **Domain abschneiden** (`nas.home.lan` → `nas`) und **ersten Buchstaben groß** (`nas` → `Nas`). DNS liefert nur Hostnamen – es legt keine Adressen an und ändert keinen Status.
+
+### Vorrang (Abgleich → Vorrang)
+
+Je Bereich und Attribut (Hostname, MAC, Status, VLAN) eine Rangliste über **alle** Integrationen – per Ziehen oder ↑/↓ umsortieren, dann **Speichern**. **Oben gewinnt**: liefern UniFi und OPNsense beide einen Hostnamen, gilt der obere. **„Manuell“ ist die Grenze**: Quellen darüber dürfen von Hand eingetragene Werte überschreiben (bei „Neues + überschreiben“), Quellen darunter füllen nur leere Felder. Gehört ein Wert einer weiter oben stehenden Integration, meldet eine darunter keine Abweichung.
 
 ### Abweichungen
 

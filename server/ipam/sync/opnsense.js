@@ -3,19 +3,25 @@
 // DHCP-Leases (Dnsmasq, Kea oder ISC), Diagnose: ARP/NDP und Interfaces.
 import { parseAddr, maskOf, fmt } from '../../../public/ipcore.js';
 
+// Je Quelle: type addresses|nets, attrs = Attribute, die sie liefert, usage = zeigt „in Benutzung“,
+// dhcp = nicht feste Einträge sind DHCP, short = Kürzel für Marken, defaults = Intervall/Modus beim Anlegen
+export const NAME = 'OPNsense';
+export const DESCRIPTION = 'Firewall: DHCP-Leases, ARP/NDP und Interface-Netze';
 export const SOURCES = {
-  leases: { label: 'DHCP-Leases', help: 'Dnsmasq, Kea oder ISC – je nachdem, was auf der Firewall läuft' },
-  arp: { label: 'ARP-Tabelle', help: 'IPv4-Geräte, mit denen die Firewall zuletzt gesprochen hat' },
-  ndp: { label: 'NDP-Tabelle', help: 'dasselbe für IPv6' },
-  interfaces: { label: 'Interface-Netze', help: 'Netze und VLANs der Firewall-Interfaces' }
+  leases: { name: 'DHCP', label: 'DHCP-Leases', help: 'Dnsmasq, Kea oder ISC – je nachdem, was auf der Firewall läuft', short: 'DHCP', type: 'addresses', attrs: ['hostname', 'mac', 'status'], usage: true, dhcp: true, defaults: { every: 15, mode: 'auto' } },
+  arp: { name: 'ARP', label: 'ARP-Tabelle', help: 'IPv4-Geräte, mit denen die Firewall zuletzt gesprochen hat', short: 'ARP', type: 'addresses', attrs: ['hostname', 'mac', 'status'], usage: true, defaults: { every: 15, mode: 'manual' } },
+  ndp: { name: 'NDP', label: 'NDP-Tabelle', help: 'dasselbe für IPv6', short: 'NDP', type: 'addresses', attrs: ['hostname', 'mac', 'status'], usage: true, defaults: { every: 60, mode: 'manual' } },
+  interfaces: { name: 'Interfaces', label: 'Interface-Netze', help: 'Netze und VLANs der Firewall-Interfaces', short: 'IF', type: 'nets', attrs: ['vlan'], defaults: { every: 1440, mode: 'manual' } }
 };
 
 export const FIELDS = [
-  { key: 'url', label: 'URL der Firewall', placeholder: 'https://192.168.1.1' },
-  { key: 'key', label: 'API-Key', secret: true },
-  { key: 'secret', label: 'API-Secret', secret: true },
+  { key: 'url', label: 'URL der Firewall', placeholder: 'https://192.168.1.1', required: true },
+  { key: 'key', label: 'API-Key', secret: true, required: true },
+  { key: 'secret', label: 'API-Secret', secret: true, required: true },
   { key: 'insecure', label: 'Zertifikat nicht prüfen (selbst signiert)', type: 'checkbox' }
 ];
+
+export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases, Diagnose: ARP/NDP, Interfaces).';
 
 const pick = (row, ...keys) => {
   for (const k of keys) if (row?.[k] !== undefined && row[k] !== null && row[k] !== '') return row[k];

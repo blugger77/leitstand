@@ -45,7 +45,7 @@ const iam = createIam({
 });
 ipam = createIpamModule({
   dataDir: DATA_DIR, secrets,
-  http: { requestJson },
+  http: { requestJson, request },
   access: req => iam.ipamAccess(req)
 });
 const oui = createOui({

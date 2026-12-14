@@ -7,9 +7,7 @@ const SECTION_KEY = 'leitstand.ipam.sync';
 const EVERY = () => [[0, t('nur manuell')], [5, t('alle 5 Minuten')], [15, t('alle 15 Minuten')], [30, t('alle 30 Minuten')], [60, t('stündlich')], [360, t('alle 6 Stunden')], [1440, t('täglich')]];
 const SCHED_EVERY = () => [[15, t('alle 15 Minuten')], [30, t('alle 30 Minuten')], [60, t('stündlich')], [180, t('alle 3 Stunden')], [360, t('alle 6 Stunden')], [720, t('alle 12 Stunden')], [1440, t('täglich')], [10080, t('wöchentlich')]];
 const MODES = () => [['manual', t('nur melden')], ['auto', t('Neues übernehmen')], ['overwrite', t('Neues + überschreiben')]];
-const ATTR_NAMES = () => ({ hostname: t('Hostname'), mac: 'MAC', status: t('Status (in Benutzung)'), vlan: t('VLAN (Interface-Netze)') });
-const srcName = x => (x === 'manual' ? t('Manuell') : SRC_SHORT[x] || x);
-const SRC_SHORT = { leases: 'DHCP', arp: 'ARP', ndp: 'NDP', get interfaces() { return t('Interface'); } };
+const KIND_ICONS = { opnsense: 'mdi-wall-fire', unifi: 'mdi-access-point-network', dns: 'mdi-dns-outline' };
 const FINDING_OVERWRITE = new Set(['status_free', 'mac_diff', 'host_diff', 'net_vlan']);
 
 export function createSyncUI(ctx) {
@@ -26,6 +24,15 @@ export function createSyncUI(ctx) {
   const setSection = s => { section = s; picked.clear(); filter = ''; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } refresh(); };
   const everyText = (list, v) => list.find(([m]) => m === Number(v))?.[1] || t('alle {0} Minuten', v);
   const spaceName = id => model().spaceById.get(id)?.name || '?';
+  // Kürzel einer Quelle („DHCP“, „UniFi“ …) und Name eines Vorrang-Eintrags („OPNsense · DHCP“, „Manuell“)
+  const shortOf = (kindId, src) => data.kinds.find(k => k.id === kindId)?.sources?.[src]?.short || src;
+  const nameOf = (kindId, src) => { const d = data.kinds.find(k => k.id === kindId)?.sources?.[src]; return d ? t(d.name || d.short || src) : src; };
+  const keyName = key => {
+    if (!key || key === 'manual') return t('Manuell');
+    const [id, src] = String(key).split(':');
+    const r = data.integrations.find(i => String(i.id) === id);
+    return r ? `${r.name} · ${nameOf(r.kind, src)}` : src || key;
+  };
   const modal = (title, body, okLabel, onOk, opts = {}) => {
     const m = openModal({ title, body, wide: opts.wide });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, okLabel, () => onOk(m), opts.extra || [])));
@@ -41,8 +48,8 @@ export function createSyncUI(ctx) {
 
   // ---------- Integration einrichten ----------
 
-  function integrationDialog(row = null) {
-    const kind = data.kinds.find(k => k.id === (row?.kind || 'opnsense')) || data.kinds[0];
+  function integrationDialog(row = null, kindId = 'opnsense') {
+    const kind = data.kinds.find(k => k.id === (row?.kind || kindId)) || data.kinds[0];
     const spaces = model().spaces.filter(sp => !sp.is_template && (ctx.spaceVisible(sp.id) || sp.id === row?.space_id));
     const name = input(row?.name || kind.name, { placeholder: t('z. B. OPNsense Zuhause') });
     const space = selectEl(spaces.map(sp => [String(sp.id), sp.tenant ? `${sp.tenant.name} / ${sp.name}` : sp.name]), String(row?.space_id || spaces[0]?.id || ''));
@@ -50,38 +57,24 @@ export function createSyncUI(ctx) {
     const cfgFields = kind.fields.map(f => {
       let el;
       if (f.type === 'checkbox') el = h('input', { type: 'checkbox', checked: !!row?.config?.[f.key] });
-      else el = input(f.secret ? '' : row?.config?.[f.key] || '', { type: f.secret ? 'password' : 'text', placeholder: f.secret && row?.has_secret ? t('unverändert (gespeichert)') : f.placeholder || '', autocomplete: 'off' });
+      else el = input(f.secret ? '' : row?.config?.[f.key] || '', { type: f.secret ? 'password' : 'text', placeholder: f.secret && row?.saved?.[f.key] ? t('unverändert (gespeichert)') : f.placeholder || '', autocomplete: 'off' });
       cfg[f.key] = el;
       return f.type === 'checkbox' ? h('label', { class: 'check-row' }, el, h('span', {}, t(f.label))) : field(t(f.label), el);
     });
     const settings = row?.settings || { sources: {}, staleDays: 30, keepDays: 90 };
     const srcRows = Object.entries(kind.sources).map(([key, src]) => {
-      const cur = settings.sources?.[key] || { every: key === 'interfaces' ? 1440 : 15, mode: key === 'leases' ? 'auto' : 'manual' };
+      const cur = settings.sources?.[key] || src.defaults || { every: 15, mode: 'manual' };
       const every = selectEl(EVERY().map(([v, l]) => [String(v), l]), String(cur.every));
       const mode = selectEl(MODES(), cur.mode);
       return { key, every, mode, el: h('tr', {}, h('td', {}, h('div', {}, t(src.label)), h('div', { class: 'muted small' }, t(src.help))), h('td', {}, every), h('td', {}, mode)) };
     });
-    // Vorrang je Attribut: links gewinnt. Pfeile verschieben eine Quelle (auch vor/hinter „Manuell“)
-    const prio = {};
-    for (const [attr, def] of Object.entries(kind.priority || {})) prio[attr] = [...(settings.priority?.[attr] || def)];
-    const prioBox = h('div', { class: 'prio-list' });
-    const paintPrio = () => prioBox.replaceChildren(...Object.entries(prio).map(([attr, list]) => h('div', { class: 'prio-row' },
-      h('span', { class: 'prio-attr' }, ATTR_NAMES()[attr] || attr),
-      h('span', { class: 'prio-chain' }, list.flatMap((x, i) => [
-        i ? h('span', { class: 'prio-gt' }, '›') : null,
-        h('span', { class: `prio-chip${x === 'manual' ? ' manual' : ''}` },
-          h('button', { class: 'prio-mv', title: t('nach vorne (mehr Vorrang)'), disabled: i === 0, onclick: () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; paintPrio(); } }, '‹'),
-          srcName(x),
-          h('button', { class: 'prio-mv', title: t('nach hinten (weniger Vorrang)'), disabled: i === list.length - 1, onclick: () => { [list[i + 1], list[i]] = [list[i], list[i + 1]]; paintPrio(); } }, '›'))
-      ].filter(Boolean))))));
-    paintPrio();
     const stale = input(String(settings.staleDays ?? 30), { type: 'number', min: 1, max: 3650 });
     const keep = input(String(settings.keepDays ?? 90), { type: 'number', min: 1, max: 3650 });
     const testOut = h('div', { class: 'sync-test' });
     const values = () => ({
       kind: kind.id, name: name.value, space_id: Number(space.value),
       config: Object.fromEntries(Object.entries(cfg).map(([k, el]) => [k, el.type === 'checkbox' ? el.checked : el.value])),
-      settings: { sources: Object.fromEntries(srcRows.map(r => [r.key, { every: Number(r.every.value), mode: r.mode.value }])), priority: prio, staleDays: Number(stale.value), keepDays: Number(keep.value) }
+      settings: { sources: Object.fromEntries(srcRows.map(r => [r.key, { every: Number(r.every.value), mode: r.mode.value }])), staleDays: Number(stale.value), keepDays: Number(keep.value) }
     });
     const test = async btn => {
       btn.disabled = true;
@@ -96,19 +89,17 @@ export function createSyncUI(ctx) {
       } finally { btn.disabled = false; }
     };
     const testBtn = h('button', { class: 'btn small-btn', onclick: e => test(e.currentTarget) }, t('Verbindung testen'));
-    modal(row ? t('{0} – Einstellungen', row.name) : `${kind.name} anbinden`, h('div', { class: 'sync-form' },
+    modal(row ? t('{0} – Einstellungen', row.name) : t('{0} anbinden', kind.name), h('div', { class: 'sync-form' },
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Abgleichen mit Bereich'), space)),
       ...cfgFields,
       h('div', { class: 'test-row' }, testBtn, testOut),
-      h('p', { class: 'muted small' }, t('Der API-Benutzer braucht nur Leserechte (DHCP-Leases, Diagnose: ARP/NDP, Interfaces). Das Secret wird verschlüsselt gespeichert und nie an den Browser geschickt.')),
+      h('p', { class: 'muted small' }, [t(kind.hint || ''), t('Zugangsdaten werden verschlüsselt gespeichert und nie an den Browser geschickt.')].filter(Boolean).join(' ')),
       h('div', { class: 'section-title' }, t('Was wird wie oft abgefragt?')),
       h('table', { class: 'ipam-table sync-sources' },
         h('thead', {}, h('tr', {}, h('th', {}, t('Quelle')), h('th', {}, t('Intervall')), h('th', {}, t('Abweichungen')))),
         h('tbody', {}, srcRows.map(r => r.el))),
       h('p', { class: 'muted small' }, t('„Neues übernehmen“ trägt nur Neues ein (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze). „Neues + überschreiben“ ändert zusätzlich bestehende Werte – aber nur, wenn die Quelle laut Vorrang gewinnt. Lange nicht gesehene Einträge werden immer nur gemeldet.')),
-      h('div', { class: 'section-title' }, t('Vorrang je Attribut')),
-      prioBox,
-      h('p', { class: 'muted small' }, t('Links gewinnt. Liefern mehrere Quellen einen Wert, gilt die vorderste. Steht „Manuell“ vor einer Quelle, überschreibt sie nie, was du selbst eingetragen hast; steht die Quelle davor, darf sie es (bei „überschreiben“). Werte ohne Herkunft gelten als manuell.')),
+      h('p', { class: 'muted small' }, t('Welche Quelle vor welcher gilt – auch zwischen mehreren Integrationen (z. B. UniFi vor OPNsense) – stellst du unter Abgleich → Vorrang ein.')),
       h('div', { class: 'ipam-two' },
         field(t('Als „lange nicht gesehen“ nach (Tagen)'), stale),
         field(t('Beobachtungen vergessen nach (Tagen)'), keep))),
@@ -117,6 +108,8 @@ export function createSyncUI(ctx) {
       if (!row) api('POST', `${API}/sync/integrations/${r.id}/fetch`, {}).then(() => refresh()).catch(err => toast(err.message, 'error'));
       return r;
     }, row ? t('Gespeichert') : t('Integration angelegt – erster Abruf läuft'), r => { m.close(); section = `i:${r.id}`; refresh(); return null; }), { wide: true });
+    // Gleicher Name wie der Provider, solange nichts anderes eingetragen ist
+    if (!row) name.placeholder = kind.name;
   }
 
   function removeDialog(row) {
@@ -228,7 +221,7 @@ export function createSyncUI(ctx) {
     const set = row.settings.sources[k];
     const title = `${t(src.label)}: ${st ? (st.ok ? t('{0} Einträge{1}', st.count, st.note ? ` (${st.note})` : '') : t(st.error)) : t('noch nicht abgefragt')} · ${everyText(EVERY(), set.every)} · ${MODES().find(([m]) => m === set.mode)[1]}${st ? t(' · zuletzt {0}', when(st.at)) : ''}`;
     return h('span', { class: `src-chip ${st ? (st.ok ? 'ok' : 'bad') : ''}${set.every ? '' : ' manual'}`, title },
-      h('span', { class: `ping-dot ${st ? (st.ok ? 'ok' : 'down') : ''}` }), SRC_SHORT[k] || k, set.mode === 'auto' ? h('span', { class: 'auto-mark', title: t('übernimmt Neues automatisch') }, 'auto') : set.mode === 'overwrite' ? h('span', { class: 'auto-mark ow', title: t('übernimmt Neues und überschreibt laut Vorrang') }, 'auto+') : null);
+      h('span', { class: `ping-dot ${st ? (st.ok ? 'ok' : 'down') : ''}` }), src.short && Object.values(kind.sources).filter(x => x.short === src.short).length > 1 ? t(src.label) : src.short || k, set.mode === 'auto' ? h('span', { class: 'auto-mark', title: t('übernimmt Neues automatisch') }, 'auto') : set.mode === 'overwrite' ? h('span', { class: 'auto-mark ow', title: t('übernimmt Neues und überschreibt laut Vorrang') }, 'auto+') : null);
   }));
 
   function integrationsView() {
@@ -236,8 +229,8 @@ export function createSyncUI(ctx) {
     return h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-connection', '', 'sm'), h('span', { class: 'dt-net' }, t('Integrationen'))),
-        h('div', { class: 'net-chips' }, ...data.kinds.map(k => h('button', { class: 'btn small-btn', onclick: () => integrationDialog(null) }, t('{0} anbinden …', k.name))))),
-      h('p', { class: 'muted small' }, t('Integrationen liefern, was im Netz wirklich los ist (DHCP-Leases, ARP/NDP, Interface-Netze). Der Netzplan vergleicht das mit deinem Plan. Weitere Systeme können später dazukommen.')),
+        h('div', { class: 'net-chips' }, ...data.kinds.map(k => h('button', { class: 'btn small-btn', title: t(k.description || ''), onclick: () => integrationDialog(null, k.id) }, icon(KIND_ICONS[k.id] || 'mdi-connection', '', 'sm'), t('{0} anbinden …', k.name))))),
+      h('p', { class: 'muted small' }, t('Integrationen liefern, was im Netz wirklich los ist: OPNsense (DHCP-Leases, ARP/NDP, Interface-Netze), UniFi (Clients, feste IPs, Netze) und DNS (Hostnamen per Reverse-Lookup). Der Netzplan vergleicht das mit deinem Plan; welche Quelle vor welcher gilt, steht unter „Vorrang“.')),
       data.integrations.length ? h('div', { class: 'sync-cards' }, data.integrations.map(r => h('div', { class: `sync-card${r.enabled ? '' : ' off'}` },
         h('div', { class: 'sync-card-head' },
           h('span', { class: 'sync-card-title' }, r.name),
@@ -248,10 +241,10 @@ export function createSyncUI(ctx) {
           h('button', { class: 'btn small-btn', onclick: () => integrationDialog(r) }, t('Einstellungen')),
           h('button', { class: 'btn small-btn', onclick: () => act(() => api('PUT', `${API}/sync/integrations/${r.id}`, { enabled: !r.enabled }), r.enabled ? t('Pausiert') : t('Fortgesetzt'), () => { refresh(); return null; }) }, r.enabled ? t('Pausieren') : t('Fortsetzen')),
           h('button', { class: 'btn small-btn', onclick: () => removeDialog(r) }, t('Entfernen …'))),
-        h('div', { class: 'muted small' }, t('{0} · Bereich {1} · {2} Beobachtungen · {3} Einträge von ihr angelegt{4}', r.config.url, spaceName(r.space_id), r.observations, r.created, r.state?.lastRun ? t(' · zuletzt {0}', ago(r.state.lastRun)) : '')),
+        h('div', { class: 'muted small' }, t('{0} · Bereich {1} · {2} Beobachtungen · {3} Einträge von ihr angelegt{4}', r.config.url || [r.config.server1, r.config.server2].filter(Boolean).join(', '), spaceName(r.space_id), r.observations, r.created, r.state?.lastRun ? t(' · zuletzt {0}', ago(r.state.lastRun)) : '')),
         sourceLine(r, kind(r.kind)),
         h('button', { class: `btn small-btn${r.open ? ' primary' : ''}`, onclick: () => setSection(`i:${r.id}`) }, r.open ? t('{0} offene Abweichungen ansehen', r.open) : t('Abgleich ansehen')))))
-        : h('div', { class: 'ipam-empty muted' }, t('Noch keine Integration – z. B. „OPNsense anbinden …“.')));
+        : h('div', { class: 'ipam-empty muted' }, t('Noch keine Integration – z. B. „OPNsense anbinden …“ oder „UniFi anbinden …“.')));
   }
 
   function schedulesView() {
@@ -276,6 +269,92 @@ export function createSyncUI(ctx) {
             h('button', { class: 'btn small-btn', onclick: () => scheduleDialog(s) }, t('Bearbeiten')),
             h('button', { class: 'icon-btn', title: t('Löschen'), onclick: async () => { if (await confirmDialog({ message: t('Zeitplan „{0}“ löschen?', s.name) })) act(() => api('DELETE', `${API}/sync/schedules/${s.id}`), t('Zeitplan gelöscht'), () => { refresh(); return null; }); } }, svgIcon('close'))))))))
         : h('div', { class: 'ipam-empty muted' }, t('Noch keine Zeitpläne.')));
+  }
+
+  // ---------- Vorrang je Bereich (über alle Integrationen) ----------
+
+  const ATTR_NAMES = () => ({ hostname: t('Hostname'), mac: 'MAC', status: t('Status (in Benutzung)'), vlan: t('VLAN von Netzen') });
+  const ATTR_HELP = () => ({
+    hostname: t('Name des Geräts in der Adressliste'),
+    mac: t('MAC-Adresse in der Adressliste'),
+    status: t('Wer bestimmt, ob eine Adresse belegt/DHCP ist'),
+    vlan: t('VLAN-ID von Netzen (Interface-Netze bzw. UniFi-Netze)')
+  });
+  const ATTR_ICONS = { hostname: 'mdi-card-account-details-outline', mac: 'mdi-ethernet', status: 'mdi-list-status', vlan: 'mdi-lan' };
+
+  // Je Bereich: Karten je Attribut mit senkrechter Rangliste – oben gewinnt. Umsortieren per Ziehen oder ↑/↓.
+  function priorityView() {
+    const views = data.priorities || [];
+    const box = h('div', { class: 'prio-spaces' });
+    for (const pv of views) {
+      const lists = Object.fromEntries(Object.entries(pv.attrs).map(([a, l]) => [a, l.map(x => x.key)]));
+      const saved = JSON.stringify(lists);
+      const status = h('span', { class: 'muted small' });
+      const saveBtn = h('button', { class: 'btn small-btn primary', onclick: () => act(() => api('PUT', `${API}/sync/priority/${pv.space_id}`, lists), t('Vorrang gespeichert'), () => { refresh(); return null; }) }, t('Speichern'));
+      const markDirty = () => {
+        const dirty = JSON.stringify(lists) !== saved;
+        saveBtn.disabled = !dirty;
+        status.textContent = dirty ? t('Nicht gespeichert') : '';
+      };
+      const infoOf = (attr, k) => pv.attrs[attr].find(x => x.key === k) || {};
+      const cards = Object.keys(lists).map(attr => {
+        const list = lists[attr];
+        const ol = h('ol', { class: 'prio-rank' });
+        let dragFrom = null;
+        const move = (from, to) => {
+          if (to < 0 || to >= list.length || from === to) return;
+          const [x] = list.splice(from, 1);
+          list.splice(to, 0, x);
+          paint();
+          markDirty();
+        };
+        const paint = () => {
+          const manualAt = list.indexOf('manual');
+          ol.replaceChildren(...list.map((k, i) => {
+            const info = infoOf(attr, k);
+            const manual = k === 'manual';
+            const li = h('li', {
+              class: `prio-item${manual ? ' manual' : ''}${!manual && i > manualAt ? ' below' : ''}`, draggable: 'true',
+              ondragstart: e => { dragFrom = i; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', k); li.classList.add('dragging'); },
+              ondragend: () => li.classList.remove('dragging'),
+              ondragover: e => { if (dragFrom !== null) { e.preventDefault(); li.classList.add('drop'); } },
+              ondragleave: () => li.classList.remove('drop'),
+              ondrop: e => { e.preventDefault(); li.classList.remove('drop'); const from = dragFrom; dragFrom = null; move(from, i); }
+            },
+            h('span', { class: 'prio-num' }, String(i + 1)),
+            h('span', { class: 'prio-grip', title: t('Ziehen zum Umsortieren') }, '⋮⋮'),
+            manual ? icon('mdi-hand-back-left-outline', '', 'sm') : icon(KIND_ICONS[info.kind] || 'mdi-connection', '', 'sm'),
+            h('span', { class: 'prio-what' },
+              h('span', { class: 'prio-title' }, manual ? t('Manuell') : t(info.label || info.source)),
+              h('span', { class: 'prio-sub' }, manual ? t('von Hand eingetragen – alles darunter überschreibt das nie') : info.integration)),
+            !manual ? h('span', { class: `prio-badge ${i < manualAt ? 'win' : 'keep'}`, title: i < manualAt ? t('Darf von Hand eingetragene Werte überschreiben (bei „Neues + überschreiben“)') : t('Füllt nur Leeres – von Hand eingetragene Werte bleiben') }, i < manualAt ? t('überschreibt Manuelles') : t('nur Leeres')) : h('span'),
+            h('span', { class: 'prio-btns' },
+              h('button', { class: 'icon-btn', title: t('nach oben (mehr Vorrang)'), disabled: i === 0, onclick: () => move(i, i - 1) }, '↑'),
+              h('button', { class: 'icon-btn', title: t('nach unten (weniger Vorrang)'), disabled: i === list.length - 1, onclick: () => move(i, i + 1) }, '↓')));
+            return li;
+          }));
+        };
+        paint();
+        return h('div', { class: 'prio-card' },
+          h('div', { class: 'prio-card-head' }, icon(ATTR_ICONS[attr] || 'mdi-tag-outline', '', 'sm'),
+            h('div', {}, h('div', { class: 'prio-card-title' }, ATTR_NAMES()[attr] || attr), h('div', { class: 'muted small' }, ATTR_HELP()[attr] || ''))),
+          h('div', { class: 'prio-axis muted small' }, h('span', {}, t('↑ gewinnt')), h('span', {}, t('↓ weniger Vorrang'))),
+          ol);
+      });
+      markDirty();
+      box.append(h('div', { class: 'prio-space' },
+        h('div', { class: 'prio-space-head' },
+          h('span', { class: 'sync-card-title' }, t('Bereich {0}', spaceName(pv.space_id))),
+          h('span', { class: 'tb-space' }), status, saveBtn),
+        h('div', { class: 'prio-grid' }, cards)));
+    }
+    return h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-sort-variant', '', 'sm'), h('span', { class: 'dt-net' }, t('Vorrang')))),
+      h('div', { class: 'prio-explain' },
+        h('div', {}, h('strong', {}, t('Oben gewinnt.')), ' ', t('Liefern mehrere Quellen – auch verschiedene Integrationen – einen Wert, gilt die oberste.')),
+        h('div', {}, h('strong', {}, t('„Manuell“ ist die Grenze.')), ' ', t('Quellen darüber dürfen von Hand eingetragene Werte überschreiben (bei „Neues + überschreiben“), Quellen darunter füllen nur leere Felder.')),
+        h('div', {}, h('strong', {}, t('Keine Doppelmeldungen.')), ' ', t('Gehört ein Wert einer weiter oben stehenden Integration, meldet eine darunter keine Abweichung.'))),
+      views.length ? box : h('div', { class: 'ipam-empty muted' }, t('Noch keine Integration.')));
   }
 
   // Abweichungen einer Integration
@@ -341,9 +420,13 @@ export function createSyncUI(ctx) {
           h('td', { class: 'mono' }, f.net_id || f.addr_id ? h('button', { class: 'link-btn mono', title: t('Im Plan öffnen'), onclick: () => openPlan(f) }, f.address) : f.address),
           h('td', { class: 'small' }, seenText(f) || '–', h('div', { class: 'muted small' }, f.seen.last_seen ? t('zuletzt {0}', ago(f.seen.last_seen)) : '')),
           h('td', { class: 'small' }, planText(f)),
-          h('td', { class: 'small muted' }, f.sources.map(x => SRC_SHORT[x] || x).join(', '),
-            f.owner && FINDING_OVERWRITE.has(f.type) ? h('div', { class: `prio-hint ${f.wins ? 'win' : 'lose'}`, title: f.wins ? t('Laut Vorrang darf {0} den Wert von {1} überschreiben', srcName(f.src), srcName(f.owner)) : t('Laut Vorrang hat {0} Vorrang vor {1} – wird nicht automatisch überschrieben', srcName(f.owner), srcName(f.src)) },
-              f.wins ? `${srcName(f.src)} › ${srcName(f.owner)}` : `${srcName(f.owner)} › ${srcName(f.src)}`) : null),
+          h('td', { class: 'small muted' }, [...new Set(f.sources.map(x => shortOf(row.kind, x)))].join(', '),
+            f.owner && FINDING_OVERWRITE.has(f.type) ? (() => {
+              const me = keyName(`${row.id}:${f.src}`);
+              const other = keyName(f.owner);
+              return h('div', { class: `prio-hint ${f.wins ? 'win' : 'lose'}`, title: f.wins ? t('Laut Vorrang darf {0} den Wert von {1} überschreiben', me, other) : t('Laut Vorrang hat {0} Vorrang vor {1} – wird nicht automatisch überschrieben', other, me) },
+                f.wins ? `${me} › ${other}` : `${other} › ${me}`);
+            })() : null),
           h('td', { class: 'nowrap' },
             f.type === 'no_net' ? h('span', { class: 'muted small', title: t('Erst ein passendes Netz anlegen (z. B. über „Interface-Netz fehlt“)') }, t('kein Netz')) : h('button', { class: 'btn small-btn', onclick: () => apply([f.key]) }, f.type === 'stale' ? t('Als frei markieren') : t('Übernehmen')),
             h('button', { class: 'btn small-btn', onclick: () => ignore([f.key], !f.ignored) }, f.ignored ? t('Wieder zeigen') : t('Ignorieren'))))))))
@@ -361,10 +444,12 @@ export function createSyncUI(ctx) {
       h('div', { class: 'ipam-tree' },
         ...data.integrations.map(i => item(`i:${i.id}`, i.name, i.open || null, 'mdi-compare-horizontal')),
         item('integrations', t('Integrationen'), data.integrations.length, 'mdi-connection'),
+        data.priorities?.length ? item('priority', t('Vorrang'), null, 'mdi-sort-variant') : null,
         item('schedules', t('Zeitpläne'), data.schedules.length, 'mdi-timer-outline')),
       h('div', { class: 'muted small reg-hint' }, t('Daten werden vom Leitstand-Server abgefragt, nicht vom Browser.')));
     let main;
     if (section === 'integrations') main = integrationsView();
+    else if (section === 'priority') main = priorityView();
     else if (section === 'schedules') main = schedulesView();
     else main = findingsView(data.integrations.find(i => `i:${i.id}` === section));
     el.replaceChildren(side, main);

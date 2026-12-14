@@ -869,3 +869,36 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
   background: var(--ipam-menu, rgba(20, 24, 31, 0.97)); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); display: grid; gap: 4px; font-size: 13px; }
 .col-pop .check-row { margin: 0; padding: 3px 2px; }
 .col-pop-foot { display: flex; gap: 6px; justify-content: flex-end; margin-top: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
+.src-tag.s-clients, .src-tag.s-fixed, .src-tag.s-networks { color: #8fbfc0; border-color: color-mix(in srgb, #8fbfc0 40%, transparent); }
+.src-tag.s-ptr { color: #c9b27a; border-color: color-mix(in srgb, #c9b27a 40%, transparent); }
+.prio-spaces { display: grid; gap: 12px; }
+
+/* Vorrang-Seite: Karten je Attribut mit Rangliste */
+.prio-explain { display: grid; gap: 4px; font-size: 13px; color: var(--muted); padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--faint); }
+.prio-explain strong { color: var(--text); font-weight: 500; }
+.prio-space { display: grid; gap: 12px; }
+.prio-space-head { display: flex; align-items: center; gap: 10px; }
+.prio-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; align-items: start; }
+.prio-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; background: var(--ipam-node, rgba(30, 35, 44, 0.6)); }
+.prio-card-head { display: flex; gap: 10px; align-items: center; }
+.prio-card-title { font-weight: 500; }
+.prio-axis { display: flex; justify-content: space-between; font-size: 11px; padding: 0 4px; }
+.prio-rank { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.prio-item { display: grid; grid-template-columns: 22px 14px 20px minmax(0, 1fr) auto auto; align-items: center; gap: 8px;
+  padding: 6px 8px; border-radius: 9px; border: 1px solid var(--line); background: var(--faint); cursor: grab; }
+.prio-item.dragging { opacity: 0.4; }
+.prio-item.drop { border-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.prio-item.manual { border-color: color-mix(in srgb, #c2ad83 55%, transparent); background: color-mix(in srgb, #c2ad83 10%, transparent); }
+.prio-item.below { opacity: 0.85; }
+.prio-num { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; text-align: right; }
+.prio-grip { color: var(--muted); opacity: 0.5; font-size: 11px; letter-spacing: -2px; }
+.prio-what { display: grid; min-width: 0; }
+.prio-title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prio-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prio-item.manual .prio-title { color: #d6c49d; }
+.prio-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.prio-badge.win { color: #9fbf8f; border: 1px solid color-mix(in srgb, #9fbf8f 40%, transparent); }
+.prio-badge.keep { color: var(--muted); border: 1px solid var(--line); }
+.prio-btns { display: flex; gap: 2px; }
+.prio-btns .icon-btn { width: 26px; height: 26px; font-size: 13px; }
+.prio-btns .icon-btn:disabled { opacity: 0.25; }

@@ -8,9 +8,11 @@
 // lassen sie sich behalten oder wieder aufräumen. Übernahmen laufen als eigene, rückgängig machbare Aktion.
 import { parseAddr, keyOf } from '../../../public/ipcore.js';
 import * as opnsense from './opnsense.js';
+import * as unifi from './unifi.js';
+import * as dns from './dns.js';
 import { T } from '../i18n.js';
 
-const PROVIDERS = { opnsense };
+const PROVIDERS = { opnsense, unifi, dns };
 const DAY = 24 * 3600 * 1000;
 const TICK = 30 * 1000;
 
@@ -61,6 +63,10 @@ export const SYNC_SCHEMA = `
     at             TEXT NOT NULL,
     PRIMARY KEY (integration_id, key)
   );
+  CREATE TABLE IF NOT EXISTS sync_prefs (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS schedules (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT NOT NULL,
@@ -86,31 +92,15 @@ export const FINDINGS = {
   host_diff: { label: 'Hostname weicht ab', overwrite: true, field: 'hostname' },
   stale: { label: 'Lange nicht mehr gesehen' },
   no_net: { label: 'Gesehen, aber kein passendes Netz im Plan' },
-  net_missing: { label: 'Interface-Netz fehlt im Plan', auto: true },
-  net_vlan: { label: 'VLAN des Interface-Netzes fehlt/weicht ab', overwrite: true, field: 'vlan' }
+  net_missing: { label: 'Netz fehlt im Plan', auto: true },
+  net_vlan: { label: 'VLAN des Netzes fehlt/weicht ab', overwrite: true, field: 'vlan' }
 };
+const ATTRS = ['hostname', 'mac', 'status', 'vlan'];
 
-// Welche Quellen ein Attribut liefern können; „manual“ = von Hand eingetragen
-export const ATTR_SOURCES = { hostname: ['leases', 'arp', 'ndp'], mac: ['leases', 'arp', 'ndp'], status: ['leases', 'arp', 'ndp'], vlan: ['interfaces'] };
 const MODES = ['manual', 'auto', 'overwrite'];
-
-const DEFAULT_SETTINGS = {
-  sources: {
-    leases: { every: 15, mode: 'auto' },
-    arp: { every: 15, mode: 'manual' },
-    ndp: { every: 60, mode: 'manual' },
-    interfaces: { every: 1440, mode: 'manual' }
-  },
-  // Vorrang je Attribut: vorne gewinnt. Standard: Manuelles wird nie überschrieben
-  priority: {
-    hostname: ['manual', 'leases', 'arp', 'ndp'],
-    mac: ['manual', 'leases', 'arp', 'ndp'],
-    status: ['manual', 'leases', 'arp', 'ndp'],
-    vlan: ['manual', 'interfaces']
-  },
-  staleDays: 30,
-  keepDays: 90
-};
+// Quellen, die zeigen, dass eine Adresse in Benutzung ist (für „Zuletzt gesehen“)
+const USAGE_SOURCES = [...new Set(Object.values(PROVIDERS).flatMap(p => Object.entries(p.SOURCES).filter(([, d]) => d.usage).map(([k]) => k)))];
+const DEFAULT_LIMITS = { staleDays: 30, keepDays: 90 };
 
 const json = (v, d) => { try { return JSON.parse(v || '') ?? d; } catch { return d; } };
 const nowIso = () => new Date().toISOString();
@@ -127,25 +117,76 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   const providerOf = kind => PROVIDERS[kind] || fail(T('Unbekannte Integration'));
   const configOf = row => (row.config_enc ? secrets.decrypt(row.config_enc) || {} : {});
 
-  function settingsOf(raw, base = DEFAULT_SETTINGS) {
-    const s = { ...base, ...raw, sources: { ...base.sources } };
-    for (const [k, def] of Object.entries(base.sources)) {
+  // Einstellungen je Integration: Intervall und Modus je Quelle (Standard aus dem Provider), Fristen
+  function settingsOf(raw, base, kind) {
+    const p = PROVIDERS[kind] || opnsense;
+    base ||= { sources: Object.fromEntries(Object.entries(p.SOURCES).map(([k, d]) => [k, { ...d.defaults }])), ...DEFAULT_LIMITS };
+    const s = { staleDays: base.staleDays, keepDays: base.keepDays, sources: {} };
+    for (const [k, d] of Object.entries(p.SOURCES)) {
+      const def = base.sources?.[k] || d.defaults;
       const v = raw?.sources?.[k] || {};
       s.sources[k] = {
         every: Number.isInteger(Number(v.every ?? def.every)) ? Math.max(0, Math.min(10080, Number(v.every ?? def.every))) : def.every,
         mode: MODES.includes(v.mode ?? def.mode) ? (v.mode ?? def.mode) : 'manual'
       };
     }
-    // Vorrang: jede Quelle des Attributs plus „manual“ genau einmal, in der gewählten Reihenfolge
-    s.priority = {};
-    for (const [attr, def] of Object.entries(DEFAULT_SETTINGS.priority)) {
-      const want = Array.isArray(raw?.priority?.[attr]) ? raw.priority[attr] : base.priority?.[attr] || def;
-      const list = want.filter((x, i) => def.includes(x) && want.indexOf(x) === i);
-      s.priority[attr] = [...list, ...def.filter(x => !list.includes(x))];
-    }
-    s.staleDays = Math.max(1, Math.min(3650, Number(s.staleDays) || DEFAULT_SETTINGS.staleDays));
-    s.keepDays = Math.max(s.staleDays, Math.min(3650, Number(s.keepDays) || DEFAULT_SETTINGS.keepDays));
+    if (raw?.staleDays !== undefined) s.staleDays = raw.staleDays;
+    if (raw?.keepDays !== undefined) s.keepDays = raw.keepDays;
+    if (raw?.priority) s.priority = raw.priority; // ältere Version: Vorrang je Integration – wird beim ersten Mal in den Bereichs-Vorrang übernommen
+    s.staleDays = Math.max(1, Math.min(3650, Number(s.staleDays) || DEFAULT_LIMITS.staleDays));
+    s.keepDays = Math.max(s.staleDays, Math.min(3650, Number(s.keepDays) || DEFAULT_LIMITS.keepDays));
     return s;
+  }
+  const rowSettings = row => settingsOf(json(row.settings, {}), null, row.kind);
+  const sourceDef = (kind, src) => PROVIDERS[kind]?.SOURCES?.[src] || {};
+
+  // ---------- Vorrang je Bereich über alle Integrationen ----------
+  // Je Attribut eine Reihe aus „manual“ und den Quellen aller Integrationen des Bereichs („<id>:<quelle>“); vorne gewinnt.
+  function prioKeys(spaceId, attr) {
+    const keys = [];
+    for (const r of db.prepare('SELECT id, kind FROM integrations WHERE space_id = ? ORDER BY id').all(spaceId)) {
+      for (const [src, d] of Object.entries(PROVIDERS[r.kind]?.SOURCES || {})) if ((d.attrs || []).includes(attr)) keys.push(`${r.id}:${src}`);
+    }
+    return keys;
+  }
+  function priorityOf(spaceId) {
+    const stored = json(db.prepare('SELECT v FROM sync_prefs WHERE k = ?').get(`prio:${spaceId}`)?.v, null);
+    const out = {};
+    for (const attr of ATTRS) {
+      const valid = ['manual', ...prioKeys(spaceId, attr)];
+      let list = Array.isArray(stored?.[attr]) ? stored[attr].filter((k, i, a) => valid.includes(k) && a.indexOf(k) === i) : null;
+      if (!list) {
+        // Erstbelegung: frühere Einstellung der ersten Integration übernehmen, sonst „Manuell“ vorne
+        const first = db.prepare('SELECT id, settings FROM integrations WHERE space_id = ? ORDER BY id').get(spaceId);
+        const legacy = first ? json(first.settings, {}).priority?.[attr] : null;
+        list = Array.isArray(legacy) ? legacy.map(x => (x === 'manual' ? x : `${first.id}:${x}`)).filter(k => valid.includes(k)) : ['manual'];
+      }
+      out[attr] = [...list, ...valid.filter(k => !list.includes(k))];
+    }
+    return out;
+  }
+  function setPriority(spaceId, body) {
+    const cur = priorityOf(spaceId);
+    const next = {};
+    for (const attr of ATTRS) {
+      const want = Array.isArray(body?.[attr]) ? body[attr].map(String) : cur[attr];
+      next[attr] = [...want.filter((k, i) => cur[attr].includes(k) && want.indexOf(k) === i), ...cur[attr].filter(k => !want.includes(k))];
+    }
+    db.prepare('INSERT INTO sync_prefs (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v').run(`prio:${spaceId}`, JSON.stringify(next));
+    store.note('Abgleich: Vorrang geändert', db.prepare('SELECT name FROM spaces WHERE id = ?').get(spaceId)?.name || '');
+    return priorityView(spaceId);
+  }
+  // Für die Oberfläche: Reihen mit Beschriftung
+  function priorityView(spaceId) {
+    const names = new Map(db.prepare('SELECT id, kind, name FROM integrations WHERE space_id = ?').all(spaceId).map(r => [String(r.id), r]));
+    const label = k => {
+      if (k === 'manual') return { key: k, integration: null, source: 'manual' };
+      const [id, src] = k.split(':');
+      const r = names.get(id);
+      return { key: k, integration: r?.name || '?', kind: r?.kind, source: src, label: sourceDef(r?.kind, src).label || src, short: sourceDef(r?.kind, src).short || src };
+    };
+    const prio = priorityOf(spaceId);
+    return { space_id: Number(spaceId), attrs: Object.fromEntries(ATTRS.map(a => [a, prio[a].map(label)]).filter(([a, l]) => l.length > 1)) };
   }
 
   // Für den Browser: nie das Secret
@@ -156,7 +197,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     for (const f of p.FIELDS) config[f.key] = f.secret ? undefined : cfg[f.key] ?? (f.type === 'checkbox' ? false : '');
     return {
       id: row.id, kind: row.kind, name: row.name, space_id: row.space_id, enabled: !!row.enabled, created_at: row.created_at,
-      config, has_secret: !!cfg.secret, settings: settingsOf(json(row.settings, {})), state: json(row.state, {}),
+      config, has_secret: !!cfg.secret, saved: Object.fromEntries(p.FIELDS.filter(f => f.secret).map(f => [f.key, !!cfg[f.key]])),
+      settings: rowSettings(row), state: json(row.state, {}),
       observations: db.prepare('SELECT COUNT(*) AS c FROM observations WHERE integration_id = ?').get(row.id).c,
       created: db.prepare('SELECT (SELECT COUNT(*) FROM addresses WHERE origin_id = ?) + (SELECT COUNT(*) FROM nets WHERE origin_id = ?) AS c').get(row.id, row.id).c
     };
@@ -181,15 +223,23 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     if (cfg.url && !/^https?:\/\//i.test(cfg.url)) fail(T('URL mit http:// oder https:// angeben'));
     return cfg;
   }
+  // Pflichtfelder und Provider-eigene Prüfung
+  function checkConfig(kind, cfg) {
+    const p = providerOf(kind);
+    const missing = p.FIELDS.filter(f => f.required && !cfg[f.key]).map(f => f.label);
+    if (missing.length) fail(T('Bitte angeben: {0}', missing.join(', ')));
+    const err = p.validate?.(cfg);
+    if (err) fail(T(err));
+  }
 
   function create(body) {
     const kind = String(body.kind || 'opnsense');
     providerOf(kind);
-    const name = String(body.name || '').trim().slice(0, 60) || 'OPNsense';
+    const name = String(body.name || '').trim().slice(0, 60) || providerOf(kind).NAME;
     const cfg = mergedConfig(kind, body.config || {});
-    if (!cfg.url || !cfg.key || !cfg.secret) fail(T('URL, API-Key und API-Secret angeben'));
+    checkConfig(kind, cfg);
     const id = Number(db.prepare('INSERT INTO integrations (kind, name, space_id, config_enc, settings, enabled, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)')
-      .run(kind, name, validSpace(body.space_id), secrets.encrypt(cfg), JSON.stringify(settingsOf(body.settings || {})), nowIso()).lastInsertRowid);
+      .run(kind, name, validSpace(body.space_id), secrets.encrypt(cfg), JSON.stringify(settingsOf(body.settings || {}, null, kind)), nowIso()).lastInsertRowid);
     store.note('Integration angelegt', name);
     return publicOf(requireIntegration(id));
   }
@@ -197,7 +247,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   function update(id, body) {
     const row = requireIntegration(id);
     const cfg = body.config ? mergedConfig(row.kind, body.config, configOf(row)) : configOf(row);
-    const settings = body.settings ? settingsOf(body.settings, settingsOf(json(row.settings, {}))) : settingsOf(json(row.settings, {}));
+    if (body.config) checkConfig(row.kind, cfg);
+    const settings = body.settings ? settingsOf(body.settings, rowSettings(row), row.kind) : rowSettings(row);
     db.prepare('UPDATE integrations SET name = ?, space_id = ?, config_enc = ?, settings = ?, enabled = ? WHERE id = ?').run(
       'name' in body ? String(body.name || '').trim().slice(0, 60) || row.name : row.name,
       'space_id' in body ? validSpace(body.space_id) : row.space_id,
@@ -237,11 +288,14 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     const kind = row?.kind || String(body.kind || 'opnsense');
     const p = providerOf(kind);
     const cfg = mergedConfig(kind, body.config || {}, row ? configOf(row) : {});
+    checkConfig(kind, cfg);
     const client = p.createClient(cfg, http);
     const out = {};
+    const spaceId = Number(body.space_id || row?.space_id);
     for (const source of Object.keys(p.SOURCES)) {
       try {
-        const r = await client[source]();
+        // Quellen mit Zielen (DNS): zum Testen nur ein paar Adressen
+        const r = await client[source](p.SOURCES[source].targets ? { targets: targetsOf(spaceId).slice(0, 8) } : {});
         out[source] = { ok: true, count: r.items.length, note: r.note || '' };
       } catch (err) {
         out[source] = { ok: false, error: err.message };
@@ -249,6 +303,9 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     }
     return out;
   }
+
+  // Adressen eines Bereichs, die eine Quelle mit Zielen (z. B. DNS) prüft
+  const targetsOf = spaceId => db.prepare('SELECT address, family FROM addresses WHERE space_id = ? ORDER BY family, skey').all(Number(spaceId) || 0);
 
   const upsertObs = db.prepare(`INSERT INTO observations (integration_id, source, family, address, skey, mac, hostname, iface, fixed, first_seen, last_seen)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -265,7 +322,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     if (running.has(row.id)) fail(T('Abruf läuft bereits'));
     running.add(row.id);
     const p = providerOf(row.kind);
-    const settings = settingsOf(json(row.settings, {}));
+    const settings = rowSettings(row);
     const list = sources || Object.keys(p.SOURCES);
     const state = json(row.state, {});
     state.sources ||= {};
@@ -274,13 +331,14 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       for (const source of list) {
         const at = nowIso();
         try {
-          const r = await client[source]();
+          const def = p.SOURCES[source] || {};
+          const r = await client[source](def.targets ? { targets: targetsOf(row.space_id) } : {});
           db.exec('BEGIN');
           try {
             for (const e of r.items) {
-              const a = parseAddr(source === 'interfaces' ? e.network : e.address);
+              const a = parseAddr(def.type === 'nets' ? e.network : e.address);
               if (!a) continue;
-              if (source === 'interfaces') upsertNet.run(row.id, e.family, e.network, e.prefix, keyOf(a.value), e.iface, e.vlan, e.gateway, at, at);
+              if (def.type === 'nets') upsertNet.run(row.id, e.family, e.network, e.prefix, keyOf(a.value), e.iface, e.vlan, e.gateway, at, at);
               else upsertObs.run(row.id, source, e.family, e.address, keyOf(a.value), e.mac, e.hostname, e.iface, e.fixed ? 1 : 0, at, at);
             }
             db.exec('COMMIT');
@@ -326,8 +384,10 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   // Herkunft ihrer Werte nachträglich – sofern der Wert noch zu einer Beobachtung passt. Kein Eintrag im Verlauf.
   // all: alle Einträge des Bereichs (nicht nur von der Integration angelegte) – „Herkunft zuordnen“
   function backfillSources(row, all = false) {
-    const settings = settingsOf(json(row.settings, {}));
-    const rank = (attr, x) => { const i = settings.priority[attr].indexOf(x); return i < 0 ? 99 : i; };
+    const p = providerOf(row.kind);
+    const prio = priorityOf(row.space_id);
+    const rank = (attr, x) => { const i = prio[attr].indexOf(`${row.id}:${x}`); return i < 0 ? 99 : i; };
+    const netSrc = Object.entries(p.SOURCES).find(([, d]) => d.type === 'nets')?.[0] || 'interfaces';
     const obsAt = db.prepare('SELECT * FROM observations WHERE integration_id = ? AND family = ? AND skey = ?');
     const save = (tbl, id, tags) => db.prepare(`UPDATE ${tbl} SET field_src = ? WHERE id = ?`).run(JSON.stringify(tags), id);
     let n = 0;
@@ -341,11 +401,12 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       for (const field of ['hostname', 'mac']) {
         if (!a[field] || tags[field]) continue;
         const same = v => (field === 'mac' ? v === a.mac : firstLabel(v) === firstLabel(a.hostname));
-        const o = obs.filter(x => x[field] && same(x[field])).sort((x, y) => rank(field, x.source) - rank(field, y.source))[0];
+        const o = obs.filter(x => x[field] && same(x[field]) && (p.SOURCES[x.source]?.attrs || []).includes(field)).sort((x, y) => rank(field, x.source) - rank(field, y.source))[0];
         if (o) { tags[field] = { s: o.source, i: row.id, at: o.last_seen }; changed = true; }
       }
-      if (!tags.status && ['used', 'dhcp'].includes(a.status)) {
-        const o = [...obs].sort((x, y) => rank('status', x.source) - rank('status', y.source))[0];
+      const use = obs.filter(x => p.SOURCES[x.source]?.usage);
+      if (!tags.status && ['used', 'dhcp'].includes(a.status) && use.length) {
+        const o = [...use].sort((x, y) => rank('status', x.source) - rank('status', y.source))[0];
         tags.status = { s: o.source, i: row.id, at: o.last_seen };
         changed = true;
       }
@@ -359,8 +420,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
         let tags;
         try { tags = JSON.parse(net.field_src || '{}') || {}; } catch { tags = {}; }
         let changed = false;
-        if (!tags.vlan_id && on.vlan && net.vlan_id === on.vlan) { tags.vlan_id = { s: 'interfaces', i: row.id, at: on.last_seen }; changed = true; }
-        if (!tags.gateway && on.gateway && net.gateway === on.gateway) { tags.gateway = { s: 'interfaces', i: row.id, at: on.last_seen }; changed = true; }
+        if (!tags.vlan_id && on.vlan && net.vlan_id === on.vlan) { tags.vlan_id = { s: netSrc, i: row.id, at: on.last_seen }; changed = true; }
+        if (!tags.gateway && on.gateway && net.gateway === on.gateway) { tags.gateway = { s: netSrc, i: row.id, at: on.last_seen }; changed = true; }
         if (changed) { save('nets', net.id, tags); n++; }
       }
     }
@@ -370,7 +431,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       let changed = false;
       for (const f of ['name', 'vlan_id', 'gateway', 'status']) {
         if (tags[f] || net[f] === null || net[f] === '' || net[f] === undefined) continue;
-        tags[f] = { s: 'interfaces', i: row.id, at: net.updated_at };
+        tags[f] = { s: netSrc, i: row.id, at: net.updated_at };
         changed = true;
       }
       if (changed) { save('nets', net.id, tags); n++; }
@@ -391,7 +452,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
 
   function findings(id) {
     const row = requireIntegration(id);
-    const settings = settingsOf(json(row.settings, {}));
+    const settings = rowSettings(row);
     const staleCut = new Date(Date.now() - settings.staleDays * DAY).toISOString();
     const ignored = new Set(db.prepare('SELECT key FROM sync_ignores WHERE integration_id = ?').all(row.id).map(r => r.key));
     const out = [];
@@ -399,45 +460,54 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     const netAt = db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey <= ? AND ekey >= ? ORDER BY prefix DESC LIMIT 1');
     const addrAt = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?');
 
-    // Beobachtungen je Adresse zusammenfassen; je Attribut gilt die Quelle mit dem höchsten Vorrang
-    const prio = settings.priority;
-    const rank = (attr, x) => { const i = prio[attr].indexOf(x); return i < 0 ? 99 : i; };
+    // Beobachtungen je Adresse zusammenfassen; je Attribut gilt die Quelle mit dem höchsten Vorrang –
+    // über alle Integrationen des Bereichs („<integration>:<quelle>“, dazu „manual“)
+    const p = providerOf(row.kind);
+    const prio = priorityOf(row.space_id);
+    const keyOfSrc = src => `${row.id}:${src}`;
+    const rank = (attr, k) => { const i = prio[attr].indexOf(k); return i < 0 ? 99 : i; };
+    const ownerKey = tag => (tag ? (tag.i ? `${tag.i}:${tag.s}` : tag.s) : null);
+    const usage = src => !!p.SOURCES[src]?.usage;
     const byAddr = new Map();
     for (const o of db.prepare('SELECT * FROM observations WHERE integration_id = ?').all(row.id)) {
       const k = `${o.family}:${o.skey}`;
       (byAddr.get(k) || byAddr.set(k, []).get(k)).push(o);
     }
     const best = (obs, attr, field) => {
-      const c = obs.filter(o => o[field]).sort((a, b) => rank(attr, a.source) - rank(attr, b.source))[0];
+      const c = obs.filter(o => o[field] && (p.SOURCES[o.source]?.attrs || []).includes(attr)).sort((a, b) => rank(attr, keyOfSrc(a.source)) - rank(attr, keyOfSrc(b.source)))[0];
       return c ? { value: c[field], src: c.source } : { value: '', src: '' };
     };
-    // Gewinnt die Quelle gegen den bisherigen Wert? (unbeschriftete Werte gelten als manuell)
-    const wins = (attr, src, addrRow, field) => {
+    // Gewinnt die Quelle gegen den bisherigen Wert? Unbeschriftete Werte gelten als manuell.
+    // other = der Wert gehört einer anderen Integration mit höherem Vorrang → gar nicht melden (die andere ist maßgeblich)
+    const judge = (attr, src, planRow, field) => {
       let tags;
-      try { tags = JSON.parse(addrRow.field_src || '{}'); } catch { tags = {}; }
-      const owner = tags[field]?.s || (addrRow[field] ? 'manual' : null);
-      return { owner, wins: !owner || rank(attr, src) <= rank(attr, owner) };
+      try { tags = JSON.parse(planRow.field_src || '{}'); } catch { tags = {}; }
+      const owner = ownerKey(tags[field]) || (planRow[field] !== null && planRow[field] !== undefined && planRow[field] !== '' ? 'manual' : null);
+      const win = !owner || rank(attr, keyOfSrc(src)) <= rank(attr, owner);
+      return { owner, wins: win, other: !win && owner !== 'manual' && !owner.startsWith(`${row.id}:`) };
     };
     for (const obs of byAddr.values()) {
       const o0 = obs[0];
+      const use = obs.filter(o => usage(o.source));
       const m = {
         family: o0.family, skey: o0.skey, address: o0.address,
         sources: [...new Set(obs.map(o => o.source))],
-        last_seen: obs.reduce((x, o) => (o.last_seen > x ? o.last_seen : x), ''),
-        fixed: obs.some(o => o.fixed),
+        last_seen: use.reduce((x, o) => (o.last_seen > x ? o.last_seen : x), ''),
         iface: obs.find(o => o.iface)?.iface || ''
       };
       const host = best(obs, 'hostname', 'hostname');
       const mac = best(obs, 'mac', 'mac');
-      const stSrc = [...m.sources].sort((a, b) => rank('status', a) - rank('status', b))[0];
-      const inUse = m.sources.includes('leases') && !m.fixed ? 'dhcp' : 'used';
-      const seen = { mac: mac.value, hostname: host.value, iface: m.iface, last_seen: m.last_seen, sources: m.sources, fixed: m.fixed,
-        src: { mac: mac.src, hostname: host.src, status: stSrc }, status: inUse };
+      // Status „in Benutzung“: aus der vordersten Quelle, die Benutzung zeigt; DHCP-Quelle ohne feste Zuordnung → dhcp
+      const stObs = [...use].sort((a, b) => rank('status', keyOfSrc(a.source)) - rank('status', keyOfSrc(b.source)))[0];
+      const stSrc = stObs?.source || '';
+      const inUse = stObs && p.SOURCES[stSrc]?.dhcp && !stObs.fixed ? 'dhcp' : 'used';
+      const seen = { mac: mac.value, hostname: host.value, iface: m.iface, last_seen: m.last_seen || obs.reduce((x, o) => (o.last_seen > x ? o.last_seen : x), ''),
+        sources: m.sources, fixed: obs.some(o => o.fixed), src: { mac: mac.src, hostname: host.src, status: stSrc }, status: inUse };
       const base = { address: m.address, family: m.family, sources: m.sources, seen };
       const addr = addrAt.get(row.space_id, m.family, m.skey);
-      const recent = m.last_seen >= staleCut;
+      const inUseNow = use.length > 0 && m.last_seen >= staleCut;
       if (!addr) {
-        if (!recent) continue;
+        if (!inUseNow) continue; // nur Hostnamen (z. B. DNS) oder lange nicht gesehen: nichts anlegen
         const net = netAt.get(row.space_id, m.family, m.skey, m.skey);
         if (net) add({ ...base, type: 'new_address', key: `new_address|${m.address}`, net: `${net.network}/${net.prefix}`, net_id: net.id });
         else add({ ...base, type: 'no_net', key: `no_net|${m.address}` });
@@ -445,30 +515,31 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       }
       const plan = { id: addr.id, hostname: addr.hostname, mac: addr.mac, status: addr.status };
       const b = { ...base, plan, addr_id: addr.id };
-      if (!recent) {
+      if (use.length && m.last_seen < staleCut) {
         if (['used', 'dhcp'].includes(addr.status)) add({ ...b, type: 'stale', key: `stale|${m.address}|${m.last_seen.slice(0, 10)}` });
         continue;
       }
-      if (['free', 'reserved'].includes(addr.status)) add({ ...b, type: 'status_free', key: `status_free|${m.address}`, src: stSrc, ...wins('status', stSrc, addr, 'status') });
+      const diff = (type, attr, field, src, extraKey) => {
+        const j = judge(attr, src, addr, field);
+        if (!j.other) add({ ...b, type, key: `${type}|${m.address}${extraKey ? `|${extraKey}` : ''}`, src, owner: j.owner, wins: j.wins });
+      };
+      if (inUseNow && ['free', 'reserved'].includes(addr.status)) diff('status_free', 'status', 'status', stSrc);
       if (mac.value && !addr.mac) add({ ...b, type: 'mac_fill', key: `mac_fill|${m.address}|${mac.value}`, src: mac.src });
-      else if (mac.value && addr.mac && mac.value !== addr.mac) add({ ...b, type: 'mac_diff', key: `mac_diff|${m.address}|${mac.value}`, src: mac.src, ...wins('mac', mac.src, addr, 'mac') });
+      else if (mac.value && addr.mac && mac.value !== addr.mac) diff('mac_diff', 'mac', 'mac', mac.src, mac.value);
       if (host.value && !addr.hostname) add({ ...b, type: 'host_fill', key: `host_fill|${m.address}|${host.value}`, src: host.src });
-      else if (host.value && addr.hostname && firstLabel(host.value) !== firstLabel(addr.hostname)) {
-        add({ ...b, type: 'host_diff', key: `host_diff|${m.address}|${host.value}`, src: host.src, ...wins('hostname', host.src, addr, 'hostname') });
-      }
+      else if (host.value && addr.hostname && host.value !== addr.hostname
+        && (firstLabel(host.value) !== firstLabel(addr.hostname) || p.SOURCES[host.src]?.exactName)) diff('host_diff', 'hostname', 'hostname', host.src, host.value);
     }
-    // Interface-Netze
+    // Netze (Interfaces bzw. UniFi-Netze)
+    const netSrc = Object.entries(p.SOURCES).find(([, d]) => d.type === 'nets')?.[0] || 'interfaces';
     for (const on of db.prepare('SELECT * FROM observed_nets WHERE integration_id = ?').all(row.id)) {
       const cidr = `${on.network}/${on.prefix}`;
-      const seen = { iface: on.iface, vlan: on.vlan, gateway: on.gateway, last_seen: on.last_seen, sources: ['interfaces'] };
+      const seen = { iface: on.iface, vlan: on.vlan, gateway: on.gateway, last_seen: on.last_seen, sources: [netSrc], src: { vlan: netSrc } };
       const net = db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?').get(row.space_id, on.family, on.skey, on.prefix);
-      if (!net) add({ type: 'net_missing', key: `net_missing|${cidr}`, address: cidr, family: on.family, sources: ['interfaces'], seen, src: 'interfaces' });
+      if (!net) add({ type: 'net_missing', key: `net_missing|${cidr}`, address: cidr, family: on.family, sources: [netSrc], seen, src: netSrc });
       else if (on.vlan && net.vlan_id !== on.vlan) {
-        let tags;
-        try { tags = JSON.parse(net.field_src || '{}'); } catch { tags = {}; }
-        const owner = tags.vlan_id?.s || (net.vlan_id ? 'manual' : null);
-        add({ type: 'net_vlan', key: `net_vlan|${cidr}|${on.vlan}`, address: cidr, family: on.family, sources: ['interfaces'], seen, net_id: net.id, plan: { vlan_id: net.vlan_id },
-          src: 'interfaces', owner, wins: !owner || rank('vlan', 'interfaces') <= rank('vlan', owner) });
+        const j = judge('vlan', netSrc, net, 'vlan_id');
+        if (!j.other) add({ type: 'net_vlan', key: `net_vlan|${cidr}|${on.vlan}`, address: cidr, family: on.family, sources: [netSrc], seen, net_id: net.id, plan: { vlan_id: net.vlan_id }, src: netSrc, owner: j.owner, wins: j.wins });
       }
     }
     return out;
@@ -496,11 +567,11 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
             const net = store.createNet({
               space_id: row.space_id, cidr: f.address, name: f.seen.iface, status: 'assigned',
               ...(f.seen.vlan ? { vlan_id: f.seen.vlan } : {}), gateway: f.seen.gateway,
-              __srcInt: row.id, __src: { name: 'interfaces', vlan_id: f.seen.vlan ? 'interfaces' : '', gateway: f.seen.gateway ? 'interfaces' : '', status: 'interfaces' }
+              __srcInt: row.id, __src: { name: f.src, vlan_id: f.seen.vlan ? f.src : '', gateway: f.seen.gateway ? f.src : '', status: f.src }
             });
             db.prepare('UPDATE nets SET origin_id = ? WHERE id = ?').run(row.id, net.id);
           } else if (f.type === 'net_vlan') {
-            applyUpdate(requireNet(f.net_id), { vlan_id: f.seen.vlan, __sync: true, __srcInt: row.id, __src: { vlan_id: 'interfaces' } });
+            applyUpdate(requireNet(f.net_id), { vlan_id: f.seen.vlan, __sync: true, __srcInt: row.id, __src: { vlan_id: f.src } });
           } else {
             const cur = requireAddress(f.addr_id);
             const body = {
@@ -538,7 +609,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   function seen() {
     return db.prepare(`SELECT i.space_id, o.family, o.address, MAX(o.last_seen) AS last_seen, group_concat(DISTINCT o.source) AS sources,
         max(o.mac) AS mac, max(o.hostname) AS hostname, i.name AS integration
-      FROM observations o JOIN integrations i ON i.id = o.integration_id GROUP BY i.space_id, o.family, o.skey`).all();
+      FROM observations o JOIN integrations i ON i.id = o.integration_id
+      WHERE o.source IN (${USAGE_SOURCES.map(() => '?').join(',')}) GROUP BY i.space_id, o.family, o.skey`).all(...USAGE_SOURCES);
   }
 
   function list() {
@@ -549,7 +621,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     });
   }
 
-  const kinds = () => Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: id === 'opnsense' ? 'OPNsense' : id, fields: p.FIELDS, sources: p.SOURCES, attrs: ATTR_SOURCES, priority: DEFAULT_SETTINGS.priority }));
+  const kinds = () => Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.NAME, description: p.DESCRIPTION, hint: p.HINT || '', fields: p.FIELDS, sources: p.SOURCES }));
 
   // ---------- Zeitpläne (Ping/DNS) ----------
 
@@ -645,7 +717,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   async function tick() {
     for (const row of db.prepare('SELECT * FROM integrations WHERE enabled = 1').all()) {
       if (running.has(row.id)) continue;
-      const settings = settingsOf(json(row.settings, {}));
+      const settings = rowSettings(row);
       const state = json(row.state, {});
       const sources = Object.entries(settings.sources)
         .filter(([k, v]) => v.every > 0 && due(state.sources?.[k]?.at, v.every)).map(([k]) => k);
@@ -672,7 +744,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   }
 
   return {
-    kinds, list, create, update, remove, test, fetchNow, findings, applyFindings, ignore, seen, adoptSources,
+    kinds, list, create, update, remove, test, fetchNow, findings, applyFindings, ignore, seen, adoptSources, priorityView, setPriority,
     schedules, createSchedule, updateSchedule, removeSchedule, runSchedule, start
   };
 }

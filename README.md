@@ -275,10 +275,14 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 - **Farbthemen** (gedämpft) und kompakte Darstellung unter Daten → Einstellungen.
 - **Mehrfach bearbeiten** über eine Bearbeitungszeile direkt über den Spalten; Felder ausgeblendeter Spalten unter „Mehr …“.
 - **Leitlinien** im Baum (ein-/ausschaltbar) zeigen, wo ein Netzbereich beginnt und endet.
-- **Abgleich mit OPNsense** (Ansicht „Abgleich“): eigene Integration des Netzplans – DHCP-Leases (Dnsmasq/Kea/ISC), ARP, NDP
-  und Interface-Netze, Intervall je Quelle, je Quelle „automatisch übernehmen“ oder „nur melden“. Abweichungen (neu, fehlend,
-  abweichend, lange nicht gesehen, fehlende Netze) übernehmen oder ignorieren; Übernahmen sind rückgängig machbar. Einträge merken
-  sich ihre Herkunft – beim Entfernen der Integration „Daten behalten“ oder „aufräumen“. Zugangsdaten verschlüsselt, Abfrage vom Server.
+- **Abgleich** (Ansicht „Abgleich“) mit drei Integrationen des Netzplans:
+  - **OPNsense**: DHCP-Leases (Dnsmasq/Kea/ISC), ARP, NDP und Interface-Netze (API-Key + Secret).
+  - **UniFi**: verbundene Clients (Name/Alias, Hostname, MAC), feste IPs und Netze/VLANs (API-Key oder lokaler Benutzer).
+  - **DNS**: Hostnamen per Reverse-Lookup (PTR) gegen einen oder zwei DNS-Server, wahlweise ohne Domain und mit großem Anfangsbuchstaben.
+  Je Quelle Intervall und Modus („nur melden“, „Neues übernehmen“, „Neues + überschreiben“). **Vorrang** je Bereich und Attribut
+  über alle Integrationen (z. B. UniFi vor OPNsense, „Manuell“ als Grenze). Jeder übernommene Wert zeigt seine Herkunft
+  (Marke DHCP/ARP/NDP/UniFi/DNS). Übernahmen sind rückgängig machbar; beim Entfernen einer Integration „Daten behalten“ oder
+  „aufräumen“. Zugangsdaten verschlüsselt, Abfrage vom Server.
 - **Zeitpläne** für Ping/DNS-Prüfungen und Abtasten, laufen auf dem Server.
 - **Hilfe** (Knopf „Hilfe“ oder F1): komplette Anleitung als Popup, öffnet passend zur aktuellen Ansicht.
   Dieselbe Anleitung liegt in [`public/ipam/HILFE.md`](public/ipam/HILFE.md).
