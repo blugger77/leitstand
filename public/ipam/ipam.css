@@ -628,3 +628,26 @@ details.more-fields > summary { cursor: pointer; font-size: 12.5px; color: var(-
 }
 
 .bulk-more[hidden] { display: none; }
+
+/* Belegungsraster: Spalten passen sich der Breite an */
+.addr-map { display: block; }
+.map-grid { display: grid; gap: 3px; align-items: center; }
+.map-grid .map-label { width: auto; }
+.map-grid .cell { width: auto; height: auto; aspect-ratio: 1; min-height: 14px; }
+.cell.edge { cursor: pointer; }
+.cell.a-free { background: var(--faint); }
+/* Prozentleiste über dem Raster */
+.addr-stats { display: flex; flex-direction: column; gap: 8px; }
+.stack-bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--faint); }
+.stack-bar .seg.a-used { background: color-mix(in srgb, var(--a-used) 70%, transparent); }
+.stack-bar .seg.a-dhcp { background: color-mix(in srgb, var(--a-dhcp) 60%, transparent); }
+.stack-bar .seg.a-reserved { background: color-mix(in srgb, var(--a-reserved) 70%, transparent); }
+.stack-bar .seg.a-free { background: transparent; }
+.addr-stats .map-legend { margin-top: 0; flex-wrap: wrap; gap: 14px; }
+.addr-stats .lg { display: inline-flex; align-items: center; gap: 5px; }
+.addr-stats .lg .cell { margin-left: 0; }
+.icon-btn.map-toggle { opacity: 0.55; }
+.icon-btn.map-toggle.on { opacity: 1; color: var(--accent); }
+.ipam-table tr.edge-row td { font-style: normal; }
+.ipam-toolbar.tight { gap: 1px; }
+.ipam-toolbar.tight .tb-sep { margin: 0 2px; }

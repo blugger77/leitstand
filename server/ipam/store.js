@@ -47,7 +47,7 @@ export function createStore(db, hooks = {}) {
     spaces: db.prepare('SELECT id, name, description, sort, is_template, vlan_group_id, asn_id, ad_site_id, location_id, vrf_id FROM spaces ORDER BY is_template, sort, id'),
     space: db.prepare('SELECT * FROM spaces WHERE id = ?'),
     nets: db.prepare(`SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway, vlan_group_id, asn_id, ad_site_id,
-      location_id, loc_mode, vrf_id, custom, origin_id, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix`),
+      location_id, loc_mode, vrf_id, custom, origin_id, edges_usable, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix`),
     net: db.prepare('SELECT * FROM nets WHERE id = ?'),
     netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
     inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
@@ -402,8 +402,10 @@ export function createStore(db, hooks = {}) {
     const fam = famOf(net);
     const base = bigOf(net);
     const last = lastOf(fam, base, net.prefix);
-    const hostLow = fam.v === 4 && net.prefix < 31 ? base + 1n : base;
-    const hostHigh = fam.v === 4 && net.prefix < 31 ? last - 1n : last;
+    // Netz- und Broadcast-Adresse nur bei IPv4 bis /30 ausnehmen – außer das Netz erlaubt sie (z. B. NAT-Pool)
+    const skipEdges = fam.v === 4 && net.prefix < 31 && !net.edges_usable;
+    const hostLow = skipEdges ? base + 1n : base;
+    const hostHigh = skipEdges ? last - 1n : last;
     const inNet = v => v >= base && v <= last;
     let values = [];
     if (body.mode === 'list') {

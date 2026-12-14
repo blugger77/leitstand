@@ -79,8 +79,9 @@ export function createChecks(db, store, journal) {
     const fam = famOf(net);
     const base = bigOf(net);
     const size = 1n << BigInt(fam.bits - net.prefix);
-    const first = fam.v === 4 && net.prefix < 31 ? base + 1n : base;
-    const last = fam.v === 4 && net.prefix < 31 ? base + size - 2n : base + size - 1n;
+    const skipEdges = fam.v === 4 && net.prefix < 31 && !net.edges_usable;
+    const first = skipEdges ? base + 1n : base;
+    const last = skipEdges ? base + size - 2n : base + size - 1n;
     if (last - first + 1n > BigInt(MAX_SCAN)) fail(`Netz zu groß zum Abtasten (höchstens ${MAX_SCAN} Adressen, z. B. /20)`);
     const list = [];
     for (let v = first; v <= last; v++) list.push(fmt(fam, v));

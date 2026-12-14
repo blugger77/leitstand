@@ -178,7 +178,10 @@ function gapsOf(node) {
   return out.map(g => ({ ...g, last: lastOf(node.fam, g.network, g.prefix), size: 1n << BigInt(node.fam.bits - g.prefix) }));
 }
 
-const hostRange = node => (node.fam.v === 4 && node.prefix < 31
+// Bei IPv4 bis /30 sind Netz- und Broadcast-Adresse nicht nutzbar – außer das Netz erlaubt sie (NAT-Pool u. ä.).
+// /31 und /32 nutzen immer alle Adressen (RFC 3021).
+const edgesReserved = node => node.fam.v === 4 && node.prefix < 31 && !node.edges_usable;
+const hostRange = node => (edgesReserved(node)
   ? { first: node.n + 1n, last: node.last - 1n, count: node.size - 2n }
   : { first: node.n, last: node.last, count: node.size });
 
@@ -1131,7 +1134,7 @@ function createView(host, opts) {
       },
       copyDefault: ['status', 'vlan_id', 'vlan_name', 'location_ref', 'location', 'vlan_group_id', 'asn_id', 'ad_site_id', 'vrf_id'],
       attrs: ['name', 'description', 'status', 'vlan_id', 'vlan_tpl', 'vlan_name', 'location', 'gateway', 'vlan_group_id', 'asn_id', 'ad_site_id',
-        'vrf_id', 'location_id', 'loc_mode', 'custom', 'origin_id', 'updated_at'],
+        'vrf_id', 'location_id', 'loc_mode', 'custom', 'origin_id', 'edges_usable', 'updated_at'],
       refs: ['vlan_group_id', 'asn_id', 'ad_site_id', 'vrf_id'],
       loc: true,
       label: n => `${n.network}/${n.prefix}`,
@@ -1822,9 +1825,10 @@ function createView(host, opts) {
 
   function addressTable(node) {
     const list = addrsIn(node);
-    if (!list.length) return h('div', { class: 'ipam-empty muted' }, 'Noch keine Adressen eingetragen.');
+    const extraRows = node.fam.v === 4 ? edgeRows(node) : [];
+    if (!list.length && !extraRows.length) return h('div', { class: 'ipam-empty muted' }, 'Noch keine Adressen eingetragen.');
     return gridTable({
-      kind: 'addresses', list, ownerKey: node.key,
+      kind: 'addresses', list, ownerKey: node.key, extraRows,
       rowClass: () => 'addr',
       rowMenu: a => [
         { label: 'Details bearbeiten …', icon: 'mdi-pencil-outline', run: () => addressDialog(node, a) },
@@ -1848,28 +1852,90 @@ function createView(host, opts) {
     });
   }
 
-  // Belegungsraster für IPv4-Netze bis /22
+  // Netz- und Broadcast-Adresse eines Netzes nutzbar machen (mit Rückfrage)
+  async function enableEdges(node) {
+    if (!await confirmDialog({
+      message: `Netz- und Broadcast-Adresse von ${node.network}/${node.prefix} als normale Adressen nutzen? (z. B. NAT-Pool – lässt sich im Netz unter „Bearbeiten“ wieder abschalten)`,
+      confirmText: 'Nutzbar machen'
+    })) return;
+    act(() => api('PUT', `${API}/nets/${node.id}`, { edges_usable: 1 }), 'Netz- und Broadcast-Adresse sind jetzt nutzbar', { type: 'net', id: node.id });
+  }
+
+  // Belegung nach Status (für Raster und Prozentleiste)
+  function addrStats(node) {
+    const hr = hostRange(node);
+    const counts = { used: 0n, reserved: 0n, dhcp: 0n };
+    for (const a of addrsIn(node)) if (a.v >= hr.first && a.v <= hr.last) counts[a.status] = (counts[a.status] || 0n) + 1n;
+    const taken = Object.values(counts).reduce((x, y) => x + y, 0n);
+    return { total: hr.count, counts, free: hr.count > taken ? hr.count - taken : 0n };
+  }
+  const pctOf = (part, total) => (total > 0n ? Number((part * 1000n) / total) / 10 : 0);
+
+  // Prozentleiste mit Legende (immer sichtbar, auch wenn das Raster ausgeblendet ist)
+  function statsBar(node) {
+    const st = addrStats(node);
+    const parts = [['used', 'belegt', st.counts.used], ['dhcp', 'DHCP', st.counts.dhcp], ['reserved', 'reserviert', st.counts.reserved], ['free', 'frei', st.free]];
+    return h('div', { class: 'addr-stats' },
+      h('div', { class: 'stack-bar', title: parts.map(([, l, n]) => `${l}: ${num(n)} (${pctOf(n, st.total).toLocaleString('de-AT')} %)`).join(' · ') },
+        parts.filter(([, , n]) => n > 0n).map(([k, , n]) => h('span', { class: `seg a-${k}`, style: { width: `${pctOf(n, st.total)}%` } }))),
+      h('div', { class: 'map-legend small' }, parts.map(([k, l, n]) => h('span', { class: 'lg' },
+        h('span', { class: `cell a-${k}` }), h('span', {}, l), h('strong', {}, `${pctOf(n, st.total).toLocaleString('de-AT')} %`), h('span', { class: 'muted' }, `(${num(n)})`))),
+        edgesReserved(node) ? null : h('span', { class: 'muted' }, node.prefix >= 31 ? 'alle Adressen nutzbar (/31, /32)' : 'inkl. Netz- und Broadcast-Adresse')));
+  }
+
+  const MAP_KEY = 'leitstand.ipam.map';
+  let showMap = (() => { try { return localStorage.getItem(MAP_KEY) !== '0'; } catch { return true; } })();
+
+  // Belegungsraster für IPv4-Netze bis /22 – Spaltenzahl passt sich der Breite an
   function addressMap(node) {
-    if (node.fam.v !== 4 || node.size > 1024n) return null;
+    if (node.fam.v !== 4 || node.size > 1024n || !showMap) return null;
     const byValue = new Map(addrsIn(node).map(a => [a.v, a]));
     const gw = node.gateway ? parseAddr(node.gateway)?.value : null;
     const hr = hostRange(node);
-    const rows = [];
-    for (let start = node.n; start <= node.last; start += 32n) {
-      const cells = [];
-      for (let v = start; v < start + 32n && v <= node.last; v++) {
-        const a = byValue.get(v);
-        const edge = v < hr.first || v > hr.last;
-        const cls = ['cell', a ? `a-${a.status}` : '', edge ? 'edge' : '', v === gw ? 'gw' : ''].filter(Boolean).join(' ');
-        const title = `${fmtV4(v)}${a?.hostname ? ` · ${a.hostname}` : ''}${a ? ` · ${ADDR_STATUS[a.status]}` : ''}${edge ? (v === node.n ? ' · Netzadresse' : ' · Broadcast') : ''}${v === gw ? ' · Gateway' : ''}`;
-        cells.push(h('span', { class: cls, title, onclick: edge ? null : () => addressDialog(node, a, a ? null : fmtV4(v)) }));
-      }
-      rows.push(h('div', { class: 'map-row' }, h('span', { class: 'map-label mono' }, `.${Number(start & 255n)}`), cells));
+    const cells = [];
+    for (let v = node.n; v <= node.last; v++) {
+      const a = byValue.get(v);
+      const edge = v < hr.first || v > hr.last;
+      const cls = ['cell', a ? `a-${a.status}` : '', edge && !a ? 'edge' : '', v === gw ? 'gw' : ''].filter(Boolean).join(' ');
+      const edgeText = v === node.n ? 'Netzadresse' : v === node.last && node.prefix < 31 ? 'Broadcast' : '';
+      const title = `${fmtV4(v)}${a?.hostname ? ` · ${a.hostname}` : ''}${a ? ` · ${ADDR_STATUS[a.status]}` : ''}${edgeText ? ` · ${edgeText}` : ''}${v === gw ? ' · Gateway' : ''}${edge && !a ? ' – nicht nutzbar, Klick zum Freischalten' : ''}`;
+      cells.push({ v, el: h('span', { class: cls, title, onclick: edge && !a ? () => enableEdges(node) : () => addressDialog(node, a, a ? null : fmtV4(v)) }) });
     }
-    return h('div', { class: 'addr-map' }, rows,
-      h('div', { class: 'map-legend muted small' },
-        h('span', { class: 'cell a-used' }), 'belegt', h('span', { class: 'cell a-reserved' }), 'reserviert',
-        h('span', { class: 'cell a-dhcp' }), 'DHCP', h('span', { class: 'cell gw' }), 'Gateway', h('span', { class: 'cell' }), 'frei'));
+    const grid = h('div', { class: 'map-grid' });
+    const total = cells.length;
+    // Spalten: größte Zweierpotenz (8–64), bei der jede Zelle mindestens 16 px breit bleibt
+    const layout = width => {
+      let cols = 8;
+      while (cols * 2 <= Math.min(64, total) && (width - 48) / (cols * 2) >= 19) cols *= 2;
+      if (grid.dataset.cols === String(cols)) return;
+      grid.dataset.cols = String(cols);
+      grid.style.gridTemplateColumns = `44px repeat(${cols}, minmax(14px, 26px))`;
+      const out = [];
+      for (let i = 0; i < total; i++) {
+        if (i % cols === 0) out.push(h('span', { class: 'map-label mono' }, `.${Number(cells[i].v & 255n)}`));
+        out.push(cells[i].el);
+      }
+      grid.replaceChildren(...out);
+    };
+    const wrap = h('div', { class: 'addr-map' }, grid);
+    new ResizeObserver(entries => layout(entries[0].contentRect.width)).observe(wrap);
+    layout(1100);
+    return wrap;
+  }
+
+  // Zeilen für Netz- und Broadcast-Adresse in der Adress-Tabelle (nicht bearbeitbar, aber freischaltbar)
+  function edgeRows(node) {
+    if (!edgesReserved(node)) return [];
+    const have = new Set(addrsIn(node).map(a => a.v));
+    return [[node.n, 'Netzadresse'], [node.last, 'Broadcast']].filter(([v]) => !have.has(v)).map(([v, label]) => ({
+      sortKey: v, cls: 'gap edge-row',
+      cellFor: id => {
+        if (id === 'addr') return h('td', { class: 'mono muted' }, fmtV4(v));
+        if (id === 'host') return h('td', { class: 'muted', title: 'Bei IPv4 bis /30 normalerweise nicht als Host-Adresse nutzbar' }, `${label} – nicht nutzbar`);
+        if (id === 'desc') return h('td', {}, h('button', { class: 'btn small-btn', title: 'Netz- und Broadcast-Adresse als normale Adressen nutzen, z. B. für NAT-Pools', onclick: () => enableEdges(node) }, 'Nutzbar machen …'));
+        return h('td', {});
+      }
+    }));
   }
 
   function infoGrid(node) {
@@ -2026,8 +2092,12 @@ function createView(host, opts) {
         h('button', { class: 'btn small-btn', title: 'Ping und Reverse-DNS für alle eingetragenen Adressen – vom Leitstand-Server aus', onclick: e => runCheck(node, null, e.currentTarget) }, 'Prüfen'),
         h('button', { class: 'btn small-btn', title: 'Alle Adressen des Netzes vom Leitstand-Server aus abtasten', onclick: () => scanDialog(node) }, 'Netz scannen …'),
         h('button', { class: 'btn small-btn', onclick: () => nextFree(node) }, 'Nächste freie Adresse'),
-        h('button', { class: 'btn small-btn', onclick: () => addAddressesDialog(node) }, 'Adressen hinzufügen')
-      ];
+        h('button', { class: 'btn small-btn', onclick: () => addAddressesDialog(node) }, 'Adressen hinzufügen'),
+        node.fam.v === 4 && node.size <= 1024n ? h('button', {
+          class: `icon-btn map-toggle${showMap ? ' on' : ''}`, title: showMap ? 'Belegungsraster ausblenden' : 'Belegungsraster einblenden',
+          onclick: () => { showMap = !showMap; try { localStorage.setItem(MAP_KEY, showMap ? '1' : '0'); } catch { /* egal */ } render(); }
+        }, icon('mdi-view-grid-outline', 'Raster', 'sm')) : null
+      ].filter(Boolean);
 
     detail.replaceChildren(...[
       breadcrumb(node),
@@ -2051,7 +2121,7 @@ function createView(host, opts) {
       h('div', { class: 'ipam-usage-row' }, h('span', { class: 'muted small' }, u.detail), usageBar(u)),
       h('div', { class: 'ipam-tabbar' }, tabs, h('span', { class: 'tb-space' }), ...tabTools,
         h('button', { class: 'icon-btn', title: 'Spalten anpassen', onclick: () => customizeColumns(showTab === 'children' ? 'nets' : 'addresses') }, icon('mdi-table-cog', 'Spalten', 'sm'))),
-      showTab === 'children' ? netTable(node.children, node, node.key) : h('div', { class: 'ipam-addr' }, addressMap(node), addressTable(node))
+      showTab === 'children' ? netTable(node.children, node, node.key) : h('div', { class: 'ipam-addr' }, node.fam.v === 4 ? statsBar(node) : null, addressMap(node), addressTable(node))
     ].filter(Boolean));
   }
 
@@ -2159,6 +2229,8 @@ function createView(host, opts) {
     let locPick = {};
     const locSel = locSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space, loc_mode: '', location_id: null }, b => { locPick = b; });
     const cfs = cfInputs(node, 'nets');
+    const edges = h('input', { type: 'checkbox', checked: !!node?.edges_usable });
+    const edgesRow = h('label', { class: 'check-row' }, edges, h('span', {}, 'Netz- und Broadcast-Adresse nutzbar (z. B. NAT-Pool) – bei /31 und /32 sind ohnehin alle Adressen nutzbar'));
 
     const checkCidr = () => {
       cidrInfo.className = 'help';
@@ -2188,7 +2260,7 @@ function createView(host, opts) {
       name: name.value, description: desc.value, status: status.value,
       vlan_id: vlanId.value, vlan_name: vlanName.value, location: location.value, gateway: gateway.value,
       vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null, vrf_id: vrf.value || null,
-      ...locPick, ...cfValues(cfs)
+      ...locPick, ...cfValues(cfs), edges_usable: edges.checked ? 1 : 0
     });
     const save = () => act(
       () => (node
@@ -2211,6 +2283,7 @@ function createView(host, opts) {
         field('AD-Site', site)),
       field('Interface / Ort', location),
       field('Gateway', gateway),
+      edgesRow,
       cfs.length ? h('div', { class: 'cf-block' }, h('div', { class: 'section-title' }, 'Eigene Felder'), cfs.map(({ f, el }) => field(f.name, el))) : null);
     const modal = openModal({ title: node ? 'Netz bearbeiten' : 'Netz anlegen', wide: true, body: h('div', { class: 'form-grid' }, left, right) });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, 'Speichern', save)));

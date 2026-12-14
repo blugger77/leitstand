@@ -73,6 +73,8 @@ export function createExtras(db, { fail }) {
       for (const id of loc.links) db.prepare('INSERT INTO loc_links (kind, ref_id, location_id) VALUES (?, ?, ?)').run(kind, cur.id, id);
     }
     if (custom !== null) { sets.push('custom = ?'); vals.push(custom); }
+    // Netz- und Broadcast-Adresse als normale Adressen nutzbar (NAT-Pool u. ä.)
+    if (tbl === 'nets' && 'edges_usable' in body) { sets.push('edges_usable = ?'); vals.push(body.edges_usable ? 1 : 0); }
     if (userEdit && cur.origin_id) sets.push('origin_id = NULL');
     if (sets.length) db.prepare(`UPDATE ${tbl} SET ${sets.join(', ')} WHERE id = ?`).run(...vals, cur.id);
   }
@@ -81,6 +83,7 @@ export function createExtras(db, { fail }) {
   function copy(tbl, fromRow, toId) {
     const kind = tbl === 'nets' ? 'net' : 'addr';
     db.prepare(`UPDATE ${tbl} SET loc_mode = ?, location_id = ?, custom = ? WHERE id = ?`).run(fromRow.loc_mode || '', fromRow.location_id ?? null, fromRow.custom || '{}', toId);
+    if (tbl === 'nets') db.prepare('UPDATE nets SET edges_usable = ? WHERE id = ?').run(fromRow.edges_usable ? 1 : 0, toId);
     db.prepare('DELETE FROM loc_links WHERE kind = ? AND ref_id = ?').run(kind, toId);
     for (const l of db.prepare('SELECT location_id FROM loc_links WHERE kind = ? AND ref_id = ?').all(kind, fromRow.id)) {
       db.prepare('INSERT INTO loc_links (kind, ref_id, location_id) VALUES (?, ?, ?)').run(kind, toId, l.location_id);
