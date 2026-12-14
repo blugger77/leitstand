@@ -358,7 +358,7 @@ A reservation is a property of the address (IP + MAC + hostname), tag **RES** in
 
 ### Utilization
 
-From the DHCP leases of the sync (OPNsense “DHCP leases”, e.g. every 5 minutes): current usage per pool plus the highest value per hour – kept for a year. Overview with now, peak 24 h / 7 days and trend; filters **Top 10**, **Above threshold** and **Exceptions** (own threshold or “full is normal”). Each scope has a chart of the hourly maxima for day, week, month and year.
+From the DHCP leases of the sync (OPNsense “DHCP leases”, e.g. every 5 minutes): current usage per pool plus the highest value per hour – kept for a year. Overview with key figures, search, sortable columns (now, peak 24 h / 7 days / all-time, last 24 h as bars) and filters **Top 10**, **Above threshold**, **Not pushed** and **Exceptions**; the scopes are also listed in the left sidebar. In a scope, the last 48 hours hourly at the top (wheel zooms, drag pans, Shift+drag selects a range, double-click resets), below it the last year as one bar per day – click a day to see it hourly above. Values like name, gateway, DNS, domain, lease time (with the firewall's default), warning threshold and server can be clicked and changed directly in the scope.
 
 ### DHCP server (Kea on OPNsense)
 

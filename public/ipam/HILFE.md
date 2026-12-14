@@ -363,7 +363,7 @@ Eine Reservierung ist eine Eigenschaft der Adresse (IP + MAC + Hostname), Marke 
 
 ### Auslastung
 
-Aus den DHCP-Leases des Abgleichs (OPNsense „DHCP-Leases“, z. B. alle 5 Minuten): aktuelle Belegung je Pool, dazu der höchste Wert je Stunde – ein Jahr lang. Übersicht mit Jetzt, Spitze 24 h / 7 Tage und Verlauf; Filter **Top 10**, **Über Schwelle** und **Ausnahmen** (eigene Schwelle oder „voll ist normal“). Im Scope eine Grafik der stündlichen Höchstwerte für Tag, Woche, Monat und Jahr.
+Aus den DHCP-Leases des Abgleichs (OPNsense „DHCP-Leases“, z. B. alle 5 Minuten): aktuelle Belegung je Pool, dazu der höchste Wert je Stunde – ein Jahr lang. Übersicht mit Kennzahlen, Suche, sortierbaren Spalten (Jetzt, Spitze 24 h / 7 Tage / gesamt, Verlauf der letzten 24 h als Säulen) und Filtern **Top 10**, **Über Schwelle**, **Nicht übertragen** und **Ausnahmen**; die Scopes stehen auch links in der Leiste. Im Scope oben die letzten 48 Stunden stündlich (Mausrad zoomt, Ziehen verschiebt, Umschalt+Ziehen wählt einen Bereich, Doppelklick setzt zurück), darunter das letzte Jahr als Balken je Tag – Klick auf einen Tag zeigt ihn oben stündlich. Werte wie Name, Gateway, DNS, Domain, Lease-Zeit (mit dem Standard der Firewall), Warnschwelle und Server lassen sich im Scope direkt anklicken und ändern.
 
 ### DHCP-Server (Kea auf OPNsense)
 

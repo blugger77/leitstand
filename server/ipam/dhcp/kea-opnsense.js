@@ -96,7 +96,7 @@ export function createDriver(cfg, { requestJson }) {
         description: val(r.description)
       };
     });
-    return { scopes, reservations, enabled: val(general.enabled) === '1', interfaces: list(val(general.interfaces)) };
+    return { scopes, reservations, enabled: val(general.enabled) === '1', interfaces: list(val(general.interfaces)), defaultLease: Number(val(general.valid_lifetime)) || null };
   }
 
   const subnetBody = s => ({

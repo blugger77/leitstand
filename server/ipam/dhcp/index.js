@@ -343,7 +343,8 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       server: s.server_id ? db.prepare('SELECT name FROM integrations WHERE id = ?').get(s.server_id)?.name || '' : '',
       reservations: d.reservations.length,
       current: cur ? { at: cur.at, used: cur.used, size: cur.size, pct: pct(cur.used, cur.size) } : null,
-      peak24: peak(s.id, 24), peak7d: peak(s.id, 168), peak30d: peak(s.id, 720),
+      peak24: peak(s.id, 24), peak7d: peak(s.id, 168), peak30d: peak(s.id, 720), peakAll: peak(s.id, 24 * KEEP_DAYS),
+      since: db.prepare('SELECT MIN(hour) AS h FROM dhcp_usage WHERE scope_id = ?').get(s.id)?.h || null,
       spark: spark.map(p => ({ hour: p.hour, pct: p.pct })),
       sync: !s.server_id ? 'none' : !s.pushed ? 'new' : s.pushed === hash(d) ? 'ok' : 'changed',
       remote_id: s.remote_id || ''
@@ -359,7 +360,8 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   const configOf = row => (row.config_enc ? secrets.decrypt(row.config_enc) || {} : {});
   function servers() {
     return db.prepare('SELECT * FROM integrations ORDER BY id').all().filter(r => DRIVERS[r.kind] && configOf(r).dhcp)
-      .map(r => ({ id: r.id, name: r.name, kind: r.kind, space_id: r.space_id, driver: DRIVERS[r.kind].NAME, auto: !!configOf(r).dhcpAuto, autoState: autoState.get(r.id) || null }));
+      .map(r => ({ id: r.id, name: r.name, kind: r.kind, space_id: r.space_id, driver: DRIVERS[r.kind].NAME, auto: !!configOf(r).dhcpAuto, autoState: autoState.get(r.id) || null,
+        defaultLease: serverInfo.get(r.id)?.defaultLease ?? null }));
   }
 
   // ---------- Sofort übertragen ----------
@@ -368,6 +370,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   // im Plan gelöschte Scopes auf dem Server löschen. Scopes, die es nur auf dem Server gibt, bleiben unberührt.
   const pendingDeletes = [];
   const autoState = new Map();
+  const serverInfo = new Map(); // zuletzt vom Server gelesen (z. B. Standard-Lease-Zeit)
   let autoTimer = null;
   let autoRunning = false;
   function afterWrite() {
@@ -470,7 +473,8 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       detail: `nur auf dem Server: Pools ${x.pools.map(p => p.join('–')).join(', ') || '–'}, ${remote.reservations.filter(r => r.scope_remote_id === x.remote_id).length} Reservierungen`,
       remote: x, reservations: remote.reservations.filter(r => r.scope_remote_id === x.remote_id)
     }));
-    return { server: { id: row.id, name: row.name, driver: DRIVERS[row.kind].NAME }, enabled: remote.enabled, interfaces: remote.interfaces, ops, remoteOnly, at: nowIso() };
+    serverInfo.set(row.id, { defaultLease: remote.defaultLease ?? null, at: nowIso() });
+    return { server: { id: row.id, name: row.name, driver: DRIVERS[row.kind].NAME }, enabled: remote.enabled, defaultLease: remote.defaultLease ?? null, interfaces: remote.interfaces, ops, remoteOnly, at: nowIso() };
   }
 
   // Ausgewählte Änderungen zum Server übertragen
