@@ -446,6 +446,7 @@ function createView(host, opts) {
       model.access = data.access || null;
       model.links = new Map((data.links || []).map(l => [l.net_id, l]));
       model.dhcp = new Map((data.dhcp || []).map(x => [x.net_id, x]));
+      seenVersion = data.version ?? seenVersion;
       // Offene Abweichungen für die Marke am „Abgleich“ (nebenbei, blockiert nichts)
       api('GET', `${API}/sync`).then(r => { syncOpen = r.integrations.filter(i => spaceVisible(model.spaceById.get(i.space_id))).reduce((n, i) => n + i.open, 0); paintModes(); }).catch(() => {});
     } catch (err) {
@@ -1056,7 +1057,7 @@ function createView(host, opts) {
     h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, goToNet, when, ago,
     model: () => model, mode: () => mode, writable: n => writable(n), canWriteSpace: sp => writable(sp), scopeOfAddr: a => scopeOfAddr(a),
     spaceVisible: id => spaceVisible(model.spaceById.get(id))
-  })));
+  })).then(ui => { dhcpBusy = ui.isBusy; return ui; }));
   // Scope des Netzes bzw. des innersten Netzes mit Scope, in dem die Adresse liegt
   const scopeOfNet = node => (node?.kind === 'net' ? model.dhcp?.get(node.id) || null : null);
   function scopeOfAddr(a) {
@@ -3891,6 +3892,33 @@ function createView(host, opts) {
     instance = null;
     setNumberLocale('de-AT'); // übriger Leitstand ist deutsch
   }
+
+  // Automatisch aktualisieren: Änderungszähler alle 10 s abfragen (nur sichtbar und wenn nicht gerade bearbeitet wird)
+  let seenVersion = null;
+  let refreshing = false;
+  const busyNow = () => {
+    if (document.querySelector('.overlay .modal') || menu) return true;
+    const el = document.activeElement;
+    if (el && overlay.contains(el) && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return true;
+    if (overlay.querySelector('td.editing, .bulk-bar')) return true;
+    if (mode === 'dhcp' && dhcpUI && dhcpBusy()) return true;
+    if (mode === 'sync' && overlay.querySelector('.ipam-main.other .bulk-bar')) return true;
+    return false;
+  };
+  let dhcpBusy = () => false;
+  const poll = setInterval(async () => {
+    if (!overlay.isConnected) return clearInterval(poll);
+    if (document.hidden || refreshing || seenVersion === null) return;
+    let v;
+    try { v = (await api('GET', `${API}/version`)).v; } catch { return; }
+    if (v === seenVersion || busyNow()) return;
+    refreshing = true;
+    // Scrollstand behalten
+    const scrolls = [...overlay.querySelectorAll('.ipam-detail, .ipam-tree, .ipam-table-wrap')].map(el => el.scrollTop);
+    try { await reload(); } finally { refreshing = false; }
+    seenVersion = v > seenVersion ? v : seenVersion;
+    setTimeout(() => overlay.querySelectorAll('.ipam-detail, .ipam-tree, .ipam-table-wrap').forEach((el, i) => { if (scrolls[i]) el.scrollTop = scrolls[i]; }), 120);
+  }, 10000);
 
   reload().then(() => { if (query) search(query); tree.focus(); });
   return { search, close };

@@ -1664,5 +1664,16 @@ export default {
   '{0} liegt im dynamischen Pool.': '{0} is inside the dynamic pool.',
   'Diese Adresse: {0}': 'This address: {0}',
   'Auf diese Adresse:': 'To this address:',
-  'Fixe IP selbst wählen (leer = Vorschlag). Das Gerät bekommt sie beim nächsten Lease bzw. nach Trennen/Verbinden.': 'Choose the fixed IP yourself (empty = suggestion). The device gets it with its next lease or after reconnecting.'
+  'Fixe IP selbst wählen (leer = Vorschlag). Das Gerät bekommt sie beim nächsten Lease bzw. nach Trennen/Verbinden.': 'Choose the fixed IP yourself (empty = suggestion). The device gets it with its next lease or after reconnecting.',
+  'Gerät hat jetzt eine andere IP': 'Device now has a different IP',
+  'jetzt auf {0}': 'now on {0}',
+  'alter Lease noch aktiv': 'old lease still active',
+  'DHCP-Änderungen sofort übertragen (ohne Vorschau, wenige Sekunden nach jeder Änderung im Netzplan)': 'Push DHCP changes immediately (without preview, a few seconds after every change in the network plan)',
+  'alle 30 Sekunden': 'every 30 seconds',
+  'jede Minute': 'every minute',
+  'alle 2 Minuten': 'every 2 minutes',
+  'Sofort übertragen ist eingeschaltet – Änderungen gehen wenige Sekunden nach dem Speichern zur Firewall.': 'Immediate push is on – changes go to the firewall a few seconds after saving.',
+  'Zuletzt {0}: {1} übertragen.': 'Last {0}: {1} pushed.',
+  'Zuletzt {0} fehlgeschlagen: {1}': 'Last {0} failed: {1}',
+  'Server mit „sofort übertragen“ bekommen Änderungen automatisch, die anderen nur mit Vorschau.': 'Servers with “push immediately” get changes automatically, the others only with a preview.'
 };

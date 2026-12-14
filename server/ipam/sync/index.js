@@ -14,7 +14,7 @@ import { T } from '../i18n.js';
 
 const PROVIDERS = { opnsense, unifi, dns };
 const DAY = 24 * 3600 * 1000;
-const TICK = 30 * 1000;
+const TICK = 10 * 1000; // feiner Takt, damit auch „alle 30 Sekunden“ pünktlich läuft
 
 export const SYNC_SCHEMA = `
   CREATE TABLE IF NOT EXISTS integrations (
@@ -93,7 +93,8 @@ export const FINDINGS = {
   stale: { label: 'Lange nicht mehr gesehen' },
   no_net: { label: 'Gesehen, aber kein passendes Netz im Plan' },
   net_missing: { label: 'Netz fehlt im Plan', auto: true },
-  net_vlan: { label: 'VLAN des Netzes fehlt/weicht ab', overwrite: true, field: 'vlan' }
+  net_vlan: { label: 'VLAN des Netzes fehlt/weicht ab', overwrite: true, field: 'vlan' },
+  mac_moved: { label: 'Gerät hat jetzt eine andere IP', auto: true }
 };
 const ATTRS = ['hostname', 'mac', 'status', 'vlan'];
 
@@ -126,7 +127,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const def = base.sources?.[k] || d.defaults;
       const v = raw?.sources?.[k] || {};
       s.sources[k] = {
-        every: Number.isInteger(Number(v.every ?? def.every)) ? Math.max(0, Math.min(10080, Number(v.every ?? def.every))) : def.every,
+        // Minuten; 0,5 = alle 30 Sekunden
+        every: (() => { const n = Number(v.every ?? def.every); return n === 0.5 || (Number.isInteger(n) && n >= 0) ? Math.min(10080, n) : def.every; })(),
         mode: MODES.includes(v.mode ?? def.mode) ? (v.mode ?? def.mode) : 'manual'
       };
     }
@@ -380,6 +382,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const auto = findings(row.id).filter(f => {
         if (f.ignored) return false;
         const def = FINDINGS[f.type];
+        if (f.type === 'mac_moved' && !f.autoOk) return false;
         if (def.auto) {
           const srcs = f.type === 'new_address' ? f.sources : [f.src];
           return srcs.some(x => fetched.has(x) && ['auto', 'overwrite'].includes(modeOf(x)));
@@ -398,8 +401,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       running.delete(row.id);
       db.prepare('UPDATE integrations SET state = ? WHERE id = ?').run(JSON.stringify(state), row.id);
       // z. B. DHCP-Auslastung aus den frischen Leases berechnen
-      if (onFetched && list.includes('leases')) {
-        try { onFetched(row.space_id); } catch (err) { logger.warn?.(`[ipam] Nach dem Abruf: ${err.message}`); }
+      if (onFetched) {
+        try { onFetched(row.space_id, list); } catch (err) { logger.warn?.(`[ipam] Nach dem Abruf: ${err.message}`); }
       }
     }
   }
@@ -484,6 +487,10 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     const add = f => out.push({ ...f, label: FINDINGS[f.type].label, ignored: ignored.has(f.key) });
     const netAt = db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey <= ? AND ekey >= ? ORDER BY prefix DESC LIMIT 1');
     const addrAt = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?');
+    // Segment einer Adresse: das Netz mit DHCP-Scope (falls vorhanden), sonst das innerste Netz
+    const scopeNetAt = db.prepare(`SELECT n.* FROM nets n JOIN dhcp_scopes d ON d.net_id = n.id
+      WHERE n.space_id = ? AND n.family = ? AND n.skey <= ? AND n.ekey >= ? ORDER BY n.prefix DESC LIMIT 1`);
+    const segAt = (space, fam, skey) => scopeNetAt.get(space, fam, skey, skey) || netAt.get(space, fam, skey, skey);
 
     // Beobachtungen je Adresse zusammenfassen; je Attribut gilt die Quelle mit dem höchsten Vorrang –
     // über alle Integrationen des Bereichs („<integration>:<quelle>“, dazu „manual“)
@@ -511,6 +518,19 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const win = !owner || rank(attr, keyOfSrc(src)) <= rank(attr, owner);
       return { owner, wins: win, other: !win && owner !== 'manual' && !owner.startsWith(`${row.id}:`) };
     };
+    const hexOf = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+    const sameMac = db.prepare("SELECT address, family, skey, mac, dhcp_res FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND mac != ''");
+    const st = json(row.state, {});
+    const arpNow = (fam, skey) => (byAddr.get(`${fam}:${skey}`) || []).some(o => p.SOURCES[o.source]?.usage && !p.SOURCES[o.source]?.dhcp
+      && st.sources?.[o.source]?.ok && o.last_seen >= st.sources[o.source].at);
+    const macElsewhere = (net, macValue, address, obs) => {
+      const h = hexOf(macValue);
+      const others = sameMac.all(row.space_id, net.family, net.skey, net.ekey).filter(x => x.address !== address && hexOf(x.mac) === h);
+      if (!others.length) return false;
+      // Reservierung vorhanden, oder das Gerät antwortet gerade (ARP) unter der anderen Adresse und hier gibt es nur den Lease
+      const onlyLease = !obs.some(o => p.SOURCES[o.source]?.usage && !p.SOURCES[o.source]?.dhcp);
+      return others.some(x => x.dhcp_res) || (onlyLease && others.some(x => arpNow(x.family, x.skey)));
+    };
     for (const obs of byAddr.values()) {
       const o0 = obs[0];
       const use = obs.filter(o => usage(o.source));
@@ -534,9 +554,18 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       if (!addr) {
         if (!inUseNow) continue; // nur Hostnamen (z. B. DNS) oder lange nicht gesehen: nichts anlegen
         const net = netAt.get(row.space_id, m.family, m.skey, m.skey);
+        // Alter Lease eines Geräts, das im Netz schon unter einer anderen Adresse geführt wird (Reservierung,
+        // oder nur noch der DHCP-Lease ohne ARP) – nicht wieder anlegen
+        const seg = net ? segAt(row.space_id, m.family, m.skey) : null;
+        if (seg && mac.value && macElsewhere(seg, mac.value, m.address, obs)) continue;
         if (net) add({ ...base, type: 'new_address', key: `new_address|${m.address}`, net: `${net.network}/${net.prefix}`, net_id: net.id });
         else add({ ...base, type: 'no_net', key: `no_net|${m.address}` });
         continue;
+      }
+      // Alter Lease eines umgezogenen Geräts: nichts wieder befüllen (das erledigt „Gerät hat jetzt eine andere IP“)
+      if (mac.value && !addr.dhcp_res) {
+        const seg = segAt(row.space_id, m.family, m.skey);
+        if (seg && macElsewhere(seg, mac.value, m.address, obs)) continue;
       }
       const plan = { id: addr.id, hostname: addr.hostname, mac: addr.mac, status: addr.status };
       const b = { ...base, plan, addr_id: addr.id };
@@ -560,6 +589,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       else if (host.value && addr.hostname && host.value !== addr.hostname
         && (firstLabel(host.value) !== firstLabel(addr.hostname) || p.SOURCES[host.src]?.exactName)) diff('host_diff', 'hostname', 'hostname', host.src, host.value);
     }
+    // Eine MAC gehört je Netz zu einer IP: Gerät hat die Adresse gewechselt (z. B. neue Reservierung) → alter Eintrag ist überholt
+    macMoves(row, add, segAt);
     // Netze (Interfaces bzw. UniFi-Netze)
     const netSrc = Object.entries(p.SOURCES).find(([, d]) => d.type === 'nets')?.[0] || 'interfaces';
     for (const on of db.prepare('SELECT * FROM observed_nets WHERE integration_id = ?').all(row.id)) {
@@ -573,6 +604,58 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       }
     }
     return out;
+  }
+
+  // Gleiche MAC an mehreren Adressen desselben Netzes. Maßgeblich ist die Adresse, unter der das Gerät jetzt
+  // gesehen wird (im letzten Abruf): eine Reservierung vor ARP vor dem jüngsten Lease. Die anderen sind überholt.
+  // Automatisch bereinigt wird nur, wenn das sicher ist: die Reservierung ist in Benutzung oder der alte Eintrag
+  // wird gar nicht mehr gesehen – und er ist nicht von Hand gepflegt (aus dem Abgleich angelegt oder Status DHCP).
+  function macMoves(row, add, segAt) {
+    const p = providerOf(row.kind);
+    const state = json(row.state, {});
+    const hex = m => String(m || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+    const obsAt = db.prepare('SELECT * FROM observations WHERE integration_id = ? AND family = ? AND skey = ?');
+    const groups = new Map();
+    for (const a of db.prepare("SELECT * FROM addresses WHERE space_id = ? AND mac != ''").all(row.space_id)) {
+      const h = hex(a.mac);
+      if (h.length !== 12) continue;
+      const net = segAt(row.space_id, a.family, a.skey);
+      if (!net) continue;
+      const k = `${net.id}|${h}`;
+      (groups.get(k) || groups.set(k, []).get(k)).push(a);
+    }
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      const info = list.map(a => {
+        const obs = obsAt.all(row.id, a.family, a.skey).filter(o => p.SOURCES[o.source]?.usage);
+        // „jetzt“ = im letzten erfolgreichen Abruf der Quelle dabei
+        const now = obs.filter(o => state.sources?.[o.source]?.ok && o.last_seen >= state.sources[o.source].at);
+        return {
+          a, now, current: now.length > 0, arp: now.some(o => !p.SOURCES[o.source]?.dhcp),
+          first: obs.reduce((x, o) => (!x || o.first_seen < x ? o.first_seen : x), ''),
+          last: obs.reduce((x, o) => (o.last_seen > x ? o.last_seen : x), '')
+        };
+      });
+      const cur = info.filter(x => x.current);
+      if (!cur.length) continue;
+      const winner = cur.find(x => x.a.dhcp_res) || (cur.length === 1 ? cur[0] : null)
+        || cur.filter(x => x.arp).sort((x, y) => (y.first > x.first ? 1 : -1))[0] || [...cur].sort((x, y) => (y.first > x.first ? 1 : -1))[0];
+      if (!winner) continue;
+      for (const x of info.filter(y => y !== winner && !y.a.dhcp_res)) {
+        let tags;
+        try { tags = JSON.parse(x.a.field_src || '{}'); } catch { tags = {}; }
+        const fromSync = !!x.a.origin_id || x.a.status === 'dhcp' || !!tags.status;
+        const safe = (winner.a.dhcp_res && winner.current) || !x.current;
+        const src = winner.now[0]?.source || '';
+        add({
+          type: 'mac_moved', key: `mac_moved|${x.a.address}|${winner.a.address}`, address: x.a.address, family: x.a.family, addr_id: x.a.id,
+          sources: [...new Set(winner.now.map(o => o.source))], src, autoOk: fromSync && safe,
+          plan: { id: x.a.id, hostname: x.a.hostname, mac: x.a.mac, status: x.a.status },
+          seen: { mac: winner.a.mac, hostname: winner.a.hostname, last_seen: winner.last, moved_to: winner.a.address, still: x.current, src: {} },
+          remove: !!x.a.origin_id && !x.a.description
+        });
+      }
+    }
   }
 
   // Ausgewählte Abweichungen in den Plan übernehmen – eine Aktion im Rückgängig-Verlauf
@@ -600,6 +683,11 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
               __srcInt: row.id, __src: { name: f.src, vlan_id: f.seen.vlan ? f.src : '', gateway: f.seen.gateway ? f.src : '', status: f.src }
             });
             db.prepare('UPDATE nets SET origin_id = ? WHERE id = ?').run(row.id, net.id);
+          } else if (f.type === 'mac_moved') {
+            // Überholt: von der Integration angelegt und ohne Beschreibung → löschen, sonst frei und ohne MAC/Hostname
+            const cur = requireAddress(f.addr_id);
+            if (f.remove) store.removeAddress(cur.id);
+            else applyAddress(cur, { status: 'free', mac: '', hostname: '', __sync: true, __srcInt: row.id, __src: {} });
           } else if (f.type === 'net_vlan') {
             applyUpdate(requireNet(f.net_id), { vlan_id: f.seen.vlan, __sync: true, __srcInt: row.id, __src: { vlan_id: f.src } });
           } else {

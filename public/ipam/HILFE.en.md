@@ -270,7 +270,7 @@ The network plan can look at an OPNsense firewall to see what is really going on
 | NDP table | the same for IPv6 |
 | Interface networks | networks and VLAN tags of the firewall interfaces |
 
-- **Interval:** manual only, every 5/15/30 minutes, hourly, every 6 hours or daily.
+- **Interval:** manual only, every 30 seconds, every minute, every 2/5/15/30 minutes, hourly, every 6 hours or daily. The view refreshes by itself (checked every 10 seconds) as soon as something changed – not while you are editing.
 - **Differences:** “apply automatically” or “report only”.
 
 The secret is stored encrypted and never sent to the browser.
@@ -366,6 +366,14 @@ From the DHCP leases of the sync (OPNsense “DHCP leases”, e.g. every 5 minut
 - The server appears on the left: comparison plan ↔ Kea. **Plan → server**: select creates/updates and **push** (Kea reloads afterwards). **Only on the server**: leave as is, import into the plan or delete on the server.
 - Options (router, DNS, domain) come from the plan; automatic collection of firewall values is turned off for pushed scopes.
 - More DHCP servers (e.g. Microsoft DHCP) can be added later as separate drivers.
+
+### Push immediately
+
+In the OPNsense integration also enable **Push DHCP changes immediately**: every change to scopes and reservations (undo included) goes to the firewall a few seconds after saving, without a preview. A scope deleted in the plan is deleted on Kea too; scopes that exist only on the firewall are left alone. Result and errors are shown in the server view.
+
+### Device now has a different IP
+
+A MAC belongs to one IP per network. If a device changed its address (e.g. after a new reservation), the sync reports the old entry as **Device now has a different IP**. What counts is the address the device is currently seen at – a reservation before ARP before the newest lease. **Clean up** frees the old entry (without MAC/hostname) or deletes it if the sync created it. This happens automatically when the source is set to “Add new”, the old entry comes from the sync (e.g. status DHCP) and the new reservation is already in use. The old lease does not recreate the entry afterwards.
 
 ### From ISC DHCPv4 to Kea
 

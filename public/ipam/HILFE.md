@@ -268,7 +268,7 @@ Der Netzplan kann bei einer OPNsense-Firewall nachsehen, was im Netz wirklich lo
 | NDP-Tabelle | dasselbe für IPv6 |
 | Interface-Netze | Netze und VLAN-Tags der Firewall-Interfaces |
 
-- **Intervall:** nur manuell, alle 5/15/30 Minuten, stündlich, alle 6 Stunden oder täglich.
+- **Intervall:** nur manuell, alle 30 Sekunden, jede Minute, alle 2/5/15/30 Minuten, stündlich, alle 6 Stunden oder täglich. Die Ansicht aktualisiert sich von selbst (alle 10 Sekunden geprüft), sobald sich etwas geändert hat – nicht während du etwas bearbeitest.
 - **Abweichungen:** „nur melden“, „Neues übernehmen“ (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze) oder **„Neues + überschreiben“** – dann werden auch bestehende Werte automatisch geändert, ohne dass du sie auswählen und übernehmen musst.
 - **Vorrang je Attribut** (Hostname, MAC, Status, VLAN): eine Reihe wie `Manuell › DHCP › ARP › NDP`, mit den Pfeilen umzustellen. Links gewinnt: liefern mehrere Quellen einen Wert, gilt die vorderste. Steht „Manuell“ vor einer Quelle, überschreibt diese nie, was du selbst eingetragen hast; steht die Quelle davor, darf sie es. Beispiel: `ARP › DHCP › Manuell` für die MAC – die Firewall weiß es am besten.
 - In der Liste der Abweichungen zeigt eine kleine Zeile, wer laut Vorrang gewinnt (grün = wird bei „überschreiben“ automatisch geändert, gelb = dein Wert bleibt).
@@ -371,6 +371,14 @@ Aus den DHCP-Leases des Abgleichs (OPNsense „DHCP-Leases“, z. B. alle 5 Minu
 - Links erscheint der Server: Vergleich Plan ↔ Kea. **Plan → Server**: anlegen/ändern auswählen und **übertragen** (danach lädt Kea neu). **Nur auf dem Server**: so lassen, in den Plan übernehmen oder auf dem Server löschen.
 - Optionen (Router, DNS, Domain) kommen aus dem Plan; die automatische Übernahme der Firewall-Werte wird für übertragene Scopes abgeschaltet.
 - Weitere DHCP-Server (z. B. Microsoft DHCP) können später als eigene Treiber dazukommen.
+
+### Sofort übertragen
+
+In der OPNsense-Integration zusätzlich **DHCP-Änderungen sofort übertragen** einschalten: Jede Änderung an Scopes und Reservierungen (auch Rückgängig) geht wenige Sekunden nach dem Speichern ohne Vorschau zur Firewall. Ein im Plan gelöschter Scope wird auch auf Kea gelöscht; Scopes, die es nur auf der Firewall gibt, bleiben unberührt. Ergebnis und Fehler stehen in der Server-Ansicht.
+
+### Gerät hat jetzt eine andere IP
+
+Eine MAC gehört je Netz zu einer IP. Hat ein Gerät die Adresse gewechselt (z. B. nach einer neuen Reservierung), meldet der Abgleich den alten Eintrag als **Gerät hat jetzt eine andere IP**. Maßgeblich ist die Adresse, unter der das Gerät gerade gesehen wird – eine Reservierung vor ARP vor dem jüngsten Lease. **Bereinigen** gibt den alten Eintrag frei (ohne MAC/Hostname) bzw. löscht ihn, wenn ihn der Abgleich angelegt hat. Automatisch passiert das, wenn die Quelle auf „Neues übernehmen“ steht, der alte Eintrag aus dem Abgleich stammt (z. B. Status DHCP) und die neue Reservierung schon benutzt wird. Der alte Lease legt den Eintrag danach nicht wieder an.
 
 ### Von ISC DHCPv4 zu Kea
 

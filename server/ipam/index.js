@@ -140,8 +140,15 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const templates = createTemplates(db, store);
   const checks = createChecks(db, store, journal);
   const registry = createRegistry(db, store);
-  const dhcp = createDhcp({ db, store, journal, secrets, http, logger });
-  const sync = createSync({ db, store, journal, checks, secrets, http, logger, onFetched: spaceId => dhcp.updateUsage(spaceId) });
+  // Änderungszähler: die Oberfläche fragt ihn regelmäßig ab und lädt neu, wenn sich etwas getan hat
+  // (eigene Änderungen, andere Benutzer, Abgleich im Hintergrund, DHCP-Übertragung)
+  let version = Date.now();
+  const bump = () => { version++; };
+  const dhcp = createDhcp({ db, store, journal, secrets, http, logger, onChange: bump });
+  const sync = createSync({
+    db, store, journal, checks, secrets, http, logger,
+    onFetched: (spaceId, sources) => { if (sources.includes('leases')) dhcp.updateUsage(spaceId); bump(); }
+  });
   sync.start();
   const acl = createAccess(db);
   journal.setScoper(id => acl.scopesOfBatch(id));
@@ -180,6 +187,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
           return r;
         })
         : fn(req)));
+      if (req.method !== 'GET') { bump(); dhcp.afterWrite(); }
       res.json(result ?? { ok: true });
     } catch (err) {
       if (err instanceof AccessError) return res.status(403).json({ error: translate(err.msg, langOf(req)) });
@@ -191,7 +199,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // Länger laufende Prüfungen (Ping/DNS) – asynchron, Ergebnisse werden nicht ins Rückgängig-Journal geschrieben
   const slow = fn => async (req, res) => {
     try {
-      res.json(await fn(req));
+      const result = await fn(req);
+      if (req.method !== 'GET') bump();
+      res.json(result);
     } catch (err) {
       if (err instanceof AccessError) return res.status(403).json({ error: translate(err.msg, langOf(req)) });
       if (isUserError(err)) return res.status(400).json({ error: translate(err.msg ?? err.message, langOf(req)) });
@@ -220,11 +230,12 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   }
 
   // Alles auf einmal – beschränkt auf das, was der Benutzer sehen darf
+  router.get('/version', (req, res) => res.json({ v: version }));
   router.get('/', read(req => {
     const acc = accOf(req);
     const d = acl.filterDump(acc, { ...store.dump(), ...registry.dump(), seen: sync.seen() });
     const dhcpScopes = dhcp.list().filter(x => acl.readScope(acc, acl.scopeOfNet(x.net_id)));
-    return { ...d, dhcp: dhcpScopes, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    return { ...d, version, dhcp: dhcpScopes, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
   }));
 
   // Standorte, VRFs, eigene Felder

@@ -481,6 +481,9 @@ export function createDhcpUI(ctx) {
     });
     const out = [
       h('div', { class: 'muted small' }, t('Kea {0} · Interfaces: {1} · verglichen {2}', d.enabled ? t('aktiv') : t('aus'), d.interfaces.join(', ') || '–', ago(d.at))),
+      sv.auto ? h('div', { class: `dhcp-msg ${sv.autoState && !sv.autoState.ok ? 'err' : 'ok'}` },
+        t('Sofort übertragen ist eingeschaltet – Änderungen gehen wenige Sekunden nach dem Speichern zur Firewall.'),
+        sv.autoState ? ` ${sv.autoState.ok ? t('Zuletzt {0}: {1} übertragen.', ago(sv.autoState.at), sv.autoState.applied) : t('Zuletzt {0} fehlgeschlagen: {1}', ago(sv.autoState.at), t(sv.autoState.error))}` : '') : null,
       d.enabled ? null : h('div', { class: 'dhcp-msg warn' }, t('Kea ist auf der Firewall noch nicht aktiviert. Übertragen geht trotzdem; einschalten unter Dienste › Kea DHCP › Kea DHCPv4 (Interfaces wählen) – erst nachdem ISC auf diesen Interfaces aus ist.')),
       h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Plan → Server ({0})', pushTable.length)), h('span', { class: 'tb-space' }),
         pushTable.length ? h('button', { class: 'btn small-btn primary', onclick: () => doPush([...push]) }, t('Ausgewählte übertragen …')) : null),
@@ -616,7 +619,7 @@ export function createDhcpUI(ctx) {
         item('overview', t('Scopes'), all.length, 'mdi-ip-network-outline'),
         ...servers().map(sv => item(`srv:${sv.id}`, sv.name, pending(sv.id), 'mdi-server-network', t('{0} – offene Scopes: {1}', sv.driver, pending(sv.id) || 0))),
         item('import', t('Aus OPNsense (ISC) übernehmen'), null, 'mdi-file-import-outline')),
-      h('div', { class: 'muted small reg-hint' }, servers().length ? t('Übertragen wird nie automatisch – immer mit Vorschau.') : t('DHCP-Server: in der OPNsense-Integration (Abgleich) „DHCP mit Kea verwalten“ einschalten.')));
+      h('div', { class: 'muted small reg-hint' }, servers().some(sv => sv.auto) ? t('Server mit „sofort übertragen“ bekommen Änderungen automatisch, die anderen nur mit Vorschau.') : servers().length ? t('Übertragen wird nie automatisch – immer mit Vorschau.') : t('DHCP-Server: in der OPNsense-Integration (Abgleich) „DHCP mit Kea verwalten“ einschalten.')));
     let main;
     if (section.startsWith('s:')) main = scopeView(all.find(s => `s:${s.id}` === section));
     else if (section.startsWith('srv:')) main = serverView(servers().find(sv => `srv:${sv.id}` === section));
@@ -647,7 +650,10 @@ export function createDhcpUI(ctx) {
   }
 
   return {
-    render: el => { container = el; el.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Lade …'))); refresh(); },
+    // Neu zeichnen ohne „Lade …“, wenn schon etwas da ist (automatisches Aktualisieren)
+    render: el => { if (container !== el || !el.childElementCount) el.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Lade …'))); container = el; refresh(); },
+    // Nicht automatisch neu laden, solange ein Vergleich oder Import offen ist (Auswahl ginge verloren)
+    isBusy: () => section === 'import' || section.startsWith('srv:'),
     openScope: id => { section = `s:${id}`; },
     scopeDialog: (net, s) => load().then(() => scopeDialog(net, s)),
     reserveDialog: addrs => reserveDialog(addrs),

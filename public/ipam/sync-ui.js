@@ -4,7 +4,7 @@ import { t } from './i18n.js';
 // Wird erst geladen, wenn die Ansicht „Abgleich“ geöffnet wird.
 
 const SECTION_KEY = 'leitstand.ipam.sync';
-const EVERY = () => [[0, t('nur manuell')], [5, t('alle 5 Minuten')], [15, t('alle 15 Minuten')], [30, t('alle 30 Minuten')], [60, t('stündlich')], [360, t('alle 6 Stunden')], [1440, t('täglich')]];
+const EVERY = () => [[0, t('nur manuell')], [0.5, t('alle 30 Sekunden')], [1, t('jede Minute')], [2, t('alle 2 Minuten')], [5, t('alle 5 Minuten')], [15, t('alle 15 Minuten')], [30, t('alle 30 Minuten')], [60, t('stündlich')], [360, t('alle 6 Stunden')], [1440, t('täglich')]];
 const SCHED_EVERY = () => [[15, t('alle 15 Minuten')], [30, t('alle 30 Minuten')], [60, t('stündlich')], [180, t('alle 3 Stunden')], [360, t('alle 6 Stunden')], [720, t('alle 12 Stunden')], [1440, t('täglich')], [10080, t('wöchentlich')]];
 const MODES = () => [['manual', t('nur melden')], ['auto', t('Neues übernehmen')], ['overwrite', t('Neues + überschreiben')]];
 const KIND_ICONS = { opnsense: 'mdi-wall-fire', unifi: 'mdi-access-point-network', dns: 'mdi-dns-outline' };
@@ -386,7 +386,9 @@ export function createSyncUI(ctx) {
         if (n) goToNet(n);
       }
     };
-    const seenText = f => [f.seen.hostname, f.seen.mac, f.seen.iface, f.seen.vlan ? `VLAN ${f.seen.vlan}` : '', f.seen.fixed ? 'fest' : ''].filter(Boolean).join(' · ');
+    const seenText = f => (f.type === 'mac_moved'
+      ? [t('jetzt auf {0}', f.seen.moved_to), f.seen.mac, f.seen.still ? t('alter Lease noch aktiv') : ''].filter(Boolean).join(' · ')
+      : [f.seen.hostname, f.seen.mac, f.seen.iface, f.seen.vlan ? `VLAN ${f.seen.vlan}` : '', f.seen.fixed ? 'fest' : ''].filter(Boolean).join(' · '));
     const planText = f => (f.plan ? [f.plan.hostname, f.plan.mac, f.plan.status ? ({ used: t('belegt'), dhcp: 'DHCP', reserved: t('reserviert'), free: t('frei') }[f.plan.status] || f.plan.status) : '', f.plan.vlan_id ? `VLAN ${f.plan.vlan_id}` : ''].filter(Boolean).join(' · ') : (f.net ? t('in {0}', f.net) : '–'));
     const allBox = h('input', {
       type: 'checkbox', checked: visible.length > 0 && visible.every(f => picked.has(f.key)),
@@ -437,7 +439,7 @@ export function createSyncUI(ctx) {
                 f.wins ? `${me} › ${other}` : `${other} › ${me}`);
             })() : null),
           h('td', { class: 'nowrap' },
-            f.type === 'no_net' ? h('span', { class: 'muted small', title: t('Erst ein passendes Netz anlegen (z. B. über „Interface-Netz fehlt“)') }, t('kein Netz')) : h('button', { class: 'btn small-btn', onclick: () => apply([f.key]) }, f.type === 'stale' ? t('Als frei markieren') : t('Übernehmen')),
+            f.type === 'no_net' ? h('span', { class: 'muted small', title: t('Erst ein passendes Netz anlegen (z. B. über „Interface-Netz fehlt“)') }, t('kein Netz')) : h('button', { class: 'btn small-btn', onclick: () => apply([f.key]) }, f.type === 'stale' ? t('Als frei markieren') : f.type === 'mac_moved' ? t('Bereinigen') : t('Übernehmen')),
             h('button', { class: 'btn small-btn', onclick: () => ignore([f.key], !f.ignored) }, f.ignored ? t('Wieder zeigen') : t('Ignorieren')),
             f.addr_id && ctx.canReserve(f.addr_id) ? h('button', { class: 'btn small-btn', title: t('Als DHCP-Reservierung eintragen (IP, MAC, Hostname aus dem Plan)'), onclick: () => ctx.reserve(f.addr_id) }, t('Reservieren')) : null))))))
         : h('div', { class: 'ipam-empty muted' }, findings.length ? t('Nichts in dieser Auswahl.') : t('Keine Abweichungen – Plan und Wirklichkeit stimmen überein.')));
@@ -475,7 +477,7 @@ export function createSyncUI(ctx) {
   }
 
   return {
-    render: el => { container = el; el.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Lade …'))); refresh(); },
+    render: el => { if (container !== el || !el.childElementCount) el.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Lade …'))); container = el; refresh(); },
     scheduleDialog: (s, preset) => load().then(() => scheduleDialog(s, preset))
   };
 }

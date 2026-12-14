@@ -19,7 +19,8 @@ export const FIELDS = [
   { key: 'key', label: 'API-Key', secret: true, required: true },
   { key: 'secret', label: 'API-Secret', secret: true, required: true },
   { key: 'insecure', label: 'Zertifikat nicht prüfen (selbst signiert)', type: 'checkbox' },
-  { key: 'dhcp', label: 'DHCP mit Kea verwalten (Scopes und Reservierungen aus dem Netzplan übertragen – braucht Schreibrechte für „Services: Kea DHCP“)', type: 'checkbox' }
+  { key: 'dhcp', label: 'DHCP mit Kea verwalten (Scopes und Reservierungen aus dem Netzplan übertragen – braucht Schreibrechte für „Services: Kea DHCP“)', type: 'checkbox' },
+  { key: 'dhcpAuto', label: 'DHCP-Änderungen sofort übertragen (ohne Vorschau, wenige Sekunden nach jeder Änderung im Netzplan)', type: 'checkbox' }
 ];
 
 export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll.';

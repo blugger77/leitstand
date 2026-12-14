@@ -52,7 +52,9 @@ const nowIso = () => new Date().toISOString();
 const v4 = ip => { const a = parseAddr(String(ip || '').trim()); return a && a.fam.v === 4 ? a : null; };
 const ipList = v => (Array.isArray(v) ? v : String(v || '').split(/[\s,;]+/)).map(s => String(s).trim()).filter(Boolean);
 
-export function createDhcp({ db, store, journal, secrets, http, logger = console }) {
+const AUTO_DELAY = 3000; // Änderungen kurz sammeln (z. B. mehrere Reservierungen hintereinander)
+
+export function createDhcp({ db, store, journal, secrets, http, logger = console, onChange = () => {} }) {
   const { fail } = store.internal;
   const note = (a, d) => store.note(a, d);
 
@@ -141,6 +143,8 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   function remove(id) {
     const s = requireScope(id);
     const net = netRow(s.net_id);
+    // Bei „sofort übertragen“ auch auf dem Server löschen (nach dem Speichern, siehe autoPush)
+    if (s.server_id && s.remote_id) pendingDeletes.push({ server_id: s.server_id, remote_id: s.remote_id });
     if (net) db.prepare('UPDATE addresses SET dhcp_res = 0 WHERE space_id = ? AND family = 4 AND skey >= ? AND skey <= ? AND dhcp_res = 1').run(net.space_id, net.skey, net.ekey);
     db.prepare('DELETE FROM dhcp_scopes WHERE id = ?').run(s.id);
     db.prepare('DELETE FROM dhcp_current WHERE scope_id = ?').run(s.id);
@@ -355,7 +359,46 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   const configOf = row => (row.config_enc ? secrets.decrypt(row.config_enc) || {} : {});
   function servers() {
     return db.prepare('SELECT * FROM integrations ORDER BY id').all().filter(r => DRIVERS[r.kind] && configOf(r).dhcp)
-      .map(r => ({ id: r.id, name: r.name, kind: r.kind, space_id: r.space_id, driver: DRIVERS[r.kind].NAME }));
+      .map(r => ({ id: r.id, name: r.name, kind: r.kind, space_id: r.space_id, driver: DRIVERS[r.kind].NAME, auto: !!configOf(r).dhcpAuto, autoState: autoState.get(r.id) || null }));
+  }
+
+  // ---------- Sofort übertragen ----------
+  // Nach jeder Änderung im Netzplan (gebündelt, wenige Sekunden später): bei Servern mit „sofort übertragen“
+  // alles Offene übertragen – Scopes und Reservierungen anlegen/ändern, im Plan entfernte Reservierungen und
+  // im Plan gelöschte Scopes auf dem Server löschen. Scopes, die es nur auf dem Server gibt, bleiben unberührt.
+  const pendingDeletes = [];
+  const autoState = new Map();
+  let autoTimer = null;
+  let autoRunning = false;
+  function afterWrite() {
+    if (!servers().some(sv => sv.auto)) { pendingDeletes.length = 0; return; }
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(runAuto, AUTO_DELAY);
+    autoTimer.unref?.();
+  }
+  async function runAuto() {
+    if (autoRunning) { afterWrite(); return; }
+    autoRunning = true;
+    try {
+      const dels = pendingDeletes.splice(0);
+      for (const sv of servers().filter(x => x.auto)) {
+        try {
+          const d = await diff(sv.id);
+          // gelöschte Scopes: nur wenn der Plan diesen Server-Scope nicht (wieder) führt, z. B. nach Rückgängig
+          const delKeys = d.remoteOnly.filter(o => dels.some(x => x.server_id === sv.id && x.remote_id === o.remote_id)).map(o => o.key);
+          const keys = [...d.ops.map(o => o.key), ...delKeys];
+          if (!keys.length) continue;
+          const r = await push(sv.id, keys);
+          autoState.set(sv.id, { at: nowIso(), ok: true, applied: r.applied, open: r.open });
+        } catch (err) {
+          autoState.set(sv.id, { at: nowIso(), ok: false, error: err.msg ? String(err.msg.key ?? err.msg) : err.message });
+          logger.warn?.(`Netzplan: DHCP sofort übertragen (${sv.name}): ${err.message || err.msg}`);
+        }
+      }
+      onChange();
+    } finally {
+      autoRunning = false;
+    }
   }
   function driverOf(serverId) {
     const row = db.prepare('SELECT * FROM integrations WHERE id = ?').get(Number(serverId)) || fail(T('DHCP-Server nicht gefunden'));
@@ -435,6 +478,10 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     const want = new Set(keys || []);
     const d = await diff(serverId);
     const ops = [...d.ops, ...d.remoteOnly].filter(o => want.has(o.key));
+    // Scope nur auf dem Server löschen: seine Reservierungen zuerst
+    for (const o of ops.filter(x => x.key.startsWith('remote:'))) {
+      for (const r of o.reservations || []) if (!ops.some(x => x.remote_id === r.remote_id)) ops.push({ key: `resdel:${r.remote_id}`, what: 'reservation', op: 'delete', remote_id: r.remote_id, label: `${r.ip} · ${r.mac}` });
+    }
     if (!ops.length) fail(T('Nichts ausgewählt'));
     const { driver } = driverOf(serverId);
     // Reservierungen in neuen Scopes brauchen deren UUID – der Treiber ordnet sie über das Netz zu
@@ -597,7 +644,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   }
 
   return {
-    list, create, update, remove, suggest, reserve, unreserve, setReservation, updateUsage, series, servers, diff, push, pull, importIsc,
+    list, create, update, remove, suggest, reserve, unreserve, setReservation, afterWrite, updateUsage, series, servers, diff, push, pull, importIsc,
     scopeNet: id => requireScope(id).net_id
   };
 }
