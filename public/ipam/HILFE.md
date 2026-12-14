@@ -288,6 +288,8 @@ API-Key und Secret werden verschlüsselt gespeichert und nie an den Browser gesc
 | Feste IPs | bekannte Clients mit fester IP-Zuweisung, auch wenn offline (nur Name und MAC) |
 | Netze | Netze und VLANs aus den UniFi-Einstellungen |
 
+**Filter** (bei jeder Integration): **Nur private Adressen übernehmen** ignoriert öffentliche IPs (z. B. Geräte im WAN-Netz/-VLAN, die über einen UniFi-Switch laufen); **Diese Netze/Interfaces ignorieren** lässt ganze UniFi-Netze bzw. OPNsense-Interfaces aus (Namen wie in der Spalte „Gesehen“).
+
 ### DNS
 
 **DNS anbinden …**: ein oder zwei DNS-Server (IP, optional mit Port wie `192.168.1.1:5353`). Für jede **eingetragene** Adresse des Bereichs wird der Name per Reverse-Lookup (PTR) nachgeschlagen; der zweite Server springt ein, wenn der erste nicht antwortet. Optionen: **Domain abschneiden** (`nas.home.lan` → `nas`) und **ersten Buchstaben groß** (`nas` → `Nas`). DNS liefert nur Hostnamen – es legt keine Adressen an und ändert keinen Status.

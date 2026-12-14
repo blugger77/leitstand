@@ -70,13 +70,16 @@ export function createSyncUI(ctx) {
     });
     const stale = input(String(settings.staleDays ?? 30), { type: 'number', min: 1, max: 3650 });
     const autoFree = h('input', { type: 'checkbox', checked: !!settings.autoFree });
+    const privateOnly = h('input', { type: 'checkbox', checked: !!settings.privateOnly });
+    const exclude = input((settings.excludeIfaces || []).join(', '), { placeholder: t('z. B. WAN, 100, Gast') });
     const usageSources = Object.values(kind.sources).some(x => x.usage);
     const keep = input(String(settings.keepDays ?? 90), { type: 'number', min: 1, max: 3650 });
     const testOut = h('div', { class: 'sync-test' });
     const values = () => ({
       kind: kind.id, name: name.value, space_id: Number(space.value),
       config: Object.fromEntries(Object.entries(cfg).map(([k, el]) => [k, el.type === 'checkbox' ? el.checked : el.value])),
-      settings: { sources: Object.fromEntries(srcRows.map(r => [r.key, { every: Number(r.every.value), mode: r.mode.value }])), staleDays: Number(stale.value), keepDays: Number(keep.value), autoFree: autoFree.checked }
+      settings: { sources: Object.fromEntries(srcRows.map(r => [r.key, { every: Number(r.every.value), mode: r.mode.value }])), staleDays: Number(stale.value), keepDays: Number(keep.value), autoFree: autoFree.checked,
+        privateOnly: privateOnly.checked, excludeIfaces: exclude.value }
     });
     const test = async btn => {
       btn.disabled = true;
@@ -102,6 +105,9 @@ export function createSyncUI(ctx) {
         h('tbody', {}, srcRows.map(r => r.el))),
       h('p', { class: 'muted small' }, t('„Neues übernehmen“ trägt nur Neues ein (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze). „Neues + überschreiben“ ändert zusätzlich bestehende Werte – aber nur, wenn die Quelle laut Vorrang gewinnt. Lange nicht gesehene Einträge werden immer nur gemeldet.')),
       h('p', { class: 'muted small' }, t('Welche Quelle vor welcher gilt – auch zwischen mehreren Integrationen (z. B. UniFi vor OPNsense) – stellst du unter Abgleich → Vorrang ein.')),
+      h('div', { class: 'section-title' }, t('Filter')),
+      h('label', { class: 'check-row' }, privateOnly, h('span', {}, t('Nur private Adressen übernehmen (RFC 1918, CGNAT, ULA …) – öffentliche IPs, z. B. aus einem WAN-Netz, werden ignoriert'))),
+      field(t('Diese Netze/Interfaces ignorieren'), exclude, t('Namen kommagetrennt, wie in der Spalte „Gesehen“ hinter der MAC (UniFi: Netzname, OPNsense: Interface). Schon gesammelte Beobachtungen daraus werden beim nächsten Abruf vergessen.')),
       usageSources ? h('label', { class: 'check-row' }, autoFree, h('span', {}, t('Lange nicht gesehene Adressen automatisch auf „Frei“ setzen – nur wenn ihr Status aus dem Abgleich stammt (von Hand gesetzte bleiben); Name, MAC und Notizen bleiben erhalten'))) : null,
       h('div', { class: 'ipam-two' },
         field(t('Als „lange nicht gesehen“ nach (Tagen)'), stale),

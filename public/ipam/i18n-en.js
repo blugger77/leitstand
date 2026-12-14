@@ -1411,5 +1411,10 @@ export default {
   'Wirklich alle {0} Adressen in {1}/{2} löschen? Das Netz selbst bleibt. Lässt sich rückgängig machen.': 'Really delete all {0} addresses in {1}/{2}? The network itself stays. Can be undone.',
   '{0} Adressen gelöscht': '{0} addresses deleted',
   'Adressen löschen – {0}/{1}': 'Delete addresses – {0}/{1}',
-  'Löscht Adress-Einträge; das Netz und seine Unternetze bleiben. Freie Adressen ohne Eintrag gelten weiterhin als frei.': 'Deletes address entries; the network and its subnets stay. Free addresses without an entry still count as free.'
+  'Löscht Adress-Einträge; das Netz und seine Unternetze bleiben. Freie Adressen ohne Eintrag gelten weiterhin als frei.': 'Deletes address entries; the network and its subnets stay. Free addresses without an entry still count as free.',
+  'z. B. WAN, 100, Gast': 'e.g. WAN, 100, Guest',
+  'Filter': 'Filter',
+  'Nur private Adressen übernehmen (RFC 1918, CGNAT, ULA …) – öffentliche IPs, z. B. aus einem WAN-Netz, werden ignoriert': 'Only take private addresses (RFC 1918, CGNAT, ULA …) – public IPs, e.g. from a WAN network, are ignored',
+  'Diese Netze/Interfaces ignorieren': 'Ignore these networks/interfaces',
+  'Namen kommagetrennt, wie in der Spalte „Gesehen“ hinter der MAC (UniFi: Netzname, OPNsense: Interface). Schon gesammelte Beobachtungen daraus werden beim nächsten Abruf vergessen.': 'Names separated by commas, as shown in the “Seen” column after the MAC (UniFi: network name, OPNsense: interface). Observations already collected from them are forgotten on the next fetch.'
 };

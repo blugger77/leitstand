@@ -283,6 +283,8 @@ The secret is stored encrypted and never sent to the browser.
 
 **Connect UniFi …**: address of the UniFi console (e.g. `https://192.168.1.1`) and an **API key** (UniFi OS → Settings → Control Plane → Integrations) – or a local user with read access (no two-factor). Empty site = `default`. Sources: **connected clients** (name/alias, hostname, MAC – shows “in use”), **fixed IPs** (known clients with a fixed IP, also offline) and **networks** (networks and VLANs from the UniFi settings).
 
+**Filters** (for every integration): **Only take private addresses** ignores public IPs (e.g. devices in a WAN network/VLAN passing a UniFi switch); **Ignore these networks/interfaces** skips whole UniFi networks or OPNsense interfaces (names as in the “Seen” column).
+
 ### DNS
 
 **Connect DNS …**: one or two DNS servers (IP, optionally with port). Every address **in the plan** is looked up via reverse lookup (PTR); the second server steps in if the first does not answer. Options: **strip the domain** (`nas.home.lan` → `nas`) and **capitalize** (`nas` → `Nas`). DNS only delivers hostnames – it never adds addresses or changes a status.

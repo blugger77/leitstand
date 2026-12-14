@@ -6,7 +6,7 @@
 // Jedes übernommene Feld merkt sich seine Quelle (field_src) – sichtbar in den Tabellen.
 // Übernommene Einträge merken sich ihre Herkunft (origin_id); beim Entfernen der Integration
 // lassen sie sich behalten oder wieder aufräumen. Übernahmen laufen als eigene, rückgängig machbare Aktion.
-import { parseAddr, keyOf } from '../../../public/ipcore.js';
+import { parseAddr, keyOf, rangeLabel } from '../../../public/ipcore.js';
 import * as opnsense from './opnsense.js';
 import * as unifi from './unifi.js';
 import * as dns from './dns.js';
@@ -131,6 +131,10 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       };
     }
     s.autoFree = raw?.autoFree !== undefined ? !!raw.autoFree : !!base.autoFree;
+    // Filter für Adressen: nur private (RFC 1918, ULA, CGNAT …) und/oder bestimmte Netze/Interfaces auslassen
+    s.privateOnly = raw?.privateOnly !== undefined ? !!raw.privateOnly : !!base.privateOnly;
+    const ex = raw?.excludeIfaces !== undefined ? raw.excludeIfaces : base.excludeIfaces;
+    s.excludeIfaces = (Array.isArray(ex) ? ex : String(ex || '').split(',')).map(x => String(x).trim()).filter(Boolean).slice(0, 50);
     if (raw?.staleDays !== undefined) s.staleDays = raw.staleDays;
     if (raw?.keepDays !== undefined) s.keepDays = raw.keepDays;
     if (raw?.priority) s.priority = raw.priority; // ältere Version: Vorrang je Integration – wird beim ersten Mal in den Bereichs-Vorrang übernommen
@@ -305,6 +309,16 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     return out;
   }
 
+  // Gefilterte Adressen (Einstellungen der Integration): öffentliche bzw. aus ausgeschlossenen Netzen/Interfaces
+  function filteredOut(settings, e) {
+    if (settings.privateOnly) {
+      const a = parseAddr(e.address);
+      if (a && /öffentlich/i.test(rangeLabel(a.fam, a.value) || '')) return true; // öffentlich (auch Global Unicast bei IPv6)
+    }
+    const ex = settings.excludeIfaces.map(x => x.toLowerCase());
+    return !!(ex.length && e.iface && ex.includes(String(e.iface).toLowerCase()));
+  }
+
   // Adressen eines Bereichs, die eine Quelle mit Zielen (z. B. DNS) prüft
   const targetsOf = spaceId => db.prepare('SELECT address, family FROM addresses WHERE space_id = ? ORDER BY family, skey').all(Number(spaceId) || 0);
 
@@ -339,6 +353,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
             for (const e of r.items) {
               const a = parseAddr(def.type === 'nets' ? e.network : e.address);
               if (!a) continue;
+              if (def.type !== 'nets' && filteredOut(settings, e)) continue;
               if (def.type === 'nets') upsertNet.run(row.id, e.family, e.network, e.prefix, keyOf(a.value), e.iface, e.vlan, e.gateway, at, at);
               else upsertObs.run(row.id, source, e.family, e.address, keyOf(a.value), e.mac, e.hostname, e.iface, e.fixed ? 1 : 0, at, at);
             }
@@ -348,6 +363,10 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
         } catch (err) {
           state.sources[source] = { at, ok: false, error: err.message, count: 0 };
         }
+      }
+      // Was jetzt gefiltert ist, auch aus früheren Abrufen vergessen
+      for (const o of db.prepare('SELECT id, address, iface FROM observations WHERE integration_id = ?').all(row.id)) {
+        if (filteredOut(settings, o)) db.prepare('DELETE FROM observations WHERE id = ?').run(o.id);
       }
       backfillSources(row);
       // Alte Beobachtungen vergessen
