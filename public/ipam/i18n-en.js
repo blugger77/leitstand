@@ -1650,5 +1650,6 @@ export default {
   '{0}: Netz {1} fehlt im Plan': '{0}: network {1} is missing in the plan',
   'DHCP mit Kea verwalten (Scopes und Reservierungen aus dem Netzplan übertragen – braucht Schreibrechte für „Services: Kea DHCP“)': 'Manage DHCP with Kea (push scopes and reservations from the network plan – needs write access to “Services: Kea DHCP”)',
   'Der API-Benutzer braucht nur Leserechte (DHCP-Leases, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll.': 'The API user only needs read access (DHCP leases, diagnostics: ARP/NDP, interfaces) – write access to Kea only if the network plan should manage DHCP.',
-  'nur auf dem Server – löschen oder in den Plan übernehmen': 'only on the server – delete or import into the plan'
+  'nur auf dem Server – löschen oder in den Plan übernehmen': 'only on the server – delete or import into the plan',
+  '{0} übertragen, dann abgelehnt: {1}': '{0} pushed, then rejected: {1}'
 };

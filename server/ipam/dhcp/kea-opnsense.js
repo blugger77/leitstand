@@ -45,12 +45,34 @@ export function createDriver(cfg, { requestJson }) {
     throw new Error(`${what}: ${v || r?.message || r?.result || 'abgelehnt'}`);
   };
 
+  // Listen über die Such-Endpunkte (GET /dhcpv4/get liefert in aktuellen Versionen nur die allgemeinen Einstellungen)
+  const search = async p => {
+    try {
+      const r = await post(p, { current: 1, rowCount: -1, searchPhrase: '' });
+      return Array.isArray(r?.rows) ? r.rows : [];
+    } catch {
+      const r = await get(`${p}?current=1&rowCount=-1`);
+      return Array.isArray(r?.rows) ? r.rows : [];
+    }
+  };
+  // Einzelabfragen begrenzt parallel
+  async function each(list, fn, n = 6) {
+    const out = new Array(list.length);
+    let i = 0;
+    await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => {
+      while (i < list.length) { const k = i++; out[k] = await fn(list[k]); }
+    }));
+    return out;
+  }
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
   async function read() {
     const model = await get('/api/kea/dhcpv4/get');
-    const d = model?.dhcpv4 || model;
-    const subnets = d?.subnets?.subnet4 || {};
-    const resv = d?.reservations?.reservation || {};
-    const scopes = Object.entries(subnets).map(([uuid, s]) => ({
+    const general = (model?.dhcpv4 || model)?.general || {};
+    // Subnetze: UUIDs aus der Suche, Details (Optionen, Pools) je Subnetz
+    const rows = await search('/api/kea/dhcpv4/search_subnet');
+    const details = await each(rows.filter(r => r.uuid), async r => ({ uuid: r.uuid, s: (await get(`/api/kea/dhcpv4/get_subnet/${r.uuid}`))?.subnet4 || {} }));
+    const scopes = details.map(({ uuid, s }) => ({
       remote_id: uuid,
       subnet: val(s.subnet),
       pools: parsePools(val(s.pools)),
@@ -61,15 +83,19 @@ export function createDriver(cfg, { requestJson }) {
       autocollect: val(s.option_data_autocollect) === '1',
       description: val(s.description)
     }));
-    const reservations = Object.entries(resv).map(([uuid, r]) => ({
-      remote_id: uuid,
-      scope_remote_id: val(r.subnet),
-      ip: val(r.ip_address),
-      mac: val(r.hw_address).toLowerCase(),
-      hostname: val(r.hostname),
-      description: val(r.description)
-    }));
-    const general = d?.general || {};
+    // Reservierungen: in der Suche steht beim Subnetz dessen Anzeige (CIDR) – über die Subnetze zur UUID
+    const byCidr = new Map(scopes.map(x => [x.subnet, x.remote_id]));
+    const reservations = (await search('/api/kea/dhcpv4/search_reservation')).filter(r => r.uuid).map(r => {
+      const sub = val(r.subnet);
+      return {
+        remote_id: r.uuid,
+        scope_remote_id: UUID.test(sub) ? sub : byCidr.get(sub) || '',
+        ip: val(r.ip_address),
+        mac: val(r.hw_address).toLowerCase(),
+        hostname: val(r.hostname),
+        description: val(r.description)
+      };
+    });
     return { scopes, reservations, enabled: val(general.enabled) === '1', interfaces: list(val(general.interfaces)) };
   }
 
@@ -91,6 +117,19 @@ export function createDriver(cfg, { requestJson }) {
   // ops: [{ op, what, data, remote_id, scope_remote_id }] – Reihenfolge: Reservierungen löschen, Scopes, Reservierungen anlegen
   async function apply(ops) {
     const done = [];
+    try {
+      await applyAll(ops, done);
+    } catch (err) {
+      err.done = done;
+      // Was schon gespeichert ist, trotzdem aktiv schalten
+      if (done.length) await post('/api/kea/service/reconfigure').catch(() => {});
+      throw err;
+    }
+    if (done.length) await post('/api/kea/service/reconfigure');
+    return done;
+  }
+
+  async function applyAll(ops, done) {
     const uuidOf = new Map(); // Netz (CIDR) -> Kea-UUID für neu angelegte Scopes
     const order = { 'reservation:delete': 0, 'scope:delete': 1, 'scope:create': 2, 'scope:update': 3, 'reservation:create': 4, 'reservation:update': 5 };
     for (const o of [...ops].sort((a, b) => order[`${a.what}:${a.op}`] - order[`${b.what}:${b.op}`])) {
@@ -120,9 +159,6 @@ export function createDriver(cfg, { requestJson }) {
         }
       }
     }
-    // Konfiguration anwenden (Kea neu laden)
-    if (done.length) await post('/api/kea/service/reconfigure');
-    return done;
   }
 
   return { read, apply };

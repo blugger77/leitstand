@@ -402,6 +402,12 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
           label: `${x.ip} · ${x.mac}${x.hostname ? ` · ${x.hostname}` : ''}`, detail: 'nur auf dem Server – löschen oder in den Plan übernehmen', remote: x });
       }
     }
+    // Stimmt ein Scope samt Reservierungen schon mit dem Server überein: als übertragen merken (auch nachträglich)
+    for (const s of plan) {
+      const r = remote.scopes.find(x => x.remote_id === s.remote_id) || remote.scopes.find(x => x.subnet === desired(s).subnet);
+      if (!r || ops.some(o => o.scope_id === s.id)) continue;
+      db.prepare('UPDATE dhcp_scopes SET remote_id = ?, pushed = ? WHERE id = ?').run(r.remote_id, hash(desired(s)), s.id);
+    }
     // Scopes, die es nur auf dem Server gibt
     const remoteOnly = remote.scopes.filter(x => !matched.has(x.remote_id)).map(x => ({
       key: `remote:${x.remote_id}`, what: 'scope', op: 'delete', remote_id: x.remote_id, subnet: x.subnet, label: x.subnet,
@@ -419,16 +425,29 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     if (!ops.length) fail(T('Nichts ausgewählt'));
     const { driver } = driverOf(serverId);
     // Reservierungen in neuen Scopes brauchen deren UUID – der Treiber ordnet sie über das Netz zu
-    const done = await driver.apply(ops);
+    let done;
+    let failure = null;
+    try {
+      done = await driver.apply(ops);
+    } catch (err) {
+      done = err.done || [];
+      failure = err;
+    }
     for (const o of done) {
       if (o.what === 'scope' && o.op !== 'delete' && o.scope_id) db.prepare('UPDATE dhcp_scopes SET remote_id = ? WHERE id = ?').run(o.remote_id, o.scope_id);
     }
     // Übertragen-Stand merken, wenn für den Scope nichts mehr offen ist
     const after = await diff(serverId);
+    // Übertragen-Stand: nichts mehr offen – oder alles, was für den Scope offen war, wurde gesendet
+    // (bleibt danach trotzdem ein Unterschied, zeigt ihn die Server-Ansicht)
+    const sent = new Set(done.map(o => o.key));
     for (const s of db.prepare('SELECT * FROM dhcp_scopes WHERE server_id = ?').all(Number(serverId))) {
-      if (!after.ops.some(o => o.scope_id === s.id)) db.prepare('UPDATE dhcp_scopes SET pushed = ? WHERE id = ?').run(hash(desired(s)), s.id);
+      const before = d.ops.filter(o => o.scope_id === s.id);
+      const allSent = before.length > 0 && before.every(o => sent.has(o.key));
+      if (!after.ops.some(o => o.scope_id === s.id) || allSent) db.prepare('UPDATE dhcp_scopes SET pushed = ? WHERE id = ?').run(hash(desired(s)), s.id);
     }
     note('DHCP übertragen', `${d.server.name}: ${done.length} Änderungen`);
+    if (failure) fail(T('{0} übertragen, dann abgelehnt: {1}', done.length, raw(failure.message)));
     return { applied: done.length, open: after.ops.length };
   }
 

@@ -582,7 +582,21 @@ export function createDhcpUI(ctx) {
     try {
       await load();
       paint();
+      autoCompare();
     } catch (err) { toast(err.message, 'error'); }
+  }
+
+  // Beim Öffnen einmal still mit den Servern vergleichen, deren Scopes nicht als übertragen gelten –
+  // was dort schon genauso eingerichtet ist, gilt danach als übertragen
+  const compared = new Set();
+  async function autoCompare() {
+    const ids = [...new Set(scopes().filter(sc => sc.server_id && sc.sync !== 'ok').map(sc => sc.server_id))].filter(id => !compared.has(id) && servers().some(sv => sv.id === id));
+    if (!ids.length) return;
+    ids.forEach(id => compared.add(id));
+    const before = JSON.stringify(data.scopes.map(sc => sc.sync));
+    await Promise.all(ids.map(id => api('GET', `${API}/dhcp/servers/${id}/diff`).catch(() => null)));
+    await load().catch(() => {});
+    if (JSON.stringify(data.scopes.map(sc => sc.sync)) !== before) paint();
   }
 
   return {
