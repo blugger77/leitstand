@@ -49,7 +49,7 @@ export function createTenancy(db, { fail }) {
     const ref = tenantOf(table, id);
     if (!compatible(holder, ref)) {
       fail(T('{0} „{1}“ gehört zu Mandant „{2}“ und kann hier nicht verwendet werden{3}', what(table), nameOf(table, id), tenantName(ref),
-        holder ? T(' (hier: Mandant „{0}“)', tenantName(holder)) : T(' (hier: ohne Mandant – nur gemeinsame Einträge)')));
+        holder ? T(' (hier: Mandant „{0}“)', tenantName(holder)) : T(' (hier: ohne Mandant – nur globale Einträge)')));
     }
   }
   function checkRefs(holder, attrs) {
@@ -99,7 +99,7 @@ export function createTenancy(db, { fail }) {
     if ((row.tenant_id ?? null) === to) return;
     const c = usageConflicts(table, row.id, to);
     if (c.length) {
-      fail(T('{0} „{1}“ kann nicht zu Mandant „{2}“ wechseln – noch verwendet von: {3}. Vorher dort ändern oder „gemeinsam“ lassen.',
+      fail(T('{0} „{1}“ kann nicht zu Mandant „{2}“ wechseln – noch verwendet von: {3}. Vorher dort ändern oder „global“ lassen.',
         what(table), nameOf(table, row.id), tenantName(to), listMsg(c)));
     }
     db.prepare(`UPDATE ${table} SET tenant_id = ? WHERE id = ?`).run(to, row.id);

@@ -1230,5 +1230,19 @@ export default {
   'Verbindung zu AS{0}': 'link to AS{0}',
   '{0} Netze anderer Mandanten': '{0} networks of other tenants',
   '{0} Adressen anderer Mandanten': '{0} addresses of other tenants',
-  '{0} „{1}“ kann nicht zu Mandant „{2}“ wechseln – noch verwendet von: {3}. Vorher dort ändern oder „gemeinsam“ lassen.': '{0} “{1}” cannot move to tenant “{2}” – still used by: {3}. Change it there first or keep it “shared”.'
+  '{0} „{1}“ kann nicht zu Mandant „{2}“ wechseln – noch verwendet von: {3}. Vorher dort ändern oder „gemeinsam“ lassen.': '{0} “{1}” cannot move to tenant “{2}” – still used by: {3}. Change it there first or keep it “shared”.',
+  'Mandant der VLAN-Gruppe': 'Tenant of the VLAN group',
+  'Die VLAN-Gruppe gehört zu einem anderen Mandanten': 'The VLAN group belongs to another tenant',
+  'leer = global (für alle Mandanten)': 'empty = global (for all tenants)',
+  'Global (alle Mandanten)': 'Global (all tenants)',
+  'Global zeigt alles. Ein Mandant zeigt nur seine Bereiche und Einträge – plus die globalen (mit „global“ markiert).': 'Global shows everything. A tenant shows only its spaces and entries – plus the global ones (marked “global”).',
+  'Vorlage nur für diesen Mandanten oder global für alle': 'Template only for this tenant, or global for all',
+  'global': 'global',
+  'Global – für alle Mandanten': 'Global – for all tenants',
+  'Alternativ abbrechen und die Einträge (Standort, Zone …) auf „global“ stellen. Rückgängig ist jederzeit möglich (Strg+Z).': 'Alternatively cancel and set the entries (location, zone …) to “global”. You can always undo this (Ctrl+Z).',
+  'AS{0} und AS{1} gehören zu verschiedenen Mandanten – verbinden lassen sich nur ASNs desselben Mandanten oder globale': 'AS{0} and AS{1} belong to different tenants – only ASNs of the same tenant or global ones can be linked',
+  ' (hier: ohne Mandant – nur globale Einträge)': ' (here: no tenant – global entries only)',
+  '{0} „{1}“ kann nicht zu Mandant „{2}“ wechseln – noch verwendet von: {3}. Vorher dort ändern oder „global“ lassen.': '{0} “{1}” cannot move to tenant “{2}” – still used by: {3}. Change it there first or keep it “global”.',
+  'Global': 'Global',
+  'Mandanten': 'Tenants'
 };

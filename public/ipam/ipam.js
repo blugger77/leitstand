@@ -245,7 +245,7 @@ function createView(host, opts) {
   };
   const fits = (holder, tid) => holder === undefined || tid === null || tid === undefined || tid === holder;
   const tenantNameOf = tid => (tid ? model.tenantById.get(tid)?.name || '?' : '');
-  const tenantOptions = () => [['', t('gemeinsam (alle Mandanten)')], ...model.tenants.map(x => [String(x.id), x.name])];
+  const tenantOptions = () => [['', t('Global (alle Mandanten)')], ...model.tenants.map(x => [String(x.id), x.name])];
   let query = opts.query || '';
   let tab = null;
   let visible = [];
@@ -288,7 +288,7 @@ function createView(host, opts) {
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
   const tenantPick = h('select', {
-    class: 'tenant-pick', title: t('Mandant: zeigt nur dessen Bereiche und dessen bzw. gemeinsame Einträge'),
+    class: 'tenant-pick', title: t('Global zeigt alles. Ein Mandant zeigt nur seine Bereiche und Einträge – plus die globalen (mit „global“ markiert).'),
     onchange: e => {
       tenantView = e.target.value;
       try { localStorage.setItem(TENANT_VIEW_KEY, tenantView); } catch { /* egal */ }
@@ -301,7 +301,9 @@ function createView(host, opts) {
     const list = model?.tenants || [];
     if (tenantView && !list.some(x => String(x.id) === tenantView)) tenantView = '';
     tenantPick.hidden = !list.length;
-    tenantPick.replaceChildren(h('option', { value: '' }, t('Alle Mandanten')), ...list.map(x => h('option', { value: String(x.id) }, x.name)));
+    // Global = alles (auch Einträge ohne Mandant); darunter die Mandanten
+    tenantPick.replaceChildren(h('option', { value: '' }, t('Global')),
+      h('optgroup', { label: t('Mandanten') }, list.map(x => h('option', { value: String(x.id) }, x.name))));
     tenantPick.value = tenantView;
     tenantPick.classList.toggle('on', !!tenantView);
   }
@@ -881,7 +883,7 @@ function createView(host, opts) {
   function tenantCell(item, kind) {
     const s = selectEl(tenantOptions(), String(item.tenant_id ?? ''));
     s.className = `ref-sel${item.tenant_id ? '' : ' inherited'}`;
-    s.title = item.tenant_id ? t('Nur für Mandant {0}', tenantNameOf(item.tenant_id)) : t('Gemeinsam – für alle Mandanten');
+    s.title = item.tenant_id ? t('Nur für Mandant {0}', tenantNameOf(item.tenant_id)) : t('Global – für alle Mandanten');
     s.addEventListener('click', e => e.stopPropagation());
     s.addEventListener('change', () => act(() => api('PUT', `${API}/${GRID[kind].endpoint}/${item.id}`, { tenant_id: s.value ? Number(s.value) : null }), t('Mandant geändert')));
     return h('td', {}, s);
@@ -1014,7 +1016,7 @@ function createView(host, opts) {
       title: t('Als Vorlage speichern: {0}/{1}', node.network, node.prefix),
       body: h('div', {},
         field(t('Name'), name),
-        model.tenants.length ? field(t('Mandant'), tenantSel, t('Vorlage nur für diesen Mandanten oder gemeinsam für alle')) : null,
+        model.tenants.length ? field(t('Mandant'), tenantSel, t('Vorlage nur für diesen Mandanten oder global für alle')) : null,
         h('p', { class: 'muted small' }, t('Unternetze, Attribute und Adressen (ohne MAC) werden in den Bereich „Vorlagen“ kopiert. Dort kannst du Texte durch Variablen wie <hostname> ersetzen.')))
     });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Speichern'), save)));
@@ -1316,7 +1318,7 @@ function createView(host, opts) {
     fields: [['name', t('Name')], ['description', t('Beschreibung')]],
     copy: [['name', t('Name')], ['status', t('Status')], ['description', t('Beschreibung')]],
     copyDefault: ['status', 'description'],
-    attrs: ['vid', 'name', 'description', 'status', 'group_id', 'updated_at'],
+    attrs: ['vid', 'name', 'description', 'status', 'group_id', 'tenant_id', 'updated_at'],
     label: v => `VLAN ${v.vid}`,
     find: id => model.vlans.get(id),
     word: [1, 'VLAN', t('VLANs')]
@@ -1685,7 +1687,7 @@ function createView(host, opts) {
       return String(v).startsWith('multi:') ? t('mehrere: {0}', locNames(String(v).slice(6).split(',').map(Number))) : refName('location_id', Number(v));
     }
     if (f === 'zone_id') return v ? zoneOf(Number(v))?.name || '?' : t('keine Zone');
-    if (f === 'tenant_id') return v ? tenantNameOf(Number(v)) : t('gemeinsam');
+    if (f === 'tenant_id') return v ? tenantNameOf(Number(v)) : t('global');
     if (v === '' || v === null || v === undefined) return f in REFS ? t('erben') : t('leer');
     return f === 'status' ? GRID[kind].statuses[v] : f in REFS ? refName(f, Number(v), true) : String(v);
   };
@@ -2071,7 +2073,7 @@ function createView(host, opts) {
     nets: [['net', t('Netz')], ['name', t('Name')], ['status', t('Status')], ['vid', t('VLAN-ID')], ['vname', t('VLAN-Name')], ['locobj', t('Standort')], ['zone', t('Zone')],
       ['vgrp', t('VLAN-Gruppe'), true], ['asn', 'ASN', true], ['site', t('AD-Site'), true], ['vrf', 'VRF', true], ['loc', t('Interface/Ort'), true],
       ['size', t('Größe')], ['use', t('Belegung')]],
-    vlans: [['vid', t('VLAN-ID')], ['name', t('Name')], ['desc', t('Beschreibung')], ['group', t('Gruppe')], ['vstatus', t('Status')], ['vuse', t('Verwendung')]],
+    vlans: [['vid', t('VLAN-ID')], ['name', t('Name')], ['desc', t('Beschreibung')], ['group', t('Gruppe')], ['vstatus', t('Status')], ['vuse', t('Verwendung')], ['tenant', t('Mandant')]],
     asns: [['asn', 'ASN'], ['name', t('Name')], ['desc', t('Beschreibung')], ['atype', t('Typ')], ['stages', t('Stages')], ['vstatus', t('Status')], ['ups', t('Upstreams')], ['peers', t('Peers')],
       ['behind', t('Dahinter')], ['anets', t('Netze')], ['tenant', t('Mandant')]],
     sites: [['name', t('Name')], ['desc', t('Beschreibung')], ['sloc', t('Standort')], ['vstatus', t('Status')], ['snets', t('Netze')], ['stotal', t('Gilt für')], ['tenant', t('Mandant')]],
@@ -2673,7 +2675,7 @@ function createView(host, opts) {
               h('p', {}, t('{0} Zuordnungen in „{1}“ gehören zu einem anderen Mandanten und werden beim Verschieben entfernt:', check.total, space.name)),
               h('div', { class: 'conflict-list' }, check.conflicts.slice(0, 30).map(c => h('div', {}, h('span', { class: 'mono' }, c.label), ' → ', `${t(c.what)} ${c.name}`)),
                 check.total > 30 ? h('div', { class: 'muted small' }, t('… und {0} weitere', check.total - 30)) : null),
-              h('p', { class: 'muted small' }, t('Alternativ abbrechen und die Einträge (Standort, Zone …) auf „gemeinsam“ stellen. Rückgängig ist jederzeit möglich (Strg+Z).'))),
+              h('p', { class: 'muted small' }, t('Alternativ abbrechen und die Einträge (Standort, Zone …) auf „global“ stellen. Rückgängig ist jederzeit möglich (Strg+Z).'))),
             confirmText: t('Zuordnungen entfernen und verschieben')
           });
           if (!ok) return;

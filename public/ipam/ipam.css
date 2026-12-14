@@ -784,3 +784,5 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .conflict-list { max-height: 260px; overflow: auto; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.2); }
 .tpl-tenant { width: auto; margin-right: 8px; }
 .ipam-table col.c-tenant { width: 170px; }
+.asn-plan .node text.owner { font: 10px system-ui, sans-serif; fill: var(--accent); }
+.asn-plan .node text.owner.global { fill: var(--muted); font-style: italic; }

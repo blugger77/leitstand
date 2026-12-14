@@ -31,7 +31,7 @@ export function createRegistryUI(ctx) {
     if (!model().tenants.length) return { el: null, value: () => undefined, holder: () => null };
     const s = selectEl(tenantOptions(), String(cur ? cur.tenant_id ?? '' : viewTenantId() ?? ''));
     if (onChange) s.addEventListener('change', onChange);
-    return { el: field(t('Mandant'), s, t('leer = gemeinsam für alle Mandanten')), value: () => (s.value ? Number(s.value) : null), holder: () => (s.value ? Number(s.value) : null) };
+    return { el: field(t('Mandant'), s, t('leer = global (für alle Mandanten)')), value: () => (s.value ? Number(s.value) : null), holder: () => (s.value ? Number(s.value) : null) };
   }
   const withTenant = (obj, tf) => (tf.el ? { ...obj, tenant_id: tf.value() } : obj);
   const tenantCol = kind => (model().tenants.length ? [{ head: t('Mandant'), col: 'tenant', cell: x => tenantCell(x, kind) }] : []);
@@ -54,16 +54,17 @@ export function createRegistryUI(ctx) {
     const tplSpaces = ctx.templateSpaceIds();
     const used = [];
     for (const n of model().nets.values()) {
-      if (n.vlan_id === null || n.vlan_id === undefined || tplSpaces.has(n.space_id)) continue;
-      used.push({ n, vid: n.vlan_id, g: inherited(n, 'vlan_group_id').id });
+      if (n.vlan_id === null || n.vlan_id === undefined || tplSpaces.has(n.space_id) || !ctx.spaceVisible(n.space)) continue;
+      used.push({ n, vid: n.vlan_id, g: inherited(n, 'vlan_group_id').id, t: n.space.tenant_id ?? null });
     }
     const registered = new Set(vlans.map(v => `${v.group_id ?? ''}:${v.vid}`));
-    const anywhere = new Set(vlans.map(v => v.vid));
-    const forVlan = v => used.filter(u => u.vid === v.vid && (u.g === v.group_id || u.g === null)).map(u => u.n);
+    // Netze zählen nur bei VLANs ihres Mandanten oder gemeinsamen
+    const anywhere = u => vlans.some(v => v.vid === u.vid && fits(u.t, v.tenant_id ?? null));
+    const forVlan = v => used.filter(u => u.vid === v.vid && (u.g === v.group_id || u.g === null) && fits(u.t, v.tenant_id ?? null)).map(u => u.n);
     // nicht erfasst: Gruppe des Netzes kennt die ID nicht (ohne Gruppe: nirgends erfasst)
     const unknown = new Map();
     for (const u of used) {
-      const missing = u.g === null ? !anywhere.has(u.vid) : !registered.has(`${u.g}:${u.vid}`);
+      const missing = u.g === null ? !anywhere(u) : !registered.has(`${u.g}:${u.vid}`);
       if (!missing) continue;
       const key = `${u.g ?? ''}:${u.vid}`;
       if (!unknown.has(key)) unknown.set(key, { vid: u.vid, group_id: u.g, nets: [] });
@@ -112,9 +113,14 @@ export function createRegistryUI(ctx) {
     const name = input(preset.name || '', { placeholder: t('Name, auch mit {vid}, z. B. VLAN{vid}') });
     const desc = input('', { placeholder: 'optional' });
     const status = selectEl(Object.entries(REG_STATUS), 'active');
+    const tf = tenantField(null);
+    // In einer Gruppe mit Mandant gilt deren Mandant
+    const paintTenant = () => { if (!tf.el) return; const g = m0.vlanGroups.find(x => String(x.id) === group.value); tf.el.hidden = !!g?.tenant_id; };
+    group.addEventListener('change', paintTenant);
+    paintTenant();
     modal(t('VLANs anlegen'),
-      h('div', {}, field(t('Gruppe'), group), field(t('VLAN-IDs'), range, t('Einzelne IDs oder Bereiche, getrennt mit Komma.')), field(t('Name'), name), field(t('Beschreibung'), desc), field(t('Status'), status)),
-      t('Anlegen'), m => act(() => api('POST', `${API}/vlans/range`, { group_id: group.value || null, range: range.value, name: name.value, description: desc.value, status: status.value }),
+      h('div', {}, field(t('Gruppe'), group), tf.el, field(t('VLAN-IDs'), range, t('Einzelne IDs oder Bereiche, getrennt mit Komma.')), field(t('Name'), name), field(t('Beschreibung'), desc), field(t('Status'), status)),
+      t('Anlegen'), m => act(() => api('POST', `${API}/vlans/range`, withTenant({ group_id: group.value || null, range: range.value, name: name.value, description: desc.value, status: status.value }, tf)),
         r => t('{0} VLANs angelegt{1}', r.created, r.skipped.length ? t(', {0} schon vorhanden', r.skipped.length) : ''), () => { m.close(); return null; }));
     setTimeout(() => (preset.vid ? name : range).focus(), 50);
   }
@@ -163,7 +169,7 @@ export function createRegistryUI(ctx) {
     const groups = vis(m0.vlanGroups);
     if (groupSel !== 'all' && groupSel !== 'none' && !groups.some(g => String(g.id) === groupSel)) groupSel = 'all';
     // VLANs gehören über ihre Gruppe zu einem Mandanten; ohne Gruppe = gemeinsam
-    const all = [...m0.vlans.values()].filter(v => v.group_id === null || groups.some(g => g.id === v.group_id));
+    const all = vis([...m0.vlans.values()]).filter(v => v.group_id === null || groups.some(g => g.id === v.group_id));
     const usage = vlanUsage(all);
     const inGroup = v => groupSel === 'all' || (groupSel === 'none' ? v.group_id === null : String(v.group_id) === groupSel);
     const list = all.filter(inGroup);
@@ -224,7 +230,11 @@ export function createRegistryUI(ctx) {
         { head: t('Beschreibung'), col: 'desc', cell: v => editCell(v, 'description', 'vlans') },
         { head: t('Gruppe'), col: 'group', cell: v => h('td', { class: 'muted' }, groupName(v.group_id)) },
         { head: t('Status'), col: 'vstatus', cell: v => statusCell(v, 'vlans') },
-        { head: t('Verwendung'), col: 'vuse', cell: v => usageCell(usage.forVlan(v), v.name) }
+        { head: t('Verwendung'), col: 'vuse', cell: v => usageCell(usage.forVlan(v), v.name) },
+        // In Gruppen mit Mandant gilt deren Mandant (nicht änderbar), sonst eigener
+        ...(model().tenants.length ? [{ head: t('Mandant'), col: 'tenant', cell: v => (v.group_id && groups.find(g => g.id === v.group_id)?.tenant_id
+          ? h('td', { class: 'muted', title: t('Mandant der VLAN-Gruppe') }, tenantNameOf(v.tenant_id))
+          : tenantCell(v, 'vlans')) }] : [])
       ]
     });
 
@@ -399,7 +409,7 @@ export function createRegistryUI(ctx) {
     asns.forEach(a => levelOf(a.id));
     const rows = [];
     for (const a of asns) (rows[level.get(a.id)] ||= []).push(a);
-    const W = 176; const H = 58; const GX = 40; const GY = 110; const PAD = 30;
+    const W = 176; const H = 66; const GX = 40; const GY = 110; const PAD = 30;
     const pos = new Map();
     rows.forEach((row, li) => {
       // Reihenfolge: Mittelwert der Upstream-Positionen (weniger Kreuzungen)
@@ -525,6 +535,8 @@ export function createRegistryUI(ctx) {
         g.append(el('rect', { x, y: H - 21, width: 15, height: 14, rx: 3, class: `stage st-${st}` }), el('text', { x: x + 7.5, y: H - 10.5, class: 'stage-t', 'text-anchor': 'middle' }, st));
       });
       if (isDup(a)) g.append(el('text', { x: W - 10, y: 38, class: 'dup', 'text-anchor': 'end' }, t('mehrfach')));
+      // Mandant bzw. „global“ unten links, damit klar ist, wem das AS gehört
+      if (model().tenants.length) g.append(el('text', { x: 20, y: H - 8, class: `owner${a.tenant_id ? '' : ' global'}` }, a.tenant_id ? tenantNameOf(a.tenant_id).slice(0, 18) : t('global')));
       g.append(el('title', {}, t('AS{0}{1} · {2} · {3}', a.asn, a.name ? ` · ${a.name}` : '', at.label, REG_STATUS[a.status] || a.status)));
       // Verbindungspunkt: ziehen oder anklicken, dann Ziel anklicken
       const handle = el('circle', { cx: W / 2, cy: H, r: 6, class: 'handle' }, el('title', {}, t('Ziehen oder anklicken, um {0} mit einem anderen AS zu verbinden', asLabel(a))));
@@ -1106,7 +1118,7 @@ export function createRegistryUI(ctx) {
         h('td', { class: 'mono muted' }, f.key),
         h('td', {}, FIELD_TYPES[f.type]),
         h('td', {}, FIELD_TARGETS[f.target]),
-        hasTenants ? h('td', {}, f.tenant_id ? tenantNameOf(f.tenant_id) : h('span', { class: 'faint' }, t('gemeinsam'))) : null,
+        hasTenants ? h('td', {}, f.tenant_id ? tenantNameOf(f.tenant_id) : h('span', { class: 'faint' }, t('global'))) : null,
         h('td', {}, f.inherit ? t('ja') : h('span', { class: 'faint' }, t('nein'))),
         h('td', { class: 'small' }, f.type === 'select' ? f.options : h('span', { class: 'faint' }, '–')),
         h('td', {}, n

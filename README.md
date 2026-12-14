@@ -185,9 +185,9 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
 **Nur angemeldet sichtbar** – auch wenn `PUBLIC_VIEW` die Startseite öffentlich macht.
 
 - **Mandanten** (z. B. Firma A, Privat, Produktion) fassen Bereiche zusammen – im Baum Mandant › Bereich › IPv4/IPv6 › Netze; optional
-  - Mandanten-Ansicht oben: alle Ansichten zeigen nur den gewählten Mandanten plus gemeinsame Einträge
-  - Standorte, VLAN-Gruppen, ASNs, AD-Sites, VRFs, Zonen, eigene Felder und Vorlagen: pro Mandant oder gemeinsam (`tenant_id`, leer = gemeinsam);
-    der Server prüft, dass nur eigene oder gemeinsame Einträge verwendet werden, und listet beim Verschieben eines Bereichs unpassende Zuordnungen
+  - Mandanten-Ansicht oben: alle Ansichten zeigen nur den gewählten Mandanten plus globale Einträge („Global“ zeigt alles)
+  - Standorte, VLAN-Gruppen, ASNs, AD-Sites, VRFs, Zonen, eigene Felder und Vorlagen: pro Mandant oder global (`tenant_id`, leer = global); VLANs eigener Mandant bzw. der ihrer Gruppe;
+    der Server prüft, dass nur eigene oder globale Einträge verwendet werden, und listet beim Verschieben eines Bereichs unpassende Zuordnungen
 - **Bereiche** = eigenständige Adressräume (wie „Autonomous Network“), Netze dürfen sich zwischen Bereichen überschneiden
 - **Netz anlegen**, **Aufteilen** (alle / ausgewählte / eingegebene Unternetze, jede Zeile wird geprüft),
   **Freie Bereiche anlegen** (Lücken als Netze erfassen), **Zusammenführen** (mit „Unternetze behalten“)

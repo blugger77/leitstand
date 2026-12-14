@@ -159,6 +159,9 @@ export function createRegistry(db, store) {
     if (!name) fail(T('Name fehlt'));
     db.prepare('UPDATE vlan_groups SET name = ?, description = ? WHERE id = ?').run(name, 'description' in body ? text(body.description) : g.description, g.id);
     tenancy.setTenant('vlan_groups', g, tenantIn(body, g));
+    // VLANs der Gruppe folgen ihrem Mandanten
+    const gt = requireGroup(g.id).tenant_id ?? null;
+    if (gt !== null) db.prepare('UPDATE vlans SET tenant_id = ? WHERE group_id = ? AND tenant_id IS NOT ?').run(gt, g.id, gt);
     log('VLAN-Gruppe geändert', name);
     return requireGroup(g.id);
   }
@@ -190,23 +193,31 @@ export function createRegistry(db, store) {
       status: 'status' in body ? statusOf(body.status, VLAN_STATUS, 'active') : cur.status ?? 'active'
     };
     if (!Number.isInteger(a.vid) || a.vid < 1 || a.vid > 4094) fail(T('VLAN-ID muss zwischen 1 und 4094 liegen'));
-    if (a.group_id !== null) requireGroup(a.group_id);
-    const dup = db.prepare('SELECT id FROM vlans WHERE vid = ? AND group_id IS ? AND id != ?').get(a.vid, a.group_id, cur.id ?? -1);
+    // Mandant: in einer Gruppe mit Mandant gilt deren Mandant; ohne Gruppe bzw. in gemeinsamen Gruppen ein eigener (leer = gemeinsam)
+    const groupTenant = a.group_id !== null ? requireGroup(a.group_id).tenant_id ?? null : null;
+    a.tenant_id = tenantIn(body, cur);
+    if (groupTenant !== null) {
+      if ('tenant_id' in body && a.tenant_id !== null && a.tenant_id !== groupTenant) fail(T('Die VLAN-Gruppe gehört zu einem anderen Mandanten'));
+      a.tenant_id = groupTenant;
+    }
+    const dup = a.group_id !== null
+      ? db.prepare('SELECT id FROM vlans WHERE vid = ? AND group_id = ? AND id != ?').get(a.vid, a.group_id, cur.id ?? -1)
+      : db.prepare(`SELECT id FROM vlans WHERE vid = ? AND group_id IS NULL AND id != ? AND ${SCOPE}`).get(a.vid, cur.id ?? -1, a.tenant_id, a.tenant_id);
     if (dup) fail(T('VLAN {0} gibt es in dieser Gruppe bereits', a.vid));
     return a;
   }
 
   function writeVlan(cur, body) {
     const a = vlanAttrs(body, cur);
-    db.prepare('UPDATE vlans SET group_id = ?, vid = ?, name = ?, description = ?, status = ?, updated_at = ? WHERE id = ?')
-      .run(a.group_id, a.vid, a.name, a.description, a.status, now(), cur.id);
+    db.prepare('UPDATE vlans SET group_id = ?, vid = ?, name = ?, description = ?, status = ?, tenant_id = ?, updated_at = ? WHERE id = ?')
+      .run(a.group_id, a.vid, a.name, a.description, a.status, a.tenant_id, now(), cur.id);
     return { ...cur, ...a };
   }
 
   function createVlan(body) {
     const a = vlanAttrs(body);
-    const id = Number(db.prepare('INSERT INTO vlans (group_id, vid, name, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(a.group_id, a.vid, a.name, a.description, a.status, now()).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO vlans (group_id, vid, name, description, status, tenant_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(a.group_id, a.vid, a.name, a.description, a.status, a.tenant_id, now()).lastInsertRowid);
     log('VLAN angelegt', vlanLabel(a));
     return requireVlan(id);
   }
@@ -228,11 +239,15 @@ export function createRegistry(db, store) {
     const skipped = [];
     transaction(db, () => {
       for (const vid of ids) {
-        const groupId = body.group_id ? Number(body.group_id) : null;
-        if (db.prepare('SELECT 1 FROM vlans WHERE vid = ? AND group_id IS ?').get(vid, groupId)) { skipped.push(vid); continue; }
-        const a = vlanAttrs({ ...body, vid, name: String(body.name ?? '').replace(/\{vid\}/g, vid) });
-        db.prepare('INSERT INTO vlans (group_id, vid, name, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(a.group_id, a.vid, a.name, a.description, a.status, now());
+        let a;
+        try {
+          a = vlanAttrs({ ...body, vid, name: String(body.name ?? '').replace(/\{vid\}/g, vid) });
+        } catch (err) {
+          if (String(err.msg?.key ?? '').startsWith('VLAN {0} gibt es')) { skipped.push(vid); continue; }
+          throw err;
+        }
+        db.prepare('INSERT INTO vlans (group_id, vid, name, description, status, tenant_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(a.group_id, a.vid, a.name, a.description, a.status, a.tenant_id, now());
         created++;
       }
     });
@@ -627,7 +642,7 @@ export function createRegistry(db, store) {
       if (mode === 'all') db.prepare('DELETE FROM spaces WHERE tenant_id = ?').run(tn.id);
       else db.prepare('UPDATE spaces SET tenant_id = NULL WHERE tenant_id = ?').run(tn.id);
       // Seine Standorte, VLAN-Gruppen, ASNs … und Vorlagen werden gemeinsam
-      for (const t of ['vlan_groups', 'asns', 'ad_sites', 'locations', 'vrfs', 'zones', 'custom_fields', 'nets']) db.prepare(`UPDATE ${t} SET tenant_id = NULL WHERE tenant_id = ?`).run(tn.id);
+      for (const t of ['vlans', 'vlan_groups', 'asns', 'ad_sites', 'locations', 'vrfs', 'zones', 'custom_fields', 'nets']) db.prepare(`UPDATE ${t} SET tenant_id = NULL WHERE tenant_id = ?`).run(tn.id);
       db.prepare('DELETE FROM tenants WHERE id = ?').run(tn.id);
     });
     log(mode === 'all' ? 'Mandant samt Bereichen gelöscht' : 'Mandant gelöscht', tn.name);
@@ -768,7 +783,7 @@ export function createRegistry(db, store) {
     const kind = LINK_KINDS.includes(body.kind) ? body.kind : 'transit';
     if (a.id === up.id) fail(T('Ein AS kann nicht sein eigener Upstream sein'));
     if (a.tenant_id && up.tenant_id && a.tenant_id !== up.tenant_id) {
-      fail(T('AS{0} und AS{1} gehören zu verschiedenen Mandanten – verbinden lassen sich nur ASNs desselben Mandanten oder gemeinsame', a.asn, up.asn));
+      fail(T('AS{0} und AS{1} gehören zu verschiedenen Mandanten – verbinden lassen sich nur ASNs desselben Mandanten oder globale', a.asn, up.asn));
     }
     if (db.prepare('SELECT 1 FROM asn_links WHERE (asn_id = ? AND upstream_id = ?) OR (asn_id = ? AND upstream_id = ?)').get(a.id, up.id, up.id, a.id)) {
       fail(T('Zwischen AS{0} und AS{1} gibt es bereits eine Verbindung', a.asn, up.asn));

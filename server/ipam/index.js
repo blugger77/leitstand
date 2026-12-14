@@ -78,7 +78,7 @@ const SCHEMA = `
 // Spalten, die nach der ersten Version dazugekommen sind
 const COLUMNS = {
   spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER', tenant_id: 'INTEGER' },
-  vlan_groups: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER' }, vrfs: { tenant_id: 'INTEGER' },
+  vlan_groups: { tenant_id: 'INTEGER' }, vlans: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER' }, vrfs: { tenant_id: 'INTEGER' },
   zones: { tenant_id: 'INTEGER' }, custom_fields: { tenant_id: 'INTEGER' },
   nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
     location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", vrf_id: 'INTEGER', custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER',
@@ -110,6 +110,8 @@ function migrate(db) {
     const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
     for (const [col, def] of Object.entries(cols)) if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
   }
+  // VLANs übernehmen den Mandanten ihrer Gruppe
+  db.exec('UPDATE vlans SET tenant_id = (SELECT g.tenant_id FROM vlan_groups g WHERE g.id = vlans.group_id) WHERE tenant_id IS NULL AND group_id IS NOT NULL');
   // Mehrfach-Standorte gelöschter Netze/Adressen mit entfernen (läuft im selben Journal-Eintrag)
   db.exec(`
     CREATE TRIGGER IF NOT EXISTS loc_links_net_gone AFTER DELETE ON nets BEGIN DELETE FROM loc_links WHERE kind = 'net' AND ref_id = OLD.id; END;
