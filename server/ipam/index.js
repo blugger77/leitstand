@@ -11,6 +11,7 @@ import { createTemplates } from './templates.js';
 import { createChecks } from './checks.js';
 import { createRegistry, REGISTRY_SCHEMA, REGISTRY_TABLES } from './registry.js';
 import { createSync } from './sync/index.js';
+import { createDhcp, DHCP_SCHEMA } from './dhcp/index.js';
 import { translate, langOf, T } from './i18n.js';
 import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 
@@ -93,7 +94,7 @@ const COLUMNS = {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
     ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT',
     location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER', field_src: "TEXT NOT NULL DEFAULT '{}'",
-    web_proto: "TEXT NOT NULL DEFAULT ''", web_port: 'INTEGER'
+    web_proto: "TEXT NOT NULL DEFAULT ''", web_port: 'INTEGER', dhcp_res: 'INTEGER NOT NULL DEFAULT 0'
   }
 };
 
@@ -132,13 +133,15 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const db = new DatabaseSync(path.join(dataDir, 'ipam.db'));
   db.exec(SCHEMA);
   db.exec(REGISTRY_SCHEMA);
+  db.exec(DHCP_SCHEMA);
   migrate(db);
-  const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES]);
+  const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES, 'dhcp_scopes']);
   const store = createStore(db, { onLog: (action, detail) => journal.setLabel(`${action}: ${detail}`), user: () => journal.currentUser() });
   const templates = createTemplates(db, store);
   const checks = createChecks(db, store, journal);
   const registry = createRegistry(db, store);
-  const sync = createSync({ db, store, journal, checks, secrets, http, logger });
+  const dhcp = createDhcp({ db, store, journal, secrets, http, logger });
+  const sync = createSync({ db, store, journal, checks, secrets, http, logger, onFetched: spaceId => dhcp.updateUsage(spaceId) });
   sync.start();
   const acl = createAccess(db);
   journal.setScoper(id => acl.scopesOfBatch(id));
@@ -220,7 +223,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/', read(req => {
     const acc = accOf(req);
     const d = acl.filterDump(acc, { ...store.dump(), ...registry.dump(), seen: sync.seen() });
-    return { ...d, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    const dhcpScopes = dhcp.list().filter(x => acl.readScope(acc, acl.scopeOfNet(x.net_id)));
+    return { ...d, dhcp: dhcpScopes, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
   }));
 
   // Standorte, VRFs, eigene Felder
@@ -300,6 +304,35 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/sync/schedules/:id/run', slow(req => { needSchedule(req, JSON.parse(scheduleOf(req.params.id)?.target || '{}')); return sync.runSchedule(req.params.id); }));
 
   // VLANs und ASNs
+  // DHCP: Scopes gehören zum Netz (Rechte des Netzes), Server-Abgleich = Schreibrecht in dessen Bereich
+  const scopeKey = id => acl.scopeOfNet(dhcp.scopeNet(id));
+  router.get('/dhcp', read(req => {
+    const acc = accOf(req);
+    return {
+      scopes: dhcp.list().filter(s => acl.readScope(acc, acl.scopeOfNet(s.net_id))),
+      servers: dhcp.servers().filter(s => acl.readScope(acc, acl.scopeOfSpace(s.space_id)))
+    };
+  }));
+  router.get('/dhcp/suggest/:net', read(req => { needRead(req, acl.scopeOfNet(req.params.net)); return dhcp.suggest(req.params.net); }));
+  router.get('/dhcp/scopes/:id/usage', read(req => { needRead(req, scopeKey(req.params.id)); return dhcp.series(req.params.id, req.query.hours); }));
+  router.post('/dhcp/scopes', route(req => dhcp.create(body(req))));
+  router.put('/dhcp/scopes/:id', route(req => dhcp.update(req.params.id, body(req))));
+  router.delete('/dhcp/scopes/:id', route(req => dhcp.remove(req.params.id)));
+  router.post('/dhcp/reserve', route(req => dhcp.reserve(body(req))));
+  router.post('/dhcp/unreserve', route(req => dhcp.unreserve(body(req))));
+  router.post('/dhcp/import-isc', read(req => {
+    const b = body(req);
+    if (!b.apply) { needRead(req, acl.scopeOfSpace(b.space_id)); return dhcp.importIsc(b); }
+    need(req, acl.scopeOfSpace(b.space_id));
+    return dhcp.importIsc(b);
+  }));
+  router.get('/dhcp/servers/:id/diff', slow(req => { needRead(req, integrationScope(req.params.id)); return dhcp.diff(req.params.id); }));
+  router.post('/dhcp/servers/:id/push', slow(req => { need(req, integrationScope(req.params.id)); return dhcp.push(req.params.id, body(req).keys); }));
+  router.post('/dhcp/servers/:id/pull', slow(req => {
+    need(req, integrationScope(req.params.id));
+    return dhcp.pull(req.params.id, body(req).keys, fn => journal.withContext(ctxOf(req), fn));
+  }));
+
   router.post('/vlan-groups', route(req => registry.createGroup(body(req))));
   router.put('/vlan-groups/:id', route(req => registry.updateGroup(req.params.id, body(req))));
   router.delete('/vlan-groups/:id', route(req => registry.removeGroup(req.params.id, req.query.mode)));
@@ -371,10 +404,12 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.put('/nets/:id/template', route(req => templates.setVariables(req.params.id, body(req))));
   router.delete('/nets/:id/template', route(req => templates.unlink(req.params.id, { remove: req.query.remove === '1' })));
   router.post('/nets/:id/addresses', route(req => store.addAddresses(req.params.id, body(req))));
-  router.post('/addresses', route(req => store.createAddress(body(req))));
+  // DHCP-Reservierung ist eine Eigenschaft der Adresse (Häkchen im Adress-Dialog)
+  const withRes = (a, b) => { if ('dhcp_res' in b) dhcp.setReservation(a.id, !!b.dhcp_res); return a; };
+  router.post('/addresses', route(req => withRes(store.createAddress(body(req)), body(req))));
   router.post('/addresses/bulk', route(req => store.updateAddresses(body(req).items)));
   router.post('/addresses/bulk-delete', route(req => store.removeAddresses(body(req).ids)));
-  router.put('/addresses/:id', route(req => store.updateAddress(req.params.id, body(req))));
+  router.put('/addresses/:id', route(req => withRes(store.updateAddress(req.params.id, body(req)), body(req))));
   router.delete('/addresses/:id', route(req => store.removeAddress(req.params.id)));
   router.post('/import', route(req => store.importCsv(body(req).space_id, body(req).text)));
   router.get('/export', (req, res) => {

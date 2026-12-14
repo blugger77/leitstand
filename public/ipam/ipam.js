@@ -313,7 +313,7 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', t('Netze')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+  const MODES = [['nets', t('Netze')], ['dhcp', 'DHCP'], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
@@ -445,6 +445,7 @@ function createView(host, opts) {
       model.vendors = data.vendors || {};
       model.access = data.access || null;
       model.links = new Map((data.links || []).map(l => [l.net_id, l]));
+      model.dhcp = new Map((data.dhcp || []).map(x => [x.net_id, x]));
       // Offene Abweichungen für die Marke am „Abgleich“ (nebenbei, blockiert nichts)
       api('GET', `${API}/sync`).then(r => { syncOpen = r.integrations.filter(i => spaceVisible(model.spaceById.get(i.space_id))).reduce((n, i) => n + i.open, 0); paintModes(); }).catch(() => {});
     } catch (err) {
@@ -756,6 +757,7 @@ function createView(host, opts) {
       { label: t('Adressen löschen …'), icon: 'mdi-delete-sweep-outline', on: isNet && addrsIn(node).length > 0, bar: false, run: () => removeAddressesDialog(node) },
       { readonly: true, label: t('Nächste freie Adresse'), icon: 'mdi-ray-start-arrow', on: isNet, bar: false, run: () => nextFree(node) },
       { label: t('Regelmäßig prüfen (Ping/DNS) …'), icon: 'mdi-timer-outline', on: isNet && !isTemplate(node), bar: false, run: () => getSyncUI().then(ui => ui.scheduleDialog(null, { net_ids: [node.id] })) },
+      { label: scopeOfNet(node) ? t('DHCP-Scope bearbeiten …') : t('DHCP-Scope anlegen …'), icon: 'mdi-ip-network-outline', on: isNet && node.fam.v === 4 && !isTemplate(node), bar: false, run: () => openScopeDialog(node, scopeOfNet(node)) },
       { sep: true },
       { label: t('Bearbeiten'), icon: 'mdi-pencil-outline', key: 'F2', on: !!node && node.kind !== 'fam', run: () => editNode(node) },
       { label: t('Löschen …'), icon: 'mdi-trash-can-outline', key: t('Entf'), on: !!node && node.kind !== 'fam', run: anchor => deleteMenu(node, anchor) },
@@ -1042,8 +1044,53 @@ function createView(host, opts) {
   const getSyncUI = () => syncUI || (syncUI = import('./sync-ui.js').then(m => m.createSyncUI({
     h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, menuAt, showMenu, goToNet,
     model: () => model, fromLabel, when, ago, setOpen: n => { syncOpen = n; paintModes(); },
+    spaceVisible: id => spaceVisible(model.spaceById.get(id)),
+    // Abweichung → Reservierung (nur bei Adressen mit MAC in Netzen mit Scope)
+    canReserve: id => { const a = model.addrs.get(id); return !!(a && a.mac && !a.dhcp_res && scopeOfAddr(a) && writable(a.space)); },
+    reserve: id => { const a = model.addrs.get(id); if (a) reserveAddrs([a]); }
+  })));
+
+  // DHCP (eigene Datei, erst bei Bedarf geladen)
+  let dhcpUI = null;
+  const getDhcpUI = () => dhcpUI || (dhcpUI = import('./dhcp-ui.js').then(m => m.createDhcpUI({
+    h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, goToNet, when, ago,
+    model: () => model, mode: () => mode, writable: n => writable(n), canWriteSpace: sp => writable(sp), scopeOfAddr: a => scopeOfAddr(a),
     spaceVisible: id => spaceVisible(model.spaceById.get(id))
   })));
+  // Scope des Netzes bzw. des innersten Netzes mit Scope, in dem die Adresse liegt
+  const scopeOfNet = node => (node?.kind === 'net' ? model.dhcp?.get(node.id) || null : null);
+  function scopeOfAddr(a) {
+    let best = null;
+    for (const sc of model.dhcp?.values() || []) {
+      const n = model.nets.get(sc.net_id);
+      if (n && n.space === a.space && n.family === a.family && a.v >= n.n && a.v <= n.last && (!best || n.prefix > best.n.prefix)) best = { n, sc };
+    }
+    return best?.sc || null;
+  }
+  const poolHas = (sc, v) => sc.pools.some(([f, to]) => { const a = parseAddr(f)?.value; const b = parseAddr(to)?.value; return a !== undefined && b !== undefined && v >= a && v <= b; });
+  const reserveAddrs = addrs => getDhcpUI().then(ui => ui.reserveDialog(addrs));
+  const unreserveAddrs = addrs => act(() => api('POST', `${API}/dhcp/unreserve`, { ids: addrs.map(a => a.id) }), r => t('{0} Reservierungen entfernt', r.removed));
+  const openScopeDialog = (node, sc = null) => getDhcpUI().then(ui => ui.scopeDialog(node, sc));
+  const openScope = sc => getDhcpUI().then(ui => { ui.openScope(sc.id); setMode('dhcp'); });
+
+  // DHCP-Block im Netz: Pool, Auslastung, Spitze – nur bei Netzen mit Scope
+  function dhcpBlock(node) {
+    const sc = scopeOfNet(node);
+    if (!sc) return null;
+    const cur = sc.current;
+    const pk = sc.peak24;
+    const lvl = sc.full_ok ? 'full-ok' : (pk?.pct ?? cur?.pct ?? 0) >= sc.warn_pct ? 'warn' : 'ok';
+    return h('div', { class: 'dhcp-block' },
+      h('span', { class: 'chip a-dhcp' }, 'DHCP'),
+      h('span', { class: 'mono small', title: t('Dynamische Pools') }, sc.pools.map(p => `${p[0]} – ${p[1]}`).join(', ')),
+      cur ? h('span', { class: `dhcp-bar ${lvl}`, title: t('{0} von {1} Adressen im Pool vergeben', cur.used, cur.size) }, h('span', { style: { width: `${Math.min(100, cur.pct)}%` } })) : null,
+      h('span', { class: 'small' }, cur ? t('{0}/{1} · {2} %', cur.used, cur.size, cur.pct.toLocaleString(locale())) : t('noch keine Leases'),
+        pk ? h('span', { class: 'muted' }, t(' · Spitze 24 h {0} %', pk.pct.toLocaleString(locale()))) : null,
+        sc.reservations ? h('span', { class: 'muted' }, t(' · {0} Reservierungen', sc.reservations)) : null),
+      h('span', { class: 'tb-space' }),
+      h('button', { class: 'btn small-btn', onclick: () => openScope(sc) }, t('DHCP-Details')),
+      h('button', { class: 'btn small-btn', disabled: !writable(node), onclick: () => openScopeDialog(node, sc) }, t('Scope bearbeiten')));
+  }
 
   // Verwaltungsansichten (eigene Datei); bekommen die gemeinsamen Bausteine
   let registryUI = null;
@@ -1124,7 +1171,7 @@ function createView(host, opts) {
   }
 
   // Hilfe (HILFE.md) – öffnet passend zur Ansicht bzw. beim angegebenen Kapitel
-  const HELP_FOR_MODE = { nets: t('Überblick'), locations: t('Standorte'), vlans: t('VLANs'), asns: t('ASNs'), sites: t('AD-Sites'), vrfs: t('VRFs'), sync: t('Abgleich mit OPNsense') };
+  const HELP_FOR_MODE = { nets: t('Überblick'), locations: t('Standorte'), vlans: t('VLANs'), asns: t('ASNs'), sites: t('AD-Sites'), vrfs: t('VRFs'), sync: t('Abgleich mit OPNsense'), dhcp: 'DHCP' };
   const showHelp = chapter => openHelp({ h, openModal, toast }, chapter || HELP_FOR_MODE[mode]);
   const templateHelp = () => showHelp(t('Vorlagen und Variablen'));
 
@@ -1339,7 +1386,7 @@ function createView(host, opts) {
     const list = items.filter(a => !(a.optional && a.on === false)).filter((a, i, arr) => !(a.sep && (i === 0 || arr[i - 1].sep || i === arr.length - 1)));
     menu = h('div', { class: 'ipam-menu glass', onmousedown: e => e.stopPropagation() },
       list.map(a => (a.sep ? h('div', { class: 'menu-sep' }) : h('button', {
-        class: `menu-item${a.danger ? ' danger' : ''}`, disabled: a.on === false,
+        class: `menu-item${a.danger ? ' danger' : ''}`, disabled: a.on === false, title: a.title || null,
         onclick: () => { closeMenu(); a.run(menuAnchor); }
       }, a.icon ? icon(a.icon, a.label, 'sm') : h('span', { class: 'menu-ico' }), h('span', { class: 'menu-label' }, a.label), a.key ? h('span', { class: 'menu-key' }, a.key) : null))));
     const menuAnchor = { getBoundingClientRect: () => ({ left: x, right: x, top: y, bottom: y }) };
@@ -1774,6 +1821,9 @@ function createView(host, opts) {
     const checkBtn = kind === 'addresses'
       ? h('button', { class: 'btn small-btn', title: t('Markierte Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – ändert keine Werte'), onclick: () => checkDialog(null, chosen.map(a => a.id)) }, t('Prüfen'))
       : null;
+    const resBtn = kind === 'addresses' && chosen.some(a => scopeOfAddr(a))
+      ? h('button', { class: 'btn small-btn', title: t('Markierte als DHCP-Reservierung eintragen (nur mit MAC, in Netzen mit Scope)'), onclick: () => reserveAddrs(chosen) }, t('Reservieren …'))
+      : null;
     const owner = kind === 'nets' ? chosen[0]?.parent : null;
     const mergeBtn = owner && chosen.every(n => n.parent === owner)
       ? h('button', { class: 'btn small-btn', onclick: () => mergeDialog(owner, chosen) }, t('Zusammenführen'))
@@ -1795,6 +1845,7 @@ function createView(host, opts) {
       h('button', { class: 'btn small-btn primary', onclick: apply }, t('Übernehmen')),
       mergeBtn,
       checkBtn,
+      resBtn,
       delBtn,
       h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { picked.clear(); repaint(); } }, svgIcon('close')));
     return { bar, row, more };
@@ -2579,6 +2630,23 @@ function createView(host, opts) {
       h('span', { class: 'tb-space' }), h('button', { class: 'btn', onclick: () => modal.close() }, t('Schließen')), okBtn));
   }
 
+  // Reservierung: Marke RES bzw. „RES +“ beim Darüberfahren (nur in Netzen mit Scope)
+  function resTag(a) {
+    if (a.dhcp_res) return h('span', { class: 'res-tag', title: t('DHCP-Reservierung (MAC {0})', a.mac) }, 'RES');
+    const sc = scopeOfAddr(a);
+    if (!sc || !writable(a.space)) return null;
+    return h('button', {
+      class: 'res-add', disabled: !a.mac, title: a.mac ? t('Als DHCP-Reservierung eintragen (IP, MAC, Hostname)') : t('Ohne MAC-Adresse keine Reservierung möglich'),
+      onclick: e => { e.stopPropagation(); reserveAddrs([a]); }
+    }, 'RES +');
+  }
+  function resMenu(a) {
+    const sc = scopeOfAddr(a);
+    if (!sc || !writable(a.space)) return [];
+    if (a.dhcp_res) return [{ label: t('DHCP-Reservierung entfernen'), icon: 'mdi-pin-off-outline', run: () => unreserveAddrs([a]) }];
+    return [{ label: t('Als DHCP-Reservierung …'), icon: 'mdi-pin-outline', on: !!a.mac, title: a.mac ? '' : t('Ohne MAC-Adresse keine Reservierung möglich'), run: () => reserveAddrs([a]) }];
+  }
+
   function addressTable(node) {
     const list = addrsIn(node);
     const extraRows = node.fam.v === 4 ? edgeRows(node) : [];
@@ -2590,11 +2658,12 @@ function createView(host, opts) {
         { label: t('Details bearbeiten …'), icon: 'mdi-pencil-outline', run: () => addressDialog(node, a) },
         { label: t('Adresse kopieren'), icon: 'mdi-content-copy', run: async () => { await copyText(a.address); toast(t('Adresse kopiert')); } },
         { label: t('Jetzt prüfen (Ping + DNS)'), icon: 'mdi-lan-check', run: () => runCheck(null, [a.id]) },
+        ...resMenu(a),
         { label: t('Löschen …'), icon: 'mdi-trash-can-outline', danger: true, run: () => bulkDeleteAddresses([a]) }
       ],
       cols: [
         { head: t('Adresse'), col: 'addr', cell: a => h('td', { class: 'open-net', title: t('Details öffnen'), onclick: () => addressDialog(node, a) },
-          h('span', { class: 'mono net-link' }, a.address), webTag(a), a.address === node.gateway ? h('span', { class: 'chip tiny' }, t('Gateway')) : null) },
+          h('span', { class: 'mono net-link' }, a.address), webTag(a), a.address === node.gateway ? h('span', { class: 'chip tiny' }, t('Gateway')) : null, resTag(a)) },
         { head: t('Hostname'), col: 'host', cell: a => editCell(a, 'hostname', 'addresses') },
         { head: 'MAC', col: 'mac', cell: a => editCell(a, 'mac', 'addresses') },
         { head: t('Beschreibung'), col: 'desc', cell: a => editCell(a, 'description', 'addresses') },
@@ -2637,6 +2706,7 @@ function createView(host, opts) {
         parts.filter(([, , n]) => n > 0n).map(([k, , n]) => h('span', { class: `seg a-${k}`, style: { width: `${pctOf(n, st.total)}%` } }))),
       h('div', { class: 'map-legend small' }, parts.map(([k, l, n]) => h('span', { class: 'lg' },
         h('span', { class: `cell a-${k}` }), h('span', {}, l), h('strong', {}, `${pctOf(n, st.total).toLocaleString(locale())} %`), h('span', { class: 'muted' }, `(${num(n)})`))),
+        scopeOfNet(node) ? h('span', { class: 'lg' }, h('span', { class: 'cell pool' }), h('span', {}, t('DHCP-Pool'))) : null,
         edgesReserved(node) ? null : h('span', { class: 'muted' }, node.prefix >= 31 ? t('alle Adressen nutzbar (/31, /32)') : t('inkl. Netz- und Broadcast-Adresse'))));
   }
 
@@ -2650,12 +2720,14 @@ function createView(host, opts) {
     const gw = node.gateway ? parseAddr(node.gateway)?.value : null;
     const hr = hostRange(node);
     const cells = [];
+    const sc = scopeOfNet(node);
     for (let v = node.n; v <= node.last; v++) {
       const a = byValue.get(v);
       const edge = v < hr.first || v > hr.last;
-      const cls = ['cell', a ? `a-${a.status}` : '', edge && !a ? 'edge' : '', v === gw ? 'gw' : ''].filter(Boolean).join(' ');
+      const pool = sc && poolHas(sc, v);
+      const cls = ['cell', a ? `a-${a.status}` : '', edge && !a ? 'edge' : '', v === gw ? 'gw' : '', pool ? 'pool' : '', a?.dhcp_res ? 'res' : ''].filter(Boolean).join(' ');
       const edgeText = v === node.n ? t('Netzadresse') : v === node.last && node.prefix < 31 ? t('Broadcast') : '';
-      const title = `${fmtV4(v)}${a?.hostname ? ` · ${a.hostname}` : ''}${a ? ` · ${ADDR_STATUS[a.status]}` : ''}${edgeText ? ` · ${edgeText}` : ''}${v === gw ? t(' · Gateway') : ''}${edge && !a ? t(' – nicht nutzbar, Klick zum Freischalten') : ''}`;
+      const title = `${fmtV4(v)}${a?.hostname ? ` · ${a.hostname}` : ''}${a ? ` · ${ADDR_STATUS[a.status]}` : ''}${edgeText ? ` · ${edgeText}` : ''}${v === gw ? t(' · Gateway') : ''}${pool ? t(' · DHCP-Pool') : ''}${a?.dhcp_res ? t(' · DHCP-Reservierung') : ''}${edge && !a ? t(' – nicht nutzbar, Klick zum Freischalten') : ''}`;
       cells.push({ v, el: h('span', { class: cls, title, onclick: edge && !a ? () => enableEdges(node) : () => addressDialog(node, a, a ? null : fmtV4(v)) }) });
     }
     const grid = h('div', { class: 'map-grid' });
@@ -2912,6 +2984,7 @@ function createView(host, opts) {
       templatePanel(node),
       infoGrid(node),
       h('div', { class: 'ipam-usage-row' }, h('span', { class: 'muted small' }, u.detail), usageBar(u)),
+      dhcpBlock(node),
       h('div', { class: 'ipam-tabbar' }, tabs, h('span', { class: 'tb-space' }), ...tabTools,
         h('button', { class: 'icon-btn', title: t('Spalten anpassen'), onclick: () => customizeColumns(showTab === 'children' ? 'nets' : 'addresses') }, icon('mdi-table-cog', 'Spalten', 'sm'))),
       showTab === 'children' ? netTable(node.children, node, node.key) : h('div', { class: 'ipam-addr' }, node.fam.v === 4 ? statsBar(node) : null, addressMap(node), addressTable(node))
@@ -2933,6 +3006,7 @@ function createView(host, opts) {
       else if (mode === 'zones') getRegistryUI().renderZones(mainOther);
       else if (mode === 'fields') getRegistryUI().renderFields(mainOther);
       else if (mode === 'sync') getSyncUI().then(ui => { if (mode === 'sync') ui.render(mainOther); });
+      else if (mode === 'dhcp') getDhcpUI().then(ui => { if (mode === 'dhcp') ui.render(mainOther); });
       else getRegistryUI().renderAsns(mainOther);
     }
   }
@@ -3587,7 +3661,30 @@ function createView(host, opts) {
     webPort.addEventListener('input', paintWeb);
     address.addEventListener('input', paintWeb);
     paintWeb();
-    const values = () => ({ hostname: hostname.value, mac: mac.value, description: desc.value, status: status.value, web_proto: webProto.value, web_port: webProto.value && webPort.value ? Number(webPort.value) : null, ...locPick, ...cfValues(cfs) });
+    // DHCP-Reservierung (nur in Netzen mit Scope): braucht eine MAC; Hinweis, wenn die IP im Pool liegt
+    const scForDialog = () => { const v = parseAddr(address.value || addr?.address || '')?.value; return v === undefined ? null : scopeOfAddr({ space, family: node.family, v }); };
+    const resBox = h('input', { type: 'checkbox', checked: !!addr?.dhcp_res });
+    const resHint = h('div', { class: 'help' });
+    const resRow = h('label', { class: 'check-row' }, resBox, h('span', {}, t('DHCP-Reservierung (IP fest für diese MAC)')));
+    const resField = field(t('DHCP'), h('div', {}, resRow, resHint));
+    const paintRes = () => {
+      const sc = scForDialog();
+      resField.hidden = !sc;
+      if (!sc) return;
+      const noMac = !mac.value.trim();
+      resBox.disabled = noMac && !resBox.checked;
+      const v = parseAddr(address.value || addr?.address || '')?.value;
+      const hints = [];
+      if (noMac) hints.push(t('Für eine Reservierung zuerst die MAC-Adresse eintragen.'));
+      if (resBox.checked && v !== undefined && poolHas(sc, v)) hints.push(t('Die Adresse liegt im dynamischen Pool – geht, besser ist eine Adresse außerhalb (Rechtsklick → „Als DHCP-Reservierung …“ bietet das an).'));
+      const hex = mac.value.replace(/[^0-9a-f]/gi, '');
+      if (resBox.checked && hex.length === 12 && (parseInt(hex[1], 16) & 2)) hints.push(t('Lokal vergebene (meist zufällige) MAC – wechselt oft je WLAN; dann greift die Reservierung nicht.'));
+      resHint.textContent = hints.join(' ');
+    };
+    for (const el of [mac, address]) el.addEventListener('input', paintRes);
+    resBox.addEventListener('change', paintRes);
+    paintRes();
+    const values = () => ({ hostname: hostname.value, mac: mac.value, description: desc.value, status: status.value, web_proto: webProto.value, web_port: webProto.value && webPort.value ? Number(webPort.value) : null, ...locPick, ...cfValues(cfs), ...(scForDialog() ? { dhcp_res: resBox.checked && !!mac.value.trim() } : {}) });
     const save = () => act(
       () => (addr ? api('PUT', `${API}/addresses/${addr.id}`, values()) : api('POST', `${API}/addresses`, { ...values(), space_id: space.id, address: address.value })),
       addr ? t('Adresse gespeichert') : t('Adresse eingetragen'),
@@ -3598,7 +3695,7 @@ function createView(host, opts) {
     };
     const modal = openModal({
       title: addr ? t('Adresse {0}', addr.address) : t('Adresse eintragen'),
-      body: h('div', {}, field(t('Adresse'), address), field(t('Hostname'), hostname), field(t('MAC-Adresse'), mac), field(t('Status'), status.el), field(t('Beschreibung'), desc),
+      body: h('div', {}, field(t('Adresse'), address), field(t('Hostname'), hostname), field(t('MAC-Adresse'), mac), resField, field(t('Status'), status.el), field(t('Beschreibung'), desc),
         field(t('Web-Link neben der IP'), h('div', { class: 'web-row' }, webProto, h('span', { class: 'muted' }, t('Port')), webPort, webPreview), t('Zeigt neben der Adresse eine Marke (z. B. https:8443), die die Adresse in einem neuen Fenster öffnet. Port leer = Standard (80/443).')),
         field(t('Standort'), locSel, t('Für Anycast-Adressen „mehrere Standorte“ wählen.')),
         ...cfs.map(({ f, el }) => field(f.name, el)),

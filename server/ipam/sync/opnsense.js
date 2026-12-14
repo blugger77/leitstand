@@ -18,10 +18,11 @@ export const FIELDS = [
   { key: 'url', label: 'URL der Firewall', placeholder: 'https://192.168.1.1', required: true },
   { key: 'key', label: 'API-Key', secret: true, required: true },
   { key: 'secret', label: 'API-Secret', secret: true, required: true },
-  { key: 'insecure', label: 'Zertifikat nicht prüfen (selbst signiert)', type: 'checkbox' }
+  { key: 'insecure', label: 'Zertifikat nicht prüfen (selbst signiert)', type: 'checkbox' },
+  { key: 'dhcp', label: 'DHCP mit Kea verwalten (Scopes und Reservierungen aus dem Netzplan übertragen – braucht Schreibrechte für „Services: Kea DHCP“)', type: 'checkbox' }
 ];
 
-export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases, Diagnose: ARP/NDP, Interfaces).';
+export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll.';
 
 const pick = (row, ...keys) => {
   for (const k of keys) if (row?.[k] !== undefined && row[k] !== null && row[k] !== '') return row[k];
@@ -74,6 +75,17 @@ export function createClient(cfg, { requestJson }) {
     };
   };
 
+  // Abgelaufene/freigegebene Leases zählen nicht (ISC: state/ends, Kea: state 1 = abgelehnt, 2 = abgelaufen, expire)
+  const leaseActive = r => {
+    const st = String(r.state ?? r.binding_state ?? '').toLowerCase();
+    if (['expired', 'free', 'released', 'abandoned', 'backup', 'declined', '1', '2'].includes(st)) return false;
+    const exp = Number(r.expire ?? r.expires);
+    if (Number.isFinite(exp) && exp > 1e9 && exp * 1000 < Date.now()) return false;
+    const ends = Date.parse(r.ends ?? '');
+    if (!Number.isNaN(ends) && ends < Date.now() && r.type !== 'static') return false;
+    return true;
+  };
+
   return {
     // Alle DHCP-Dienste abfragen, die antworten (z. B. Kea für v4 und Dnsmasq für v6)
     async leases() {
@@ -91,7 +103,7 @@ export function createClient(cfg, { requestJson }) {
         try {
           const rows = await search(path);
           if (rows.length) used.push(`${name} (${rows.length})`);
-          for (const r of rows) {
+          for (const r of rows.filter(leaseActive)) {
             const e = entry(pick(r, 'address', 'ip', 'ipaddr'), r, 'leases');
             if (e) out.push(e);
           }

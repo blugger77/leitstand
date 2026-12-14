@@ -61,7 +61,7 @@ export function createStore(db, hooks = {}) {
     netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
     inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
     addresses: db.prepare(`SELECT id, space_id, family, address, hostname, mac, description, status, updated_at, tpl_link, tpl_src,
-      ping_ok, ping_ms, ping_at, dns_name, dns_at, location_id, loc_mode, custom, origin_id, field_src, web_proto, web_port FROM addresses ORDER BY space_id, family, skey`),
+      ping_ok, ping_ms, ping_at, dns_name, dns_at, location_id, loc_mode, custom, origin_id, field_src, web_proto, web_port, dhcp_res FROM addresses ORDER BY space_id, family, skey`),
     address: db.prepare('SELECT * FROM addresses WHERE id = ?'),
     insertNet: db.prepare(`INSERT INTO nets (space_id, family, network, prefix, skey, ekey, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway,
       vlan_group_id, asn_id, ad_site_id, vrf_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),

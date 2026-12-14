@@ -106,7 +106,7 @@ const json = (v, d) => { try { return JSON.parse(v || '') ?? d; } catch { return
 const nowIso = () => new Date().toISOString();
 const firstLabel = h => String(h || '').toLowerCase().split('.')[0];
 
-export function createSync({ db, store, journal, checks, secrets, http, logger = console }) {
+export function createSync({ db, store, journal, checks, secrets, http, logger = console, onFetched = null }) {
   db.exec(SYNC_SCHEMA);
   const { fail } = store.internal;
   const running = new Set();
@@ -397,6 +397,10 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     } finally {
       running.delete(row.id);
       db.prepare('UPDATE integrations SET state = ? WHERE id = ?').run(JSON.stringify(state), row.id);
+      // z. B. DHCP-Auslastung aus den frischen Leases berechnen
+      if (onFetched && list.includes('leases')) {
+        try { onFetched(row.space_id); } catch (err) { logger.warn?.(`[ipam] Nach dem Abruf: ${err.message}`); }
+      }
     }
   }
 

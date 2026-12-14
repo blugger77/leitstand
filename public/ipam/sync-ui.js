@@ -438,7 +438,8 @@ export function createSyncUI(ctx) {
             })() : null),
           h('td', { class: 'nowrap' },
             f.type === 'no_net' ? h('span', { class: 'muted small', title: t('Erst ein passendes Netz anlegen (z. B. über „Interface-Netz fehlt“)') }, t('kein Netz')) : h('button', { class: 'btn small-btn', onclick: () => apply([f.key]) }, f.type === 'stale' ? t('Als frei markieren') : t('Übernehmen')),
-            h('button', { class: 'btn small-btn', onclick: () => ignore([f.key], !f.ignored) }, f.ignored ? t('Wieder zeigen') : t('Ignorieren'))))))))
+            h('button', { class: 'btn small-btn', onclick: () => ignore([f.key], !f.ignored) }, f.ignored ? t('Wieder zeigen') : t('Ignorieren')),
+            f.addr_id && ctx.canReserve(f.addr_id) ? h('button', { class: 'btn small-btn', title: t('Als DHCP-Reservierung eintragen (IP, MAC, Hostname aus dem Plan)'), onclick: () => ctx.reserve(f.addr_id) }, t('Reservieren')) : null))))))
         : h('div', { class: 'ipam-empty muted' }, findings.length ? t('Nichts in dieser Auswahl.') : t('Keine Abweichungen – Plan und Wirklichkeit stimmen überein.')));
   }
 

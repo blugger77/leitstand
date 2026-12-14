@@ -333,6 +333,47 @@ Both can be undone.
 
 Schedules and integrations keep running on the server even when no browser is open.
 
+## DHCP
+
+View **DHCP** (top, next to “Networks”). The network plan is the source of truth: scopes and reservations are maintained here and pushed to the DHCP server on demand – never automatically, always with a preview. Networks without a scope look as before.
+
+### Create a scope
+
+- Right-click an IPv4 network → **Create DHCP scope …** (or “Create scope …” in the DHCP view).
+- Name, gateway (from the network or its first address) and, as the pool, the largest free contiguous block are suggested – all adjustable.
+- Multiple pools, DNS servers, domain, lease time, warning threshold and “full is normal” (small pools that are always full don't warn).
+- Checked: gateway and pools inside the network, gateway not in a pool, no overlapping pools; warning if fixed addresses lie inside the pool.
+- **DHCP server**: the server the scope is pushed to (or “plan only”).
+
+In the network, a **DHCP box** shows pool, utilization (“37/101 · 37 % · peak 24 h 52 %”) and reservations; in the grid the pool is hatched and reserved addresses are outlined.
+
+### Reservations
+
+A reservation is a property of the address (IP + MAC + hostname), tag **RES** in the address list.
+
+- On hover **RES +** next to the address, right-click → **As DHCP reservation …**, selected rows → **Reserve …**, the “DHCP reservation” checkbox in the address dialog, or **Reserve** on a finding in Sync.
+- Not possible without a MAC. If the IP is inside the dynamic pool, the dialog asks: **keep as is** or **move to a free address outside the pool** (the next free one).
+- Warning for locally administered (random) MACs – phones/laptops often change them per Wi-Fi.
+- Status “DHCP” stays for dynamic leases.
+
+### Utilization
+
+From the DHCP leases of the sync (OPNsense “DHCP leases”, e.g. every 5 minutes): current usage per pool plus the highest value per hour – kept for a year. Overview with now, peak 24 h / 7 days and trend; filters **Top 10**, **Above threshold** and **Exceptions** (own threshold or “full is normal”). Each scope has a chart of the hourly maxima for day, week, month and year.
+
+### DHCP server (Kea on OPNsense)
+
+- In the OPNsense integration (Sync → Settings) enable **Manage DHCP with Kea**. The API user needs write access to “Services: Kea DHCP” for this.
+- The server appears on the left: comparison plan ↔ Kea. **Plan → server**: select creates/updates and **push** (Kea reloads afterwards). **Only on the server**: leave as is, import into the plan or delete on the server.
+- Options (router, DNS, domain) come from the plan; automatic collection of firewall values is turned off for pushed scopes.
+- More DHCP servers (e.g. Microsoft DHCP) can be added later as separate drivers.
+
+### From ISC DHCPv4 to Kea
+
+1. **DHCP → Import from OPNsense (ISC)**: select the unencrypted config.xml (System › Configuration › Backups). The browser reads only the DHCP parts and sends only those – the file is not stored, passwords and certificates never leave the browser.
+2. Check the preview and import: scopes and static mappings (as reservations), optionally create missing networks. Can be undone.
+3. Push interface by interface at the server.
+4. In OPNsense turn ISC off and Kea on per interface. Once everything runs, remove the ISC plugin.
+
 ## Permissions
 
 An admin sets who may do what in the network plan under **Account → Users & permissions**:

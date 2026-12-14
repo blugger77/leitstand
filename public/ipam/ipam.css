@@ -923,3 +923,63 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .web-row select { width: 140px; }
 .web-row input { width: 110px; }
 .probe-info { margin: 4px 0 12px; padding-left: 18px; display: grid; gap: 5px; font-size: 12.5px; color: var(--muted); }
+
+/* ---------- DHCP ---------- */
+.confirm-text { white-space: pre-line; }
+.dhcp-bar { display: inline-block; vertical-align: middle; width: 54px; height: 6px; margin-right: 6px; border-radius: 3px; background: var(--faint); overflow: hidden; }
+.dhcp-bar > span { display: block; height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--a-used) 75%, transparent); }
+.dhcp-bar.near > span { background: #c2ad83; }
+.dhcp-bar.warn > span { background: #c48f86; }
+.dhcp-bar.full-ok > span { background: color-mix(in srgb, var(--a-dhcp) 80%, transparent); }
+.dhcp-table td { vertical-align: middle; }
+.dhcp-table tr.dhcp-over td:first-child { box-shadow: inset 3px 0 0 #c48f86; }
+.dhcp-spark { display: block; }
+.dhcp-spark .line, .dhcp-chart .line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.dhcp-spark .warn-line, .dhcp-chart .warn-line { stroke: #c48f86; stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.7; vector-effect: non-scaling-stroke; }
+.dhcp-chart-wrap { position: relative; padding: 10px 12px 4px; border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.18); border: 1px solid var(--line); margin-bottom: 14px; }
+.dhcp-chart { display: block; width: 100%; height: 220px; }
+.dhcp-chart .area { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
+.dhcp-chart .dot { fill: var(--accent); }
+.dhcp-chart .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.dhcp-chart .lbl { fill: var(--muted); font-size: 11px; }
+.dhcp-chart-empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.dhcp-tip { position: absolute; top: 4px; transform: translateX(-50%); padding: 3px 8px; border-radius: 6px; background: rgba(10, 12, 16, 0.9); border: 1px solid var(--line); font-size: 11.5px; white-space: nowrap; pointer-events: none; }
+.dhcp-peaks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 4px 0 14px; }
+.dhcp-peak { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--radius-sm, 10px); border: 1px solid var(--line); background: rgba(0, 0, 0, 0.12); }
+.dhcp-peak .dhcp-bar { width: 100%; margin: 0; }
+.dhcp-peak-val strong { font-size: 17px; font-weight: 600; }
+.dhcp-info { margin-bottom: 14px; }
+.dhcp-block { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 12px; padding: 8px 12px; border-radius: var(--radius-sm, 10px); border: 1px solid var(--line); background: rgba(0, 0, 0, 0.12); }
+.dhcp-block .chip { margin: 0; }
+.dhcp-pools { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.dhcp-pool-row { display: flex; align-items: center; gap: 8px; }
+.dhcp-pool-row input { width: 150px; }
+.dhcp-check { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+.dhcp-msg { font-size: 12.5px; }
+.dhcp-msg.err { color: #d29a90; }
+.dhcp-msg.warn { color: #c9b07e; margin: 6px 0; }
+.dhcp-msg.ok, .dhcp-msg.muted { color: var(--muted); }
+.dhcp-lease-btns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.dhcp-lease-btns .chip { cursor: pointer; }
+.dhcp-search { width: 220px; }
+.dhcp-howto { margin-top: 16px; color: var(--muted); font-size: 12.5px; }
+.dhcp-howto summary { cursor: pointer; }
+.chip.sync-ok { --c: var(--a-used); color: var(--c); border-color: color-mix(in srgb, var(--c) 40%, transparent); }
+.chip.sync-pend { --c: #c2ad83; color: var(--c); border-color: color-mix(in srgb, var(--c) 40%, transparent); }
+.chip.muted-chip { color: var(--muted); }
+.chip.warn { color: #c9b07e; border-color: color-mix(in srgb, #c9b07e 40%, transparent); }
+.find-type.op-create { color: var(--a-used); }
+.find-type.op-delete { color: #d29a90; }
+.modal-foot.inline { display: flex; padding: 12px 0 0; border: 0; background: none; }
+/* Pool im Raster schraffiert, Reservierung mit Ecke */
+.addr-map .cell.pool, .map-legend .cell.pool { background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--a-dhcp) 45%, transparent) 0 2px, transparent 2px 5px); }
+.addr-map .cell.res { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--a-reserved) 90%, transparent); }
+/* RES-Marke und „RES +“ (nur beim Darüberfahren) */
+.res-tag { display: inline-block; margin-left: 8px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; color: var(--a-reserved); border: 1px solid color-mix(in srgb, var(--a-reserved) 50%, transparent); }
+.res-add { margin-left: 8px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; color: var(--muted); background: none; border: 1px dashed var(--line); cursor: pointer; visibility: hidden; }
+tr:hover .res-add { visibility: visible; }
+.res-add:hover:not(:disabled) { color: var(--a-reserved); border-color: var(--a-reserved); }
+.res-add:disabled { cursor: not-allowed; opacity: 0.5; }
+.dhcp-warn-row { display: flex; align-items: center; gap: 18px; }
+.dhcp-warn-row > input { width: 90px; flex: none; }
+.ipam-tabbar .dhcp-search { width: 240px; flex: none; }

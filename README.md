@@ -283,6 +283,12 @@ rechts Details, Unternetze mit freien Lücken und Adressen samt Belegungsraster.
   über alle Integrationen (z. B. UniFi vor OPNsense, „Manuell“ als Grenze). Jeder übernommene Wert zeigt seine Herkunft
   (Marke DHCP/ARP/NDP/UniFi/DNS). Übernahmen sind rückgängig machbar; beim Entfernen einer Integration „Daten behalten“ oder
   „aufräumen“. Zugangsdaten verschlüsselt, Abfrage vom Server.
+- **DHCP** (Ansicht „DHCP“): Scopes je Netz (Pools, Gateway, DNS, Domain, Lease, Warnschwelle) mit Vorschlag aus dem Netz,
+  Reservierungen als Eigenschaft der Adresse (Marke RES, „RES +“, Mehrfachauswahl, im Pool: behalten oder verschieben),
+  Auslastung aus den Leases (jetzt, stündliche Höchstwerte ein Jahr lang, Top/Über Schwelle/Ausnahmen, Grafik je Scope).
+  Übertragen zu **Kea auf OPNsense** nur auf Knopfdruck mit Vorschau (Schalter „DHCP mit Kea verwalten“ in der OPNsense-Integration),
+  Übernahme von ISC DHCPv4 aus der config.xml (nur die DHCP-Teile, im Browser gelesen). DHCP-Server sind Treiber
+  (`server/ipam/dhcp/`) – weitere wie Microsoft DHCP lassen sich ergänzen.
 - **Zeitpläne** für Ping/DNS-Prüfungen und Abtasten, laufen auf dem Server.
 - **Hilfe** (Knopf „Hilfe“ oder F1): komplette Anleitung als Popup, öffnet passend zur aktuellen Ansicht.
   Dieselbe Anleitung liegt in [`public/ipam/HILFE.md`](public/ipam/HILFE.md).
@@ -306,8 +312,8 @@ Aufbau – bewusst vom Rest getrennt, damit man es später herauslösen kann:
 
 | Teil | Ort | Kopplung an Leitstand |
 |---|---|---|
-| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `tenancy.js` Mandanten-Regeln, `registry.js` Mandanten/Zonen/VLANs/ASNs/AD-Sites/Standorte/VRFs/Felder, `extras.js` Standort-Zuordnung/Zone/eigene Felder, `sync/` Integrationen + Zeitpläne) | `createIpamModule({ dataDir, secrets, http })` + eine Zeile `app.use('/api/ipam', requireAuth, …)`; `secrets` (verschlüsseln) und `http` (requestJson) stellt der Gastgeber bereit |
-| Oberfläche | `public/ipam/` (`ipam.js` Netze, `registry-ui.js` Verwaltungen, `sync-ui.js` Abgleich, `help.js` + `HILFE.md` Anleitung, eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
+| Server | `server/ipam/` (eigener Router, eigene Datenbank `/data/ipam.db`; `store.js` Daten, `journal.js` Rückgängig/Zeitmaschine, `templates.js` Vorlagen, `checks.js` Ping/DNS, `tenancy.js` Mandanten-Regeln, `registry.js` Mandanten/Zonen/VLANs/ASNs/AD-Sites/Standorte/VRFs/Felder, `extras.js` Standort-Zuordnung/Zone/eigene Felder, `sync/` Integrationen + Zeitpläne, `dhcp/` DHCP-Scopes, Auslastung und Server-Treiber) | `createIpamModule({ dataDir, secrets, http })` + eine Zeile `app.use('/api/ipam', requireAuth, …)`; `secrets` (verschlüsseln) und `http` (requestJson) stellt der Gastgeber bereit |
+| Oberfläche | `public/ipam/` (`ipam.js` Netze, `registry-ui.js` Verwaltungen, `sync-ui.js` Abgleich, `dhcp-ui.js` DHCP, `help.js` + `HILFE.md` Anleitung, eigenes Stylesheet, wird erst bei Bedarf geladen) | bekommt nur `h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText` |
 | Rechnen | `public/ipcore.js` | gemeinsam mit dem Subnetz-Rechner |
 
 ## Überwachung

@@ -338,6 +338,47 @@ Beides lässt sich rückgängig machen.
 
 Zeitpläne und Integrationen laufen auf dem Server weiter, auch wenn kein Browser offen ist.
 
+## DHCP
+
+Ansicht **DHCP** (oben neben „Netze“). Der Netzplan ist führend: Scopes und Reservierungen werden hier gepflegt und auf Knopfdruck zum DHCP-Server übertragen – nie automatisch, immer mit Vorschau. Netze ohne Scope sehen aus wie bisher.
+
+### Scope anlegen
+
+- Rechtsklick auf ein IPv4-Netz → **DHCP-Scope anlegen …** (oder in der DHCP-Ansicht „Scope anlegen …“).
+- Vorgeschlagen werden Name, Gateway (aus dem Netz bzw. erste Adresse) und als Pool der größte freie zusammenhängende Block – alles anpassbar.
+- Mehrere Pools, DNS-Server, Domain, Lease-Zeit, Warnschwelle und „voll ist normal“ (kleine Pools, die immer voll sind, warnen nicht).
+- Geprüft wird: Gateway und Pools im Netz, Gateway nicht im Pool, Pools ohne Überschneidung; Warnung, wenn fest eingetragene Adressen im Pool liegen.
+- **DHCP-Server**: Server, zu dem der Scope übertragen wird (oder „nur im Plan“).
+
+Im Netz zeigt ein **DHCP-Kasten** Pool, Belegung („37/101 · 37 % · Spitze 24 h 52 %“) und Reservierungen; im Raster ist der Pool schraffiert, reservierte Adressen haben einen Rahmen.
+
+### Reservierungen
+
+Eine Reservierung ist eine Eigenschaft der Adresse (IP + MAC + Hostname), Marke **RES** in der Adressliste.
+
+- Beim Darüberfahren **RES +** neben der Adresse, Rechtsklick → **Als DHCP-Reservierung …**, markierte Zeilen → **Reservieren …**, im Adress-Dialog das Häkchen „DHCP-Reservierung“ oder im Abgleich bei einer Abweichung **Reservieren**.
+- Ohne MAC nicht möglich. Liegt die IP im dynamischen Pool, fragt der Dialog: **so behalten** oder **auf freie Adresse außerhalb des Pools** (nächste freie).
+- Warnung bei lokal vergebenen (zufälligen) MACs – Handys/Laptops wechseln sie oft je WLAN.
+- Status „DHCP“ bleibt für dynamische Leases.
+
+### Auslastung
+
+Aus den DHCP-Leases des Abgleichs (OPNsense „DHCP-Leases“, z. B. alle 5 Minuten): aktuelle Belegung je Pool, dazu der höchste Wert je Stunde – ein Jahr lang. Übersicht mit Jetzt, Spitze 24 h / 7 Tage und Verlauf; Filter **Top 10**, **Über Schwelle** und **Ausnahmen** (eigene Schwelle oder „voll ist normal“). Im Scope eine Grafik der stündlichen Höchstwerte für Tag, Woche, Monat und Jahr.
+
+### DHCP-Server (Kea auf OPNsense)
+
+- In der OPNsense-Integration (Abgleich → Einstellungen) **DHCP mit Kea verwalten** einschalten. Der API-Benutzer braucht dafür Schreibrechte auf „Services: Kea DHCP“.
+- Links erscheint der Server: Vergleich Plan ↔ Kea. **Plan → Server**: anlegen/ändern auswählen und **übertragen** (danach lädt Kea neu). **Nur auf dem Server**: so lassen, in den Plan übernehmen oder auf dem Server löschen.
+- Optionen (Router, DNS, Domain) kommen aus dem Plan; die automatische Übernahme der Firewall-Werte wird für übertragene Scopes abgeschaltet.
+- Weitere DHCP-Server (z. B. Microsoft DHCP) können später als eigene Treiber dazukommen.
+
+### Von ISC DHCPv4 zu Kea
+
+1. **DHCP → Aus OPNsense (ISC) übernehmen**: die unverschlüsselte config.xml (System › Konfiguration › Sicherungen) auswählen. Der Browser liest nur die DHCP-Teile und schickt nur diese – die Datei wird nicht gespeichert, Passwörter und Zertifikate verlassen den Browser nicht.
+2. Vorschau prüfen und übernehmen: Scopes und statische Zuordnungen (als Reservierungen), fehlende Netze optional anlegen. Rückgängig möglich.
+3. Beim Server Interface für Interface übertragen.
+4. In OPNsense je Interface ISC aus- und Kea einschalten. Wenn alles läuft, das ISC-Plugin entfernen.
+
 ## Rechte
 
 Wer was im Netzplan darf, legt ein Admin unter **Konto → Benutzer & Rechte** fest:
