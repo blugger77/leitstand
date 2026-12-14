@@ -112,6 +112,12 @@ export function createExtras(db, { fail, tenancy }) {
     if (userEdit) {
       for (const f of TRACKED[tbl]) if (f in body && map[f] && norm(f, body[f]) !== norm(f, cur[f])) delete map[f];
     }
+    // Geleerte Werte (z. B. MAC/Hostname beim Bereinigen) und „frei“ tragen keine Herkunft mehr
+    for (const f of TRACKED[tbl]) {
+      if (!(f in body) || !map[f]) continue;
+      const v = body[f];
+      if (v === '' || v === null || (f === 'status' && v === 'free')) delete map[f];
+    }
     if (body.__src) {
       const at = new Date().toISOString();
       for (const [f, source] of Object.entries(body.__src)) if (TRACKED[tbl].includes(f) && source) map[f] = { s: source, i: body.__srcInt ?? null, at };

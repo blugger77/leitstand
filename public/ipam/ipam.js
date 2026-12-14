@@ -1615,7 +1615,8 @@ function createView(host, opts) {
   }
   function srcBadge(item, field) {
     const src = fieldSrc(item, field);
-    if (!src) return null;
+    // Keine Herkunft an leeren Werten bzw. am Status „frei“
+    if (!src || item[field] === '' || item[field] === null || item[field] === undefined || (field === 'status' && item[field] === 'free')) return null;
     return h('span', { class: `src-tag s-${src.s}`, title: t('Aus {0} übernommen{1} – selbst ändern macht den Wert manuell', SRC_NAME[src.s] || src.s, src.at ? t(' am {0}', when(src.at)) : '') }, SRC_TAG[src.s] || src.s);
   }
 

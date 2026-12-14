@@ -848,8 +848,25 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
 
   let timer = null;
   let busy = false;
+  // Herkunftsmarken an leeren Werten bzw. am Status „frei“ entfernen (Altlasten früherer Versionen)
+  function cleanEmptySources() {
+    let n = 0;
+    for (const a of db.prepare("SELECT id, mac, hostname, status, field_src FROM addresses WHERE field_src NOT IN ('', '{}')").all()) {
+      let map;
+      try { map = JSON.parse(a.field_src) || {}; } catch { continue; }
+      const before = JSON.stringify(map);
+      if (map.mac && !a.mac) delete map.mac;
+      if (map.hostname && !a.hostname) delete map.hostname;
+      if (map.status && a.status === 'free') delete map.status;
+      const after = JSON.stringify(map);
+      if (after !== before) { db.prepare('UPDATE addresses SET field_src = ? WHERE id = ?').run(after, a.id); n++; }
+    }
+    return n;
+  }
+
   function start() {
     if (timer) return;
+    try { const n = cleanEmptySources(); if (n) logger.log?.(`Netzplan: Herkunftsmarken an ${n} leeren Werten entfernt`); } catch (err) { logger.error(err.message); }
     for (const r of db.prepare('SELECT * FROM integrations').all()) {
       try { const n = backfillSources(r); if (n) logger.log?.(`Netzplan: Herkunft für ${n} Einträge von „${r.name}“ nachgetragen`); } catch (err) { logger.error(err.message); }
     }
