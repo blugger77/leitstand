@@ -245,6 +245,23 @@ function createView(host, opts) {
     if (sp?.is_template) return undefined;
     return sp ? sp.tenant_id ?? null : null;
   };
+  // Rechte des Benutzers (vom Server; ohne Angabe = alles). Der Server prüft ohnehin jede Änderung –
+  // die Oberfläche blendet nur aus, was ohnehin abgelehnt würde.
+  const acc = () => model?.access || { superuser: true, global: 'rw', tenants: {} };
+  const canWriteT = tid => acc().superuser || ((tid === null || tid === undefined) ? acc().global === 'rw' : ['rw', 'admin'].includes(acc().tenants[tid]));
+  const canAdminT = tid => acc().superuser || ((tid === null || tid === undefined) ? acc().global === 'rw' : acc().tenants[tid] === 'admin');
+  // Mandant, in dessen Rechten ein Knoten liegt (Vorlagen: Mandant der Vorlage)
+  const scopeTenantOf = node => {
+    if (!node) return null;
+    if (node.kind === 'tenant') return node.id;
+    const sp = node.kind === 'space' ? node : node.space;
+    if (!sp?.is_template) return sp?.tenant_id ?? null;
+    let root = node.kind === 'net' ? node : null;
+    while (root?.parent) root = root.parent;
+    return root?.tenant_id ?? null;
+  };
+  const writable = node => canWriteT(scopeTenantOf(node));
+  const viewWritable = () => canWriteT(tenantView ? Number(tenantView) : null);
   const fits = (holder, tid) => holder === undefined || ((tid === null || tid === undefined) ? !isAutark(holder) : tid === holder);
   const tenantNameOf = tid => (tid ? model.tenantById.get(tid)?.name || '?' : '');
   const tenantOptions = () => [['', t('Global (alle Mandanten)')], ...model.tenants.map(x => [String(x.id), x.autark ? t('{0} (autark)', x.name) : x.name])];
@@ -307,7 +324,8 @@ function createView(host, opts) {
     scopeBox.hidden = !list.length;
     const cur = tenantView ? list.find(x => String(x.id) === tenantView) : null;
     scopeBox.classList.toggle('tenant', !!cur);
-    scopeBadge.textContent = cur ? (cur.autark ? t('autark') : t('+ global')) : t('alles');
+    scopeBadge.textContent = (cur ? (cur.autark ? t('autark') : t('+ global')) : t('alles')) + (viewWritable() ? '' : ` · ${t('nur Lesen')}`);
+    overlay.classList.toggle('readonly', !viewWritable());
     scopeBadge.title = cur ? (cur.autark ? t('Autark: nur eigene Einträge, keine globalen') : t('Eigene Einträge und globale')) : t('Alle Mandanten und alle globalen Einträge');
     if (tenantView && !list.some(x => String(x.id) === tenantView)) tenantView = '';
     // Global = alles (auch Einträge ohne Mandant); darunter die Mandanten
@@ -375,6 +393,7 @@ function createView(host, opts) {
       const data = await api('GET', API);
       model = build(data);
       model.history = data.history || {};
+      model.access = data.access || null;
       model.links = new Map((data.links || []).map(l => [l.net_id, l]));
       // Offene Abweichungen für die Marke am „Abgleich“ (nebenbei, blockiert nichts)
       api('GET', `${API}/sync`).then(r => { syncOpen = r.integrations.filter(i => spaceVisible(model.spaceById.get(i.space_id))).reduce((n, i) => n + i.open, 0); paintModes(); }).catch(() => {});
@@ -649,7 +668,7 @@ function createView(host, opts) {
       { label: t('Unternetze löschen …'), icon: 'mdi-delete-sweep-outline', on: isNet && node.children.length > 0, optional: true, bar: false, run: () => removeChildrenDialog(node) },
       { sep: true },
       { label: t('Adressen hinzufügen'), icon: 'mdi-plus-box-multiple-outline', on: isNet, run: () => addAddressesDialog(node) },
-      { label: t('Nächste freie Adresse'), icon: 'mdi-ray-start-arrow', on: isNet, bar: false, run: () => nextFree(node) },
+      { readonly: true, label: t('Nächste freie Adresse'), icon: 'mdi-ray-start-arrow', on: isNet, bar: false, run: () => nextFree(node) },
       { label: t('Regelmäßig prüfen (Ping/DNS) …'), icon: 'mdi-timer-outline', on: isNet && !isTemplate(node), bar: false, run: () => getSyncUI().then(ui => ui.scheduleDialog(null, { net_ids: [node.id] })) },
       { sep: true },
       { label: t('Bearbeiten'), icon: 'mdi-pencil-outline', key: 'F2', on: !!node && node.kind !== 'fam', run: () => editNode(node) },
@@ -658,10 +677,10 @@ function createView(host, opts) {
       { label: t('Als Vorlage speichern …'), icon: 'mdi-content-save-outline', bar: false, on: isNet && !isTemplate(node), run: () => saveTemplateDialog(node) },
       { label: t('Vorlage anwenden …'), icon: 'mdi-file-replace-outline', bar: false, on: isNet && !isTemplate(node), run: () => applyTemplateDialog(node) },
       { sep: true },
-      { label: t('Netz kopieren'), icon: 'mdi-content-copy', on: isNet, bar: false, run: async () => { await copyText(`${node.network}/${node.prefix}`); toast(t('Netz kopiert')); } },
-      { label: t('Struktur kopieren'), icon: 'mdi-file-tree-outline', key: t('Strg+C'), bar: false, on: isNet && (node.children.length > 0 || addrsIn(node).length > 0), run: () => copyStructureFrom(node) },
+      { readonly: true, label: t('Netz kopieren'), icon: 'mdi-content-copy', on: isNet, bar: false, run: async () => { await copyText(`${node.network}/${node.prefix}`); toast(t('Netz kopiert')); } },
+      { readonly: true, label: t('Struktur kopieren'), icon: 'mdi-file-tree-outline', key: t('Strg+C'), bar: false, on: isNet && (node.children.length > 0 || addrsIn(node).length > 0), run: () => copyStructureFrom(node) },
       { label: structClip ? t('Struktur von {0} einfügen …', structClip.label) : t('Struktur einfügen …'), icon: 'mdi-content-paste', key: t('Strg+V'), bar: false, on: isNet && !!structClip, run: () => pasteStructure(node) }
-    ];
+    ].map(a => (a.sep || a.readonly || writable(node) ? a : { ...a, on: false, title: t('Keine Schreibrechte') }));
   }
 
   function renderToolbar() {
@@ -680,13 +699,13 @@ function createView(host, opts) {
       h('button', { class: 'ipam-tb icon-only', disabled: !hist.redo, title: hist.redo ? t('Wiederholen: {0} (Strg+Y)', trLabel(hist.redo.label) || t('Aktion')) : t('Nichts zum Wiederholen'), onclick: () => redo() }, icon('mdi-redo', 'Wiederholen', 'sm')),
       h('span', { class: 'tb-sep' }),
       ...(mode === 'nets' ? [
-        h('button', { class: 'ipam-tb', title: t('Mandant anlegen (z. B. Firma, Privat, Produktion)'), onclick: () => tenantDialog() }, icon('mdi-domain-plus', 'Mandant', 'sm'), h('span', {}, t('Mandant'))),
-        h('button', { class: 'ipam-tb', title: t('Bereich anlegen (eigenständiger Adressraum)'), onclick: () => { const n = resolve(sel); spaceDialog(null, { tenant_id: n?.kind === 'tenant' ? n.id : n?.space?.tenant_id ?? (n?.kind === 'space' ? n.tenant_id : null) }); } }, icon('mdi-earth-plus', 'Bereich', 'sm'), h('span', {}, t('Bereich'))),
+        acc().superuser ? h('button', { class: 'ipam-tb', title: t('Mandant anlegen (z. B. Firma, Privat, Produktion)'), onclick: () => tenantDialog() }, icon('mdi-domain-plus', 'Mandant', 'sm'), h('span', {}, t('Mandant'))) : null,
+        h('button', { class: 'ipam-tb', disabled: !writable(resolve(sel)) && !viewWritable(), title: t('Bereich anlegen (eigenständiger Adressraum)'), onclick: () => { const n = resolve(sel); spaceDialog(null, { tenant_id: n?.kind === 'tenant' ? n.id : n?.space?.tenant_id ?? (n?.kind === 'space' ? n.tenant_id : null) }); } }, icon('mdi-earth-plus', 'Bereich', 'sm'), h('span', {}, t('Bereich'))),
         h('span', { class: 'tb-sep' })] : []),
       ...acts.map(a => btn(a)),
       h('span', { class: 'tb-space' }),
       mode === 'nets' ? tplBtn : null,
-      h('button', { class: 'ipam-tb', title: t('Stand sichern und zu gesicherten Ständen zurückkehren'), onclick: () => timeMachine() }, icon('mdi-backup-restore', 'Zeitmaschine', 'sm'), h('span', {}, t('Zeitmaschine'))),
+      acc().superuser ? h('button', { class: 'ipam-tb', title: t('Stand sichern und zu gesicherten Ständen zurückkehren'), onclick: () => timeMachine() }, icon('mdi-backup-restore', 'Zeitmaschine', 'sm'), h('span', {}, t('Zeitmaschine'))) : null,
       h('button', { class: 'ipam-tb', title: t('Anleitung (F1)'), onclick: () => showHelp() }, icon('mdi-help-circle-outline', 'Hilfe', 'sm'), h('span', {}, t('Hilfe'))),
       dataBtn].filter(Boolean));
     fitToolbar();
@@ -1203,7 +1222,7 @@ function createView(host, opts) {
       a.remove();
     };
     menuAt(anchor, [
-      { label: t('Import (CSV) …'), icon: 'mdi-tray-arrow-down', run: () => importDialog() },
+      { label: t('Import (CSV) …'), icon: 'mdi-tray-arrow-down', on: viewWritable() || Object.values(acc().tenants).some(r => r !== 'ro'), run: () => importDialog() },
       { sep: true },
       space ? { label: t('Export Netze „{0}“', space.name), icon: 'mdi-file-delimited-outline', run: () => dl('nets', space) } : null,
       space ? { label: t('Export Adressen „{0}“', space.name), icon: 'mdi-file-delimited-outline', run: () => dl('addresses', space) } : null,
@@ -1211,11 +1230,11 @@ function createView(host, opts) {
       { label: t('Export alle Adressen'), icon: 'mdi-file-delimited-outline', run: () => dl('addresses') },
       { sep: true },
       { label: t('Attribute (eigene Felder) …'), icon: 'mdi-form-textbox', run: () => setMode('fields') },
-      { label: t('Globale Einträge zuordnen …'), icon: 'mdi-domain-switch', on: model.tenants.length > 0, run: () => assignGlobalsDialog(viewTenantId()) },
+      { label: t('Globale Einträge zuordnen …'), icon: 'mdi-domain-switch', on: model.tenants.length > 0 && (acc().superuser || acc().global === 'rw' || Object.values(acc().tenants).includes('admin')), run: () => assignGlobalsDialog(viewTenantId()) },
       { label: t('Einstellungen: Farbthema, Dichte, Seitengröße'), icon: 'mdi-palette-outline', run: () => settingsDialog() },
       { label: t('Integrationen und Zeitpläne …'), icon: 'mdi-sync', run: () => setMode('sync') },
-      { sep: true },
-      { label: t('Protokoll'), icon: 'mdi-history', run: () => logDialog() }
+      acc().superuser ? { sep: true } : null,
+      acc().superuser ? { label: t('Protokoll'), icon: 'mdi-history', run: () => logDialog() } : null
     ].filter(Boolean));
   }
 
@@ -2491,7 +2510,7 @@ function createView(host, opts) {
             h('span', { class: 'chip' }, netCount(nets)),
             h('span', { class: 'chip' }, t('{0} Adressen', addrs)),
             node.autark ? h('span', { class: 'chip warn', title: t('Autark: nur eigene Einträge, keine globalen') }, t('autark')) : null,
-            h('button', { class: 'btn small-btn', onclick: () => tenantDialog(node) }, t('Bearbeiten')))),
+            h('button', { class: 'btn small-btn', disabled: !canAdminT(node.id), onclick: () => tenantDialog(node) }, t('Bearbeiten')))),
         node.description ? h('p', { class: 'ipam-desc' }, node.description) : null,
         h('div', { class: 'ipam-tabbar' },
           h('span', { class: 'section-title' }, t('Bereiche')),
@@ -2529,7 +2548,7 @@ function createView(host, opts) {
             space.ad_site_id ? h('span', { class: 'chip', title: t('AD-Site des Bereichs') }, t('Site {0}', refName('ad_site_id', space.ad_site_id))) : null,
             space.location_id ? h('span', { class: 'chip', title: t('Standort des Bereichs') }, refName('location_id', space.location_id)) : null,
             space.vrf_id ? h('span', { class: 'chip', title: t('VRF des Bereichs') }, `VRF ${refName('vrf_id', space.vrf_id)}`) : null,
-            node.kind === 'space' ? h('button', { class: 'btn small-btn', onclick: () => spaceDialog(space) }, t('Bearbeiten')) : null)),
+            node.kind === 'space' ? h('button', { class: 'btn small-btn', disabled: !writable(space), onclick: () => spaceDialog(space) }, t('Bearbeiten')) : null)),
         node.kind === 'space' && space.description ? h('p', { class: 'ipam-desc' }, space.description) : null,
         h('div', { class: 'section-title' }, node.kind === 'space' ? t('Netze auf oberster Ebene') : t('IPv{0}-Netze auf oberster Ebene', node.v)),
         netTable(list, null, node.key)
@@ -2574,7 +2593,7 @@ function createView(host, opts) {
           effLocation(node).mode ? h('span', { class: `chip${effLocation(node).mode === 'none' ? ' transit' : ''}`, title: t('Standort: {0}', locFull(node)) }, locText(effLocation(node))) : null,
           inherited(node, 'asn_id').id ? h('span', { class: 'chip', title: t('ASN: {0}', refText(node, 'asn_id')) }, refName('asn_id', inherited(node, 'asn_id').id)) : null,
           inherited(node, 'vrf_id').id ? h('span', { class: 'chip', title: t('VRF: {0}', refText(node, 'vrf_id')) }, `VRF ${refName('vrf_id', inherited(node, 'vrf_id').id)}`) : null,
-          h('button', { class: 'btn small-btn', onclick: () => netDialog({ node }) }, t('Bearbeiten')))),
+          h('button', { class: 'btn small-btn', disabled: !writable(node), onclick: () => netDialog({ node }) }, t('Bearbeiten')))),
       node.description ? h('p', { class: 'ipam-desc' }, node.description) : null,
       templatePanel(node),
       infoGrid(node),

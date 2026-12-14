@@ -11,7 +11,8 @@ import { createTemplates } from './templates.js';
 import { createChecks } from './checks.js';
 import { createRegistry, REGISTRY_SCHEMA, REGISTRY_TABLES } from './registry.js';
 import { createSync } from './sync/index.js';
-import { translate, langOf } from './i18n.js';
+import { translate, langOf, T } from './i18n.js';
+import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
@@ -86,6 +87,7 @@ const COLUMNS = {
     edges_usable: 'INTEGER NOT NULL DEFAULT 0', zone_id: 'INTEGER', tenant_id: 'INTEGER' },
   asns: { stages: "TEXT NOT NULL DEFAULT ''", tenant_id: 'INTEGER' },
   asn_links: { proto: "TEXT NOT NULL DEFAULT ''", routes: "TEXT NOT NULL DEFAULT ''", policy_in: "TEXT NOT NULL DEFAULT ''", policy_out: "TEXT NOT NULL DEFAULT ''" },
+  log: { user: "TEXT NOT NULL DEFAULT ''" },
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
     ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT',
@@ -123,34 +125,59 @@ function migrate(db) {
 // Vom Gastgeber (Leitstand) bereitgestellt:
 //   secrets: { encrypt(value) -> text, decrypt(text) -> value }  – für Zugangsdaten der Integrationen
 //   http:    { requestJson(url, options) }                         – HTTP-Client (inkl. selbst signierter Zertifikate)
-export function createIpamModule({ dataDir, logger = console, secrets, http }) {
+//   access:  req -> { user, superuser, global, tenants }             – Rechte des Benutzers (siehe access.js)
+export function createIpamModule({ dataDir, logger = console, secrets, http, access = () => FULL_ACCESS }) {
   const db = new DatabaseSync(path.join(dataDir, 'ipam.db'));
   db.exec(SCHEMA);
   db.exec(REGISTRY_SCHEMA);
   migrate(db);
   const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES]);
-  const store = createStore(db, { onLog: (action, detail) => journal.setLabel(`${action}: ${detail}`) });
+  const store = createStore(db, { onLog: (action, detail) => journal.setLabel(`${action}: ${detail}`), user: () => journal.currentUser() });
   const templates = createTemplates(db, store);
   const checks = createChecks(db, store, journal);
   const registry = createRegistry(db, store);
   const sync = createSync({ db, store, journal, checks, secrets, http, logger });
   sync.start();
+  const acl = createAccess(db);
+  journal.setScoper(id => acl.scopesOfBatch(id));
   const router = express.Router();
+
+  // Rechte der Anfrage für das Journal (Prüfung je Aktion, Rückgängig/Verlauf je Benutzer)
+  const accOf = req => req._ipamAcc || (req._ipamAcc = access(req) || { ...FULL_ACCESS, superuser: false, global: null });
+  const ctxOf = req => {
+    const acc = accOf(req);
+    return {
+      user: acc.user,
+      check: scopes => acl.checkScopes(acc, scopes),
+      allowed: scopes => scopes.every(k => acl.canWrite(acc, k)),
+      readable: scopes => scopes.every(k => (k === 'su' ? !!acc.superuser : acl.readScope(acc, k.replace(/^A:/, ''))))
+    };
+  };
+  const need = (req, key) => acl.need(accOf(req), key);
+  const needRead = (req, key) => acl.needRead(accOf(req), key);
+  const needSuper = req => { if (!accOf(req).superuser) throw new AccessError(T('Nur für Superuser')); };
+  // Integrationen: Bereich des Zielbereichs, Verwaltung = Admin des Mandanten (bzw. global RW)
+  const integrationScope = id => {
+    const row = db.prepare('SELECT space_id FROM integrations WHERE id = ?').get(Number(id));
+    return row ? acl.scopeOfSpace(row.space_id) : 'g';
+  };
+  const scheduleScopes = target => (target?.all ? ['su'] : (target?.net_ids || []).map(acl.scopeOfNet));
 
   const isUserError = err => store.isUserError(err) || journal.isUserError(err);
   // Fehler aus der Eingabeprüfung als 400 melden, alles andere als echten Fehler.
   // Schreibende Aufrufe laufen als eine Aktion, die sich rückgängig machen lässt.
   const handle = (fn, write) => (req, res) => {
     try {
-      const result = write
+      const result = journal.withContext(ctxOf(req), () => (write
         ? journal.run(null, () => {
           const r = fn(req);
           templates.afterWrite(journal.touchedSpaces()); // Vorlage geändert -> verknüpfte Netze angleichen
           return r;
         })
-        : fn(req);
+        : fn(req)));
       res.json(result ?? { ok: true });
     } catch (err) {
+      if (err instanceof AccessError) return res.status(403).json({ error: translate(err.msg, langOf(req)) });
       if (isUserError(err)) return res.status(400).json({ error: translate(err.msg ?? err.message, langOf(req)) });
       logger.error('Netzplan:', err);
       res.status(500).json({ error: translate('Interner Fehler im Netzplan', langOf(req)) });
@@ -161,6 +188,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
     try {
       res.json(await fn(req));
     } catch (err) {
+      if (err instanceof AccessError) return res.status(403).json({ error: translate(err.msg, langOf(req)) });
       if (isUserError(err)) return res.status(400).json({ error: translate(err.msg ?? err.message, langOf(req)) });
       logger.error('Netzplan:', err);
       res.status(500).json({ error: translate('Interner Fehler im Netzplan', langOf(req)) });
@@ -170,7 +198,11 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   const read = fn => handle(fn, false);
   const body = req => req.body || {};
 
-  router.get('/', read(() => ({ ...store.dump(), ...registry.dump(), seen: sync.seen(), history: journal.history() })));
+  // Alles auf einmal – beschränkt auf das, was der Benutzer sehen darf
+  router.get('/', read(req => {
+    const acc = accOf(req);
+    return { ...acl.filterDump(acc, { ...store.dump(), ...registry.dump(), seen: sync.seen() }), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+  }));
 
   // Standorte, VRFs, eigene Felder
   router.post('/locations', route(req => registry.createLocation(body(req))));
@@ -185,7 +217,11 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   router.put('/fields/:id', route(req => registry.updateField(req.params.id, body(req))));
   router.delete('/fields/:id', route(req => registry.removeField(req.params.id, req.query.mode)));
   router.post('/fields/:id/clear', route(req => registry.clearField(req.params.id)));
-  router.get('/tenants/globals', read(() => store.internal.tenancy.globals()));
+  router.get('/tenants/globals', read(req => {
+    const acc = accOf(req);
+    if (!acc.superuser && acc.global !== 'rw' && !Object.values(acc.tenants).includes('admin')) throw new AccessError(T('Nur für Admins'));
+    return store.internal.tenancy.globals();
+  }));
   router.post('/tenants/assign', route(req => registry.assignTenants(body(req).items)));
   router.post('/tenants', route(req => registry.createTenant(body(req))));
   router.put('/tenants/:id', route(req => registry.updateTenant(req.params.id, body(req))));
@@ -197,22 +233,46 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   router.put('/asns/:id/links', route(req => registry.setLinks(req.params.id, body(req))));
 
   // Integrationen (Abgleich) und Zeitpläne – Konfiguration nicht im Rückgängig-Verlauf, Übernahmen schon
-  router.get('/sync', read(() => ({ kinds: sync.kinds(), integrations: sync.list(), schedules: sync.schedules() })));
-  router.post('/sync/integrations', read(req => sync.create(body(req))));
-  router.post('/sync/test', slow(req => sync.test(body(req))));
-  router.put('/sync/integrations/:id', read(req => sync.update(req.params.id, body(req))));
-  router.delete('/sync/integrations/:id', read(req => sync.remove(req.params.id, req.query.mode === 'cleanup' ? 'cleanup' : 'keep')));
-  router.post('/sync/integrations/:id/fetch', slow(req => sync.fetchNow(req.params.id, body(req).sources || null)));
-  router.get('/sync/integrations/:id/findings', read(req => sync.findings(req.params.id)));
+  // Rechte: sehen = Leserecht im Zielbereich, Abweichungen übernehmen = Schreibrecht,
+  // Integration einrichten/ändern/entfernen (Zugangsdaten) = Admin des Mandanten bzw. global RW
+  router.get('/sync', read(req => {
+    const acc = accOf(req);
+    return {
+      kinds: sync.kinds(),
+      integrations: sync.list().filter(i => acl.readScope(acc, acl.scopeOfSpace(i.space_id))),
+      schedules: sync.schedules().filter(sc => scheduleScopes(sc.target).every(k => (k === 'su' ? acc.superuser : acl.readScope(acc, k))))
+    };
+  }));
+  router.post('/sync/integrations', read(req => { need(req, `A:${acl.scopeOfSpace(body(req).space_id)}`); return sync.create(body(req)); }));
+  router.post('/sync/test', slow(req => {
+    const acc = accOf(req);
+    if (!acc.superuser && acc.global !== 'rw' && !Object.values(acc.tenants).includes('admin')) throw new AccessError(T('Nur für Admins'));
+    return sync.test(body(req));
+  }));
+  router.put('/sync/integrations/:id', read(req => {
+    need(req, `A:${integrationScope(req.params.id)}`);
+    if ('space_id' in body(req)) need(req, `A:${acl.scopeOfSpace(body(req).space_id)}`);
+    return sync.update(req.params.id, body(req));
+  }));
+  router.delete('/sync/integrations/:id', read(req => { need(req, `A:${integrationScope(req.params.id)}`); return sync.remove(req.params.id, req.query.mode === 'cleanup' ? 'cleanup' : 'keep'); }));
+  router.post('/sync/integrations/:id/fetch', slow(req => { need(req, integrationScope(req.params.id)); return sync.fetchNow(req.params.id, body(req).sources || null); }));
+  router.get('/sync/integrations/:id/findings', read(req => { needRead(req, integrationScope(req.params.id)); return sync.findings(req.params.id); }));
   router.post('/sync/integrations/:id/apply', read(req => {
+    need(req, integrationScope(req.params.id));
     const r = sync.applyFindings(req.params.id, body(req).keys);
     return { ...r, errors: (r.errors || []).map(e => translate(e, langOf(req))) };
   }));
-  router.post('/sync/integrations/:id/ignore', read(req => sync.ignore(req.params.id, body(req).keys, body(req).ignore !== false)));
-  router.post('/sync/schedules', read(req => sync.createSchedule(body(req))));
-  router.put('/sync/schedules/:id', read(req => sync.updateSchedule(req.params.id, body(req))));
-  router.delete('/sync/schedules/:id', read(req => sync.removeSchedule(req.params.id)));
-  router.post('/sync/schedules/:id/run', slow(req => sync.runSchedule(req.params.id)));
+  router.post('/sync/integrations/:id/ignore', read(req => { need(req, integrationScope(req.params.id)); return sync.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
+  const scheduleOf = id => db.prepare('SELECT target FROM schedules WHERE id = ?').get(Number(id));
+  const needSchedule = (req, target) => { for (const k of scheduleScopes(target)) (k === 'su' ? needSuper(req) : need(req, k)); };
+  router.post('/sync/schedules', read(req => { needSchedule(req, body(req).target || { all: true }); return sync.createSchedule(body(req)); }));
+  router.put('/sync/schedules/:id', read(req => {
+    needSchedule(req, JSON.parse(scheduleOf(req.params.id)?.target || '{}'));
+    if ('target' in body(req)) needSchedule(req, body(req).target);
+    return sync.updateSchedule(req.params.id, body(req));
+  }));
+  router.delete('/sync/schedules/:id', read(req => { needSchedule(req, JSON.parse(scheduleOf(req.params.id)?.target || '{}')); return sync.removeSchedule(req.params.id); }));
+  router.post('/sync/schedules/:id/run', slow(req => { needSchedule(req, JSON.parse(scheduleOf(req.params.id)?.target || '{}')); return sync.runSchedule(req.params.id); }));
 
   // VLANs und ASNs
   router.post('/vlan-groups', route(req => registry.createGroup(body(req))));
@@ -235,6 +295,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   router.put('/asn-links/:id', route(req => registry.updateLink(req.params.id, body(req))));
   router.delete('/asn-links/:id', route(req => registry.unlinkAsn(req.params.id)));
   router.get('/history', read(req => journal.history(Number(req.query.limit) || 0)));
+  // Zeitmaschine und Protokoll betreffen alle Mandanten – nur Superuser
   router.post('/undo', read(req => {
     const label = journal.history().undo?.label;
     const result = journal.undo(body(req).to ?? null);
@@ -248,17 +309,18 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
     return result;
   }));
   router.post('/snapshots/:id/restore', read(req => {
+    needSuper(req);
     const result = journal.restoreSnapshot(req.params.id);
     store.note('Zeitmaschine', `zurück zu „${result.restored}“`);
     return result;
   }));
-  router.get('/snapshots', read(() => journal.listSnapshots()));
-  router.post('/snapshots', read(req => ({ id: journal.createSnapshot(body(req).name) })));
-  router.delete('/snapshots/:id', read(req => journal.removeSnapshot(req.params.id)));
-  router.get('/log', read(req => store.logList(req.query.limit)));
+  router.get('/snapshots', read(req => { needSuper(req); return journal.listSnapshots(); }));
+  router.post('/snapshots', read(req => { needSuper(req); return { id: journal.createSnapshot(body(req).name) }; }));
+  router.delete('/snapshots/:id', read(req => { needSuper(req); return journal.removeSnapshot(req.params.id); }));
+  router.get('/log', read(req => { needSuper(req); return store.logList(req.query.limit); }));
   router.post('/spaces', route(req => store.createSpace(body(req))));
   router.put('/spaces/:id', route(req => store.updateSpace(req.params.id, body(req))));
-  router.get('/spaces/:id/tenant-check', read(req => store.tenantCheck(req.params.id, req.query.tenant_id)));
+  router.get('/spaces/:id/tenant-check', read(req => { needRead(req, acl.scopeOfSpace(req.params.id)); return store.tenantCheck(req.params.id, req.query.tenant_id); }));
   router.delete('/spaces/:id', route(req => store.removeSpace(req.params.id)));
   router.post('/nets', route(req => store.createNet(body(req))));
   router.post('/nets/bulk', route(req => store.updateMany(body(req).items)));
@@ -269,9 +331,15 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
   router.post('/nets/:id/split', route(req => store.split(req.params.id, body(req))));
   router.post('/nets/:id/merge', route(req => store.merge(req.params.id, body(req))));
   router.post('/nets/:id/copy-structure', route(req => store.copyStructure(req.params.id, body(req))));
-  router.post('/check', slow(req => checks.check(body(req))));
-  router.post('/nets/:id/scan', slow(req => checks.scan(req.params.id, body(req))));
-  router.get('/templates', read(() => templates.list()));
+  // Ping/DNS/Scan schreiben Ergebnisse (bzw. neue Adressen) – Schreibrecht im Bereich nötig
+  router.post('/check', slow(req => {
+    const b = body(req);
+    const keys = new Set([...(Array.isArray(b.ids) ? b.ids.slice(0, 20000).map(acl.scopeOfAddress) : []), ...(b.net_id ? [acl.scopeOfNet(b.net_id)] : [])]);
+    for (const k of keys) need(req, k);
+    return checks.check(b);
+  }));
+  router.post('/nets/:id/scan', slow(req => { need(req, acl.scopeOfNet(req.params.id)); return checks.scan(req.params.id, body(req)); }));
+  router.get('/templates', read(req => templates.list().filter(tp => acl.canRead(accOf(req), tp.tenant_id ?? null))));
   router.post('/nets/:id/save-template', route(req => templates.saveAsTemplate(req.params.id, body(req))));
   router.post('/nets/:id/template', route(req => templates.applyTemplate(req.params.id, body(req))));
   router.put('/nets/:id/template', route(req => templates.setVariables(req.params.id, body(req))));
@@ -287,8 +355,18 @@ export function createIpamModule({ dataDir, logger = console, secrets, http }) {
     const what = req.query.what === 'addresses' ? 'addresses' : 'nets';
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="netzplan-${what === 'addresses' ? 'adressen' : 'netze'}.csv"`);
-    res.send(store.exportCsv(req.query.space, what));
+    const acc = accOf(req);
+    if (req.query.space) {
+      if (!acl.readScope(acc, acl.scopeOfSpace(req.query.space))) return res.status(403).json({ error: translate(T('Keine Leserechte'), langOf(req)) });
+      return res.send(store.exportCsv(req.query.space, what));
+    }
+    // Alles: nur die sichtbaren Bereiche
+    const visible = db.prepare('SELECT id, tenant_id FROM spaces WHERE is_template = 0').all().filter(sp => acl.canRead(acc, sp.tenant_id ?? null)).map(sp => sp.id);
+    res.send(store.exportCsv(null, what, visible));
   });
 
-  return { router, store };
+  // Mandanten für die Benutzerverwaltung des Gastgebers
+  const tenants = () => db.prepare('SELECT id, name, autark FROM tenants ORDER BY sort, id').all().map(x => ({ ...x, autark: !!x.autark }));
+
+  return { router, store, tenants };
 }

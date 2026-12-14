@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { openDb, getSettings, saveSettings, transaction, DEFAULT_SETTINGS } from './db.js';
-import { loadKey, encrypt, decrypt, createAuth } from './security.js';
+import { loadKey, encrypt, decrypt } from './security.js';
 import { request, requestJson, joinUrl } from './http.js';
 import * as format from './format.js';
 import { checkTile } from './monitor.js';
@@ -14,6 +14,7 @@ import { createHomeAssistant, isEntityId } from './homeassistant.js';
 import { fromHomeAssistant, fromOpenMeteo, weatherEntities, WEATHER_PAGE_DEFAULTS } from './weather.js';
 import { createOui, extractMacs, parsePrefix } from './oui.js';
 import { createIpamModule } from './ipam/index.js';
+import { createIam } from './iam/index.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(root, 'data');
@@ -25,7 +26,7 @@ const PUBLIC_VIEW = (process.env.PUBLIC_VIEW ?? 'true') !== 'false';
 const SECURE_COOKIE = process.env.SECURE_COOKIE === 'true';
 
 if (!process.env.ADMIN_PASSWORD) {
-  console.error('Umgebungsvariable ADMIN_PASSWORD fehlt – ohne Passwort kein Bearbeitungsmodus.');
+  console.error('Umgebungsvariable ADMIN_PASSWORD fehlt – sie ist das Passwort des eingebauten Superusers „admin“.');
   process.exit(1);
 }
 
@@ -33,13 +34,19 @@ fs.mkdirSync(BG_DIR, { recursive: true });
 fs.mkdirSync(ICON_DIR, { recursive: true });
 const db = openDb(DATA_DIR);
 const key = loadKey(DATA_DIR);
-const auth = createAuth(process.env.ADMIN_PASSWORD);
 const integrations = await loadIntegrations();
 const ha = createHomeAssistant(db, key);
-const ipam = createIpamModule({
-  dataDir: DATA_DIR,
-  secrets: { encrypt: value => encrypt(key, value), decrypt: text => decrypt(key, text) },
-  http: { requestJson }
+const secrets = { encrypt: value => encrypt(key, value), decrypt: text => decrypt(key, text) };
+// Benutzerverwaltung (eigene Datenbank iam.db); Mandanten kommen aus dem Netzplan
+let ipam = null;
+const iam = createIam({
+  dataDir: DATA_DIR, secrets, adminPassword: process.env.ADMIN_PASSWORD, request,
+  tenants: () => ipam?.tenants() || [], secureCookie: SECURE_COOKIE, publicView: PUBLIC_VIEW
+});
+ipam = createIpamModule({
+  dataDir: DATA_DIR, secrets,
+  http: { requestJson },
+  access: req => iam.ipamAccess(req)
 });
 const oui = createOui({
   dataDir: DATA_DIR,
@@ -55,6 +62,9 @@ const MONITORS = ['none', 'http', 'ping'];
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+app.use(iam.identify);
+app.use('/api', iam.router);
 
 // ---------- Hilfsfunktionen ----------
 
@@ -93,14 +103,18 @@ const mediaHeaders = res => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
 };
 
-function requireAuth(req, res, next) {
-  if (auth.isLoggedIn(req)) return next();
-  fail(res, 401, 'Anmeldung erforderlich');
-}
+// Rollen: viewer (sehen) < editor (Kacheln, Design) < admin (Integrationen, Einstellungen, Benutzer)
+const requireView = iam.requireView;
+const requireEditor = iam.requireApp('editor');
+const requireAdmin = iam.requireApp('admin');
 
-function requireView(req, res, next) {
-  if (PUBLIC_VIEW || auth.isLoggedIn(req)) return next();
-  fail(res, 401, 'Anmeldung erforderlich');
+// Kachel sichtbar? Leere Gruppenliste = für alle; Bearbeiter sehen alles
+const canEdit = req => ['editor', 'admin'].includes(req.iam?.access?.app);
+function tileVisible(t, req) {
+  const groups = parseJson(t.visible_groups);
+  if (!Array.isArray(groups) || !groups.length || canEdit(req)) return true;
+  const mine = new Set(req.iam?.access?.groups || []);
+  return groups.some(g => mine.has(g));
 }
 
 function publicTile(t) {
@@ -116,11 +130,12 @@ function publicTile(t) {
     monitor: t.monitor,
     tool: t.tool,
     integration: t.integration,
-    legacyType: t.legacy_type
+    legacyType: t.legacy_type,
+    visibleGroups: parseJson(t.visible_groups) || []
   };
 }
 
-function loadBoard() {
+function loadBoard(req) {
   const tabs = db.prepare('SELECT * FROM tabs ORDER BY sort, id').all();
   const groups = db.prepare('SELECT * FROM groups ORDER BY sort, id').all();
   const tiles = db.prepare('SELECT * FROM tiles ORDER BY sort, id').all();
@@ -135,7 +150,7 @@ function loadBoard() {
       columns: g.columns,
       widget: g.widget,
       widgetConfig: parseJson(g.widget_config),
-      tiles: tiles.filter(t => t.group_id === g.id).map(publicTile)
+      tiles: tiles.filter(t => t.group_id === g.id && tileVisible(t, req)).map(publicTile)
     }))
   }));
 }
@@ -211,8 +226,8 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
-function tilesOfTab(tabId) {
-  return db.prepare('SELECT t.* FROM tiles t JOIN groups g ON g.id = t.group_id WHERE g.tab_id = ?').all(tabId);
+function tilesOfTab(tabId, req) {
+  return db.prepare('SELECT t.* FROM tiles t JOIN groups g ON g.id = t.group_id WHERE g.tab_id = ?').all(tabId).filter(t => tileVisible(t, req));
 }
 
 // ---------- Öffentliche Endpunkte ----------
@@ -220,20 +235,22 @@ function tilesOfTab(tabId) {
 app.get('/api/board', requireView, (req, res) => {
   res.json({
     settings: getSettings(db),
-    tabs: loadBoard(),
+    tabs: loadBoard(req),
     icons: listIcons(),
-    loggedIn: auth.isLoggedIn(req)
+    loggedIn: !!req.iam,
+    me: iam.me(req),
+    userGroups: canEdit(req) ? iam.listGroups() : []
   });
 });
 
 app.get('/api/status', requireView, async (req, res) => {
-  const tiles = tilesOfTab(int(req.query.tab, 0, 0, 1e9)).filter(t => t.monitor !== 'none');
+  const tiles = tilesOfTab(int(req.query.tab, 0, 0, 1e9), req).filter(t => t.monitor !== 'none');
   const results = await mapLimit(tiles, 8, t => cached(statusCache, t.id, 30_000, () => checkTile(t)));
   res.json(Object.fromEntries(tiles.map((t, i) => [t.id, results[i]])));
 });
 
 app.get('/api/data', requireView, async (req, res) => {
-  const tiles = tilesOfTab(int(req.query.tab, 0, 0, 1e9)).filter(t => t.integration);
+  const tiles = tilesOfTab(int(req.query.tab, 0, 0, 1e9), req).filter(t => t.integration);
   const results = await mapLimit(tiles, 6, runIntegration);
   res.json(Object.fromEntries(tiles.map((t, i) => [t.id, results[i]])));
 });
@@ -343,7 +360,7 @@ app.get('/api/ha/family/states', requireView, async (req, res) => {
   try {
     const st = await ha.states([cfg.entity, cfg.weather].filter(Boolean));
     // Ohne Anmeldung nur lesen: Funktionen zum Anlegen/Ändern/Löschen ausblenden
-    if (!auth.isLoggedIn(req) && st[cfg.entity]) {
+    if (!req.iam?.access?.app && st[cfg.entity]) {
       st[cfg.entity] = { ...st[cfg.entity], attributes: { ...st[cfg.entity].attributes, supported_features: 0 } };
     }
     res.json(st);
@@ -375,7 +392,7 @@ app.post('/api/ha/family/ws', requireView, async (req, res) => {
       if (!cfg.weather) throw new Error('Keine Wetter-Entität eingestellt');
       return res.json(await ha.weatherWs(msg, new Set(), cfg.weather));
     }
-    if (!auth.isLoggedIn(req)) return fail(res, 401, 'Zum Ändern von Terminen bitte in Leitstand anmelden');
+    if (!req.iam?.access?.app) return fail(res, 401, 'Zum Ändern von Terminen bitte in Leitstand anmelden');
     if (!cfg.entity) throw new Error('Familienkalender ist noch nicht eingerichtet');
     res.json(await ha.calendarWrite(msg, cfg.entity));
   } catch (err) {
@@ -383,24 +400,7 @@ app.post('/api/ha/family/ws', requireView, async (req, res) => {
   }
 });
 
-// ---------- Anmeldung ----------
-
-let failedLogins = 0;
-app.post('/api/auth/login', async (req, res) => {
-  if (!auth.checkPassword(req.body?.password)) {
-    failedLogins++;
-    await new Promise(r => setTimeout(r, Math.min(5000, 500 * failedLogins)));
-    return fail(res, 401, 'Passwort falsch');
-  }
-  failedLogins = 0;
-  auth.login(res, SECURE_COOKIE);
-  res.json({ ok: true });
-});
-
-app.post('/api/auth/logout', (req, res) => {
-  auth.logout(req, res);
-  res.json({ ok: true });
-});
+// Anmeldung, Sitzungen, Benutzer und Rechte: server/iam/ (Routen /api/auth/* und /api/iam/*)
 
 // ---------- Bearbeiten (nur angemeldet) ----------
 
@@ -430,7 +430,7 @@ function cleanSettings(b) {
   return values;
 }
 
-app.put('/api/settings', requireAuth, (req, res) => {
+app.put('/api/settings', requireEditor, (req, res) => {
   const values = cleanSettings(req.body || {});
   if (values.searchUrl && !isHttpUrl(values.searchUrl)) return fail(res, 400, 'Such-URL muss mit http(s) beginnen');
   if (values.background && !isHttpUrl(values.background) && !values.background.startsWith('/backgrounds/')) {
@@ -441,7 +441,7 @@ app.put('/api/settings', requireAuth, (req, res) => {
 });
 
 // Design-Profile: benannte Sammlungen von Design-Einstellungen
-app.put('/api/designprofiles', requireAuth, (req, res) => {
+app.put('/api/designprofiles', requireEditor, (req, res) => {
   const list = Array.isArray(req.body?.profiles) ? req.body.profiles.slice(0, 30) : [];
   const profiles = list.map(p => {
     const values = cleanSettings(p?.values || {});
@@ -454,7 +454,7 @@ app.put('/api/designprofiles', requireAuth, (req, res) => {
 });
 
 // Wetterseite: welche Home-Assistant-Entitäten verwendet werden
-app.put('/api/weatherpage', requireAuth, (req, res) => {
+app.put('/api/weatherpage', requireEditor, (req, res) => {
   const b = req.body || {};
   const entities = {};
   for (const k of Object.keys(WEATHER_PAGE_DEFAULTS.entities)) {
@@ -469,7 +469,7 @@ app.put('/api/weatherpage', requireAuth, (req, res) => {
   res.json(getSettings(db));
 });
 
-app.put('/api/familycalendar', requireAuth, (req, res) => {
+app.put('/api/familycalendar', requireEditor, (req, res) => {
   const entity = str(req.body?.entity, 120);
   if (entity && !/^calendar\.[a-z0-9_]+$/.test(entity)) return fail(res, 400, 'Kalender muss mit „calendar.“ beginnen');
   saveSettings(db, { familyCalendar: { entity } });
@@ -477,7 +477,7 @@ app.put('/api/familycalendar', requireAuth, (req, res) => {
 });
 
 // Prüfen, welche der eingetragenen Entitäten es in Home Assistant nicht gibt
-app.post('/api/weatherpage/check', requireAuth, async (req, res) => {
+app.post('/api/weatherpage/check', requireEditor, async (req, res) => {
   try {
     const b = req.body || {};
     const ids = [b.weather_entity, ...Object.values(b.entities || {})].filter(isEntityId);
@@ -487,7 +487,7 @@ app.post('/api/weatherpage/check', requireAuth, async (req, res) => {
   }
 });
 
-app.post('/api/backgrounds', requireAuth, express.raw({ type: '*/*', limit: '300mb' }), (req, res) => {
+app.post('/api/backgrounds', requireEditor, express.raw({ type: '*/*', limit: '300mb' }), (req, res) => {
   const original = str(req.headers['x-filename'], 120);
   const ext = path.extname(original).toLowerCase();
   if (!/^\.(jpe?g|png|webp|gif|avif|mp4|webm)$/.test(ext)) return fail(res, 400, 'Erlaubt: JPG, PNG, WebP, GIF, AVIF, MP4, WebM');
@@ -498,7 +498,7 @@ app.post('/api/backgrounds', requireAuth, express.raw({ type: '*/*', limit: '300
   res.json({ path: `/backgrounds/${name}` });
 });
 
-app.delete('/api/backgrounds/:name', requireAuth, (req, res) => {
+app.delete('/api/backgrounds/:name', requireEditor, (req, res) => {
   const name = path.basename(req.params.name);
   const file = path.join(BG_DIR, name);
   if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -507,7 +507,7 @@ app.delete('/api/backgrounds/:name', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/icons', requireAuth, express.raw({ type: '*/*', limit: '10mb' }), (req, res) => {
+app.post('/api/icons', requireEditor, express.raw({ type: '*/*', limit: '10mb' }), (req, res) => {
   const rel = safeIconPath(decodeURIComponent(String(req.headers['x-filename'] || '')));
   if (!rel) return fail(res, 400, 'Erlaubt: PNG, JPG, SVG, WebP, GIF, ICO, AVIF');
   if (!req.body?.length) return fail(res, 400, 'Leere Datei');
@@ -517,7 +517,7 @@ app.post('/api/icons', requireAuth, express.raw({ type: '*/*', limit: '10mb' }),
   res.json({ path: `/icons/${rel}` });
 });
 
-app.delete('/api/icons', requireAuth, (req, res) => {
+app.delete('/api/icons', requireEditor, (req, res) => {
   const rel = safeIconPath(req.query.path);
   if (!rel) return fail(res, 400, 'Ungültiger Pfad');
   const file = path.join(ICON_DIR, rel);
@@ -526,9 +526,9 @@ app.delete('/api/icons', requireAuth, (req, res) => {
 });
 
 // Home Assistant
-app.get('/api/homeassistant', requireAuth, (req, res) => res.json(ha.publicConfig()));
+app.get('/api/homeassistant', requireAdmin, (req, res) => res.json(ha.publicConfig()));
 
-app.put('/api/homeassistant', requireAuth, (req, res) => {
+app.put('/api/homeassistant', requireAdmin, (req, res) => {
   try {
     res.json(ha.save(req.body || {}));
     calendarCache.clear();
@@ -537,7 +537,7 @@ app.put('/api/homeassistant', requireAuth, (req, res) => {
   }
 });
 
-app.post('/api/homeassistant/test', requireAuth, async (req, res) => {
+app.post('/api/homeassistant/test', requireAdmin, async (req, res) => {
   try {
     res.json(await ha.test(req.body || {}));
   } catch (err) {
@@ -545,7 +545,7 @@ app.post('/api/homeassistant/test', requireAuth, async (req, res) => {
   }
 });
 
-app.get('/api/homeassistant/calendars', requireAuth, async (req, res) => {
+app.get('/api/homeassistant/calendars', requireEditor, async (req, res) => {
   try {
     res.json(await ha.listCalendars());
   } catch (err) {
@@ -554,7 +554,7 @@ app.get('/api/homeassistant/calendars', requireAuth, async (req, res) => {
 });
 
 // Tabs
-app.post('/api/tabs', requireAuth, (req, res) => {
+app.post('/api/tabs', requireEditor, (req, res) => {
   const name = str(req.body?.name, 80);
   if (!name) return fail(res, 400, 'Name fehlt');
   const id = db.prepare('INSERT INTO tabs (name, sort, columns) VALUES (?, ?, ?)')
@@ -562,14 +562,14 @@ app.post('/api/tabs', requireAuth, (req, res) => {
   res.json({ id: Number(id) });
 });
 
-app.put('/api/tabs/:id', requireAuth, (req, res) => {
+app.put('/api/tabs/:id', requireEditor, (req, res) => {
   const name = str(req.body?.name, 80);
   if (!name) return fail(res, 400, 'Name fehlt');
   db.prepare('UPDATE tabs SET name = ?, columns = ? WHERE id = ?').run(name, int(req.body?.columns, 4, 1, 8), int(req.params.id, 0, 0, 1e9));
   res.json({ ok: true });
 });
 
-app.delete('/api/tabs/:id', requireAuth, (req, res) => {
+app.delete('/api/tabs/:id', requireEditor, (req, res) => {
   db.prepare('DELETE FROM tabs WHERE id = ?').run(int(req.params.id, 0, 0, 1e9));
   res.json({ ok: true });
 });
@@ -597,7 +597,7 @@ function groupValues(b) {
   };
 }
 
-app.post('/api/groups', requireAuth, (req, res) => {
+app.post('/api/groups', requireEditor, (req, res) => {
   const v = groupValues(req.body);
   const tabId = int(req.body?.tabId, 0, 0, 1e9);
   if (!v.name) return fail(res, 400, 'Name fehlt');
@@ -607,7 +607,7 @@ app.post('/api/groups', requireAuth, (req, res) => {
   res.json({ id: Number(id) });
 });
 
-app.put('/api/groups/:id', requireAuth, (req, res) => {
+app.put('/api/groups/:id', requireEditor, (req, res) => {
   const v = groupValues(req.body);
   const id = int(req.params.id, 0, 0, 1e9);
   const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(id);
@@ -626,13 +626,14 @@ app.put('/api/groups/:id', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.delete('/api/groups/:id', requireAuth, (req, res) => {
+app.delete('/api/groups/:id', requireEditor, (req, res) => {
   db.prepare('DELETE FROM groups WHERE id = ?').run(int(req.params.id, 0, 0, 1e9));
   res.json({ ok: true });
 });
 
 // Kacheln
-function tileValues(b, existing) {
+// admin = darf Integrationen samt Zugangsdaten setzen; Redakteure ändern nur Aussehen/Link/Sichtbarkeit
+function tileValues(b, existing, admin = true) {
   const kind = KINDS.includes(b?.kind) ? b.kind : 'service';
   const v = {
     kind,
@@ -647,13 +648,20 @@ function tileValues(b, existing) {
     tool: kind === 'tool' && TOOLS.includes(b?.tool) ? b.tool : null,
     integration: kind === 'service' && integrations.has(b?.integration) ? b.integration : null,
     refresh: int(b?.refresh, 30, 5, 3600),
-    config_enc: null
+    config_enc: null,
+    visible_groups: JSON.stringify([...new Set((Array.isArray(b?.visibleGroups) ? b.visibleGroups : []).map(Number).filter(Number.isInteger))].slice(0, 50))
   };
   if (!v.name) throw new Error('Name fehlt');
   if (!isHttpUrl(v.url)) throw new Error('Link muss mit http:// oder https:// beginnen');
   if (v.monitor === 'http' && !isHttpUrl(v.monitor_url)) throw new Error('Prüf-URL muss mit http:// oder https:// beginnen');
   if (kind === 'tool' && !v.tool) throw new Error('Tool auswählen');
 
+  if (!admin) {
+    v.integration = existing?.integration ?? null;
+    v.config_enc = existing?.config_enc ?? null;
+    if (v.integration && v.kind !== 'service') throw new Error('Kachel mit Integration – Typ kann nur ein Admin ändern');
+    return v;
+  }
   if (v.integration) {
     const def = integrations.get(v.integration);
     const previous = existing?.integration === v.integration ? (decrypt(key, existing.config_enc) || {}) : {};
@@ -674,7 +682,7 @@ function tileValues(b, existing) {
   return v;
 }
 
-app.get('/api/tiles/:id', requireAuth, (req, res) => {
+app.get('/api/tiles/:id', requireEditor, (req, res) => {
   const t = db.prepare('SELECT * FROM tiles WHERE id = ?').get(int(req.params.id, 0, 0, 1e9));
   if (!t) return fail(res, 404, 'Kachel nicht gefunden');
   const config = decrypt(key, t.config_enc) || {};
@@ -699,32 +707,34 @@ app.get('/api/tiles/:id', requireAuth, (req, res) => {
   });
 });
 
-app.post('/api/tiles', requireAuth, (req, res) => {
+const isAdminReq = req => !!req.iam?.access?.superuser || req.iam?.access?.app === 'admin';
+
+app.post('/api/tiles', requireEditor, (req, res) => {
   const groupId = int(req.body?.groupId, 0, 0, 1e9);
   if (!db.prepare('SELECT id FROM groups WHERE id = ?').get(groupId)) return fail(res, 400, 'Gruppe nicht gefunden');
   try {
-    const v = tileValues(req.body);
+    const v = tileValues(req.body, null, isAdminReq(req));
     const id = db.prepare(`INSERT INTO tiles
-      (group_id, kind, name, description, url, icon, new_tab, sort, monitor, monitor_url, insecure, tool, integration, refresh, config_enc)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (group_id, kind, name, description, url, icon, new_tab, sort, monitor, monitor_url, insecure, tool, integration, refresh, config_enc, visible_groups)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(groupId, v.kind, v.name, v.description, v.url, v.icon, v.new_tab, nextSort('tiles', 'group_id', groupId),
-        v.monitor, v.monitor_url, v.insecure, v.tool, v.integration, v.refresh, v.config_enc).lastInsertRowid;
+        v.monitor, v.monitor_url, v.insecure, v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups).lastInsertRowid;
     res.json({ id: Number(id) });
   } catch (err) {
     fail(res, 400, err.message);
   }
 });
 
-app.put('/api/tiles/:id', requireAuth, (req, res) => {
+app.put('/api/tiles/:id', requireEditor, (req, res) => {
   const id = int(req.params.id, 0, 0, 1e9);
   const existing = db.prepare('SELECT * FROM tiles WHERE id = ?').get(id);
   if (!existing) return fail(res, 404, 'Kachel nicht gefunden');
   try {
-    const v = tileValues(req.body, existing);
+    const v = tileValues(req.body, existing, isAdminReq(req));
     db.prepare(`UPDATE tiles SET kind = ?, name = ?, description = ?, url = ?, icon = ?, new_tab = ?, monitor = ?,
-      monitor_url = ?, insecure = ?, tool = ?, integration = ?, refresh = ?, config_enc = ? WHERE id = ?`)
+      monitor_url = ?, insecure = ?, tool = ?, integration = ?, refresh = ?, config_enc = ?, visible_groups = ? WHERE id = ?`)
       .run(v.kind, v.name, v.description, v.url, v.icon, v.new_tab, v.monitor, v.monitor_url, v.insecure,
-        v.tool, v.integration, v.refresh, v.config_enc, id);
+        v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups, id);
     invalidate(id);
     res.json({ ok: true });
   } catch (err) {
@@ -732,7 +742,7 @@ app.put('/api/tiles/:id', requireAuth, (req, res) => {
   }
 });
 
-app.delete('/api/tiles/:id', requireAuth, (req, res) => {
+app.delete('/api/tiles/:id', requireEditor, (req, res) => {
   const id = int(req.params.id, 0, 0, 1e9);
   db.prepare('DELETE FROM tiles WHERE id = ?').run(id);
   invalidate(id);
@@ -740,7 +750,7 @@ app.delete('/api/tiles/:id', requireAuth, (req, res) => {
 });
 
 // Integration testen, ohne zu speichern
-app.post('/api/integrations/test', requireAuth, async (req, res) => {
+app.post('/api/integrations/test', requireAdmin, async (req, res) => {
   try {
     const existing = req.body?.id ? db.prepare('SELECT * FROM tiles WHERE id = ?').get(int(req.body.id, 0, 0, 1e9)) : null;
     const v = tileValues({ ...req.body, kind: 'service' }, existing);
@@ -755,14 +765,14 @@ app.post('/api/integrations/test', requireAuth, async (req, res) => {
 });
 
 // Gemerkte GetHomepage-Widgets nachträglich in Integrationen umwandeln
-app.post('/api/import/convert', requireAuth, (req, res) => {
+app.post('/api/import/convert', requireEditor, (req, res) => {
   const report = convertLegacy(db, key, integrations);
   dataCache.clear();
   res.json(report);
 });
 
 // Reihenfolge per Drag & Drop
-app.post('/api/reorder', requireAuth, (req, res) => {
+app.post('/api/reorder', requireEditor, (req, res) => {
   const { kind, parentId, ids } = req.body || {};
   if (!Array.isArray(ids)) return fail(res, 400, 'ids fehlen');
   const list = ids.map(x => int(x, 0, 0, 1e9));
@@ -783,7 +793,7 @@ app.post('/api/reorder', requireAuth, (req, res) => {
 });
 
 // Import aus GetHomepage
-app.post('/api/import', requireAuth, (req, res) => {
+app.post('/api/import', requireEditor, (req, res) => {
   try {
     const report = importHomepage(db, key, req.body || {}, { replace: !!req.body?.replace });
     report.conversion = convertLegacy(db, key, integrations);
@@ -814,7 +824,7 @@ app.post('/api/tools/mac', requireView, (req, res) => {
 
 app.get('/api/tools/oui', requireView, (req, res) => res.json(oui.status()));
 
-app.post('/api/tools/oui/update', requireAuth, async (req, res) => {
+app.post('/api/tools/oui/update', requireAdmin, async (req, res) => {
   try {
     res.json(await oui.update());
   } catch (err) {
@@ -824,7 +834,7 @@ app.post('/api/tools/oui/update', requireAuth, async (req, res) => {
 
 // ---------- Netzplan (IPAM): eigenständiges Modul, nur angemeldet (auch lesend) ----------
 
-app.use('/api/ipam', requireAuth, ipam.router);
+app.use('/api/ipam', iam.requireIpam, ipam.router);
 
 // ---------- Oberfläche ----------
 

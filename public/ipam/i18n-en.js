@@ -1271,5 +1271,19 @@ export default {
   'Eintrag nicht gefunden': 'Entry not found',
   'Autarke Mandanten verbinden ihre ASNs nur mit eigenen ASNs, nicht mit globalen': 'Autonomous tenants only link their ASNs with their own ASNs, not with global ones',
   '{0} „{1}“ ist global – der autarke Mandant „{2}“ verwendet nur eigene Einträge': '{0} “{1}” is global – the autonomous tenant “{2}” only uses its own entries',
-  '{0} „{1}“ kann nicht global werden – ein autarker Mandant verwendet ihn: {2}': '{0} “{1}” cannot become global – an autonomous tenant uses it: {2}'
+  '{0} „{1}“ kann nicht global werden – ein autarker Mandant verwendet ihn: {2}': '{0} “{1}” cannot become global – an autonomous tenant uses it: {2}',
+  'nur Lesen': 'read only',
+  'Keine Schreibrechte': 'No write permission',
+  'nur Superuser': 'superuser only',
+  'globale Einträge': 'global entries',
+  'Verwaltung globaler Einträge': 'management of global entries',
+  'Verwaltung von Mandant „{0}“': 'management of tenant “{0}”',
+  'Mandant „{0}“': 'tenant “{0}”',
+  'Keine Schreibrechte für {0}': 'No write permission for {0}',
+  'Keine Leserechte': 'No read permission',
+  'Nur für Superuser': 'Superusers only',
+  'Nur für Admins': 'Admins only',
+  'Dazwischen liegen Änderungen in Bereichen ohne deine Schreibrechte': 'There are changes in between in areas you cannot write to',
+  'Diese Einträge wurden danach von jemand anderem geändert – Rückgängig nicht möglich': 'These entries were changed by someone else afterwards – cannot undo',
+  'Diese Einträge wurden inzwischen geändert – Wiederholen nicht möglich': 'These entries have changed since – cannot redo'
 };

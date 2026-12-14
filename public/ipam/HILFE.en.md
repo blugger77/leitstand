@@ -304,6 +304,18 @@ Both can be undone.
 
 Schedules and integrations keep running on the server even when no browser is open.
 
+## Permissions
+
+An admin sets who may do what in the network plan under **Account → Users & permissions**:
+
+- **Tenant: read** – view, filter, export.
+- **Tenant: read + write** – change the tenant's networks, addresses, locations, VLANs etc.; apply reconcile findings.
+- **Tenant: admin** – additionally set up integrations (with credentials) and grant permissions within the tenant.
+- **Global: read + write** – change global entries. Anyone who sees a non-autonomous tenant may read them.
+- **Superuser** – everything, including creating tenants, the time machine and the log.
+
+Without write permission, "read only" appears next to the tenant at the top and editing buttons are greyed out. Undo and redo apply to your own areas; if someone else changed the same entries afterwards, undo is refused.
+
 ## Undo and time machine
 
 - **Undo / redo** – arrows at the top or **Ctrl+Z / Ctrl+Y**, as often as you like. Applies to everything: networks, addresses, templates, locations, VLANs, ASNs, AD sites, VRFs, custom fields and applied reconciliation changes. (Settings of integrations and schedules are not included.)

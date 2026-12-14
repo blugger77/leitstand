@@ -171,7 +171,12 @@ const PATHS = {
   home: 'M4 11l8-7 8 7M6 9.5V20h12V9.5',
   left: 'M15 5l-7 7 7 7',
   right: 'M9 5l7 7-7 7',
-  calendar: 'M5 6h14v14H5zM5 10h14M9 3v4M15 3v4'
+  calendar: 'M5 6h14v14H5zM5 10h14M9 3v4M15 3v4',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c1-4 4-6 8-6s7 2 8 6',
+  users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.8-3.5 3.3-5 6.5-5s5.7 1.5 6.5 5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 15c2 .6 3.2 2.2 3.5 5',
+  key: 'M14 10a4 4 0 1 0-4 4l1.5 1.5H13v2h2v2h3v-3l-4-4.5z',
+  shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z',
+  lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3'
 };
 
 export function svgIcon(name) {

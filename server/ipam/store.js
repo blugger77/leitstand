@@ -64,15 +64,15 @@ export function createStore(db, hooks = {}) {
     address: db.prepare('SELECT * FROM addresses WHERE id = ?'),
     insertNet: db.prepare(`INSERT INTO nets (space_id, family, network, prefix, skey, ekey, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway,
       vlan_group_id, asn_id, ad_site_id, vrf_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-    log: db.prepare('INSERT INTO log (at, action, detail) VALUES (?, ?, ?)'),
-    logList: db.prepare('SELECT at, action, detail FROM log ORDER BY id DESC LIMIT ?'),
+    log: db.prepare('INSERT INTO log (at, action, detail, user) VALUES (?, ?, ?, ?)'),
+    logList: db.prepare('SELECT at, action, detail, user FROM log ORDER BY id DESC LIMIT ?'),
     logTrim: db.prepare('DELETE FROM log WHERE id < (SELECT MIN(id) FROM (SELECT id FROM log ORDER BY id DESC LIMIT 5000))')
   };
 
   const tenancy = createTenancy(db, { fail });
   const extras = createExtras(db, { fail, tenancy });
   const log = (action, detail) => {
-    q.log.run(now(), action, detail);
+    q.log.run(now(), action, detail, hooks.user?.() || '');
     hooks.onLog?.(action, detail);
   };
   const label = n => `${n.network}/${n.prefix}${n.name ? ` (${n.name})` : ''}`;
@@ -677,9 +677,11 @@ export function createStore(db, hooks = {}) {
     return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
 
-  function exportCsv(spaceId, what = 'nets') {
+  // allowed: Liste der Bereiche, die exportiert werden dürfen (ohne Angabe: alle)
+  function exportCsv(spaceId, what = 'nets', allowed = null) {
     const spaces = new Map(q.spaces.all().map(s => [s.id, s.name]));
-    const filter = r => !spaceId || r.space_id === Number(spaceId);
+    const ok = allowed ? new Set(allowed) : null;
+    const filter = r => (!spaceId || r.space_id === Number(spaceId)) && (!ok || ok.has(r.space_id));
     let rows;
     if (what === 'addresses') {
       rows = [['Bereich', 'Adresse', 'Hostname', 'MAC', 'Beschreibung', 'Status'],

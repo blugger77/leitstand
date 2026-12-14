@@ -41,6 +41,19 @@ export function createJournal(db, tables) {
   `);
 
   const columns = tbl => db.prepare(`PRAGMA table_info(${tbl})`).all().map(c => c.name);
+  // Wer hat die Aktion ausgeführt, welche Bereiche (Mandanten/global) betrifft sie, wann rückgängig gemacht
+  for (const [col, def] of [['user', "TEXT NOT NULL DEFAULT ''"], ['scope', "TEXT NOT NULL DEFAULT '[]'"], ['undone_at', 'TEXT']]) {
+    if (!columns('batches').includes(col)) db.exec(`ALTER TABLE batches ADD COLUMN ${col} ${def}`);
+  }
+
+  // Rechte der laufenden Anfrage: { user, check(scopes), allowed(scopes) } – ohne (Taktgeber, Tests) ist alles erlaubt
+  let ctx = null;
+  let scoper = () => [];
+  const withContext = (c, fn) => { const prev = ctx; ctx = c; try { return fn(); } finally { ctx = prev; } };
+  const setScoper = fn => { scoper = fn; };
+  // Aktionen von vor der Rechteverwaltung haben keinen Bereich – die darf nur der Superuser rückgängig machen
+  const scopeList = b => { const l = JSON.parse(b.scope || '[]'); return l.length ? l : ['su']; };
+  const allowed = b => !ctx || ctx.allowed(scopeList(b));
 
   // Trigger bei jedem Start neu anlegen, damit neue Spalten automatisch mitgeschrieben werden
   for (const tbl of tables) {
@@ -120,14 +133,22 @@ export function createJournal(db, tables) {
     if (currentBatch() !== null) return fn(); // schon innerhalb einer Aktion
     autoSnapshot();
     return transaction(db, () => {
-      // Neue Aktion verwirft, was rückgängig gemacht und nicht wiederholt wurde
-      db.prepare('DELETE FROM changes WHERE batch IN (SELECT id FROM batches WHERE undone = 1)').run();
-      db.prepare('DELETE FROM batches WHERE undone = 1').run();
+      // Neue Aktion verwirft, was dieser Benutzer rückgängig gemacht und nicht wiederholt hat (eigene Bereiche)
+      for (const b of db.prepare('SELECT id, scope FROM batches WHERE undone = 1').all().filter(allowed)) {
+        db.prepare('DELETE FROM changes WHERE batch = ?').run(b.id);
+        db.prepare('DELETE FROM batches WHERE id = ?').run(b.id);
+      }
       const id = Number(db.prepare('INSERT INTO batches (at, label) VALUES (?, ?)').run(new Date().toISOString(), label || null).lastInsertRowid);
       setBatch(id);
       try {
         const result = fn();
         if (!db.prepare('SELECT 1 FROM changes WHERE batch = ? LIMIT 1').get(id)) db.prepare('DELETE FROM batches WHERE id = ?').run(id);
+        else {
+          // Rechte prüfen, bevor gespeichert wird (Fehler macht die ganze Aktion rückgängig)
+          const scopes = scoper(id);
+          ctx?.check(scopes);
+          db.prepare('UPDATE batches SET user = ?, scope = ? WHERE id = ?').run(ctx?.user || '', JSON.stringify(scopes), id);
+        }
         return result;
       } finally {
         setBatch(null);
@@ -155,19 +176,35 @@ export function createJournal(db, tables) {
     db.prepare('DELETE FROM batches WHERE id <= ?').run(cut.id);
   }
 
-  const lastDone = () => db.prepare('SELECT id, at, label FROM batches WHERE undone = 0 ORDER BY id DESC LIMIT 1').get();
-  const nextRedo = () => db.prepare('SELECT id, at, label FROM batches WHERE undone = 1 ORDER BY id ASC LIMIT 1').get();
+  // Rückgängig/Wiederholen je Benutzer: nur Aktionen in den eigenen Bereichen (Mandanten mit Schreibrecht)
+  const lastDone = () => db.prepare('SELECT id, at, label, user, scope FROM batches WHERE undone = 0 ORDER BY id DESC').all().find(allowed);
+  const nextRedo = () => db.prepare('SELECT id, at, label, user, scope FROM batches WHERE undone = 1 ORDER BY undone_at DESC, id ASC').all().find(allowed);
+  const pub = b => (b ? { id: b.id, at: b.at, label: b.label, user: b.user } : null);
 
-  // Rückgängig – optional bis einschließlich Aktion "to"
+  // Zeilen einer Aktion; eine spätere, noch gültige Aktion an denselben Zeilen verhindert das Rückgängigmachen
+  const rowsOf = id => new Set(db.prepare("SELECT tbl || ':' || json_extract(coalesce(new, old), '$.id') AS k FROM changes WHERE batch = ?").all(id).map(r => r.k));
+  function blockedBy(b, laterThan, undoneState) {
+    const mine = rowsOf(b.id);
+    const others = db.prepare('SELECT id FROM batches WHERE undone = ? AND id > ? ORDER BY id').all(undoneState, laterThan);
+    return others.some(o => [...rowsOf(o.id)].some(k => mine.has(k)));
+  }
+
+  // Rückgängig – die letzte eigene Aktion, optional alle bis einschließlich Aktion "to" (dann müssen alle erlaubt sein)
   function undo(to = null) {
-    const list = to
-      ? db.prepare('SELECT id FROM batches WHERE undone = 0 AND id >= ? ORDER BY id DESC').all(Number(to))
-      : [lastDone()].filter(Boolean);
+    let list;
+    if (to) {
+      list = db.prepare('SELECT * FROM batches WHERE undone = 0 AND id >= ? ORDER BY id DESC').all(Number(to));
+      if (list.some(b => !allowed(b))) throw new JournalError('Dazwischen liegen Änderungen in Bereichen ohne deine Schreibrechte');
+    } else {
+      const b = lastDone();
+      if (b && blockedBy(b, b.id, 0)) throw new JournalError('Diese Einträge wurden danach von jemand anderem geändert – Rückgängig nicht möglich');
+      list = [b].filter(Boolean);
+    }
     if (!list.length) throw new JournalError('Nichts zum Rückgängigmachen');
     transaction(db, () => {
       for (const b of list) {
         apply(b.id, 'undo');
-        db.prepare('UPDATE batches SET undone = 1 WHERE id = ?').run(b.id);
+        db.prepare('UPDATE batches SET undone = 1, undone_at = ? WHERE id = ?').run(new Date().toISOString(), b.id);
       }
     });
     return { undone: list.length, history: history() };
@@ -176,16 +213,22 @@ export function createJournal(db, tables) {
   function redo() {
     const b = nextRedo();
     if (!b) throw new JournalError('Nichts zum Wiederholen');
+    if (blockedBy(b, b.id, 0)) throw new JournalError('Diese Einträge wurden inzwischen geändert – Wiederholen nicht möglich');
     transaction(db, () => {
       apply(b.id, 'redo');
-      db.prepare('UPDATE batches SET undone = 0 WHERE id = ?').run(b.id);
+      db.prepare('UPDATE batches SET undone = 0, undone_at = NULL WHERE id = ?').run(b.id);
     });
     return { redone: 1, history: history() };
   }
 
+  // Verlauf: nur Aktionen, die der Benutzer sehen darf (ctx.readable)
   function history(limit = 0) {
-    const out = { undo: lastDone() || null, redo: nextRedo() || null };
-    if (limit) out.list = db.prepare('SELECT id, at, label, undone FROM batches ORDER BY id DESC LIMIT ?').all(limit);
+    const out = { undo: pub(lastDone()), redo: pub(nextRedo()) };
+    if (limit) {
+      out.list = db.prepare('SELECT id, at, label, undone, user, scope FROM batches ORDER BY id DESC LIMIT ?').all(limit * 4)
+        .filter(b => !ctx || ctx.readable(scopeList(b))).slice(0, limit)
+        .map(b => ({ id: b.id, at: b.at, label: b.label, undone: b.undone, user: b.user, mine: allowed(b) }));
+    }
     return out;
   }
 
@@ -213,7 +256,7 @@ export function createJournal(db, tables) {
   }
 
   return {
-    run, setLabel, touchedSpaces, undo, redo, history,
+    run, setLabel, touchedSpaces, undo, redo, history, withContext, setScoper, currentUser: () => ctx?.user || '',
     createSnapshot, listSnapshots, restoreSnapshot, removeSnapshot,
     isUserError: e => e instanceof JournalError
   };

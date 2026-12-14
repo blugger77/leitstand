@@ -304,6 +304,18 @@ Beides lässt sich rückgängig machen.
 
 Zeitpläne und Integrationen laufen auf dem Server weiter, auch wenn kein Browser offen ist.
 
+## Rechte
+
+Wer was im Netzplan darf, legt ein Admin unter **Konto → Benutzer & Rechte** fest:
+
+- **Mandant: Lesen** – sehen, filtern, exportieren.
+- **Mandant: Lesen + Schreiben** – Netze, Adressen, Standorte, VLANs usw. des Mandanten ändern; Abweichungen aus dem Abgleich übernehmen.
+- **Mandant: Admin** – zusätzlich Integrationen (mit Zugangsdaten) einrichten und Rechte im Mandanten vergeben.
+- **Global: Lesen + Schreiben** – globale Einträge ändern. Lesen darf jeder, der einen nicht autarken Mandanten sieht.
+- **Superuser** – alles, auch Mandanten anlegen, Zeitmaschine und Protokoll.
+
+Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpfe zum Ändern sind ausgegraut. Rückgängig und Wiederholen beziehen sich auf deine eigenen Bereiche; hat danach jemand anderer dieselben Einträge geändert, wird das Rückgängigmachen abgelehnt.
+
 ## Rückgängig und Zeitmaschine
 
 - **Rückgängig / Wiederholen** – Pfeile oben oder **Strg+Z / Strg+Y**, beliebig oft. Gilt für alles: Netze, Adressen, Vorlagen, Standorte, VLANs, ASNs, AD-Sites, VRFs, eigene Felder und Übernahmen aus dem Abgleich. (Einstellungen von Integrationen und Zeitplänen gehören nicht dazu.)

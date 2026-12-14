@@ -800,3 +800,9 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .assign-table td { vertical-align: middle; }
 .assign-table .ref-sel { width: auto; min-width: 180px; margin-right: 6px; }
 .ipam-overlay.narrow .scope-badge { display: none; }
+
+/* Nur-Lesen-Ansicht (keine Schreibrechte im gewählten Mandanten/global) */
+.ipam-overlay.readonly .scope-badge { color: #c9b27a; border-color: color-mix(in srgb, #c9b27a 45%, transparent); }
+.ipam-overlay.readonly .ipam-table td select,
+.ipam-overlay.readonly .ipam-table td input:not([type=checkbox]) { pointer-events: none; }
+.ipam-overlay.readonly .ipam-table td select { appearance: none; background-image: none; }

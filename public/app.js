@@ -17,6 +17,8 @@ const state = {
   tabs: [],
   icons: [],
   loggedIn: false,
+  me: null,          // angemeldeter Benutzer mit Rollen (siehe server/iam)
+  userGroups: [],    // Gruppen für „Sichtbar für“ (nur für Redakteure)
   edit: false,
   tabId: null,
   integrations: [],
@@ -40,7 +42,9 @@ async function loadBoard() {
     state.icons = board.icons || [];
     setLocalIcons(state.icons);
     state.loggedIn = board.loggedIn;
-    if (!state.loggedIn) state.edit = false;
+    state.me = board.me || null;
+    state.userGroups = board.userGroups || [];
+    if (!state.loggedIn || !canEdit()) state.edit = false;
     if (!state.tabs.some(t => t.id === state.tabId)) {
       const saved = Number(store.get('leitstand.tab'));
       state.tabId = state.tabs.some(t => t.id === saved) ? saved : state.tabs[0]?.id ?? null;
@@ -832,7 +836,7 @@ function initSearch() {
     if (looksLikeMac(raw)) hits.push(tool('mac', `Hersteller zu ${raw}`, raw));
     else if (looksLikeNetwork(raw)) {
       hits.push(tool('subnet', `Subnetz ${raw} berechnen`, raw));
-      if (state.loggedIn) hits.push(tool('ipam', `${raw} im Netzplan suchen`, raw));
+      if (state.me?.ipam) hits.push(tool('ipam', `${raw} im Netzplan suchen`, raw));
     }
     const tiles = new Set(allTiles().filter(t => t.kind === 'tool').map(t => t.tool));
     const builtin = Object.entries(TOOLS).filter(([id]) => !tiles.has(id))
@@ -874,6 +878,7 @@ function openTool(id, title, arg) {
   const tool = TOOLS[id];
   if (!tool) return toast('Tool nicht gefunden', 'error');
   if (tool.login && !state.loggedIn) return showLogin(true, () => openTool(id, title, arg));
+  if (id === 'ipam' && !state.me?.ipam) return toast('Keine Berechtigung für den Netzplan', 'error');
   if (id === 'familycal') return openFamilyCalendar();
   if (id === 'ipam') return openNetPlan(arg);
   const body = h('div', { class: 'tool' });
@@ -892,47 +897,113 @@ async function openNetPlan(query) {
   }
 }
 
-// ---------- Bearbeitungsmodus ----------
+// ---------- Anmeldung und Rollen ----------
+
+// Rollen in Leitstand: Betrachter < Redakteur < Admin; Superuser darf alles
+const APP_RANK = { viewer: 1, editor: 2, admin: 3 };
+const hasRole = role => !!state.me && (state.me.superuser || (APP_RANK[state.me.app] || 0) >= APP_RANK[role]);
+const canEdit = () => hasRole('editor');
+const isAdmin = () => hasRole('admin');
 
 async function requireEdit(then) {
   if (state.loggedIn) {
+    if (!canEdit()) return toast('Keine Bearbeitungsrechte – ein Admin kann sie unter „Benutzer & Rechte“ vergeben', 'error');
     if (!state.edit) { state.edit = true; render(); }
     then?.();
     return;
   }
-  showLogin(false, () => { state.edit = true; render(); then?.(); });
+  showLogin(false, () => {
+    if (!canEdit()) return toast('Angemeldet – ohne Bearbeitungsrechte', 'info');
+    state.edit = true; render(); then?.();
+  });
 }
 
-function showLogin(forView, after) {
-  const input = h('input', { type: 'password', placeholder: 'Passwort', autocomplete: 'current-password' });
+// Anmelden: Benutzername + Passwort, ggf. Bestätigungscode (Zwei-Faktor), oder mit Microsoft (Entra ID)
+async function showLogin(forView, after) {
+  const methods = await api('GET', '/api/auth/methods').catch(() => ({}));
+  const user = h('input', { type: 'text', placeholder: 'Benutzername', autocomplete: 'username', value: store.get('leitstand.user') || '',
+    autocapitalize: 'off', spellcheck: 'false' });
+  const pass = h('input', { type: 'password', placeholder: 'Passwort', autocomplete: 'current-password' });
+  const code = h('input', { type: 'text', placeholder: '123456', autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: 6 });
+  const codeField = h('div', { class: 'field', style: 'display:none' }, h('label', {}, 'Bestätigungscode aus der Authenticator-App'), code);
+  const credFields = h('div', {}, field('Benutzername', user), field('Passwort', pass));
+  let needCode = false;
   const submit = async () => {
     try {
-      await api('POST', '/api/auth/login', { password: input.value });
+      const r = await api('POST', '/api/auth/login', { username: user.value.trim(), password: pass.value, ...(needCode ? { totp: code.value } : {}) });
+      if (r.needTotp) {
+        needCode = true;
+        credFields.style.display = 'none';
+        codeField.style.display = '';
+        setTimeout(() => code.focus(), 30);
+        return;
+      }
+      store.set('leitstand.user', user.value.trim());
       modal.close();
       state.loggedIn = true;
-      if (forView) await loadBoard();
-      if (!state.integrations.length) state.integrations = await api('GET', '/api/integrations').catch(() => []);
+      state.me = r.me;
+      await loadBoard();
+      if (isAdmin() && !state.integrations.length) state.integrations = await api('GET', '/api/integrations').catch(() => []);
       after?.();
     } catch (err) {
       toast(err.message, 'error');
-      input.select();
+      (needCode ? code : pass).select();
     }
   };
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+  [user, pass, code].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); }));
+  code.addEventListener('input', () => { if (/^\d{6}$/.test(code.value)) submit(); });
+  const entra = methods.entra?.enabled
+    ? h('div', { class: 'login-alt' },
+      h('div', { class: 'login-or' }, 'oder'),
+      h('a', { class: 'btn login-ms', href: '/api/auth/entra/start' }, msLogo(), methods.entra.label || 'Mit Microsoft anmelden'))
+    : null;
   const modal = openModal({
     title: forView ? 'Anmelden' : 'Bearbeiten – Anmelden',
-    body: h('div', { class: 'field' }, input),
+    body: h('div', { class: 'login-form' }, credFields, codeField, entra),
     footer: [h('button', { class: 'btn primary', onclick: submit }, 'Anmelden')]
   });
-  setTimeout(() => input.focus(), 50);
+  setTimeout(() => (user.value ? pass : user).focus(), 50);
 }
+
+function msLogo() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('class', 'ms-logo');
+  [['1', '1', '#b4836f'], ['11', '1', '#93ab7f'], ['1', '11', '#7f9fbf'], ['11', '11', '#c9b27a']].forEach(([x, y, fill]) => {
+    const r = document.createElementNS(ns, 'rect');
+    Object.entries({ x, y, width: 8, height: 8, fill }).forEach(([k, v]) => r.setAttribute(k, v));
+    svg.append(r);
+  });
+  return svg;
+}
+
+// Benutzer-Knopf unten rechts: abgemeldet → Anmelden, angemeldet → Konto-Menü
+function renderUserButton() {
+  const btn = document.getElementById('user-btn');
+  const me = state.me;
+  btn.replaceChildren(me ? h('span', { class: 'user-initials' }, initials(me.displayName || me.username)) : svgIcon('user'));
+  btn.title = me ? `${me.displayName || me.username} – Konto` : 'Anmelden';
+  btn.classList.toggle('hidden', state.edit);
+  document.getElementById('edit-toggle').classList.toggle('hidden', state.edit || (state.loggedIn && !canEdit()));
+}
+
+const initials = name => String(name).split(/[\s.@_-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?';
+
+async function openAccount() {
+  if (!state.me) return showLogin(true);
+  const { openAccountMenu } = await import('./iam/iam-ui.js');
+  openAccountMenu(iamCtx());
+}
+
+// Schnittstelle für die Benutzerverwaltung (public/iam/), gleiche Fenster und Bestätigungen wie überall
+const iamCtx = () => ({ h, api, toast, openModal, confirmDialog, svgIcon, copyText, me: state.me, logout, reload: loadBoard });
 
 function renderEditBar() {
   const bar = document.getElementById('editbar');
-  const toggle = document.getElementById('edit-toggle');
   bar.replaceChildren();
   bar.classList.toggle('show', state.edit);
-  toggle.classList.toggle('hidden', state.edit);
+  renderUserButton();
   if (!state.edit) return;
   bar.append(
     h('span', { class: 'editbar-title' }, 'Bearbeitungsmodus'),
@@ -940,15 +1011,17 @@ function renderEditBar() {
     h('button', { class: 'btn', onclick: () => openGroupForm(null), disabled: !state.tabs.length }, svgIcon('plus'), 'Gruppe'),
     h('button', { class: 'btn', onclick: openImport }, svgIcon('import'), 'Import'),
     h('button', { class: 'btn', onclick: openSettings }, svgIcon('palette'), 'Design'),
-    h('button', { class: 'btn', onclick: () => openHomeAssistant() }, svgIcon('home'), 'Home Assistant'),
-    h('button', { class: 'btn', title: 'Abmelden', onclick: logout }, svgIcon('logout')),
+    isAdmin() ? h('button', { class: 'btn', onclick: () => openHomeAssistant() }, svgIcon('home'), 'Home Assistant') : null,
+    h('button', { class: 'btn', title: 'Konto', onclick: openAccount }, svgIcon('user')),
     h('button', { class: 'btn primary', onclick: () => { state.edit = false; render(); } }, svgIcon('check'), 'Fertig'));
 }
 
 async function logout() {
   await api('POST', '/api/auth/logout').catch(() => {});
   state.loggedIn = false;
+  state.me = null;
   state.edit = false;
+  await loadBoard();
   render();
 }
 
@@ -1166,6 +1239,16 @@ async function openTileForm(tileId, groupId) {
   const integration = selectInput([['', 'Keine'], ...state.integrations.map(i => [i.id, i.name])], tile?.integration || '');
   const refresh = selectInput([[10, '10 Sekunden'], [30, '30 Sekunden'], [60, '1 Minute'], [300, '5 Minuten'], [900, '15 Minuten']].map(([v, l]) => [String(v), l]), String(tile?.refresh || 30));
   const configBox = h('div', { class: 'sub' });
+  // Sichtbar für: leer = alle, sonst nur Mitglieder der gewählten Gruppen (Redakteure sehen immer alles)
+  const visibleSel = new Set((tile?.visibleGroups || []).map(Number));
+  const visibleField = field('Sichtbar für', state.userGroups.length
+    ? h('div', { class: 'check-list' }, state.userGroups.map(g => {
+      const c = checkInput(g.name, visibleSel.has(g.id));
+      c.input.addEventListener('change', () => (c.input.checked ? visibleSel.add(g.id) : visibleSel.delete(g.id)));
+      return c.el;
+    }))
+    : h('div', { class: 'help' }, 'Noch keine Gruppen angelegt (Konto → Benutzer & Rechte).'),
+  'Nichts gewählt = für alle sichtbar.');
   const testResult = h('div', { class: 'test-result' });
   let configInputs = {};
 
@@ -1217,6 +1300,7 @@ async function openTileForm(tileId, groupId) {
     integration: kind.value === 'service' ? integration.value || null : null,
     refresh: Number(refresh.value),
     config: Object.fromEntries(Object.entries(configInputs).map(([k, get]) => [k, get()])),
+    visibleGroups: [...visibleSel],
     groupId
   });
 
@@ -1233,6 +1317,9 @@ async function openTileForm(tileId, groupId) {
   }
 
   const linkFields = [field('Link', url), field('Öffnen in', newTab)];
+  const adminNote = h('div', { class: 'help' }, tile?.integration
+    ? `Integration „${state.integrations.find(i => i.id === tile.integration)?.name || tile.integration}“ – Zugangsdaten ändert ein Admin.`
+    : 'Integrationen mit Zugangsdaten richtet ein Admin ein.');
   const monitorField = field('Überwachung', monitor);
   const integrationField = field('Integration', integration);
   const sync = () => {
@@ -1242,8 +1329,9 @@ async function openTileForm(tileId, groupId) {
     monitorField.style.display = k === 'tool' ? 'none' : '';
     monitorFields.style.display = k !== 'tool' && monitor.value !== 'none' ? '' : 'none';
     insecure.el.style.display = monitor.value === 'http' ? '' : 'none';
-    integrationField.style.display = k === 'service' ? '' : 'none';
-    configBox.style.display = k === 'service' && integration.value ? '' : 'none';
+    integrationField.style.display = k === 'service' && isAdmin() ? '' : 'none';
+    configBox.style.display = k === 'service' && integration.value && isAdmin() ? '' : 'none';
+    adminNote.style.display = k === 'service' && !isAdmin() ? '' : 'none';
     paintIcon();
   };
   kind.addEventListener('change', sync);
@@ -1289,7 +1377,8 @@ async function openTileForm(tileId, groupId) {
       h('div', { class: 'form-col' },
         legacyNote,
         monitorField, monitorFields,
-        integrationField, configBox)),
+        integrationField, configBox, adminNote,
+        visibleField)),
     footer: [
       tile ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
       h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
@@ -1663,6 +1752,15 @@ async function openSettings() {
 // ---------- Start ----------
 
 document.getElementById('edit-toggle').addEventListener('click', () => requireEdit());
+document.getElementById('user-btn').addEventListener('click', openAccount);
+// Rückmeldung der Microsoft-Anmeldung
+{
+  const params = new URLSearchParams(location.search);
+  if (params.has('login_error')) {
+    setTimeout(() => toast(`Anmeldung fehlgeschlagen: ${params.get('login_error')}`, 'error'), 300);
+    history.replaceState(null, '', location.pathname);
+  }
+}
 initSearch();
 loadBoard().then(() => {
   refreshLive();

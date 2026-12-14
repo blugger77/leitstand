@@ -75,9 +75,39 @@ docker compose pull && docker compose up -d
 Alle Daten (Datenbank, Schlüssel, Hintergründe) liegen in `./data`. **Diesen Ordner sichern.**
 Ohne `data/secret.key` lassen sich gespeicherte API-Keys nicht mehr entschlüsseln.
 
+## Benutzer und Rechte
+
+`ADMIN_PASSWORD` ist das Passwort des eingebauten Benutzers **admin** – Superuser und Notfallzugang
+(bleibt immer lokal, auch wenn Microsoft-Anmeldung eingerichtet ist). Alles Weitere unter
+**Konto (Knopf unten rechts) → Benutzer & Rechte**.
+
+| Bereich | Rollen |
+| --- | --- |
+| Leitstand | **Betrachter** (Startseite, Wetter, Kalender, Tools) · **Redakteur** (Kacheln, Layout, Design) · **Admin** (Integrationen samt Zugangsdaten, Home Assistant, Benutzer & Rechte) |
+| Netzplan global | **Lesen + Schreiben** für globale Einträge. Lesen hat jeder, der irgendeinen Mandanten sieht (außer bei autarken Mandanten). |
+| Netzplan je Mandant | **Lesen** · **Lesen + Schreiben** · **Admin** (Integrationen mit Zugangsdaten, Rechte innerhalb des Mandanten vergeben) |
+| Superuser | alles, auch Mandanten anlegen, Zeitmaschine, Protokoll, Microsoft Entra ID |
+
+- Rechte am besten **Gruppen** geben, Benutzer in Gruppen aufnehmen; es gilt das höchste Recht.
+  „Was darf …?“ zeigt für einen Benutzer, welche Rechte er woher hat.
+- Der Server prüft jede Aktion; der Netzplan liefert nur, was gelesen werden darf.
+  Rückgängig/Wiederholen gilt je Benutzer für seine eigenen Bereiche.
+- **Kacheln** lassen sich auf Gruppen beschränken („Sichtbar für“); Redakteure sehen immer alle.
+- `PUBLIC_VIEW=true` zeigt die Startseite weiterhin ohne Anmeldung (wie ein Betrachter, nur Kacheln ohne Einschränkung);
+  der Netzplan ist nie öffentlich.
+- **Zwei-Faktor** (Authenticator-App, TOTP) und **angemeldete Geräte** unter Konto.
+- **API-Schlüssel** (Konto → API-Schlüssel): `Authorization: Bearer lsk_…`, gelten für einen Bereich und eine Rolle,
+  laufen ab und dürfen nie mehr als ihr Besitzer.
+- **Microsoft Entra ID**: App-Registrierung mit Umleitungs-URI `https://<leitstand>/api/auth/entra/callback`,
+  Gruppenanspruch aktivieren; in Leitstand bei einer Gruppe die Entra-Object-ID eintragen. Benutzer werden bei
+  der ersten Anmeldung angelegt, ihre Gruppen bei jeder Anmeldung aus Entra übernommen. Leitstand muss dafür
+  per HTTPS erreichbar sein (z. B. Nginx Proxy Manager).
+- Benutzer, Gruppen, Sitzungen und das Anmelde-Protokoll liegen in `data/iam.db` (Passwörter als scrypt-Hash,
+  Zwei-Faktor-Schlüssel und Entra-Geheimnis verschlüsselt).
+
 ## Bedienung
 
-- **Stift unten rechts** → Anmelden → Bearbeitungsmodus
+- **Stift unten rechts** → Anmelden → Bearbeitungsmodus (ab Rolle Redakteur)
 - Kacheln, Gruppen und Tabs per **Drag & Drop** verschieben
 - Kachel anklicken (im Bearbeitungsmodus) → Name, Link, Icon, Überwachung, Integration
 - **Design**: Akzentfarbe, Hintergrund (Bild/MP4/WebM hochladen), Abdunklung, Milchglas, Deckkraft, Schatten, Wetter-Ort

@@ -111,6 +111,8 @@ function migrate(db) {
   };
   addColumn('groups', 'widget', 'TEXT');
   addColumn('groups', 'widget_config', 'TEXT');
+  // Sichtbarkeit je Kachel: JSON-Liste von Gruppen-IDs der Benutzerverwaltung (leer = alle)
+  addColumn('tiles', 'visible_groups', "TEXT NOT NULL DEFAULT ''");
 }
 
 export function getSettings(db) {
