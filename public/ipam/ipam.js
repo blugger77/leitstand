@@ -1512,11 +1512,24 @@ function createView(host, opts) {
     return v === null || v === undefined || v === '' ? h('span', { class: 'muted' }, '–') : String(v);
   };
 
+  // Herkunft eines Werts: von einer Integration übernommen (Marke DHCP/ARP/NDP/Interface) – ohne Marke = manuell
+  const SRC_TAG = { leases: 'DHCP', arp: 'ARP', ndp: 'NDP', interfaces: 'IF' };
+  const SRC_NAME = { leases: 'DHCP-Lease', arp: 'ARP', ndp: 'NDP', interfaces: 'Interface' };
+  function fieldSrc(item, field) {
+    if (!item?.field_src) return null;
+    try { return (typeof item.field_src === 'string' ? JSON.parse(item.field_src) : item.field_src)?.[field] || null; } catch { return null; }
+  }
+  function srcBadge(item, field) {
+    const src = fieldSrc(item, field);
+    if (!src) return null;
+    return h('span', { class: `src-tag s-${src.s}`, title: t('Aus {0} übernommen{1} – selbst ändern macht den Wert manuell', SRC_NAME[src.s] || src.s, src.at ? t(' am {0}', when(src.at)) : '') }, SRC_TAG[src.s] || src.s);
+  }
+
   function editCell(item, field, kind) {
     return h('td', {
       class: `ed${GRID[kind].mono.includes(field) ? ' mono' : ''}`, dataset: { field }, title: t('Klicken zum Bearbeiten'),
       onclick: e => { e.stopPropagation(); startEdit(e.currentTarget, item, field, kind); }
-    }, cellText(item, field));
+    }, cellText(item, field), srcBadge(item, field));
   }
 
   function startEdit(td, item, field, kind) {
@@ -1990,6 +2003,27 @@ function createView(host, opts) {
       extraFilters[0].addEventListener('change', e => { view.ping = e.target.value; view.page = 0; repaint(); });
       extraFilters[1].addEventListener('change', e => { view.dns = e.target.value; view.page = 0; repaint(); });
     }
+    // Aufklappliste mit Häkchen für den Status-Spaltenfilter; bleibt beim Neuzeichnen offen
+    let popover = null;
+    const closePopover = () => { popover?.remove(); popover = null; document.removeEventListener('pointerdown', outside, true); };
+    const outside = e => { if (popover && !popover.contains(e.target) && !e.target.closest?.('.col-filter-multi')) closePopover(); };
+    function statusPopover(anchor) {
+      if (popover) { closePopover(); return; }
+      popover = h('div', { class: 'col-pop' });
+      const paint = () => popover.replaceChildren(
+        ...Object.entries(statuses).map(([k, label]) => h('label', { class: 'check-row' },
+          h('input', { type: 'checkbox', checked: view.status.has(k), onchange: e => { if (e.target.checked) view.status.add(k); else view.status.delete(k); view.page = 0; paintChips(); repaint(); } }),
+          h('span', {}, label))),
+        h('div', { class: 'col-pop-foot' },
+          h('button', { class: 'btn small-btn', onclick: () => { view.status.clear(); view.page = 0; paintChips(); repaint(); paint(); } }, t('Alle')),
+          h('button', { class: 'btn small-btn', onclick: closePopover }, t('Fertig'))));
+      paint();
+      (anchor.closest('.ipam-overlay') || document.body).append(popover);
+      const r = anchor.getBoundingClientRect();
+      const host = popover.parentElement.getBoundingClientRect();
+      Object.assign(popover.style, { left: `${r.left - host.left}px`, top: `${r.bottom - host.top + 4}px`, minWidth: `${Math.max(160, r.width)}px` });
+      setTimeout(() => document.addEventListener('pointerdown', outside, true));
+    }
     const countInfo = h('span', { class: 'muted small grid-count' });
     const resetBtn = h('button', {
       class: 'btn small-btn', onclick: () => {
@@ -2053,6 +2087,15 @@ function createView(host, opts) {
       const focused = document.activeElement?.dataset?.colf;
       const caret = focused ? document.activeElement.selectionStart : null;
       const filterRow = h('tr', { class: 'col-filter-row' }, h('th', { class: 'pick' }), cols.map(c => {
+        // Status: Mehrfachauswahl (dieselbe wie die Knöpfe über der Tabelle), z. B. Belegt + Reserviert ohne DHCP
+        if (['status', 'astatus', 'vstatus'].includes(c.col)) {
+          const sel = Object.entries(statuses).filter(([k]) => view.status.has(k)).map(([, l]) => l);
+          const btn = h('button', {
+            type: 'button', class: `col-filter col-filter-multi${sel.length ? ' on' : ''}`, title: t('Status wählen (mehrere möglich)'),
+            onclick: e => { e.stopPropagation(); statusPopover(btn); }
+          }, sel.length ? sel.join(', ') : '…');
+          return h('th', {}, btn);
+        }
         const inp = h('input', {
           type: 'search', size: 1, class: `col-filter${view.colq[c.col] ? ' on' : ''}`, value: view.colq[c.col] || '', spellcheck: false,
           placeholder: '…', title: t('Spalte filtern: Text enthält · =Text genau · !Text enthält nicht · - leer · * nicht leer'),
@@ -2229,7 +2272,7 @@ function createView(host, opts) {
       }
     }, Object.entries(statuses).map(([k, v]) => h('option', { value: k }, v)));
     s.value = item.status;
-    return h('td', {}, s);
+    return h('td', {}, s, srcBadge(item, 'status'));
   }
 
   // Spaltenköpfe je Tabelle (für „Spalten anpassen“; Reihenfolge = Standard). Dritter Wert true = anfangs ausgeblendet

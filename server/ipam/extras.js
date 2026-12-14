@@ -96,7 +96,28 @@ export function createExtras(db, { fail, tenancy }) {
     // Vorlagen: Mandant der Vorlage (leer = für alle Mandanten)
     if (tbl === 'nets' && template && 'tenant_id' in body) { sets.push('tenant_id = ?'); vals.push(tenancy.tenantRef(body.tenant_id)); }
     if (userEdit && cur.origin_id) sets.push('origin_id = NULL');
+    // Herkunft je Feld: von einer Integration gesetzt (body.__src = { feld: quelle }, body.__srcInt = Integration)
+    // oder – sobald du ein Feld selbst änderst – manuell (Eintrag entfällt)
+    const src = fieldSrcUpdate(tbl, cur, body, userEdit);
+    if (src !== null) { sets.push('field_src = ?'); vals.push(src); }
     if (sets.length) db.prepare(`UPDATE ${tbl} SET ${sets.join(', ')} WHERE id = ?`).run(...vals, cur.id);
+  }
+
+  const TRACKED = { addresses: ['hostname', 'mac', 'status'], nets: ['name', 'vlan_id', 'gateway', 'status'] };
+  const norm = (f, v) => (v === null || v === undefined ? '' : f === 'mac' ? String(v).replace(/[^0-9a-f]/gi, '').toLowerCase() : String(v).trim());
+  function fieldSrcUpdate(tbl, cur, body, userEdit) {
+    let map;
+    try { map = JSON.parse(cur.field_src || '{}') || {}; } catch { map = {}; }
+    const before = JSON.stringify(map);
+    if (userEdit) {
+      for (const f of TRACKED[tbl]) if (f in body && map[f] && norm(f, body[f]) !== norm(f, cur[f])) delete map[f];
+    }
+    if (body.__src) {
+      const at = new Date().toISOString();
+      for (const [f, source] of Object.entries(body.__src)) if (TRACKED[tbl].includes(f) && source) map[f] = { s: source, i: body.__srcInt ?? null, at };
+    }
+    const after = JSON.stringify(map);
+    return after === before ? null : after;
   }
 
   // Für Kopien (Struktur kopieren): Standort und eigene Felder übernehmen

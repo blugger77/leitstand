@@ -1297,5 +1297,22 @@ export default {
   'Alle Spalten durchsuchen …': 'Search all columns …',
   'Spalte filtern: Text enthält · =Text genau · !Text enthält nicht · - leer · * nicht leer': 'Filter column: text contains · =text exact · !text does not contain · - empty · * not empty',
   'Textgröße links (Baum)': 'Text size left (tree)',
-  'Textgröße rechts (Ansicht)': 'Text size right (view)'
+  'Textgröße rechts (Ansicht)': 'Text size right (view)',
+  ' am {0}': ' on {0}',
+  'Aus {0} übernommen{1} – selbst ändern macht den Wert manuell': 'Taken from {0}{1} – editing it yourself makes the value manual',
+  'Status wählen (mehrere möglich)': 'Choose status (several possible)',
+  'Neues übernehmen': 'apply new',
+  'Neues + überschreiben': 'apply new + overwrite',
+  'Status (in Benutzung)': 'Status (in use)',
+  'VLAN (Interface-Netze)': 'VLAN (interface networks)',
+  'Manuell': 'Manual',
+  'nach vorne (mehr Vorrang)': 'move forward (higher precedence)',
+  'nach hinten (weniger Vorrang)': 'move back (lower precedence)',
+  '„Neues übernehmen“ trägt nur Neues ein (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze). „Neues + überschreiben“ ändert zusätzlich bestehende Werte – aber nur, wenn die Quelle laut Vorrang gewinnt. Lange nicht gesehene Einträge werden immer nur gemeldet.': '“Apply new” only adds what is new (new addresses, missing MACs/hostnames, missing networks). “New + overwrite” additionally changes existing values – but only if the source wins according to precedence. Entries not seen for a long time are always only reported.',
+  'Vorrang je Attribut': 'Precedence per attribute',
+  'Links gewinnt. Liefern mehrere Quellen einen Wert, gilt die vorderste. Steht „Manuell“ vor einer Quelle, überschreibt sie nie, was du selbst eingetragen hast; steht die Quelle davor, darf sie es (bei „überschreiben“). Werte ohne Herkunft gelten als manuell.': 'Left wins. If several sources deliver a value, the first one applies. If “Manual” is in front of a source, it never overwrites what you entered yourself; if the source is in front, it may (with “overwrite”). Values without an origin count as manual.',
+  'übernimmt Neues automatisch': 'applies new entries automatically',
+  'übernimmt Neues und überschreibt laut Vorrang': 'applies new entries and overwrites according to precedence',
+  'Laut Vorrang darf {0} den Wert von {1} überschreiben': 'By precedence, {0} may overwrite the value from {1}',
+  'Laut Vorrang hat {0} Vorrang vor {1} – wird nicht automatisch überschrieben': 'By precedence, {0} comes before {1} – not overwritten automatically'
 };

@@ -832,13 +832,40 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .ipam-table thead { position: sticky; top: 0; z-index: 2; }
 .ipam-table thead th { position: static; }
 .ipam-table tr.col-filter-row th { padding: 0 6px 6px; text-transform: none; letter-spacing: 0; }
-.ipam-table input.col-filter {
+.ipam-table .col-filter {
   width: 100%; min-width: 44px; box-sizing: border-box; padding: 3px 7px; font-size: 12px; border-radius: 6px;
   background: var(--faint); border: 1px solid var(--line); color: var(--text); font-weight: 400;
 }
 .ipam-table input.col-filter::placeholder { color: var(--muted); opacity: 0.5; }
-.ipam-table input.col-filter:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
-.ipam-table input.col-filter.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.ipam-table .col-filter:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.ipam-table .col-filter.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 /* Gefiltert: Spaltenbreiten wie ohne Filter festhalten */
 .ipam-table.fixed.locked { table-layout: fixed; min-width: 0; }
 .ipam-table.fixed.locked td { overflow: hidden; text-overflow: ellipsis; }
+
+/* Abgleich: Vorrang je Attribut */
+.prio-list { display: grid; gap: 6px; }
+.prio-row { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: center; gap: 10px; }
+.prio-attr { color: var(--muted); font-size: 13px; }
+.prio-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.prio-gt { color: var(--muted); font-size: 14px; padding: 0 2px; }
+.prio-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 3px; border-radius: 7px; border: 1px solid var(--line); background: var(--faint); font-size: 12.5px; }
+.prio-chip.manual { border-color: color-mix(in srgb, #c2ad83 50%, transparent); color: #d6c49d; }
+.prio-mv { border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 5px; font-size: 14px; line-height: 1; border-radius: 4px; }
+.prio-mv:hover:not(:disabled) { background: var(--faint); color: var(--text); }
+.prio-mv:disabled { opacity: 0.2; cursor: default; }
+.prio-hint { margin-top: 3px; font-size: 11px; }
+.prio-hint.win { color: #9fbf8f; }
+.prio-hint.lose { color: #c9b27a; }
+.auto-mark.ow { color: #c9b27a; }
+/* Herkunft eines Werts (Abgleich) */
+.src-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 9.5px; line-height: 15px; letter-spacing: 0.03em; vertical-align: 1px;
+  color: #8fb0c9; border: 1px solid color-mix(in srgb, #8fb0c9 40%, transparent); font-family: inherit; font-weight: 500; }
+.src-tag.s-arp, .src-tag.s-ndp { color: #a9a3c9; border-color: color-mix(in srgb, #a9a3c9 40%, transparent); }
+.src-tag.s-interfaces { color: #9fbf8f; border-color: color-mix(in srgb, #9fbf8f 40%, transparent); }
+.ipam-table .col-filter-multi { text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.ipam-table .col-filter-multi.on { color: var(--text); }
+.col-pop { position: absolute; z-index: 50; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--ipam-menu, rgba(20, 24, 31, 0.97)); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); display: grid; gap: 4px; font-size: 13px; }
+.col-pop .check-row { margin: 0; padding: 3px 2px; }
+.col-pop-foot { display: flex; gap: 6px; justify-content: flex-end; margin-top: 4px; border-top: 1px solid var(--line); padding-top: 6px; }

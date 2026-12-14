@@ -12,7 +12,7 @@ export const SOURCES = {
 
 export const FIELDS = [
   { key: 'url', label: 'URL der Firewall', placeholder: 'https://192.168.1.1' },
-  { key: 'key', label: 'API-Key' },
+  { key: 'key', label: 'API-Key', secret: true },
   { key: 'secret', label: 'API-Secret', secret: true },
   { key: 'insecure', label: 'Zertifikat nicht prüfen (selbst signiert)', type: 'checkbox' }
 ];

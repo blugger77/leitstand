@@ -84,7 +84,7 @@ const COLUMNS = {
   zones: { tenant_id: 'INTEGER' }, custom_fields: { tenant_id: 'INTEGER' },
   nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
     location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", vrf_id: 'INTEGER', custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER',
-    edges_usable: 'INTEGER NOT NULL DEFAULT 0', zone_id: 'INTEGER', tenant_id: 'INTEGER' },
+    edges_usable: 'INTEGER NOT NULL DEFAULT 0', zone_id: 'INTEGER', tenant_id: 'INTEGER', field_src: "TEXT NOT NULL DEFAULT '{}'" },
   asns: { stages: "TEXT NOT NULL DEFAULT ''", tenant_id: 'INTEGER', plan_x: 'REAL', plan_y: 'REAL' },
   tpl_links: { names: 'TEXT' },
   asn_links: { proto: "TEXT NOT NULL DEFAULT ''", routes: "TEXT NOT NULL DEFAULT ''", policy_in: "TEXT NOT NULL DEFAULT ''", policy_out: "TEXT NOT NULL DEFAULT ''" },
@@ -92,7 +92,7 @@ const COLUMNS = {
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
     ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT',
-    location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER'
+    location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER', field_src: "TEXT NOT NULL DEFAULT '{}'"
   }
 };
 

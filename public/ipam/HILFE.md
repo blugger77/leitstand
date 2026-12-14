@@ -131,7 +131,7 @@ Beispiel: VLAN-ID `{o3}` auf `10.0.8.0`, `10.0.9.0`, `10.0.10.0` ergibt 8, 9, 10
 
 ## Tabellen: filtern, sortieren, blättern
 
-- **Spaltenfilter:** Unter jedem Spaltenkopf steht ein Filterfeld nur für diese Spalte. Mehrere Spaltenfilter gelten gemeinsam (und). `Text` = enthält, `=Text` = genau, `!Text` = enthält nicht, `-` = leer, `*` = nicht leer. Esc leert das Feld.
+- **Spaltenfilter:** Unter jedem Spaltenkopf steht ein Filterfeld nur für diese Spalte. Mehrere Spaltenfilter gelten gemeinsam (und). `Text` = enthält, `=Text` = genau, `!Text` = enthält nicht, `-` = leer, `*` = nicht leer. Esc leert das Feld. In der Spalte **Status** wählst du per Häkchen mehrere Werte, z. B. Belegt + Reserviert ohne DHCP.
 - **Filtern:** Über jeder größeren Tabelle steht außerdem eine Filterzeile – Text (sucht in allen Spalten), Status-Knöpfe (z. B. nur „Belegt“) und bei Adressen **Ping** (online/offline/ungeprüft) und **DNS** (mit/ohne Namen). Filter wirken immer auf **alle** Einträge, nicht nur auf die sichtbare Seite. „Alle auswählen“ wählt nur die gefilterten Zeilen – so lassen sich z. B. alle belegten Adressen, die auf Ping antworten, gezielt gemeinsam ändern.
 - **Sortieren:** Klick auf einen Spaltenkopf sortiert aufsteigend, noch ein Klick absteigend, ein dritter hebt die Sortierung auf. Adressen und Netze werden numerisch richtig sortiert (`10.0.0.9` vor `10.0.0.10`), Texte natürlich (`SW2` vor `SW10`). Leere Werte stehen immer am Ende.
 - **Seiten:** Sehr große Listen werden auf Seiten verteilt (Standard: bis 4 096 Einträge – ein /20 – auf einer Seite). Die Grenze steht unter **Einstellungen**.
@@ -264,9 +264,13 @@ Der Netzplan kann bei einer OPNsense-Firewall nachsehen, was im Netz wirklich lo
 | Interface-Netze | Netze und VLAN-Tags der Firewall-Interfaces |
 
 - **Intervall:** nur manuell, alle 5/15/30 Minuten, stündlich, alle 6 Stunden oder täglich.
-- **Abweichungen:** „automatisch übernehmen“ oder „nur melden“.
+- **Abweichungen:** „nur melden“, „Neues übernehmen“ (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze) oder **„Neues + überschreiben“** – dann werden auch bestehende Werte automatisch geändert, ohne dass du sie auswählen und übernehmen musst.
+- **Vorrang je Attribut** (Hostname, MAC, Status, VLAN): eine Reihe wie `Manuell › DHCP › ARP › NDP`, mit den Pfeilen umzustellen. Links gewinnt: liefern mehrere Quellen einen Wert, gilt die vorderste. Steht „Manuell“ vor einer Quelle, überschreibt diese nie, was du selbst eingetragen hast; steht die Quelle davor, darf sie es. Beispiel: `ARP › DHCP › Manuell` für die MAC – die Firewall weiß es am besten.
+- In der Liste der Abweichungen zeigt eine kleine Zeile, wer laut Vorrang gewinnt (grün = wird bei „überschreiben“ automatisch geändert, gelb = dein Wert bleibt).
 
-Das Secret wird verschlüsselt gespeichert und nie an den Browser geschickt.
+API-Key und Secret werden verschlüsselt gespeichert und nie an den Browser geschickt.
+
+**Herkunft der Werte:** Neben Hostname, MAC und Status steht eine kleine Marke (**DHCP**, **ARP**, **NDP**, bei Netzen **IF**), wenn der Wert aus dem Abgleich stammt – Tooltip mit Datum. Ohne Marke ist der Wert von Hand eingetragen. Änderst du einen Wert selbst, verschwindet die Marke: er gilt dann als manuell.
 
 ### Abweichungen
 

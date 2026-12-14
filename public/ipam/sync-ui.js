@@ -6,8 +6,11 @@ import { t } from './i18n.js';
 const SECTION_KEY = 'leitstand.ipam.sync';
 const EVERY = () => [[0, t('nur manuell')], [5, t('alle 5 Minuten')], [15, t('alle 15 Minuten')], [30, t('alle 30 Minuten')], [60, t('stündlich')], [360, t('alle 6 Stunden')], [1440, t('täglich')]];
 const SCHED_EVERY = () => [[15, t('alle 15 Minuten')], [30, t('alle 30 Minuten')], [60, t('stündlich')], [180, t('alle 3 Stunden')], [360, t('alle 6 Stunden')], [720, t('alle 12 Stunden')], [1440, t('täglich')], [10080, t('wöchentlich')]];
-const MODES = () => [['auto', t('automatisch übernehmen')], ['manual', t('nur melden')]];
+const MODES = () => [['manual', t('nur melden')], ['auto', t('Neues übernehmen')], ['overwrite', t('Neues + überschreiben')]];
+const ATTR_NAMES = () => ({ hostname: t('Hostname'), mac: 'MAC', status: t('Status (in Benutzung)'), vlan: t('VLAN (Interface-Netze)') });
+const srcName = x => (x === 'manual' ? t('Manuell') : SRC_SHORT[x] || x);
 const SRC_SHORT = { leases: 'DHCP', arp: 'ARP', ndp: 'NDP', get interfaces() { return t('Interface'); } };
+const FINDING_OVERWRITE = new Set(['status_free', 'mac_diff', 'host_diff', 'net_vlan']);
 
 export function createSyncUI(ctx) {
   const { h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, footer, field, input, selectEl, goToNet, when, ago } = ctx;
@@ -58,13 +61,27 @@ export function createSyncUI(ctx) {
       const mode = selectEl(MODES(), cur.mode);
       return { key, every, mode, el: h('tr', {}, h('td', {}, h('div', {}, t(src.label)), h('div', { class: 'muted small' }, t(src.help))), h('td', {}, every), h('td', {}, mode)) };
     });
+    // Vorrang je Attribut: links gewinnt. Pfeile verschieben eine Quelle (auch vor/hinter „Manuell“)
+    const prio = {};
+    for (const [attr, def] of Object.entries(kind.priority || {})) prio[attr] = [...(settings.priority?.[attr] || def)];
+    const prioBox = h('div', { class: 'prio-list' });
+    const paintPrio = () => prioBox.replaceChildren(...Object.entries(prio).map(([attr, list]) => h('div', { class: 'prio-row' },
+      h('span', { class: 'prio-attr' }, ATTR_NAMES()[attr] || attr),
+      h('span', { class: 'prio-chain' }, list.flatMap((x, i) => [
+        i ? h('span', { class: 'prio-gt' }, '›') : null,
+        h('span', { class: `prio-chip${x === 'manual' ? ' manual' : ''}` },
+          h('button', { class: 'prio-mv', title: t('nach vorne (mehr Vorrang)'), disabled: i === 0, onclick: () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; paintPrio(); } }, '‹'),
+          srcName(x),
+          h('button', { class: 'prio-mv', title: t('nach hinten (weniger Vorrang)'), disabled: i === list.length - 1, onclick: () => { [list[i + 1], list[i]] = [list[i], list[i + 1]]; paintPrio(); } }, '›'))
+      ].filter(Boolean))))));
+    paintPrio();
     const stale = input(String(settings.staleDays ?? 30), { type: 'number', min: 1, max: 3650 });
     const keep = input(String(settings.keepDays ?? 90), { type: 'number', min: 1, max: 3650 });
     const testOut = h('div', { class: 'sync-test' });
     const values = () => ({
       kind: kind.id, name: name.value, space_id: Number(space.value),
       config: Object.fromEntries(Object.entries(cfg).map(([k, el]) => [k, el.type === 'checkbox' ? el.checked : el.value])),
-      settings: { sources: Object.fromEntries(srcRows.map(r => [r.key, { every: Number(r.every.value), mode: r.mode.value }])), staleDays: Number(stale.value), keepDays: Number(keep.value) }
+      settings: { sources: Object.fromEntries(srcRows.map(r => [r.key, { every: Number(r.every.value), mode: r.mode.value }])), priority: prio, staleDays: Number(stale.value), keepDays: Number(keep.value) }
     });
     const test = async btn => {
       btn.disabled = true;
@@ -88,7 +105,10 @@ export function createSyncUI(ctx) {
       h('table', { class: 'ipam-table sync-sources' },
         h('thead', {}, h('tr', {}, h('th', {}, t('Quelle')), h('th', {}, t('Intervall')), h('th', {}, t('Abweichungen')))),
         h('tbody', {}, srcRows.map(r => r.el))),
-      h('p', { class: 'muted small' }, t('„Automatisch übernehmen“ trägt nur Neues ein (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze). Abweichende Werte und lange nicht gesehene Einträge werden immer nur gemeldet.')),
+      h('p', { class: 'muted small' }, t('„Neues übernehmen“ trägt nur Neues ein (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze). „Neues + überschreiben“ ändert zusätzlich bestehende Werte – aber nur, wenn die Quelle laut Vorrang gewinnt. Lange nicht gesehene Einträge werden immer nur gemeldet.')),
+      h('div', { class: 'section-title' }, t('Vorrang je Attribut')),
+      prioBox,
+      h('p', { class: 'muted small' }, t('Links gewinnt. Liefern mehrere Quellen einen Wert, gilt die vorderste. Steht „Manuell“ vor einer Quelle, überschreibt sie nie, was du selbst eingetragen hast; steht die Quelle davor, darf sie es (bei „überschreiben“). Werte ohne Herkunft gelten als manuell.')),
       h('div', { class: 'ipam-two' },
         field(t('Als „lange nicht gesehen“ nach (Tagen)'), stale),
         field(t('Beobachtungen vergessen nach (Tagen)'), keep))),
@@ -208,7 +228,7 @@ export function createSyncUI(ctx) {
     const set = row.settings.sources[k];
     const title = `${t(src.label)}: ${st ? (st.ok ? t('{0} Einträge{1}', st.count, st.note ? ` (${st.note})` : '') : t(st.error)) : t('noch nicht abgefragt')} · ${everyText(EVERY(), set.every)} · ${MODES().find(([m]) => m === set.mode)[1]}${st ? t(' · zuletzt {0}', when(st.at)) : ''}`;
     return h('span', { class: `src-chip ${st ? (st.ok ? 'ok' : 'bad') : ''}${set.every ? '' : ' manual'}`, title },
-      h('span', { class: `ping-dot ${st ? (st.ok ? 'ok' : 'down') : ''}` }), SRC_SHORT[k] || k, set.mode === 'auto' ? h('span', { class: 'auto-mark', title: t('übernimmt automatisch') }, 'auto') : null);
+      h('span', { class: `ping-dot ${st ? (st.ok ? 'ok' : 'down') : ''}` }), SRC_SHORT[k] || k, set.mode === 'auto' ? h('span', { class: 'auto-mark', title: t('übernimmt Neues automatisch') }, 'auto') : set.mode === 'overwrite' ? h('span', { class: 'auto-mark ow', title: t('übernimmt Neues und überschreibt laut Vorrang') }, 'auto+') : null);
   }));
 
   function integrationsView() {
@@ -311,7 +331,9 @@ export function createSyncUI(ctx) {
           h('td', { class: 'mono' }, f.net_id || f.addr_id ? h('button', { class: 'link-btn mono', title: t('Im Plan öffnen'), onclick: () => openPlan(f) }, f.address) : f.address),
           h('td', { class: 'small' }, seenText(f) || '–', h('div', { class: 'muted small' }, f.seen.last_seen ? t('zuletzt {0}', ago(f.seen.last_seen)) : '')),
           h('td', { class: 'small' }, planText(f)),
-          h('td', { class: 'small muted' }, f.sources.map(x => SRC_SHORT[x] || x).join(', ')),
+          h('td', { class: 'small muted' }, f.sources.map(x => SRC_SHORT[x] || x).join(', '),
+            f.owner && FINDING_OVERWRITE.has(f.type) ? h('div', { class: `prio-hint ${f.wins ? 'win' : 'lose'}`, title: f.wins ? t('Laut Vorrang darf {0} den Wert von {1} überschreiben', srcName(f.src), srcName(f.owner)) : t('Laut Vorrang hat {0} Vorrang vor {1} – wird nicht automatisch überschrieben', srcName(f.owner), srcName(f.src)) },
+              f.wins ? `${srcName(f.src)} › ${srcName(f.owner)}` : `${srcName(f.owner)} › ${srcName(f.src)}`) : null),
           h('td', { class: 'nowrap' },
             f.type === 'no_net' ? h('span', { class: 'muted small', title: t('Erst ein passendes Netz anlegen (z. B. über „Interface-Netz fehlt“)') }, t('kein Netz')) : h('button', { class: 'btn small-btn', onclick: () => apply([f.key]) }, f.type === 'stale' ? t('Als frei markieren') : t('Übernehmen')),
             h('button', { class: 'btn small-btn', onclick: () => ignore([f.key], !f.ignored) }, f.ignored ? t('Wieder zeigen') : t('Ignorieren'))))))))

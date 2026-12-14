@@ -131,7 +131,7 @@ Example: VLAN ID `{o3}` on `10.0.8.0`, `10.0.9.0`, `10.0.10.0` gives 8, 9, 10.
 
 ## Tables: filter, sort, page
 
-- **Column filters:** below each column header there is a filter field for that column only. Several column filters apply together (and). `text` = contains, `=text` = exact, `!text` = does not contain, `-` = empty, `*` = not empty. Esc clears the field.
+- **Column filters:** below each column header there is a filter field for that column only. Several column filters apply together (and). `text` = contains, `=text` = exact, `!text` = does not contain, `-` = empty, `*` = not empty. Esc clears the field. In the **Status** column you tick several values, e.g. used + reserved without DHCP.
 - **Filter:** above every larger table there is a filter row – text (searches all columns), status buttons (e.g. only “Used”) and, for addresses, **ping** (online/offline/unchecked) and **DNS** (with/without name). Filters always apply to **all** entries, not just the visible page. “Select all” selects only the filtered rows – e.g. to change all used addresses that answer ping in one go.
 - **Sort:** click a column header to sort ascending, again for descending, a third time to remove the sorting. Addresses and networks sort numerically (`10.0.0.9` before `10.0.0.10`), text naturally (`SW2` before `SW10`). Empty values always go last.
 - **Pages:** very long lists are split into pages (default: up to 4,096 entries – a /20 – on one page). The limit is under **Settings**.
@@ -269,6 +269,10 @@ The network plan can look at an OPNsense firewall to see what is really going on
 - **Differences:** “apply automatically” or “report only”.
 
 The secret is stored encrypted and never sent to the browser.
+
+- **Differences per source:** “report only”, “apply new” (new addresses, missing MACs/hostnames, missing networks) or **“new + overwrite”** – then existing values are changed automatically as well, without selecting and applying them yourself.
+- **Precedence per attribute** (hostname, MAC, status, VLAN): a chain like `Manual › DHCP › ARP › NDP`, reordered with the arrows. Left wins: if several sources deliver a value, the first one applies. If “Manual” is in front of a source, that source never overwrites what you entered; if the source is in front, it may. Example: `ARP › DHCP › Manual` for the MAC.
+- **Origin of values:** a small tag (**DHCP**, **ARP**, **NDP**, for networks **IF**) next to hostname, MAC and status shows that the value came from reconciliation. No tag = entered by hand. Editing a value yourself removes the tag.
 
 ### Differences
 
