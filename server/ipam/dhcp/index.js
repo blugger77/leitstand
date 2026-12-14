@@ -86,6 +86,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     const has = k => k in body;
     const out = {
       name: has('name') ? String(body.name || '').trim().slice(0, 80) : cur.name ?? '',
+      grp: has('grp') ? String(body.grp || '').trim().slice(0, 40) : cur.grp ?? '',
       gateway: has('gateway') ? String(body.gateway || '').trim() : cur.gateway ?? '',
       dns: has('dns') ? ipList(body.dns).join(',') : cur.dns ?? '',
       domain: has('domain') ? String(body.domain || '').trim().slice(0, 200) : cur.domain ?? '',
@@ -121,8 +122,8 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     if (db.prepare('SELECT is_template FROM spaces WHERE id = ?').get(net.space_id)?.is_template) fail(T('Vorlagen können keinen DHCP-Scope haben'));
     if (db.prepare('SELECT 1 FROM dhcp_scopes WHERE net_id = ?').get(net.id)) fail(T('{0} hat schon einen DHCP-Scope', raw(netLabel(net))));
     const a = attrs({ gateway: net.gateway || '', name: net.name || '', ...body }, net);
-    const id = Number(db.prepare(`INSERT INTO dhcp_scopes (net_id, server_id, name, gateway, dns, domain, lease_time, pools, warn_pct, full_ok, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(net.id, a.server_id, a.name, a.gateway, a.dns, a.domain, a.lease_time, a.pools, a.warn_pct, a.full_ok, nowIso()).lastInsertRowid);
+    const id = Number(db.prepare(`INSERT INTO dhcp_scopes (net_id, server_id, name, grp, gateway, dns, domain, lease_time, pools, warn_pct, full_ok, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(net.id, a.server_id, a.name, a.grp, a.gateway, a.dns, a.domain, a.lease_time, a.pools, a.warn_pct, a.full_ok, nowIso()).lastInsertRowid);
     note('DHCP-Scope angelegt', netLabel(net));
     refreshCurrent(net.space_id);
     return publicScope(requireScope(id));
@@ -132,11 +133,23 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     const s = requireScope(id);
     const net = netRow(s.net_id) || fail(T('Netz nicht gefunden'));
     const a = attrs(body, net, s);
-    db.prepare(`UPDATE dhcp_scopes SET server_id = ?, name = ?, gateway = ?, dns = ?, domain = ?, lease_time = ?, pools = ?, warn_pct = ?, full_ok = ?, updated_at = ? WHERE id = ?`)
-      .run(a.server_id, a.name, a.gateway, a.dns, a.domain, a.lease_time, a.pools, a.warn_pct, a.full_ok, nowIso(), s.id);
+    db.prepare(`UPDATE dhcp_scopes SET server_id = ?, name = ?, grp = ?, gateway = ?, dns = ?, domain = ?, lease_time = ?, pools = ?, warn_pct = ?, full_ok = ?, updated_at = ? WHERE id = ?`)
+      .run(a.server_id, a.name, a.grp, a.gateway, a.dns, a.domain, a.lease_time, a.pools, a.warn_pct, a.full_ok, nowIso(), s.id);
     note('DHCP-Scope geändert', netLabel(net));
     refreshCurrent(net.space_id);
     return publicScope(requireScope(s.id));
+  }
+
+  // Mehrere Scopes auf einmal: nur die angegebenen Felder (z. B. Lease-Zeit, Domain, DNS, Gruppe) – eine Aktion
+  const BULK_FIELDS = ['lease_time', 'domain', 'dns', 'warn_pct', 'full_ok', 'server_id', 'grp'];
+  function bulk(body) {
+    const ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+    if (!ids.length) fail(T('Keine Scopes ausgewählt'));
+    const changes = Object.fromEntries(Object.entries(body.changes || {}).filter(([k]) => BULK_FIELDS.includes(k)));
+    if (!Object.keys(changes).length) fail(T('Nichts zum Ändern ausgewählt'));
+    note('DHCP-Scopes gemeinsam geändert', `${ids.length} Scopes: ${Object.keys(changes).join(', ')}`);
+    for (const id of ids) update(id, changes);
+    return { updated: ids.length };
   }
 
   // Scope löschen: Reservierungsmarken im Netz entfallen mit
@@ -337,7 +350,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     const d = desired(s, net);
     const spark = series(s.id, 24).points;
     return {
-      id: s.id, net_id: s.net_id, space_id: net?.space_id ?? null, network: net ? netLabel(net) : '', net_name: net?.name || '',
+      id: s.id, net_id: s.net_id, space_id: net?.space_id ?? null, network: net ? netLabel(net) : '', net_name: net?.name || '', grp: s.grp || '',
       vlan_id: net?.vlan_id ?? null, name: s.name, gateway: s.gateway, dns: ipList(s.dns), domain: s.domain, lease_time: s.lease_time,
       pools, size: poolSize(pools), warn_pct: s.warn_pct, full_ok: !!s.full_ok, server_id: s.server_id,
       server: s.server_id ? db.prepare('SELECT name FROM integrations WHERE id = ?').get(s.server_id)?.name || '' : '',
@@ -648,7 +661,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   }
 
   return {
-    list, create, update, remove, suggest, reserve, unreserve, setReservation, afterWrite, updateUsage, series, servers, diff, push, pull, importIsc,
+    list, create, update, bulk, remove, suggest, reserve, unreserve, setReservation, afterWrite, updateUsage, series, servers, diff, push, pull, importIsc,
     scopeNet: id => requireScope(id).net_id
   };
 }

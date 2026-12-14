@@ -362,6 +362,8 @@ From the DHCP leases of the sync (OPNsense “DHCP leases”, e.g. every 5 minut
 
 **Live ping:** In a scope, the reservations are pinged from the Leitstand server when it opens and every 30 seconds after that (columns “Reachable” and “Last seen” via DHCP/ARP/UniFi). The result is stored, so it also shows in the “Ping” column of the networks. The “Live ping” switch turns it off and on again (default: on, remembered per browser).
 
+**Change several scopes together:** In the overview, tick scopes (header: all shown) and **Change together …**: set lease time, domain, DNS, warning threshold, server or group for all selected – only ticked fields change, one action, can be undone. **Groups** (e.g. “IoT”, “customers”) are set in the scope, in the scope dialog or together; they show up as filters in the overview and structure the scopes in the sidebar. To change the lease time of all IoT networks, for example: filter “Group IoT” → tick all → Change together.
+
 ### DHCP server (Kea on OPNsense)
 
 - In the OPNsense integration (Sync → Settings) enable **Manage DHCP with Kea**. The API user needs write access to “Services: Kea DHCP” for this.

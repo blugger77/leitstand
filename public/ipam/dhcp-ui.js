@@ -118,6 +118,60 @@ export function createDhcpUI(ctx) {
   };
   const cmpNet = (a, b) => { const x = parseV4(a.network.split('/')[0]); const y = parseV4(b.network.split('/')[0]); return x - y; };
   const freeOf = sc => (sc.current ? sc.size - sc.current.used : sc.size);
+  const picked = new Set();
+  const groupsOf = list => [...new Set(list.map(x => x.grp).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+  // Mehrere Scopes gemeinsam ändern: nur angehakte Felder werden gesetzt
+  function bulkDialog(list) {
+    if (!list.length) return;
+    const all = scopes();
+    const row = (label, ctl, help = '') => {
+      const on = h('input', { type: 'checkbox' });
+      const mark = () => { on.checked = true; };
+      ctl.addEventListener('input', mark);
+      ctl.addEventListener('change', mark);
+      return { on, el: h('div', { class: 'bulk-edit-row' }, h('label', { class: 'check-row' }, on, h('span', {}, label)), h('div', {}, ctl, help ? h('div', { class: 'help' }, help) : null)) };
+    };
+    // Werte vorbelegen, wenn alle gleich sind
+    const same = f => { const v = list.map(f); return v.every(x => JSON.stringify(x) === JSON.stringify(v[0])) ? v[0] : undefined; };
+    const leaseSel = selectEl([['', t('Standard des Servers')], ...LEASES().map(([v, l]) => [String(v), l]), ['custom', t('eigener Wert (Sekunden) …')]],
+      same(x => x.lease_time) === undefined ? '' : (same(x => x.lease_time) && !LEASES().some(([v]) => v === same(x => x.lease_time)) ? 'custom' : String(same(x => x.lease_time) || '')));
+    const leaseNum = input(same(x => x.lease_time) ?? '', { class: 'mono', type: 'number', min: 60, placeholder: t('Sekunden') });
+    leaseNum.hidden = leaseSel.value !== 'custom';
+    leaseSel.addEventListener('change', () => { leaseNum.hidden = leaseSel.value !== 'custom'; });
+    const lease = row(t('Lease-Zeit'), h('div', { class: 'dhcp-inline-grp' }, leaseSel, leaseNum));
+    const domainIn = input(same(x => x.domain) ?? '', { placeholder: t('z. B. home.lan') });
+    const domain = row(t('Domain'), domainIn);
+    const dnsIn = input((same(x => x.dns) || []).join?.(', ') ?? '', { class: 'mono', placeholder: t('z. B. 10.0.8.1, 1.1.1.1') });
+    const dns = row(t('DNS-Server'), dnsIn, t('Mehrere mit Komma trennen.'));
+    const warnNum = input(same(x => x.warn_pct) ?? 85, { class: 'mono', type: 'number', min: 1, max: 100 });
+    const fullOk = h('input', { type: 'checkbox', checked: same(x => x.full_ok) === true });
+    const warn = row(t('Warnschwelle (%)'), h('div', { class: 'dhcp-warn-row' }, warnNum, h('label', { class: 'check-row' }, fullOk, h('span', {}, t('voll ist normal')))));
+    const spaces = new Set(list.map(x => x.space_id));
+    const srvList = servers().filter(x => spaces.size === 1 && spaces.has(x.space_id));
+    const srvSel = selectEl([['', t('keiner – nur im Plan')], ...srvList.map(x => [String(x.id), x.name])], String(same(x => x.server_id) ?? ''));
+    const srv = row(t('DHCP-Server'), srvSel,
+      spaces.size > 1 ? t('Scopes aus verschiedenen Bereichen – nur „keiner“ möglich.') : '');
+    const grpIn = input(same(x => x.grp) ?? '', { placeholder: t('z. B. IoT, Kunden, Standort Wien – leer = keine Gruppe'), list: 'dhcp-groups' });
+    const grp = row(t('Gruppe'), h('div', {}, grpIn, h('datalist', { id: 'dhcp-groups' }, groupsOf(all).map(g => h('option', { value: g })))));
+    const rows = [lease, domain, dns, warn, srv, grp];
+    const names = h('div', { class: 'muted small bulk-scope-list' }, list.map(x => `${x.network}${x.name ? ` (${x.name})` : ''}`).join(' · '));
+    modal(t('{0} Scopes gemeinsam ändern', list.length), h('div', {},
+      h('p', { class: 'muted small' }, t('Nur angehakte Felder werden geändert (Häkchen setzt sich beim Bearbeiten von selbst). Eine Aktion – rückgängig machbar. Bei „sofort übertragen“ geht es danach gleich zur Firewall.')),
+      names,
+      ...rows.map(r => r.el)), t('Übernehmen'), m => {
+      const changes = {};
+      if (lease.on.checked) changes.lease_time = leaseSel.value === 'custom' ? Number(leaseNum.value) || null : leaseSel.value ? Number(leaseSel.value) : null;
+      if (domain.on.checked) changes.domain = domainIn.value;
+      if (dns.on.checked) changes.dns = dnsIn.value;
+      if (warn.on.checked) { changes.warn_pct = Number(warnNum.value) || 85; changes.full_ok = fullOk.checked; }
+      if (srv.on.checked) changes.server_id = srvSel.value ? Number(srvSel.value) : null;
+      if (grp.on.checked) changes.grp = grpIn.value;
+      if (!Object.keys(changes).length) return toast(t('Nichts zum Ändern ausgewählt'), 'error');
+      act(() => api('POST', `${API}/dhcp/scopes/bulk`, { ids: list.map(x => x.id), changes }), r => t('{0} Scopes geändert', r.updated), () => { m.close(); picked.clear(); refresh(); return null; });
+    }, { wide: true });
+  }
+
   let sortKey = 'network';
   let sortDir = 1;
 
@@ -128,6 +182,7 @@ export function createDhcpUI(ctx) {
     if (filter === 'warn') list = list.filter(overWarn);
     if (filter === 'exceptions') list = list.filter(isException);
     if (filter === 'pending') list = list.filter(s => s.server_id && s.sync !== 'ok');
+    if (filter.startsWith('g:')) list = list.filter(s => s.grp === filter.slice(2));
     list = [...list].sort((a, b) => SORTS[sortKey](a, b) * sortDir || cmpNet(a, b));
     if (filter === 'top') list = list.filter(s => !s.full_ok).sort((a, b) => (b.peak7d?.pct ?? 0) - (a.peak7d?.pct ?? 0)).slice(0, 10);
     const count = f => all.filter(f).length;
@@ -142,8 +197,8 @@ export function createDhcpUI(ctx) {
       class: `sortable${sortKey === key ? ' on' : ''} ${cls}`, title: t('Sortieren'),
       onclick: () => { if (sortKey === key) sortDir = -sortDir; else { sortKey = key; sortDir = ['network', 'name', 'server'].includes(key) ? 1 : -1; } paint(); }
     }, label, sortKey === key ? h('span', { class: 'sort-arrow' }, sortDir > 0 ? ' ▲' : ' ▼') : null);
-    const pctCell = (u, s) => (u
-      ? h('td', { class: 'nowrap num', title: t('{0} von {1} Adressen im Pool', u.used, u.size) }, h('span', { class: 'mono' }, pctText(u.pct)), bar(u.pct, s))
+    const pctCell = (u, s, withBar = true) => (u
+      ? h('td', { class: 'nowrap num', title: t('{0} von {1} Adressen im Pool', u.used, u.size) }, h('span', { class: `mono${withBar ? '' : ` lvl-${!s.full_ok && u.pct >= s.warn_pct ? 'warn' : !s.full_ok && u.pct >= s.warn_pct * 0.8 ? 'near' : 'ok'}`}` }, pctText(u.pct)), withBar ? bar(u.pct, s) : null)
       : h('td', { class: 'muted num' }, '–'));
     return h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
@@ -162,25 +217,42 @@ export function createDhcpUI(ctx) {
           chip('top', t('Top 10'), null),
           chip('warn', t('Über Schwelle'), count(overWarn)),
           chip('pending', t('Nicht übertragen'), count(s => s.server_id && s.sync !== 'ok')),
-          chip('exceptions', t('Ausnahmen'), count(isException))),
+          chip('exceptions', t('Ausnahmen'), count(isException)),
+          ...groupsOf(all).map(g => chip(`g:${g}`, t('Gruppe {0}', g), count(x => x.grp === g)))),
         h('span', { class: 'tb-space' }),
         h('span', { class: 'muted small' }, t('{0} von {1}', list.length, all.length))),
+      // Mehrfachauswahl: gemeinsam ändern
+      picked.size ? h('div', { class: 'bulk-bar' },
+        h('span', { class: 'bulk-count' }, t('{0} ausgewählt', picked.size)),
+        h('span', { class: 'muted small bulk-hint' }, t('Lease-Zeit, Domain, DNS, Warnschwelle, Server oder Gruppe für alle markierten Scopes setzen.')),
+        h('span', { class: 'tb-space' }),
+        h('button', { class: 'btn small-btn primary', onclick: () => bulkDialog([...picked].map(id => all.find(x => x.id === id)).filter(Boolean)) }, t('Gemeinsam ändern …')),
+        h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { picked.clear(); paint(); } }, svgIcon('close'))) : null,
       list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dhcp-table' },
         h('thead', {}, h('tr', {},
+          h('th', { class: 'pick' }, h('input', {
+            type: 'checkbox', title: t('Alle angezeigten auswählen'), checked: list.length > 0 && list.every(x => picked.has(x.id)),
+            onchange: e => { list.filter(canWrite).forEach(x => (e.target.checked ? picked.add(x.id) : picked.delete(x.id))); paint(); }
+          })),
           head('network', t('Netz / Name')), h('th', {}, t('Pool')), head('size', t('Größe'), 'num'), head('free', t('Frei'), 'num'), head('res', t('Res.'), 'num'),
           head('now', t('Jetzt'), 'num'), head('p24', t('Spitze 24 h'), 'num'), head('p7', t('Spitze 7 Tage'), 'num'), head('all', t('Spitze gesamt'), 'num'),
           h('th', {}, t('Letzte 24 h')), head('server', t('Server')))),
-        h('tbody', {}, list.map(s => h('tr', { class: `row dhcp-row${overWarn(s) ? ' dhcp-over' : ''}`, title: t('Details öffnen'), onclick: () => setSection(`s:${s.id}`) },
+        h('tbody', {}, list.map(s => h('tr', { class: `row dhcp-row${overWarn(s) ? ' dhcp-over' : ''}${picked.has(s.id) ? ' picked' : ''}`, title: t('Details öffnen'), onclick: () => setSection(`s:${s.id}`) },
+          h('td', { class: 'pick', onclick: e => e.stopPropagation() }, h('input', {
+            type: 'checkbox', checked: picked.has(s.id), disabled: !canWrite(s),
+            onchange: e => { if (e.target.checked) picked.add(s.id); else picked.delete(s.id); paint(); }
+          })),
           h('td', { class: 'dhcp-namecell' },
             h('div', {}, h('span', { class: 'mono net-link' }, s.network), vlanText(s) ? h('span', { class: 'chip tiny' }, vlanText(s)) : null,
+              s.grp ? h('span', { class: 'chip tiny grp', title: t('Gruppe') }, s.grp) : null,
               s.full_ok ? h('span', { class: 'chip tiny', title: t('Kleiner Pool, der immer voll ist – keine Warnung') }, t('voll ist normal')) : null),
             s.name || s.net_name ? h('div', { class: 'muted small' }, s.name || s.net_name) : null),
           h('td', { class: 'mono small nowrap' }, s.pools.map(p => h('div', {}, `${p[0]} – ${p[1]}`))),
           h('td', { class: 'mono num' }, String(s.size)),
           h('td', { class: 'mono num' }, String(freeOf(s))),
           h('td', { class: 'mono num' }, String(s.reservations)),
-          pctCell(s.current, s), pctCell(s.peak24, s), pctCell(s.peak7d, s),
-          pctCell(s.peakAll, s),
+          pctCell(s.current, s), pctCell(s.peak24, s), pctCell(s.peak7d, s, false),
+          pctCell(s.peakAll, s, false),
           h('td', {}, spark(s.spark, s)),
           h('td', {}, syncChip(s)))))))
         : h('div', { class: 'ipam-empty muted' }, all.length ? t('Nichts in dieser Auswahl.')
@@ -352,7 +424,48 @@ export function createDhcpUI(ctx) {
     ro.observe(svgBox);
     requestAnimationFrame(draw);
     wrap.zoomTo = (from, to) => setView(from, to);
+    // Neue Werte übernehmen, Zoom bleibt
+    wrap.setPoints = list => { pts = list.map(p => ({ at: Date.parse(p.hour), pct: p.pct, used: p.used, size: p.size })); draw(); };
     return wrap;
+  }
+
+  // Grafiken je Scope zwischenspeichern; Werte höchstens jede Minute neu holen und in die bestehenden Grafiken übernehmen
+  const graphs = new Map();
+  function graphsFor(s) {
+    let g = graphs.get(s.id);
+    // Warnschwelle geändert: Grafiken einmal neu aufbauen (Linie und Farben hängen davon ab)
+    if (g && g.warn !== `${s.warn_pct}|${s.full_ok}`) { graphs.delete(s.id); g = null; }
+    if (!g) {
+      const hourTitle = h('span', { class: 'section-title' }, t('Letzte 48 Stunden – höchste Belegung je Stunde'));
+      g = { at: 0, sig: '', loading: false, chart: null, days: null, hourTitle, warn: `${s.warn_pct}|${s.full_ok}`,
+        chartBox: h('div', { class: 'dhcp-graph-slot hours' }), daysBox: h('div', { class: 'dhcp-graph-slot days' }) };
+      graphs.set(s.id, g);
+    }
+    if (!g.loading && Date.now() - g.at > 60000) {
+      g.loading = true;
+      api('GET', `${API}/dhcp/scopes/${s.id}/usage?hours=8784`).then(r => {
+        const last = r.points[r.points.length - 1];
+        const sig = `${r.points.length}|${last?.hour}|${last?.used}|${s.warn_pct}|${s.full_ok}`;
+        if (!g.chart) {
+          g.chart = chart(r.points, s, 48);
+          g.chart.onView = zoomed => { if (!zoomed) g.hourTitle.textContent = t('Letzte 48 Stunden – höchste Belegung je Stunde'); };
+          g.days = dailyBars(r.points, s, (from, to, label) => {
+            g.chart.zoomTo(from, to);
+            g.hourTitle.textContent = t('{0} – höchste Belegung je Stunde', label);
+            g.chartBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          });
+          g.chartBox.replaceChildren(g.chart);
+          g.daysBox.replaceChildren(g.days);
+        } else if (sig !== g.sig) {
+          g.chart.setPoints(r.points);
+          g.days.setPoints(r.points);
+        }
+        g.sig = sig;
+        g.at = Date.now();
+      }).catch(err => { if (!g.chart) g.chartBox.replaceChildren(h('div', { class: 'kv-error' }, err.message)); })
+        .finally(() => { g.loading = false; });
+    }
+    return g;
   }
 
   // Ein Jahr auf einen Blick: ein Balken je Tag (Tageshöchstwert), Farbe nach Warnschwelle, Monatsbeschriftung
@@ -424,26 +537,24 @@ export function createDhcpUI(ctx) {
     }
     new ResizeObserver(() => draw()).observe(box);
     requestAnimationFrame(draw);
+    wrap.setPoints = list => {
+      days.clear();
+      for (const p of list) {
+        const k = dayKey(Date.parse(p.hour));
+        const c = days.get(k);
+        if (!c || p.pct > c.pct) days.set(k, { pct: p.pct, used: p.used, size: p.size });
+      }
+      draw();
+    };
     return wrap;
   }
 
   function scopeView(s) {
     const net = netOf(s);
     const res = net ? net.space.addrs.filter(a => a.dhcp_res && a.family === 4 && a.v >= net.n && a.v <= net.last).sort((a, b) => (a.v < b.v ? -1 : 1)) : [];
-    // Oben: die letzten 48 Stunden stündlich (zoombar); darunter: ein Jahr, ein Balken je Tag (höchste Belegung)
-    const chartBox = h('div', { class: 'muted small' }, t('Lade …'));
-    const daysBox = h('div', {});
-    const hourTitle = h('span', { class: 'section-title' }, t('Letzte 48 Stunden – höchste Belegung je Stunde'));
-    api('GET', `${API}/dhcp/scopes/${s.id}/usage?hours=8784`).then(r => {
-      const c = chart(r.points, s, 48);
-      c.onView = zoomed => { if (!zoomed) hourTitle.textContent = t('Letzte 48 Stunden – höchste Belegung je Stunde'); };
-      chartBox.replaceChildren(c);
-      daysBox.replaceChildren(dailyBars(r.points, s, (from, to, label) => {
-        c.zoomTo(from, to);
-        hourTitle.textContent = t('{0} – höchste Belegung je Stunde', label);
-        chartBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      }));
-    }).catch(err => chartBox.replaceChildren(h('div', { class: 'kv-error' }, err.message)));
+    // Oben: die letzten 48 Stunden stündlich (zoombar); darunter: ein Jahr, ein Balken je Tag (höchste Belegung).
+    // Die Grafiken bleiben je Scope erhalten – kein Neuaufbau und kein Flackern beim Wechseln oder Aktualisieren.
+    const { chartBox, daysBox, hourTitle } = graphsFor(s);
     // Werte direkt hier ändern: Klick auf einen Wert öffnet ein kleines Eingabefeld (Enter speichert, Esc bricht ab)
     const sv = servers().find(x => x.id === s.server_id);
     // Live-Ping beim Öffnen (danach im 30-s-Takt)
@@ -497,6 +608,10 @@ export function createDhcpUI(ctx) {
     };
     const info = [
       [t('Name'), inline(h('span', {}, s.name || '–'), textEd('name', s.name, t('z. B. LAN, Gäste, IoT'), false))],
+      [t('Gruppe'), inline(h('span', {}, s.grp || '–'), () => {
+        const el = input(s.grp, { placeholder: t('leer = keine Gruppe'), list: 'dhcp-groups-one' });
+        return { node: h('div', {}, el, h('datalist', { id: 'dhcp-groups-one' }, groupsOf(scopes()).map(g => h('option', { value: g })))), focus: el, value: () => ({ grp: el.value }) };
+      })],
       [t('Pool'), editable ? h('button', { class: 'dhcp-edit', title: t('Pools bearbeiten …'), onclick: () => scopeDialog(netOf(s), s) }, h('span', {}, s.pools.map(p => h('div', { class: 'mono' }, `${p[0]} – ${p[1]}`))), h('span', { class: 'dhcp-edit-ico' }, '✎')) : s.pools.map(p => h('div', { class: 'mono' }, `${p[0]} – ${p[1]}`))],
       [t('Größe'), t('{0} Adressen', s.size)],
       [t('Gateway'), inline(h('span', { class: 'mono' }, s.gateway || '–'), textEd('gateway', s.gateway, t('leer = keine Router-Option')))],
@@ -626,6 +741,7 @@ export function createDhcpUI(ctx) {
     try { sug = s ? null : await api('GET', `${API}/dhcp/suggest/${net.id}`); } catch (err) { return toast(err.message, 'error'); }
     const srvList = servers().filter(sv => sv.space_id === net.space.id);
     const name = input(s ? s.name : sug.name, { placeholder: t('z. B. LAN, Gäste, IoT') });
+    const grpIn = input(s ? s.grp : '', { placeholder: t('leer = keine Gruppe'), list: 'dhcp-groups-dlg' });
     const gateway = input(s ? s.gateway : sug.gateway, { class: 'mono', placeholder: t('leer = keine Router-Option') });
     const dns = input(s ? s.dns.join(', ') : (sug.gateway || ''), { class: 'mono', placeholder: t('z. B. 10.0.8.1, 1.1.1.1') });
     const domain = input(s ? s.domain : '', { placeholder: t('z. B. home.lan') });
@@ -682,7 +798,7 @@ export function createDhcpUI(ctx) {
       if (!validate()) return toast(t('Bitte die markierten Angaben prüfen'), 'error');
       const body = {
         name: name.value, gateway: gateway.value, dns: dns.value, domain: domain.value, lease_time: lease.value === '' ? null : Number(lease.value),
-        warn_pct: Number(warn.value) || 85, full_ok: fullOk.checked, server_id: server.value ? Number(server.value) : null, pools: pools.filter(p => p[0] || p[1])
+        warn_pct: Number(warn.value) || 85, full_ok: fullOk.checked, server_id: server.value ? Number(server.value) : null, pools: pools.filter(p => p[0] || p[1]), grp: grpIn.value
       };
       act(() => (s ? api('PUT', `${API}/dhcp/scopes/${s.id}`, body) : api('POST', `${API}/dhcp/scopes`, { ...body, net_id: net.id })),
         s ? t('DHCP-Scope gespeichert') : t('DHCP-Scope angelegt'),
@@ -690,6 +806,7 @@ export function createDhcpUI(ctx) {
     };
     modal(s ? t('DHCP-Scope {0}/{1}', net.network, net.prefix) : t('DHCP-Scope anlegen: {0}/{1}', net.network, net.prefix), h('div', {},
       field(t('Name'), name),
+      field(t('Gruppe'), h('div', {}, grpIn, h('datalist', { id: 'dhcp-groups-dlg' }, groupsOf(scopes()).map(g => h('option', { value: g })))), t('Zum Filtern und um mehrere Scopes gemeinsam zu ändern (z. B. alle IoT-Netze).')),
       field(t('Gateway (Router-Option)'), gateway, t('Vorgeschlagen aus dem Netz – anpassbar.')),
       field(t('Dynamische Pools'), h('div', {}, poolBox, check), t('Vorgeschlagen: größter zusammenhängender freier Block. Mehrere Pools möglich; feste Adressen und Reservierungen gehören außerhalb.')),
       field(t('DNS-Server'), dns, t('Mehrere mit Komma trennen.')),
@@ -969,12 +1086,14 @@ export function createDhcpUI(ctx) {
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, 'DHCP')),
       h('div', { class: 'ipam-tree' },
         item('overview', t('Scopes'), all.length, 'mdi-ip-network-outline'),
-        ...[...all].sort(cmpNet).map(sc => h('div', {
+        ...[...all].sort((a, b) => (a.grp || '\uffff').localeCompare(b.grp || '\uffff') || cmpNet(a, b)).flatMap((sc, i, arr) => [
+          groupsOf(all).length && (i === 0 || arr[i - 1].grp !== sc.grp) ? h('div', { class: 'dhcp-side-group muted small' }, sc.grp || t('ohne Gruppe')) : null,
+          h('div', {
           class: `ipam-row k-net dhcp-side-scope${section === `s:${sc.id}` ? ' sel' : ''}${overWarn(sc) ? ' over' : ''}`, style: { '--d': 1 },
           title: `${sc.network}${sc.name ? ` · ${sc.name}` : ''} – ${sc.current ? t('{0} von {1} Adressen im Pool', sc.current.used, sc.current.size) : t('noch keine Leases')}`,
           onclick: () => setSection(`s:${sc.id}`)
         }, h('span', { class: 'caret none' }), h('span', { class: 'mono ipam-label' }, sc.network), h('span', { class: 'dhcp-side-name' }, sc.name || sc.net_name || ''),
-          h('span', { class: 'ipam-sub mono' }, sc.current ? pctText(sc.current.pct) : '–'))),
+          h('span', { class: 'ipam-sub mono' }, sc.current ? pctText(sc.current.pct) : '–'))]).filter(Boolean),
         ...servers().map(sv => item(`srv:${sv.id}`, sv.name, pending(sv.id), 'mdi-server-network', t('{0} – offene Scopes: {1}', sv.driver, pending(sv.id) || 0))),
         item('import', t('Aus OPNsense (ISC) übernehmen'), null, 'mdi-file-import-outline')),
       h('div', { class: 'muted small reg-hint' }, servers().some(sv => sv.auto) ? t('Server mit „sofort übertragen“ bekommen Änderungen automatisch, die anderen nur mit Vorschau.') : servers().length ? t('Übertragen wird nie automatisch – immer mit Vorschau.') : t('DHCP-Server: in der OPNsense-Integration (Abgleich) „DHCP mit Kea verwalten“ einschalten.')));

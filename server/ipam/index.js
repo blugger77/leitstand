@@ -90,6 +90,7 @@ const COLUMNS = {
   tpl_links: { names: 'TEXT' },
   asn_links: { proto: "TEXT NOT NULL DEFAULT ''", routes: "TEXT NOT NULL DEFAULT ''", policy_in: "TEXT NOT NULL DEFAULT ''", policy_out: "TEXT NOT NULL DEFAULT ''" },
   log: { user: "TEXT NOT NULL DEFAULT ''" },
+  dhcp_scopes: { grp: "TEXT NOT NULL DEFAULT ''" },
   addresses: {
     tpl_link: 'INTEGER', tpl_src: 'INTEGER',
     ping_ok: 'INTEGER', ping_ms: 'REAL', ping_at: 'TEXT', dns_name: 'TEXT', dns_at: 'TEXT',
@@ -327,6 +328,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/dhcp/suggest/:net', read(req => { needRead(req, acl.scopeOfNet(req.params.net)); return dhcp.suggest(req.params.net); }));
   router.get('/dhcp/scopes/:id/usage', read(req => { needRead(req, scopeKey(req.params.id)); return dhcp.series(req.params.id, req.query.hours); }));
   router.post('/dhcp/scopes', route(req => dhcp.create(body(req))));
+  router.post('/dhcp/scopes/bulk', route(req => dhcp.bulk(body(req))));
   router.put('/dhcp/scopes/:id', route(req => dhcp.update(req.params.id, body(req))));
   router.delete('/dhcp/scopes/:id', route(req => dhcp.remove(req.params.id)));
   router.post('/dhcp/reserve', route(req => dhcp.reserve(body(req))));

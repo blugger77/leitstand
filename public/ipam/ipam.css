@@ -1052,3 +1052,15 @@ tr:hover .res-add { visibility: visible; }
 .dhcp-res-table .ping-live.pending { animation: dhcp-pulse 1s ease-in-out infinite; }
 .dhcp-res-table .ping-live.stale { opacity: 0.55; }
 @keyframes dhcp-pulse { 50% { opacity: 0.35; } }
+/* Platz für die Grafiken reservieren, damit beim Laden nichts springt */
+.dhcp-graph-slot.hours { min-height: 296px; }
+.dhcp-graph-slot.days { min-height: 136px; }
+/* Gruppen und Sammeländerung */
+.chip.grp { --c: var(--a-reserved); color: var(--c); border-color: color-mix(in srgb, var(--c) 40%, transparent); }
+.dhcp-side-group { padding: 8px 12px 2px 36px; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10.5px; }
+.bulk-edit-row { display: grid; grid-template-columns: 190px 1fr; gap: 12px; align-items: start; padding: 8px 0; border-top: 1px solid var(--line); }
+.bulk-edit-row .check-row { margin-top: 6px; }
+.bulk-scope-list { margin: 4px 0 10px; line-height: 1.6; }
+.dhcp-table tr.picked td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.dhcp-table .lvl-near { color: #c2ad83; }
+.dhcp-table .lvl-warn { color: #c48f86; }

@@ -367,6 +367,8 @@ Aus den DHCP-Leases des Abgleichs (OPNsense „DHCP-Leases“, z. B. alle 5 Minu
 
 **Live-Ping:** Im Scope werden die Reservierungen beim Öffnen und danach alle 30 Sekunden vom Leitstand-Server angepingt (Spalten „Erreichbar“ und „Zuletzt gesehen“ über DHCP/ARP/UniFi). Das Ergebnis wird gespeichert und steht damit auch bei den Netzen in der Spalte „Ping“. Mit dem Schalter „Live-Ping“ lässt es sich ab- und wieder einschalten (Standard: ein, je Browser gemerkt).
 
+**Mehrere Scopes gemeinsam ändern:** In der Übersicht Scopes anhaken (Kopfzeile: alle angezeigten) und **Gemeinsam ändern …**: Lease-Zeit, Domain, DNS, Warnschwelle, Server oder Gruppe für alle markierten setzen – nur angehakte Felder ändern sich, eine Aktion, rückgängig machbar. **Gruppen** (z. B. „IoT“, „Kunden“) vergibst du im Scope, im Scope-Dialog oder gemeinsam; sie erscheinen als Filter in der Übersicht und gliedern die Scopes in der Seitenleiste. So änderst du z. B. die Lease-Zeit aller IoT-Netze: Filter „Gruppe IoT“ → alle anhaken → Gemeinsam ändern.
+
 ### DHCP-Server (Kea auf OPNsense)
 
 - In der OPNsense-Integration (Abgleich → Einstellungen) **DHCP mit Kea verwalten** einschalten. Der API-Benutzer braucht dafür Schreibrechte auf „Services: Kea DHCP“.

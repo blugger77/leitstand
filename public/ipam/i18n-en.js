@@ -1712,5 +1712,19 @@ export default {
   'nie': 'never',
   'Zuletzt gesehen {0} über {1}': 'Last seen {0} via {1}',
   'Beim Öffnen eines Scopes und danach alle 30 s die Reservierungen vom Leitstand-Server anpingen. Das Ergebnis steht auch bei den Netzen in der Spalte „Ping“.': 'Ping the reservations from the Leitstand server when a scope opens and every 30 s after that. The result also shows in the “Ping” column of the networks.',
-  'Live-Ping (alle 30 s)': 'Live ping (every 30 s)'
+  'Live-Ping (alle 30 s)': 'Live ping (every 30 s)',
+  'Keine Scopes ausgewählt': 'No scopes selected',
+  'Nichts zum Ändern ausgewählt': 'Nothing selected to change',
+  'Gruppe {0}': 'Group {0}',
+  'Lease-Zeit, Domain, DNS, Warnschwelle, Server oder Gruppe für alle markierten Scopes setzen.': 'Set lease time, domain, DNS, warning threshold, server or group for all selected scopes.',
+  'Gemeinsam ändern …': 'Change together …',
+  'Alle angezeigten auswählen': 'Select all shown',
+  'leer = keine Gruppe': 'empty = no group',
+  'z. B. IoT, Kunden, Standort Wien – leer = keine Gruppe': 'e.g. IoT, customers, Vienna site – empty = no group',
+  'Scopes aus verschiedenen Bereichen – nur „keiner“ möglich.': 'Scopes from different spaces – only “none” is possible.',
+  '{0} Scopes gemeinsam ändern': 'Change {0} scopes together',
+  'Nur angehakte Felder werden geändert (Häkchen setzt sich beim Bearbeiten von selbst). Eine Aktion – rückgängig machbar. Bei „sofort übertragen“ geht es danach gleich zur Firewall.': 'Only ticked fields are changed (the tick sets itself when you edit). One action – can be undone. With “push immediately” it goes to the firewall right away.',
+  '{0} Scopes geändert': '{0} scopes changed',
+  'Zum Filtern und um mehrere Scopes gemeinsam zu ändern (z. B. alle IoT-Netze).': 'For filtering and to change several scopes together (e.g. all IoT networks).',
+  'ohne Gruppe': 'no group'
 };
