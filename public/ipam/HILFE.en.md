@@ -410,7 +410,7 @@ Without write permission, "read only" appears next to the tenant at the top and 
 
 ## Data: import, export, log
 
-- **Import (CSV/XML)** – the target is the selected space (tenant / space). Choose a file or paste a table. Recognised columns include EasyIP's: network/Subnet or SubnetAddress, mask/prefix/MaskBits (also 255.255.255.0), name, description/comment, status/type, VLAN, VLAN name, location, gateway, plus IP address, hostname, MAC and status for addresses. For **XML** the browser finds the repeating entries (e.g. `<Subnet>`, `<Address>`) and turns attributes and child elements into columns; you choose which entries to import – networks first, then addresses. Existing networks and addresses are updated; the import is one action and can be undone.
+- **Import (CSV/XML)** – the target is the selected space (tenant / space). Choose a file or paste a table. Columns are detected **by name and by content**: CIDR, masks (255.255.255.0 or 24), an IP on a network boundary with a mask next to it (= network), MAC addresses, hostnames, an IP column in network lists as gateway – even without a header row. The preview shows per column what was detected and how, with example values and the number of new/updated entries; every column can be changed or ignored. For **XML** (e.g. from EasyIP) the browser finds the repeating entries (`<Subnet>`, `<Address>` …) and turns attributes and child elements into columns; **All** imports networks and addresses in one action. Existing networks and addresses are updated; the import can be undone.
 - **Export** – networks or addresses as CSV, for one space or everything.
 - **Log** – what was changed when.
 

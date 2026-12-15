@@ -3885,23 +3885,92 @@ function createView(host, opts) {
     return [set.cols.map(cell).join(';'), ...set.rows.map(r => set.cols.map(c => cell(r[c])).join(';'))].join('\n');
   };
 
+  // Import mit Vorschau: Spalten werden über Namen und Inhalt erkannt und lassen sich je Spalte korrigieren.
+  // XML: wiederkehrende Einträge werden zu Tabellen; „Alles“ importiert Netze und Adressen in einer Aktion.
+  const IMPORT_FIELD_LABELS = () => [['', t('– ignorieren –')], ['net', t('Netz')], ['mask', t('Maske / Präfix')], ['name', t('Name')], ['description', t('Beschreibung')],
+    ['status', t('Status')], ['vlan_id', t('VLAN-ID')], ['vlan_name', t('VLAN-Name')], ['location', t('Standort')], ['gateway', t('Gateway')],
+    ['address', t('IP-Adresse')], ['hostname', t('Hostname')], ['mac', t('MAC-Adresse')]];
+
   function importDialog() {
     const current = resolve(sel);
-    const spaceSel = selectEl(model.spaces.filter(s => !s.is_template && writable(s)).map(s => [String(s.id), s.tenant ? `${s.tenant.name} / ${s.name}` : s.name]), String((current?.kind === 'space' ? current : current?.space)?.id || model.spaces[0]?.id));
-    const area = h('textarea', { class: 'mono', rows: 10, placeholder: t('Netz;Name;Beschreibung;Status;VLAN-ID …') });
+    const spaces = model.spaces.filter(sp => !sp.is_template && writable(sp));
+    const spaceSel = selectEl(spaces.map(sp => [String(sp.id), sp.tenant ? `${sp.tenant.name} / ${sp.name}` : sp.name]), String((current?.kind === 'space' ? current : current?.space)?.id || spaces[0]?.id));
+    const area = h('textarea', { class: 'mono', rows: 8, placeholder: t('Tabelle einfügen (CSV, mit ; , oder Tab) oder Datei wählen …') });
     const xmlBox = h('div', {});
-    // XML: Auswahl der Einträge, Vorschau als Tabelle
-    const showXml = text => {
+    const previewBox = h('div', { class: 'import-preview' });
+    let parts = []; // { label, text, mapping }
+    let xml = null; // { sets, choice }
+    let timer = null;
+
+    const fromArea = () => { parts = area.value.trim() ? [{ label: '', text: area.value, mapping: null }] : []; schedule(); };
+    area.addEventListener('input', () => { xml = null; xmlBox.replaceChildren(); fromArea(); });
+
+    function setXml(text) {
       let sets;
       try { sets = xmlSets(text); } catch (err) { xmlBox.replaceChildren(h('div', { class: 'kv-error' }, err.message)); return; }
       if (!sets.length) { xmlBox.replaceChildren(h('div', { class: 'kv-error' }, t('In der XML-Datei wurden keine Einträge gefunden.'))); return; }
-      const pick = selectEl(sets.map((x, i) => [String(i), t('<{0}> – {1} Einträge, Felder: {2}', x.tag, x.count, x.cols.slice(0, 8).join(', ') + (x.cols.length > 8 ? ' …' : ''))]), '0');
-      const apply = () => { area.value = toCsv(sets[Number(pick.value)]); };
+      const nets = sets.filter(x => x.isNet);
+      const addrs = sets.filter(x => !x.isNet && x.hasIp);
+      const opts = [];
+      if (nets.length && addrs.length) opts.push(['all', t('Alles: Netze (<{0}>, {1}) und Adressen (<{2}>, {3}) – in einer Aktion', nets[0].tag, nets[0].count, addrs[0].tag, addrs[0].count)]);
+      sets.forEach((x, k) => opts.push([String(k), t('<{0}> – {1} Einträge, Felder: {2}', x.tag, x.count, x.cols.slice(0, 8).join(', ') + (x.cols.length > 8 ? ' …' : ''))]));
+      const pick = selectEl(opts, opts[0][0]);
+      const apply = () => {
+        const v = pick.value;
+        parts = v === 'all'
+          ? [{ label: `<${nets[0].tag}>`, text: toCsv(nets[0]), mapping: null }, { label: `<${addrs[0].tag}>`, text: toCsv(addrs[0]), mapping: null }]
+          : [{ label: `<${sets[Number(v)].tag}>`, text: toCsv(sets[Number(v)]), mapping: null }];
+        area.value = parts.map(p => p.text).join('\n\n');
+        area.readOnly = parts.length > 1;
+        schedule();
+      };
       pick.addEventListener('change', apply);
+      xml = { sets };
+      xmlBox.replaceChildren(field(t('XML erkannt – welche Einträge importieren?'), pick));
       apply();
-      xmlBox.replaceChildren(field(t('XML erkannt – welche Einträge importieren?'), pick,
-        t('Netze und Adressen nacheinander importieren: erst die Netz-Einträge, dann (Datei erneut wählen) die Adress-Einträge. Unten stehen die umgewandelten Daten – sie lassen sich vor dem Import noch anpassen.')));
-    };
+    }
+
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(runPreview, 350); };
+    async function runPreview() {
+      if (!parts.length) { previewBox.replaceChildren(); return; }
+      let r;
+      try { r = await api('POST', `${API}/import/preview`, { space_id: Number(spaceSel.value), parts: parts.map(p => ({ text: p.text, mapping: p.mapping })) }); } catch (err) { previewBox.replaceChildren(h('div', { class: 'kv-error' }, err.message)); return; }
+      previewBox.replaceChildren(...r.parts.map((res, k) => partView(parts[k], res)));
+    }
+    function partView(part, res) {
+      const byText = { name: t('über den Namen'), content: t('über den Inhalt'), manual: t('von dir') };
+      const summary = res.kind === 'addresses'
+        ? t('Adressen: {0} neu, {1} aktualisiert', res.addrNew, res.addrUpdated)
+        : t('Netze: {0} neu, {1} aktualisiert', res.nets, res.updated);
+      const setField = (idx, f) => {
+        const m = {};
+        res.columns.forEach(c => { m[c.index] = c.field; });
+        if (f) for (const c of res.columns) if (m[c.index] === f) m[c.index] = '';
+        m[idx] = f;
+        m.__header = res.columns.some(c => c.header);
+        part.mapping = m;
+        schedule();
+      };
+      return h('div', { class: 'import-part' },
+        h('div', { class: 'import-head' },
+          h('strong', {}, part.label ? `${part.label} → ` : '', res.kind === 'addresses' ? t('Adressliste') : t('Netzliste')),
+          h('span', { class: 'muted small' }, t('{0} Zeilen', res.rows)),
+          h('span', { class: `chip tiny${res.errors.length ? ' warn' : ''}` }, summary),
+          part.mapping ? h('button', { class: 'btn small-btn', onclick: () => { part.mapping = null; schedule(); } }, t('Erkennung zurücksetzen')) : null),
+        h('table', { class: 'ipam-table import-map' },
+          h('thead', {}, h('tr', {}, ...[t('Spalte'), t('Beispiele'), t('wird zu'), t('erkannt')].map(x => h('th', {}, x)))),
+          h('tbody', {}, res.columns.map(c => {
+            const sel = selectEl(IMPORT_FIELD_LABELS(), c.field);
+            sel.addEventListener('change', () => setField(c.index, sel.value));
+            return h('tr', { class: c.field ? '' : 'muted' },
+              h('td', {}, c.header || t('Spalte {0}', c.index + 1)),
+              h('td', { class: 'mono small' }, c.sample.join(' · ') || '–'),
+              h('td', {}, sel),
+              h('td', { class: 'small muted' }, c.field ? byText[c.by] || '' : ''));
+          }))),
+        res.errors.length ? h('div', { class: 'kv-error' }, res.errors.slice(0, 8).map(e => h('div', {}, e)), res.errors.length > 8 ? h('div', {}, '…') : null) : null);
+    }
+
     const file = h('input', {
       type: 'file', accept: '.csv,.txt,.tsv,.xml', hidden: true,
       onchange: async () => {
@@ -3909,18 +3978,18 @@ function createView(host, opts) {
         if (!f) return;
         const text = await f.text();
         xmlBox.replaceChildren();
-        if (/^\s*(<\?xml|<[A-Za-z])/.test(text)) showXml(text);
-        else area.value = text;
+        area.readOnly = false;
+        if (/^\s*(<\?xml|<[A-Za-z])/.test(text)) setXml(text);
+        else { xml = null; area.value = text; fromArea(); }
         file.value = '';
       }
     });
-    const result = h('div', {});
+    spaceSel.addEventListener('change', schedule);
     const save = async () => {
-      if (!area.value.trim()) return toast(t('Bitte Daten einfügen oder Datei wählen'), 'error');
-      if (/^\s*</.test(area.value)) { showXml(area.value); return; }
-      const r = await act(() => api('POST', `${API}/import`, { space_id: Number(spaceSel.value), text: area.value }),
+      if (!parts.length) return toast(t('Bitte Daten einfügen oder Datei wählen'), 'error');
+      const r = await act(() => api('POST', `${API}/import`, { space_id: Number(spaceSel.value), parts: parts.map(p => ({ text: p.text, mapping: p.mapping })) }),
         x => t('Import: {0} neu, {1} aktualisiert{2}', x.nets, x.updated, x.addresses ? t(', {0} Adressen', x.addresses) : ''), { type: 'space', id: Number(spaceSel.value) });
-      if (r?.errors?.length) result.replaceChildren(h('div', { class: 'kv-error' }, r.errors.map(e => h('div', {}, e))));
+      if (r?.errors?.length) previewBox.append(h('div', { class: 'kv-error' }, t('Beim Import:'), r.errors.map(e => h('div', {}, e))));
       else if (r) modal.close();
     };
     const modal = openModal({
@@ -3928,8 +3997,8 @@ function createView(host, opts) {
       body: h('div', {},
         h('div', { class: 'ipam-two' }, field(t('In Bereich (Mandant / Bereich)'), spaceSel), field(t('Datei'), h('button', { class: 'btn', onclick: () => file.click() }, t('CSV- oder XML-Datei wählen …')))), file,
         xmlBox,
-        field(t('Daten'), area, t('Erste Zeile mit Spaltennamen. Erkannt werden u. a. Subnet/Netz, Subnet Mask/Maske/Präfix, Name, Comment/Beschreibung, Subnet Type/Status, VLAN ID, VLAN Name, Standort/Interface, Gateway – also auch der CSV-Export aus EasyIP. Adresslisten: IP Address, Hostname, MAC. Vorhandene Netze werden aktualisiert.')),
-        result)
+        field(t('Daten'), area, t('Spalten werden über ihren Namen und ihren Inhalt erkannt (CIDR, Maske, MAC, IP auf Netzgrenze, Hostname …) – unten prüfen und bei Bedarf je Spalte korrigieren. Vorhandene Netze und Adressen werden aktualisiert; der Import ist eine Aktion und lässt sich rückgängig machen.')),
+        previewBox)
     });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Importieren'), save)));
   }

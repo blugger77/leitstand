@@ -619,23 +619,111 @@ export function createStore(db, hooks = {}) {
     return null;
   };
 
-  function importCsv(spaceId, input) {
+  // Spalten erkennen: zuerst über den Namen, dann über den Inhalt (CIDR, Maske, MAC, IP auf Netzgrenze …).
+  // mapping (vom Benutzer korrigiert): { Spaltenindex: Feld | '' } hat Vorrang.
+  const RE_CIDR = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$|^[0-9a-f:]+:[0-9a-f:]*\/\d{1,3}$/i;
+  const RE_V4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+  const RE_MASK = /^(255|254|252|248|240|224|192|128|0)\.(255|254|252|248|240|224|192|128|0)\.(255|254|252|248|240|224|192|128|0)\.(255|254|252|248|240|224|192|128|0)$|^\/?\d{1,2}$/;
+  const RE_MAC = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$|^([0-9a-f]{4}\.){2}[0-9a-f]{4}$|^[0-9a-f]{12}$/i;
+  const RE_HOST = /^(?=.*[a-z])[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9-]{1,63})*\.?$/i;
+  const IMPORT_FIELDS = ['net', 'mask', 'name', 'description', 'status', 'vlan_id', 'vlan_name', 'location', 'gateway', 'address', 'hostname', 'mac'];
+
+  function detectColumns(rows, mapping = null) {
+    const head = rows[0].map(normHead);
+    const col = {};
+    const by = {};
+    head.forEach((hname, i) => {
+      for (const [key, re] of Object.entries(COLUMNS)) if (col[key] === undefined && re.test(hname)) { col[key] = i; by[i] = 'name'; break; }
+    });
+    let hasHeader = Object.keys(col).length > 0 || !rows[0].some(v => RE_V4.test(v) || RE_CIDR.test(v));
+    const data = hasHeader ? rows.slice(1) : rows;
+    // Inhalt: Anteil passender Werte in den ersten 200 Zeilen
+    const sample = i => data.slice(0, 200).map(r => String(r[i] ?? '').trim()).filter(Boolean);
+    const share = (i, re) => { const v = sample(i); return v.length ? v.filter(x => re.test(x)).length / v.length : 0; };
+    const free = i => !Object.values(col).includes(i);
+    const width = Math.max(...rows.slice(0, 50).map(r => r.length));
+    const take = (key, i) => { if (col[key] === undefined && free(i)) { col[key] = i; by[i] = 'content'; } };
+    for (let i = 0; i < width; i++) if (share(i, RE_CIDR) > 0.8) take('net', i);
+    for (let i = 0; i < width; i++) if (share(i, RE_MAC) > 0.8) take('mac', i);
+    for (let i = 0; i < width; i++) {
+      if (!free(i)) continue;
+      const v = sample(i);
+      if (v.length && v.every(x => /^(255|254|252|248|240|224|192|128|0)\./.test(x)) && share(i, RE_MASK) > 0.9) take('mask', i);
+    }
+    // Präfix-Spalte: Zahlen 8–32 (auch „/24“)
+    const isPrefixCol = i => { const v = sample(i); return v.length > 0 && v.every(x => /^\/?\d{1,2}$/.test(x) && Number(x.replace('/', '')) >= 8 && Number(x.replace('/', '')) <= 32); };
+    const bitsOf = m => {
+      const x = String(m).replace('/', '');
+      if (/^\d{1,2}$/.test(x)) return Number(x);
+      return x.split('.').reduce((n, o) => n + (Number(o) >>> 0).toString(2).replace(/0/g, '').length, 0);
+    };
+    const v4num = x => x.split('.').reduce((n, o) => n * 256 + Number(o), 0);
+    // IP-Spalte auf Netzgrenze passend zu einer Masken-/Präfixspalte → Netz + Maske
+    const aligned = (ipCol, maskCol) => {
+      const rowsS = data.slice(0, 200).filter(r => RE_V4.test(String(r[ipCol] ?? '').trim()) && String(r[maskCol] ?? '').trim());
+      if (!rowsS.length) return 0;
+      return rowsS.filter(r => {
+        const b = bitsOf(String(r[maskCol]).trim());
+        const ip = v4num(String(r[ipCol]).trim());
+        return b >= 0 && b <= 32 && (b === 32 || ip % 2 ** (32 - b) === 0);
+      }).length / rowsS.length;
+    };
+    if (col.net === undefined) {
+      const maskCands = col.mask !== undefined ? [col.mask] : Array.from({ length: width }, (_, i) => i).filter(i => free(i) && isPrefixCol(i));
+      outer: for (let i = 0; i < width; i++) {
+        if (!free(i) || share(i, RE_V4) < 0.8) continue;
+        for (const m of maskCands) {
+          if (m !== i && aligned(i, m) > 0.8) { take('net', i); if (col.mask === undefined) take('mask', m); break outer; }
+        }
+      }
+    }
+    // übrige IPv4-Spalten: in einer Netzliste (jedes Netz einmal, keine MAC) ist eine IP-Spalte das Gateway,
+    // in einer Adressliste (Netz wiederholt sich je Adresse, oder MAC vorhanden) die Adresse
+    const netRepeats = col.net !== undefined && (() => { const v = sample(col.net); return v.length > 1 && new Set(v).size < v.length * 0.8; })();
+    const looksLikeNetList = col.net !== undefined && !netRepeats && col.mac === undefined;
+    for (let i = 0; i < width; i++) {
+      if (!free(i) || share(i, RE_V4) < 0.8) continue;
+      if (looksLikeNetList && col.gateway === undefined) take('gateway', i);
+      else if (col.address === undefined) take('address', i);
+      else if (col.gateway === undefined) take('gateway', i);
+    }
+    // Netz (CIDR) ohne Maske: Zahlenspalte 8–32 → Präfix
+    if (col.net !== undefined && col.mask === undefined) {
+      for (let i = 0; i < width; i++) if (free(i) && isPrefixCol(i)) { take('mask', i); break; }
+    }
+    // Netzliste: erste freie Textspalte → Name, wenn keine benannt ist
+    if (col.net !== undefined && col.address === undefined && col.name === undefined && col.description === undefined) {
+      for (let i = 0; i < width; i++) if (free(i) && sample(i).length && !sample(i).every(x => /^\d+$/.test(x))) { take('name', i); break; }
+    }
+    // Adressliste ohne Hostname-Spalte: erste Textspalte mit Hostnamen
+    if (col.address !== undefined && col.hostname === undefined) {
+      for (let i = 0; i < width; i++) if (free(i) && share(i, RE_HOST) > 0.8 && !sample(i).every(x => /^\d+$/.test(x))) { take('hostname', i); break; }
+    }
+    // EasyIP führt den Netznamen in „Comment“ – ohne eigene Namensspalte wird er zum Namen
+    if (col.name === undefined && col.description !== undefined && col.address === undefined) { col.name = col.description; delete col.description; }
+    // Korrekturen aus der Vorschau
+    if (mapping) {
+      for (const [k] of Object.entries(col)) delete col[k];
+      for (const [i, f] of Object.entries(mapping)) if (f && IMPORT_FIELDS.includes(f) && col[f] === undefined) { col[f] = Number(i); by[i] = 'manual'; }
+      hasHeader = mapping.__header !== false;
+    }
+    if (!Object.keys(col).length) Object.assign(col, { net: 0, name: 1, description: 2 });
+    // Adresslisten enthalten oft auch das Netz als Spalte: mit Hostname/MAC ist es eine Adressliste
+    const addressMode = col.address !== undefined && (col.net === undefined || col.hostname !== undefined || col.mac !== undefined);
+    const fieldOf = i => Object.entries(col).find(([, c]) => c === i)?.[0] || '';
+    const columns = Array.from({ length: width }, (_, i) => ({
+      index: i, header: hasHeader ? rows[0][i] ?? '' : '', field: fieldOf(i), by: fieldOf(i) ? by[i] || 'name' : '', sample: sample(i).slice(0, 3)
+    }));
+    return { col, hasHeader, data: hasHeader ? rows.slice(1) : rows, addressMode, columns };
+  }
+
+  // Import aus Tabelle (CSV/Text; XML wandelt der Browser vorher um). dryRun: nur zählen und prüfen, nichts schreiben.
+  function importCsv(spaceId, input, { dryRun = false, mapping = null } = {}) {
     const space = requireSpace(spaceId);
     const rows = parseTable(String(input || '').slice(0, 5 * 1024 * 1024));
     if (!rows.length) fail(T('Keine Daten'));
-    const head = rows[0].map(normHead);
-    const col = {};
-    head.forEach((hname, i) => {
-      for (const [key, re] of Object.entries(COLUMNS)) if (col[key] === undefined && re.test(hname)) { col[key] = i; break; }
-    });
-    // EasyIP führt den Netznamen in „Comment“ – ohne eigene Namensspalte wird er zum Namen
-    if (col.name === undefined && col.description !== undefined) { col.name = col.description; delete col.description; }
-    const hasHeader = Object.keys(col).length > 0;
-    if (!hasHeader) Object.assign(col, { net: 0, name: 1, description: 2 });
-    const data = hasHeader ? rows.slice(1) : rows;
-    // Adresslisten enthalten oft auch das Netz als Spalte: mit Hostname/MAC ist es eine Adressliste
-    const addressMode = col.address !== undefined && (col.net === undefined || col.hostname !== undefined || col.mac !== undefined);
-    const result = { nets: 0, updated: 0, addresses: 0, errors: [] };
+    const { col, data, addressMode, columns, hasHeader } = detectColumns(rows, mapping);
+    const result = { nets: 0, updated: 0, addresses: 0, addrNew: 0, addrUpdated: 0, errors: [], columns, kind: addressMode ? 'addresses' : 'nets', rows: data.length };
     const err = (row, msg) => { if (result.errors.length < 25) result.errors.push(`Zeile ${row}: ${msg}`); };
     const val = (r, key) => (col[key] !== undefined ? r[col[key]] ?? '' : undefined);
 
@@ -651,8 +739,7 @@ export function createStore(db, hooks = {}) {
             const st = addrStatus(val(r, 'status'));
             if (st) body.status = st;
             const existing = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value));
-            if (existing) updateAddress(existing.id, body);
-            else createAddress({ ...body, space_id: space.id, address: fmt(ad.fam, ad.value) });
+            if (existing) { if (!dryRun) updateAddress(existing.id, body); result.addrUpdated++; } else { if (!dryRun) createAddress({ ...body, space_id: space.id, address: fmt(ad.fam, ad.value) }); result.addrNew++; }
             result.addresses++;
             return;
           }
@@ -673,6 +760,7 @@ export function createStore(db, hooks = {}) {
           const st = importStatus(val(r, 'status'));
           if (st) body.status = st;
           const existing = q.netByKey.get(space.id, n.fam.v, keyOf(network), n.prefix);
+          if (dryRun) { if (existing) result.updated++; else result.nets++; return; }
           if (existing) {
             const a = netAttrs(body, n.fam, network, n.prefix, existing);
             db.prepare('UPDATE nets SET name = ?, description = ?, status = ?, vlan_id = ?, vlan_name = ?, location = ?, gateway = ?, updated_at = ? WHERE id = ?')
@@ -688,7 +776,7 @@ export function createStore(db, hooks = {}) {
         }
       });
     });
-    log('Import', `${space.name}: ${result.nets} neu, ${result.updated} aktualisiert, ${result.addresses} Adressen`);
+    if (!dryRun) log('Import', `${space.name}: ${result.nets} neu, ${result.updated} aktualisiert, ${result.addresses} Adressen`);
     return result;
   }
 

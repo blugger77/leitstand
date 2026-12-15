@@ -415,7 +415,7 @@ Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpf
 
 ## Daten: Import, Export, Protokoll
 
-- **Import (CSV/XML)** – Ziel ist der gewählte Bereich (Mandant / Bereich). Datei wählen oder Tabelle einfügen. Erkannt werden u. a. die Spalten von EasyIP: Netz/Subnet bzw. SubnetAddress, Maske/Prefix/MaskBits (auch 255.255.255.0), Name, Description/Comment, Status/Type, VLAN, VLAN-Name, Location/Standort, Gateway sowie IP-Adresse, Hostname, MAC und Status für Adressen. Bei **XML** sucht der Browser die wiederkehrenden Einträge (z. B. `<Subnet>`, `<Address>`) und macht aus Attributen und Unterelementen Spalten; du wählst, welche Einträge importiert werden – erst die Netze, dann die Adressen. Vorhandene Netze und Adressen werden aktualisiert; der Import ist eine Aktion und lässt sich rückgängig machen.
+- **Import (CSV/XML)** – Ziel ist der gewählte Bereich (Mandant / Bereich). Datei wählen oder Tabelle einfügen. Spalten werden **über den Namen und über den Inhalt** erkannt: CIDR, Masken (255.255.255.0 oder 24), IP auf Netzgrenze mit Maske daneben (= Netz), MAC-Adressen, Hostnamen, eine IP-Spalte in Netzlisten als Gateway – auch ohne Kopfzeile. Die Vorschau zeigt je Spalte, was erkannt wurde und woran, mit Beispielwerten und der Zahl neuer/aktualisierter Einträge; jede Spalte lässt sich umstellen oder ignorieren. Bei **XML** (z. B. aus EasyIP) sucht der Browser die wiederkehrenden Einträge (`<Subnet>`, `<Address>` …) und macht aus Attributen und Unterelementen Spalten; **Alles** importiert Netze und Adressen in einer Aktion. Vorhandene Netze und Adressen werden aktualisiert; der Import lässt sich rückgängig machen.
 - **Export** – Netze oder Adressen als CSV, für einen Bereich oder alles.
 - **Protokoll** – wann was geändert wurde.
 

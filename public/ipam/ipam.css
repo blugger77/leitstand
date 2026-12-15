@@ -1086,3 +1086,8 @@ body.ipam-hide-page .shell, body.ipam-hide-page #edit-toggle, body.ipam-hide-pag
 .ipam-row .mode-badge { margin-left: auto; }
 .mode-badge.err { background: color-mix(in srgb, #c48f86 30%, transparent); color: #e6c3bc; }
 .chip.sync-drift { --c: #c48f86; color: var(--c); border-color: color-mix(in srgb, var(--c) 40%, transparent); }
+/* Import-Vorschau */
+.import-part { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.12); }
+.import-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.import-map select { min-width: 170px; padding: 3px 8px; }
+.import-map td { vertical-align: middle; }

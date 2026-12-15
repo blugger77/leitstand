@@ -429,7 +429,23 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/addresses/bulk-delete', route(req => store.removeAddresses(body(req).ids)));
   router.put('/addresses/:id', route(req => withRes(store.updateAddress(req.params.id, body(req)), body(req))));
   router.delete('/addresses/:id', route(req => store.removeAddress(req.params.id)));
-  router.post('/import', route(req => store.importCsv(body(req).space_id, body(req).text)));
+  // Import: mehrere Teile (z. B. aus XML erst Netze, dann Adressen) in einer Aktion; Vorschau schreibt nichts
+  const importParts = b => (Array.isArray(b.parts) ? b.parts : [{ text: b.text, mapping: b.mapping }]).slice(0, 10);
+  router.post('/import/preview', read(req => {
+    const b = body(req);
+    needRead(req, acl.scopeOfSpace(b.space_id));
+    return { parts: importParts(b).map(p => store.importCsv(b.space_id, p.text, { dryRun: true, mapping: p.mapping || null })) };
+  }));
+  router.post('/import', route(req => {
+    const b = body(req);
+    const parts = importParts(b);
+    // zuerst eintragen: gibt der Aktion im Rückgängig-Verlauf ihren Namen
+    const sp = db.prepare('SELECT name FROM spaces WHERE id = ?').get(Number(b.space_id));
+    store.note('Import (CSV/XML)', `${sp?.name || ''}${parts.length > 1 ? ` · ${parts.length} Teile` : ''}`);
+    const res = parts.map(p => store.importCsv(b.space_id, p.text, { mapping: p.mapping || null }));
+    const sum = k => res.reduce((n, r) => n + (r[k] || 0), 0);
+    return { nets: sum('nets'), updated: sum('updated'), addresses: sum('addresses'), errors: res.flatMap(r => r.errors).slice(0, 25), parts: res };
+  }));
   router.get('/export', (req, res) => {
     const what = req.query.what === 'addresses' ? 'addresses' : 'nets';
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
