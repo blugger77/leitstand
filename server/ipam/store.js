@@ -592,26 +592,38 @@ export function createStore(db, hooks = {}) {
     });
   }
 
+  // Spaltennamen (klein, „_“/„-“ und CamelCase als Leerzeichen) → Felder; deckt auch CSV/XML aus EasyIP ab
   const COLUMNS = {
-    net: /^(subnet|netz|netzwerk|network|cidr|prefix ?list|ip ?subnet)$/,
-    mask: /^(mask|maske|netmask|netzmaske|subnet ?mask|prefix|präfix|cidr ?länge)$/,
-    name: /^(name|bezeichnung|netzname|title)$/,
-    description: /^(description|beschreibung|comment|kommentar|notiz|notes?)$/,
-    status: /^(status|type|typ|subnet ?type)$/,
-    vlan_id: /^(vlan|vlan ?id|vlan-id)$/,
-    vlan_name: /^(vlan ?name|vlan-name)$/,
+    net: /^(subnet|netz|netzwerk|network|cidr|prefix ?list|ip ?subnet|subnet ?address|network ?address|net ?address|subnet ?ip|subnet ?start)$/,
+    mask: /^(mask|maske|netmask|net ?mask|netzmaske|subnet ?mask|prefix|präfix|cidr ?länge|mask ?bits|bits|prefix ?length|subnet ?bits|cidr ?bits)$/,
+    name: /^(name|bezeichnung|netzname|title|subnet ?name|network ?name)$/,
+    description: /^(description|beschreibung|comment|comments|kommentar|notiz|notes?|remarks?)$/,
+    status: /^(status|type|typ|subnet ?type|ip ?status|address ?status|state)$/,
+    vlan_id: /^(vlan|vlan ?id|vlan ?number|vlan ?no)$/,
+    vlan_name: /^(vlan ?name)$/,
     location: /^(location|standort|interface|ort|site)$/,
-    gateway: /^(gateway|gw|router)$/,
-    address: /^(ip|ip ?address|ip-adresse|adresse|address|host ?ip)$/,
-    hostname: /^(hostname|host|dns ?name|fqdn)$/,
-    mac: /^(mac|mac ?address|mac-adresse)$/
+    gateway: /^(gateway|gw|router|default ?gateway)$/,
+    address: /^(ip|ip ?address|ipv4 ?address|ip ?adresse|adresse|address|host ?ip)$/,
+    hostname: /^(hostname|host ?name|host|dns ?name|fqdn|device ?name)$/,
+    mac: /^(mac|mac ?address|mac ?adresse|hw ?address|hardware ?address)$/
+  };
+  const normHead = h => String(h).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Status einer Adresse aus Fremdsystemen
+  const addrStatus = v => {
+    const x = String(v ?? '').toLowerCase().trim();
+    if (!x) return null;
+    if (/free|frei|available|unused|verfügbar/.test(x)) return 'free';
+    if (/reserv/.test(x)) return 'reserved';
+    if (/dhcp|dynam|lease/.test(x)) return 'dhcp';
+    if (/used|assign|belegt|static|statisch|in use|aktiv|active|online/.test(x)) return 'used';
+    return null;
   };
 
   function importCsv(spaceId, input) {
     const space = requireSpace(spaceId);
     const rows = parseTable(String(input || '').slice(0, 5 * 1024 * 1024));
     if (!rows.length) fail(T('Keine Daten'));
-    const head = rows[0].map(h => h.toLowerCase().replace(/[_]+/g, ' ').trim());
+    const head = rows[0].map(normHead);
     const col = {};
     head.forEach((hname, i) => {
       for (const [key, re] of Object.entries(COLUMNS)) if (col[key] === undefined && re.test(hname)) { col[key] = i; break; }
@@ -621,7 +633,8 @@ export function createStore(db, hooks = {}) {
     const hasHeader = Object.keys(col).length > 0;
     if (!hasHeader) Object.assign(col, { net: 0, name: 1, description: 2 });
     const data = hasHeader ? rows.slice(1) : rows;
-    const addressMode = col.net === undefined && col.address !== undefined;
+    // Adresslisten enthalten oft auch das Netz als Spalte: mit Hostname/MAC ist es eine Adressliste
+    const addressMode = col.address !== undefined && (col.net === undefined || col.hostname !== undefined || col.mac !== undefined);
     const result = { nets: 0, updated: 0, addresses: 0, errors: [] };
     const err = (row, msg) => { if (result.errors.length < 25) result.errors.push(`Zeile ${row}: ${msg}`); };
     const val = (r, key) => (col[key] !== undefined ? r[col[key]] ?? '' : undefined);
@@ -634,7 +647,9 @@ export function createStore(db, hooks = {}) {
             const ad = parseAddr(val(r, 'address') || '');
             if (!ad) return err(rowNo, 'keine gültige Adresse');
             const body = { hostname: val(r, 'hostname'), mac: val(r, 'mac'), description: val(r, 'description') };
-            for (const k of Object.keys(body)) if (body[k] === undefined) delete body[k];
+            for (const k of Object.keys(body)) if (body[k] === undefined || body[k] === '') delete body[k];
+            const st = addrStatus(val(r, 'status'));
+            if (st) body.status = st;
             const existing = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value));
             if (existing) updateAddress(existing.id, body);
             else createAddress({ ...body, space_id: space.id, address: fmt(ad.fam, ad.value) });

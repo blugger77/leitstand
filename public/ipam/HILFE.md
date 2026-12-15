@@ -39,7 +39,7 @@ Fast alles geht auf drei Wegen: über die **Knopfleiste oben**, per **Rechtsklic
 4. **Beschriften** – in der Tabelle rechts einfach auf Name, VLAN oder Standort klicken und tippen.
 5. **Adressen eintragen** – ein kleines Netz markieren, „Adressen hinzufügen“.
 
-Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (CSV)** herein.
+Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (CSV/XML)** herein.
 
 ## Mandanten und Bereiche
 
@@ -415,7 +415,7 @@ Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpf
 
 ## Daten: Import, Export, Protokoll
 
-- **Import (CSV)** – Datei wählen oder Tabelle einfügen. Erkannt werden u. a. die Spalten von EasyIP: Netz/Subnet, Maske/Prefix, Name, Description/Comment, Status/Type, VLAN, VLAN-Name, Location/Standort, Gateway sowie IP-Adresse, Hostname und MAC für Adressen. Vorhandene Netze werden aktualisiert.
+- **Import (CSV/XML)** – Ziel ist der gewählte Bereich (Mandant / Bereich). Datei wählen oder Tabelle einfügen. Erkannt werden u. a. die Spalten von EasyIP: Netz/Subnet bzw. SubnetAddress, Maske/Prefix/MaskBits (auch 255.255.255.0), Name, Description/Comment, Status/Type, VLAN, VLAN-Name, Location/Standort, Gateway sowie IP-Adresse, Hostname, MAC und Status für Adressen. Bei **XML** sucht der Browser die wiederkehrenden Einträge (z. B. `<Subnet>`, `<Address>`) und macht aus Attributen und Unterelementen Spalten; du wählst, welche Einträge importiert werden – erst die Netze, dann die Adressen. Vorhandene Netze und Adressen werden aktualisiert; der Import ist eine Aktion und lässt sich rückgängig machen.
 - **Export** – Netze oder Adressen als CSV, für einen Bereich oder alles.
 - **Protokoll** – wann was geändert wurde.
 

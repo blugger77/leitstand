@@ -39,7 +39,7 @@ Almost everything works in three ways: via the **toolbar at the top**, via **rig
 4. **Label** – in the table on the right simply click on name, VLAN or location and type.
 5. **Add addresses** – select a small network, “Add addresses”.
 
-Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV)**.
+Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)**.
 
 ## Tenants and spaces
 
@@ -410,7 +410,7 @@ Without write permission, "read only" appears next to the tenant at the top and 
 
 ## Data: import, export, log
 
-- **Import (CSV)** – choose a file or paste a table. Recognised are e.g. the EasyIP columns: Subnet, Mask/Prefix, Name, Description/Comment, Status/Type, VLAN, VLAN name, Location, Gateway as well as IP address, hostname and MAC for addresses. Existing networks are updated.
+- **Import (CSV/XML)** – the target is the selected space (tenant / space). Choose a file or paste a table. Recognised columns include EasyIP's: network/Subnet or SubnetAddress, mask/prefix/MaskBits (also 255.255.255.0), name, description/comment, status/type, VLAN, VLAN name, location, gateway, plus IP address, hostname, MAC and status for addresses. For **XML** the browser finds the repeating entries (e.g. `<Subnet>`, `<Address>`) and turns attributes and child elements into columns; you choose which entries to import – networks first, then addresses. Existing networks and addresses are updated; the import is one action and can be undone.
 - **Export** – networks or addresses as CSV, for one space or everything.
 - **Log** – what was changed when.
 

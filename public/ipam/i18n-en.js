@@ -1752,5 +1752,13 @@ export default {
   ' · verglichen {0}': ' · compared {0}',
   'weicht ab': 'differs',
   '{0} offene Abweichungen zwischen Netzplan und DHCP-Server': '{0} open differences between network plan and DHCP server',
-  '„DNS (aufgelöst)“ zeigt den vollen Reverse-Namen – beim Prüfen vom DNS-Server des Containers, bei der DNS-Integration von deren DNS-Servern. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“ und Vorrang).': '“DNS (resolved)” shows the full reverse name – when checking from the container\'s DNS server, with the DNS integration from its DNS servers. The hostname is filled by the DNS integration in the sync (with “strip domain” and precedence).'
+  '„DNS (aufgelöst)“ zeigt den vollen Reverse-Namen – beim Prüfen vom DNS-Server des Containers, bei der DNS-Integration von deren DNS-Servern. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“ und Vorrang).': '“DNS (resolved)” shows the full reverse name – when checking from the container\'s DNS server, with the DNS integration from its DNS servers. The hostname is filled by the DNS integration in the sync (with “strip domain” and precedence).',
+  'In der XML-Datei wurden keine Einträge gefunden.': 'No entries were found in the XML file.',
+  '<{0}> – {1} Einträge, Felder: {2}': '<{0}> – {1} entries, fields: {2}',
+  'XML erkannt – welche Einträge importieren?': 'XML detected – which entries to import?',
+  'Netze und Adressen nacheinander importieren: erst die Netz-Einträge, dann (Datei erneut wählen) die Adress-Einträge. Unten stehen die umgewandelten Daten – sie lassen sich vor dem Import noch anpassen.': 'Import networks and addresses one after the other: first the network entries, then (choose the file again) the address entries. The converted data is shown below – it can still be adjusted before importing.',
+  'Import (CSV/XML)': 'Import (CSV/XML)',
+  'In Bereich (Mandant / Bereich)': 'Into space (tenant / space)',
+  'CSV- oder XML-Datei wählen …': 'Choose CSV or XML file …',
+  'Import (CSV/XML) …': 'Import (CSV/XML) …'
 };

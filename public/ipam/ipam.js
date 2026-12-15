@@ -1361,7 +1361,7 @@ function createView(host, opts) {
       a.remove();
     };
     menuAt(anchor, [
-      { label: t('Import (CSV) …'), icon: 'mdi-tray-arrow-down', on: viewWritable() || Object.values(acc().tenants).some(r => r !== 'ro'), run: () => importDialog() },
+      { label: t('Import (CSV/XML) …'), icon: 'mdi-tray-arrow-down', on: viewWritable() || Object.values(acc().tenants).some(r => r !== 'ro'), run: () => importDialog() },
       { sep: true },
       space ? { label: t('Export Netze „{0}“', space.name), icon: 'mdi-file-delimited-outline', run: () => dl('nets', space) } : null,
       space ? { label: t('Export Adressen „{0}“', space.name), icon: 'mdi-file-delimited-outline', run: () => dl('addresses', space) } : null,
@@ -3843,26 +3843,91 @@ function createView(host, opts) {
 
   // ---------- Import / Export / Protokoll ----------
 
+  // XML (z. B. Export aus EasyIP) in eine Tabelle umwandeln: wiederkehrende Einträge finden, Attribute und
+  // einfache Unterelemente werden Spalten. Läuft im Browser; danach dieselbe Erkennung wie bei CSV.
+  function xmlSets(text) {
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.querySelector('parsererror')) throw new Error(t('Keine gültige XML-Datei'));
+    const groups = new Map();
+    // einfaches Feld = Element ohne Unterelemente und ohne Attribute (sonst ist es selbst ein Eintrag)
+    const leafText = el => (el.children.length || el.attributes.length ? null : el.textContent.trim());
+    const walk = el => {
+      for (const c of el.children) {
+        const fields = {};
+        for (const a of c.attributes) fields[a.name] = a.value;
+        let leaves = 0; // Unterelemente ohne eigene Kinder
+        for (const k of c.children) {
+          const v = leafText(k);
+          if (v !== null) { fields[k.tagName] = v; leaves++; }
+        }
+        // Eintrag = Element mit mehreren Feldern (Attribute oder einfache Unterelemente)
+        if (Object.keys(fields).length >= 2) {
+          const g = groups.get(c.tagName) || { tag: c.tagName, rows: [], cols: new Set() };
+          Object.keys(fields).forEach(k => g.cols.add(k));
+          g.rows.push(fields);
+          groups.set(c.tagName, g);
+        }
+        // verschachtelte Einträge (z. B. Adressen innerhalb eines Netzes) ebenfalls finden
+        if (c.children.length > leaves) walk(c);
+      }
+    };
+    walk(doc.documentElement);
+    const ipLike = /^\d{1,3}(\.\d{1,3}){3}(\/\d+)?$|:/;
+    return [...groups.values()].filter(g => g.rows.length >= 1).map(g => {
+      const cols = [...g.cols];
+      const hasIp = cols.some(c => g.rows.slice(0, 20).some(r => ipLike.test(String(r[c] || ''))));
+      const isNet = cols.some(c => /mask|subnet|prefix|cidr|network/i.test(c));
+      return { tag: g.tag, count: g.rows.length, cols, rows: g.rows, hasIp, isNet };
+    }).sort((a, b) => (b.hasIp - a.hasIp) || (b.isNet - a.isNet) || b.count - a.count);
+  }
+  const toCsv = set => {
+    const cell = v => { const x = String(v ?? ''); return /[;"\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+    return [set.cols.map(cell).join(';'), ...set.rows.map(r => set.cols.map(c => cell(r[c])).join(';'))].join('\n');
+  };
+
   function importDialog() {
     const current = resolve(sel);
-    const spaceSel = selectEl(model.spaces.map(s => [String(s.id), s.name]), String((current?.kind === 'space' ? current : current?.space)?.id || model.spaces[0]?.id));
+    const spaceSel = selectEl(model.spaces.filter(s => !s.is_template && writable(s)).map(s => [String(s.id), s.tenant ? `${s.tenant.name} / ${s.name}` : s.name]), String((current?.kind === 'space' ? current : current?.space)?.id || model.spaces[0]?.id));
     const area = h('textarea', { class: 'mono', rows: 10, placeholder: t('Netz;Name;Beschreibung;Status;VLAN-ID …') });
+    const xmlBox = h('div', {});
+    // XML: Auswahl der Einträge, Vorschau als Tabelle
+    const showXml = text => {
+      let sets;
+      try { sets = xmlSets(text); } catch (err) { xmlBox.replaceChildren(h('div', { class: 'kv-error' }, err.message)); return; }
+      if (!sets.length) { xmlBox.replaceChildren(h('div', { class: 'kv-error' }, t('In der XML-Datei wurden keine Einträge gefunden.'))); return; }
+      const pick = selectEl(sets.map((x, i) => [String(i), t('<{0}> – {1} Einträge, Felder: {2}', x.tag, x.count, x.cols.slice(0, 8).join(', ') + (x.cols.length > 8 ? ' …' : ''))]), '0');
+      const apply = () => { area.value = toCsv(sets[Number(pick.value)]); };
+      pick.addEventListener('change', apply);
+      apply();
+      xmlBox.replaceChildren(field(t('XML erkannt – welche Einträge importieren?'), pick,
+        t('Netze und Adressen nacheinander importieren: erst die Netz-Einträge, dann (Datei erneut wählen) die Adress-Einträge. Unten stehen die umgewandelten Daten – sie lassen sich vor dem Import noch anpassen.')));
+    };
     const file = h('input', {
-      type: 'file', accept: '.csv,.txt,.tsv', hidden: true,
-      onchange: async () => { const f = file.files[0]; if (f) area.value = await f.text(); }
+      type: 'file', accept: '.csv,.txt,.tsv,.xml', hidden: true,
+      onchange: async () => {
+        const f = file.files[0];
+        if (!f) return;
+        const text = await f.text();
+        xmlBox.replaceChildren();
+        if (/^\s*(<\?xml|<[A-Za-z])/.test(text)) showXml(text);
+        else area.value = text;
+        file.value = '';
+      }
     });
     const result = h('div', {});
     const save = async () => {
       if (!area.value.trim()) return toast(t('Bitte Daten einfügen oder Datei wählen'), 'error');
+      if (/^\s*</.test(area.value)) { showXml(area.value); return; }
       const r = await act(() => api('POST', `${API}/import`, { space_id: Number(spaceSel.value), text: area.value }),
         x => t('Import: {0} neu, {1} aktualisiert{2}', x.nets, x.updated, x.addresses ? t(', {0} Adressen', x.addresses) : ''), { type: 'space', id: Number(spaceSel.value) });
       if (r?.errors?.length) result.replaceChildren(h('div', { class: 'kv-error' }, r.errors.map(e => h('div', {}, e))));
       else if (r) modal.close();
     };
     const modal = openModal({
-      title: t('Import (CSV)'), wide: true,
+      title: t('Import (CSV/XML)'), wide: true,
       body: h('div', {},
-        h('div', { class: 'ipam-two' }, field(t('In Bereich'), spaceSel), field(t('Datei'), h('button', { class: 'btn', onclick: () => file.click() }, t('CSV-Datei wählen …')))), file,
+        h('div', { class: 'ipam-two' }, field(t('In Bereich (Mandant / Bereich)'), spaceSel), field(t('Datei'), h('button', { class: 'btn', onclick: () => file.click() }, t('CSV- oder XML-Datei wählen …')))), file,
+        xmlBox,
         field(t('Daten'), area, t('Erste Zeile mit Spaltennamen. Erkannt werden u. a. Subnet/Netz, Subnet Mask/Maske/Präfix, Name, Comment/Beschreibung, Subnet Type/Status, VLAN ID, VLAN Name, Standort/Interface, Gateway – also auch der CSV-Export aus EasyIP. Adresslisten: IP Address, Hostname, MAC. Vorhandene Netze werden aktualisiert.')),
         result)
     });
