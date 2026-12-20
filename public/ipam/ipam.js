@@ -3213,6 +3213,8 @@ function createView(host, opts) {
       h('div', { class: 'map-legend small' }, parts.map(([k, l, n]) => h('span', { class: 'lg' },
         h('span', { class: `cell a-${k}` }), h('span', {}, l), h('strong', {}, `${pctOf(n, st.total).toLocaleString(locale())} %`), h('span', { class: 'muted' }, `(${num(n)})`))),
         scopeOfNet(node) ? h('span', { class: 'lg' }, h('span', { class: 'cell pool' }), h('span', {}, t('DHCP-Pool'))) : null,
+        node.fam.v === 4 && node.size > 16n && node.size <= 1024n && showMap ? h('span', { class: 'lg', title: t('Netz- bzw. Broadcast-Adresse eines /28-Blocks, falls man das Netz weiter aufteilt – Details beim Darüberfahren') },
+          h('span', { class: 'map-block lg-blk' }, h('span', { class: 'cell blk-net' }), h('span', { class: 'cell blk-bc' })), h('span', {}, t('Netz/Broadcast je /28'))) : null,
         edgesReserved(node) ? null : h('span', { class: 'muted' }, node.prefix >= 31 ? t('alle Adressen nutzbar (/31, /32)') : t('inkl. Netz- und Broadcast-Adresse'))));
   }
 
@@ -3230,14 +3232,28 @@ function createView(host, opts) {
     const hr = hostRange(node);
     const cells = [];
     const sc = scopeOfNet(node);
+    // Logische Teilblöcke innerhalb des Netzes: /28 (Block im Raster) und /26 – nur wenn kleiner als das Netz selbst
+    const total0 = Number(node.size);
+    const SUBS = [16, 64].filter(n => n < total0).map(n => ({ n: BigInt(n), prefix: 32 - Math.log2(n) }));
+    const last8 = v => `.${Number(v & 255n)}`;
+    const subInfo = v => SUBS.map(({ n, prefix }) => {
+      const start = node.n + ((v - node.n) / n) * n;
+      const end = start + n - 1n;
+      const role = v === start ? t('wäre hier die Netzadresse') : v === end ? t('wäre hier die Broadcast-Adresse') : t('Host-Adresse');
+      return t('/{0}-Block {1}/{0}: Netz {2} · Broadcast {3} · Hosts {4}–{5} → {6}', prefix, fmtV4(start), last8(start), last8(end), last8(start + 1n), last8(end - 1n), role);
+    });
     for (let v = node.n; v <= node.last; v++) {
       const a = byValue.get(v);
       const edge = v < hr.first || v > hr.last;
       const pool = sc && poolHas(sc, v);
-      const cls = ['cell', a ? `a-${a.status}` : '', edge && !a ? 'edge' : '', v === gw ? 'gw' : '', pool ? 'pool' : '', a?.dhcp_res ? 'res' : ''].filter(Boolean).join(' ');
+      // Netz-/Broadcast-Adresse eines /28-Blocks dezent markieren (die des ganzen Netzes sind ohnehin „edge“)
+      const off = Number(v - node.n) % 16;
+      const blk = SUBS.length && !edge ? (off === 0 ? 'blk-net' : off === 15 ? 'blk-bc' : '') : '';
+      const cls = ['cell', a ? `a-${a.status}` : '', edge && !a ? 'edge' : '', v === gw ? 'gw' : '', pool ? 'pool' : '', a?.dhcp_res ? 'res' : '', blk].filter(Boolean).join(' ');
       const edgeText = v === node.n ? t('Netzadresse') : v === node.last && node.prefix < 31 ? t('Broadcast') : '';
       const title = `${fmtV4(v)}${a?.hostname ? ` · ${a.hostname}` : ''}${a ? ` · ${ADDR_STATUS[a.status]}` : ''}${edgeText ? ` · ${edgeText}` : ''}${v === gw ? t(' · Gateway') : ''}${pool ? t(' · DHCP-Pool') : ''}${a?.dhcp_res ? t(' · DHCP-Reservierung') : ''}${edge && !a ? t(' – nicht nutzbar, Klick zum Freischalten') : ''}`;
-      cells.push({ v, el: h('span', { class: cls, title, onclick: edge && !a ? () => enableEdges(node) : () => addressDialog(node, a, a ? null : fmtV4(v)) }) });
+      const fullTitle = SUBS.length ? `${title}\n${subInfo(v).join('\n')}` : title;
+      cells.push({ v, el: h('span', { class: cls, title: fullTitle, onclick: edge && !a ? () => enableEdges(node) : () => addressDialog(node, a, a ? null : fmtV4(v)) }) });
     }
     // Raster nach logischen Blöcken: je /28 (16 Adressen) ein Block, größere Lücke an /26-Grenzen (64).
     // Kästchen je Zeile: größte Zweierpotenz, bei der die Kästchen noch gut klickbar sind – die Breite wird ganz genutzt.

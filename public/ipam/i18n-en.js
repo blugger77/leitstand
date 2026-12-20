@@ -1957,5 +1957,11 @@ export default {
   'Standorte im Baum anzeigen': 'Show locations in the tree',
   'IPv6 im Baum anzeigen': 'Show IPv6 in the tree',
   'ausgeblendet bleiben die IPv6-Netze erhalten, nur ihr Ast im Baum entfällt': 'when hidden, the IPv6 networks are kept, only their branch in the tree is left out',
-  'Andere Äste zuklappen': 'Collapse other branches'
+  'Andere Äste zuklappen': 'Collapse other branches',
+  'wäre hier die Netzadresse': 'would be the network address here',
+  'wäre hier die Broadcast-Adresse': 'would be the broadcast address here',
+  'Host-Adresse': 'host address',
+  '/{0}-Block {1}/{0}: Netz {2} · Broadcast {3} · Hosts {4}–{5} → {6}': '/{0} block {1}/{0}: network {2} · broadcast {3} · hosts {4}–{5} → {6}',
+  'Netz- bzw. Broadcast-Adresse eines /28-Blocks, falls man das Netz weiter aufteilt – Details beim Darüberfahren': 'Network or broadcast address of a /28 block, if the network were split further – details on hover',
+  'Netz/Broadcast je /28': 'Network/broadcast per /28'
 };

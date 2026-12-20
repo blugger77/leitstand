@@ -1251,3 +1251,11 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .map-block { flex: 1; display: grid; gap: 2px; min-width: 0; }
 .map-block.big-gap { margin-left: 8px; }
 .map-block .cell { width: auto; height: auto; aspect-ratio: 1; min-height: 9px; border-radius: 3px; }
+/* Netz-/Broadcast-Adresse eines /28-Blocks: kleine Ecke oben links bzw. unten rechts */
+.map-block .cell { position: relative; }
+.map-block .cell.blk-net::before, .map-block .cell.blk-bc::before { content: ''; position: absolute; width: 0; height: 0; border-style: solid; opacity: 0.75; pointer-events: none; }
+.map-block .cell.blk-net::before { top: 0; left: 0; border-width: 5px 5px 0 0; border-color: var(--muted) transparent transparent transparent; }
+.map-block .cell.blk-bc::before { bottom: 0; right: 0; border-width: 0 0 5px 5px; border-color: transparent transparent var(--muted) transparent; }
+.map-legend .cell.blk-net, .map-legend .cell.blk-bc { position: relative; }
+.map-legend .lg-blk { display: inline-flex; gap: 2px; flex: none; }
+.map-legend .lg-blk .cell { width: 12px; height: 12px; margin: 0; border: 1px solid var(--line); border-radius: 3px; }
