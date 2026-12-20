@@ -3327,7 +3327,7 @@ function createView(host, opts) {
         const blocks = [];
         for (let j = i; j < Math.min(i + cols, total); j += BLOCK) {
           const big = j > i && (j - i) % 64 === 0;
-          blocks.push(h('div', { class: `map-block${big ? ' big-gap' : ''}`, style: { gridTemplateColumns: `repeat(${BLOCK}, 1fr)` }, title: `${fmtV4(cells[j].v)}/${node.fam.bits - Math.log2(BLOCK)}` },
+          blocks.push(h('div', { class: `map-block${big ? ' big-gap' : ''}`, style: { gridTemplateColumns: `repeat(${BLOCK}, 1fr)` } },
             cells.slice(j, j + BLOCK).map(c => c.el)));
         }
         rows.push(h('div', { class: 'map-row' }, h('span', { class: 'map-label mono' }, label(cells[i].v)), h('div', { class: 'map-blocks' }, blocks)));
