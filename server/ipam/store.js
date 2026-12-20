@@ -814,7 +814,9 @@ export function createStore(db, hooks = {}) {
     const cfs = extras.fields().filter(f => (f.target === kindTbl || f.target === 'both') && (holder === undefined || tenancy.compatible(holder, f.tenant_id ?? null)));
     const result = {
       nets: 0, updated: 0, addresses: 0, addrNew: 0, addrUpdated: 0, skipped: 0, errors: [], columns, kind: kindTbl, rows: data.length,
-      customFields: cfs.map(f => ({ key: f.key, name: f.name })), missing: { zone: [], vrf: [], location: [] }, newFields: []
+      customFields: cfs.map(f => ({ key: f.key, name: f.name })),
+      // autarker Mandant: neue eigene Felder müssen beim Mandanten liegen, globale sieht er nicht
+      fieldTenant: holder && tenancy.isAutark(holder) ? holder : null, missing: { zone: [], vrf: [], location: [] }, newFields: []
     };
     const err = (row, msg) => { if (result.errors.length < 25) result.errors.push(`Zeile ${row}: ${msg}`); };
     result.warnings = [];

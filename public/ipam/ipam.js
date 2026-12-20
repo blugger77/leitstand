@@ -4000,7 +4000,7 @@ function createView(host, opts) {
 
   // Eigenes Feld direkt beim Import anlegen: Name aus dem Spaltenkopf, Typ aus den Werten geraten,
   // Auswahlwerte vorgeschlagen; sichtbar oder nur einblendbar, vererbbar (Netze). Das Feld wird sofort angelegt.
-  function newFieldDialog(c, kind, done) {
+  function newFieldDialog(c, kind, done, tenantId = null) {
     const vals = (c.values || []).map(x => x.v).filter(v => v && !/^(none|-|n\/a|null|undefined)$/i.test(v));
     const all = re => vals.length > 0 && vals.every(v => re.test(v));
     const guess = all(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/) ? 'datetime' : all(/^\d{4}-\d{2}-\d{2}$/) ? 'date'
@@ -4024,7 +4024,7 @@ function createView(host, opts) {
         h('div', { class: 'help' }, t('Das Feld wird sofort angelegt und gilt für {0}. Bearbeiten und Löschen unter „Attribute“.', kind === 'nets' ? t('Netze') : t('Adressen')))),
       footer: footer(box, t('Anlegen'), async () => {
         try {
-          const f = await api('POST', `${API}/fields`, { name: name.value, type: type.value, options: options.value, target: kind, inherit: inherit.checked, visible: visible.checked });
+          const f = await api('POST', `${API}/fields`, { name: name.value, type: type.value, options: options.value, target: kind, inherit: inherit.checked, visible: visible.checked, ...(tenantId ? { tenant_id: tenantId } : {}) });
           m.close();
           await reload();
           done(f.key);
@@ -4296,7 +4296,7 @@ function createView(host, opts) {
         if (part.kindFilter && kind !== part.kindFilter) continue;
         const sel = targetSelect(m0.cols[c.index] ?? c.field);
         sel.addEventListener('change', () => {
-          if (sel.value === 'new') { sel.value = m0.cols[c.index] ?? c.field ?? ''; return newFieldDialog(c, res.kind, key => setField(c.index, `cf:${key}`)); }
+          if (sel.value === 'new') { sel.value = m0.cols[c.index] ?? c.field ?? ''; return newFieldDialog(c, res.kind, key => setField(c.index, `cf:${key}`), res.fieldTenant); }
           setField(c.index, sel.value);
         });
         part.openVals = part.openVals || new Set(c.values?.some(x => x.bad) ? [c.index] : []);
