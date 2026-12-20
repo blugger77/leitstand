@@ -2157,10 +2157,11 @@ function createView(host, opts) {
   // Gemerkte Spaltenbreiten je Tabellenart: beim Wechsel zwischen Netzen bleiben die Spalten so breit wie zuletzt
   // und werden nur breiter, wenn der Inhalt nicht hineinpasst („Spalten anpassen → Zurücksetzen“ vergisst sie)
   const COLW_KEY = 'leitstand.ipam.colw';
+  const MAX_AUTO_W = 420; // gemerkte Mindestbreite je Spalte höchstens so breit – längerer Inhalt darf die Spalte trotzdem breiter machen
   function stableWidths(kind, next) {
     let all;
     try { all = JSON.parse(localStorage.getItem(COLW_KEY) || '{}') || {}; } catch { all = {}; }
-    if (next === undefined) return all[kind] || {};
+    if (next === undefined) return Object.fromEntries(Object.entries(all[kind] || {}).map(([k, w]) => [k, Math.min(Number(w) || 0, MAX_AUTO_W)]));
     if (next === null) delete all[kind]; else all[kind] = next;
     try { localStorage.setItem(COLW_KEY, JSON.stringify(all)); } catch { /* egal */ }
     return next;
@@ -2661,7 +2662,7 @@ function createView(host, opts) {
         // nur wachsen lassen (der Inhalt eines anderen Netzes passt dann auch hinein); von Hand gesetzte Breiten nicht
         const rem = stableWidths(kind);
         let grew = false;
-        for (const c of vcols) if (!manual[c.col] && !c.stub && (view.widths[c.col] || 0) > (rem[c.col] || 0)) { rem[c.col] = view.widths[c.col]; grew = true; }
+        for (const c of vcols) if (!manual[c.col] && !c.stub && Math.min(view.widths[c.col] || 0, MAX_AUTO_W) > (rem[c.col] || 0)) { rem[c.col] = Math.min(view.widths[c.col], MAX_AUTO_W); grew = true; }
         if (grew) stableWidths(kind, rem);
       };
       if (!anyFilter && !fixW && shown.length) { if (body.isConnected) measure(); else requestAnimationFrame(measure); }
@@ -3427,7 +3428,7 @@ function createView(host, opts) {
       let active = 0;
       const pick = v => {
         close();
-        s.fill?.();
+        // nicht die ganze Liste ins Feld laden – das <select> wäre sonst so breit wie der längste Eintrag
         if (![...s.options].some(o => o.value === v)) s.append(h('option', { value: v }, opts.find(o => o[0] === v)?.[1] || v));
         if (s.value !== v) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }
         s.focus({ preventScroll: true });
@@ -3517,10 +3518,9 @@ function createView(host, opts) {
       s.replaceChildren(...options.map(([a, l]) => h('option', { value: a }, l)));
       s.value = keep;
     };
-    for (const ev of ['focus', 'touchstart']) s.addEventListener(ev, s.fill, { passive: true });
-    // lange Listen: Aufklappfeld mit Suche (füllt die Optionen erst beim Auswählen)
+    // lange Listen: Aufklappfeld mit Suche – das Feld selbst behält nur den gewählten Eintrag
     if (options.length >= SEARCH_MIN) searchableSelect(s, () => options);
-    else for (const ev of ['mousedown', 'keydown']) s.addEventListener(ev, s.fill, { passive: true });
+    else for (const ev of ['mousedown', 'keydown', 'focus', 'touchstart']) s.addEventListener(ev, s.fill, { passive: true });
     return s;
   }
   const statusSeg = (value, labels = NET_STATUS) => {
