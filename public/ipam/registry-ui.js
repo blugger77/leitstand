@@ -19,7 +19,7 @@ const asdot = asn => (asn > 65535 ? `${Math.floor(asn / 65536)}.${asn % 65536}` 
 
 export function createRegistryUI(ctx) {
   const { h, api, toast, openModal, confirmDialog, icon, copyText, API, REG_STATUS, REG_STATUS_CLASS,
-    act, gridTable, editCell, statusCell, footer, field, input, selectEl, showMenu, goToNet, goToSpace, customizeColumns, inherited,
+    act, gridTable, editCell, statusCell, footer, field, input, selectEl, lazySelect, showMenu, goToNet, goToSpace, customizeColumns, inherited,
     effLocation, refName, refOptions, zoneDot, visibleTenant, viewTenantId, tenantOptions, tenantNameOf, fits, tenantCell } = ctx;
   const model = () => ctx.model();
   const load = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
@@ -135,6 +135,8 @@ export function createRegistryUI(ctx) {
   // Wo ist eine VLAN-Gruppe / ein ASN direkt zugeordnet (Bereiche und Netze; Unternetze erben)?
   // Standorte: auch Mehrfach-Zuordnungen; VLAN-Gruppe/ASN/AD-Site: auch über Standorte
   function assignedTo(key, id) {
+    // Standorte: aus dem gemeinsamen Index (einmal je Datenstand statt je Zeile über alle Netze)
+    if (key === 'location_id') { const idx = ctx.netIndex(); return idx.loc.get(id) || idx.empty; }
     const tplSpaces = ctx.templateSpaceIds();
     const real = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id) && ctx.spaceVisible(n.space));
     const spaces = model().spaces.filter(sp => sp[key] === id && ctx.spaceVisible(sp));
@@ -150,18 +152,83 @@ export function createRegistryUI(ctx) {
     const total = real.filter(n => inherited(n, key).id === id).length;
     return { spaces, nets, addrs: [], locations, total };
   }
-  const assignedChips = ({ spaces, nets, addrs = [], locations = [] }) => [
-    ...locations.map(l => h('span', { class: 'chip', title: t('über den Standort') }, t('Standort {0}', l.name))),
-    ...addrs.slice(0, 10).map(a => h('button', { class: 'chip net-chip', title: t('Adresse (z. B. Anycast)'), onclick: e => { e.stopPropagation(); const n = [...model().nets.values()].filter(x => x.space === a.space && x.family === a.family && x.n <= a.v && x.last >= a.v).sort((x, y) => y.prefix - x.prefix)[0]; if (n) goToNet(n); } }, a.address)),
-    ...spaces.map(sp => h('button', { class: 'chip net-chip', title: t('Bereich öffnen'), onclick: e => { e.stopPropagation(); goToSpace(sp); } }, t('Bereich {0}', sp.name))),
-    ...nets.slice(0, 30).map(n => h('button', { class: 'chip net-chip', title: `${n.space.name}${n.name ? ` · ${n.name}` : ''}`, onclick: e => { e.stopPropagation(); goToNet(n); } }, `${n.network}/${n.prefix}`)),
-    nets.length > 30 ? h('span', { class: 'muted small' }, `+${nets.length - 30}`) : null];
+  // Zugeordnete Netze: die ersten n als Chips, der Rest über „+ weitere“ in einer durchsuchbaren Liste
+  const netChip = n => h('button', { class: 'chip net-chip', title: `${n.space.name}${n.name ? ` · ${n.name}` : ''}`, onclick: e => { e.stopPropagation(); goToNet(n); } }, `${n.network}/${n.prefix}`);
+  const moreBtn = (count, title, nets, addrs = []) => h('button', {
+    class: 'chip more-chip', title: t('Alle zugeordneten Netze anzeigen, durchsuchen und filtern'),
+    onclick: e => { e.stopPropagation(); netListDialog(title, nets, addrs); }
+  }, t('+ {0} weitere', count));
+  const assignedChips = ({ spaces, nets, addrs = [], locations = [] }, title = t('Zugeordnete Netze')) => {
+    const lim = ctx.chipLimit();
+    const shownAddrs = addrs.slice(0, Math.max(0, lim - nets.length));
+    const rest = Math.max(0, nets.length - lim) + (addrs.length - shownAddrs.length);
+    return [
+      ...locations.map(l => h('span', { class: 'chip', title: t('über den Standort') }, t('Standort {0}', l.name))),
+      ...spaces.map(sp => h('button', { class: 'chip net-chip', title: t('Bereich öffnen'), onclick: e => { e.stopPropagation(); goToSpace(sp); } }, t('Bereich {0}', sp.name))),
+      ...nets.slice(0, lim).map(netChip),
+      ...shownAddrs.map(a => h('button', { class: 'chip net-chip', title: t('Adresse (z. B. Anycast)'), onclick: e => { e.stopPropagation(); const n = [...model().nets.values()].filter(x => x.space === a.space && x.family === a.family && x.n <= a.v && x.last >= a.v).sort((x, y) => y.prefix - x.prefix)[0]; if (n) goToNet(n); } }, a.address)),
+      rest ? moreBtn(rest, title, nets, addrs) : (nets.length > 1 ? h('button', { class: 'icon-btn tiny-btn', title: t('Als Liste anzeigen'), onclick: e => { e.stopPropagation(); netListDialog(title, nets, addrs); } }, icon('mdi-format-list-bulleted', '', 'sm')) : null)];
+  };
 
+  // Netze einer Zone / eines Standorts … als Liste: suchen, nach Bereich/Status filtern, sortieren, hinspringen
+  function netListDialog(title, nets, addrs = []) {
+    const NS = ctx.NET_STATUS;
+    const zoneName = n => model().zones.get(n.zone_id)?.name || '';
+    const vlanOf = n => [n.vlan_id ?? '', n.vlan_name || ''].filter(x => x !== '').join(' ');
+    const rowsAll = nets.map(n => ({
+      n, net: `${n.network}/${n.prefix}`, name: n.name || '', space: n.space?.name || '', loc: ctx.locFull(n), zone: zoneName(n), vlan: vlanOf(n),
+      status: NS[n.status] || n.status || '', desc: n.description || ''
+    }));
+    for (const a of addrs) rowsAll.push({ a, net: a.address, name: a.hostname || a.name || '', space: a.space?.name || '', loc: ctx.locFull(a), zone: '', vlan: '', status: '', desc: a.description || '' });
+    rowsAll.forEach(r => { r.hay = [r.net, r.name, r.space, r.loc, r.zone, r.vlan, r.status, r.desc, ...Object.values(r.n?.cf || {})].join(' ').toLowerCase(); });
+    const COLS = [['net', t('Netz')], ['name', t('Name')], ['space', t('Bereich')], ['loc', t('Standort')], ['zone', t('Zone')], ['vlan', 'VLAN'], ['status', t('Status')], ['desc', t('Beschreibung')]]
+      .filter(([k]) => rowsAll.some(r => r[k]));
+    const spaces = [...new Set(rowsAll.map(r => r.space))].sort();
+    const q = input('', { type: 'search', placeholder: t('Suchen (Netz, Name, Standort, VLAN, Beschreibung …)'), class: 'grid-filter' });
+    const spaceSel = selectEl([['', t('Alle Bereiche')], ...spaces.map(x => [x, x])], '');
+    const statSel = selectEl([['', t('Alle Status')], ...Object.keys(NS).map(k => [NS[k], NS[k]])], '');
+    const info = h('span', { class: 'muted small' });
+    const tbody = h('tbody');
+    const head = h('tr');
+    let sort = { k: null, dir: 1 };
+    let limit = 300;
+    const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const cmpNet = (a, b) => { const x = a.n || a.a; const y = b.n || b.a; return (x.space_id - y.space_id) || (x.family - y.family) || ((x.n ?? x.v) < (y.n ?? y.v) ? -1 : (x.n ?? x.v) > (y.n ?? y.v) ? 1 : (x.prefix || 0) - (y.prefix || 0)); };
+    const paint = () => {
+      const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      let list = rowsAll.filter(r => (!spaceSel.value || r.space === spaceSel.value) && (!statSel.value || r.status === statSel.value) && words.every(w => r.hay.includes(w)));
+      list = list.sort((a, b) => (sort.k && sort.k !== 'net' ? coll.compare(a[sort.k], b[sort.k]) * sort.dir || cmpNet(a, b) : cmpNet(a, b) * sort.dir));
+      info.textContent = list.length === rowsAll.length ? t('{0} Einträge', rowsAll.length) : t('{0} von {1}', list.length, rowsAll.length);
+      head.replaceChildren(...COLS.map(([k, label]) => h('th', {
+        class: `sortable${sort.k === k ? ' sorted' : ''}`, onclick: () => { sort = sort.k === k ? { k, dir: -sort.dir } : { k, dir: 1 }; paint(); }
+      }, label, sort.k === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : '')));
+      tbody.replaceChildren(...list.slice(0, limit).map(r => h('tr', {
+        class: 'row clickable', title: t('Im Netzplan öffnen'),
+        onclick: () => { modal.close(); if (r.n) goToNet(r.n); else { const n = [...model().nets.values()].filter(x => x.space === r.a.space && x.family === r.a.family && x.n <= r.a.v && x.last >= r.a.v).sort((x, y) => y.prefix - x.prefix)[0]; if (n) goToNet(n); } }
+      }, COLS.map(([k]) => h('td', { class: k === 'net' ? 'mono' : k === 'desc' ? 'muted ellip' : '', title: k === 'desc' ? r.desc : '' }, r[k])))),
+      list.length ? '' : h('tr', {}, h('td', { colspan: COLS.length, class: 'center muted' }, t('Keine Treffer.'))),
+      list.length > limit ? h('tr', {}, h('td', { colspan: COLS.length, class: 'center' },
+        h('button', { class: 'btn small-btn', onclick: () => { limit += 300; paint(); } }, t('Weitere {0} anzeigen ({1} übrig)', Math.min(300, list.length - limit), list.length - limit)))) : '');
+    };
+    let timer = null;
+    q.addEventListener('input', () => { clearTimeout(timer); limit = 300; timer = setTimeout(paint, 120); });
+    spaceSel.addEventListener('change', () => { limit = 300; paint(); });
+    statSel.addEventListener('change', () => { limit = 300; paint(); });
+    const modal = openModal({
+      title, wide: 'xl',
+      body: h('div', { class: 'netlist' },
+        h('div', { class: 'grid-filterbar' }, q, spaces.length > 1 ? spaceSel : null, statSel, h('span', { class: 'tb-space' }), info),
+        h('div', { class: 'ipam-table-wrap netlist-wrap' }, h('table', { class: 'ipam-table netlist-table' }, h('thead', {}, head), tbody)))
+    });
+    modal.overlay.querySelector('.modal').classList.add('netlist-modal');
+    paint();
+    setTimeout(() => q.focus(), 50);
+  }
   function assignedRow(group) {
     const a = assignedTo('vlan_group_id', group.id);
     return h('div', { class: 'reg-assigned' },
       h('span', { class: 'muted small' }, a.spaces.length || a.nets.length ? t('Zugeordnet (gilt für {0} {1} inkl. Unternetze):', a.total, a.total === 1 ? t('Netz') : t('Netze')) : t('Noch keinem Bereich oder Netz zugeordnet – im Netz bzw. Bereich unter „VLAN-Gruppe“ auswählen.')),
-      ...assignedChips(a));
+      ...assignedChips(a, t('Netze der VLAN-Gruppe {0}', group.name)));
   }
 
   function renderVlans(container) {
@@ -770,7 +837,7 @@ export function createRegistryUI(ctx) {
         const count = as.spaces.length + as.nets.length + as.locations.length;
         return [
           h('div', { class: 'section-title' }, t('Netze ({0})', count)),
-          count ? h('div', { class: 'asn-nets' }, ...assignedChips(as)) : h('div', { class: 'muted small' }, t('Keine – im Netz oder Bereich unter „ASN“ zuordnen.')),
+          count ? h('div', { class: 'asn-nets' }, ...assignedChips(as, t('Netze von AS{0}', a.asn))) : h('div', { class: 'muted small' }, t('Keine – im Netz oder Bereich unter „ASN“ zuordnen.')),
           count && as.total > as.nets.length ? h('div', { class: 'muted small' }, t('gilt für {0} Netze inkl. Unternetze', as.total)) : null
         ];
       })(),
@@ -906,7 +973,7 @@ export function createRegistryUI(ctx) {
             { head: t('Upstreams'), col: 'ups', cell: a => linkListCell(a, 'ups') },
             { head: t('Peers'), col: 'peers', cell: a => linkListCell(a, 'peers') },
             { head: t('Dahinter'), col: 'behind', cell: a => h('td', { class: 'num muted' }, String(downstreamsOf(a).length)) },
-            { head: t('Netze'), col: 'anets', cell: a => h('td', {}, ...assignedChips(assignedTo('asn_id', a.id))) },
+            { head: t('Netze'), col: 'anets', cell: a => h('td', { class: 'chip-cell' }, ...assignedChips(assignedTo('asn_id', a.id), t('Netze von AS{0}', a.asn))) },
             ...tenantCol('asns')
           ]
         }),
@@ -991,7 +1058,7 @@ export function createRegistryUI(ctx) {
         { head: t('Beschreibung'), col: 'desc', cell: x => editCell(x, 'description', 'sites') },
         { head: t('Standort'), col: 'sloc', cell: x => editCell(x, 'location', 'sites') },
         { head: t('Status'), col: 'vstatus', cell: x => statusCell(x, 'sites') },
-        { head: t('Netze'), col: 'snets', cell: x => { const a = assignedTo('ad_site_id', x.id); return a.spaces.length || a.nets.length ? h('td', {}, ...assignedChips(a)) : h('td', { class: 'muted' }, t('nicht zugeordnet')); } },
+        { head: t('Netze'), col: 'snets', cell: x => { const a = assignedTo('ad_site_id', x.id); return a.spaces.length || a.nets.length ? h('td', { class: 'chip-cell' }, ...assignedChips(a, t('Netze der AD-Site {0}', x.name))) : h('td', { class: 'muted' }, t('nicht zugeordnet')); } },
         { head: t('Gilt für'), col: 'stotal', cls: 'num', cell: x => { const n = assignedTo('ad_site_id', x.id).total; return h('td', { class: 'num muted' }, n ? `${n} ${n === 1 ? t('Netz') : t('Netze')}` : '–'); } },
         ...tenantCol('sites')
       ]
@@ -1017,7 +1084,7 @@ export function createRegistryUI(ctx) {
   // ====================================================================
 
   const refSelectCell = (item, key, endpoint) => {
-    const s = selectEl([['', '–'], ...refOptions(key, item.tenant_id ?? null)], String(item[key] ?? ''));
+    const s = lazySelect([['', '–'], ...refOptions(key, item.tenant_id ?? null)], String(item[key] ?? ''));
     s.className = `ref-sel${item[key] ? '' : ' inherited'}`;
     s.addEventListener('click', e => e.stopPropagation());
     s.addEventListener('change', () => act(() => api('PUT', `${API}/${endpoint}/${item.id}`, { [key]: s.value || null })));
@@ -1064,10 +1131,7 @@ export function createRegistryUI(ctx) {
 
   function renderLocations(container) {
     const list = vis([...model().locations.values()]);
-    const tplSpaces = ctx.templateSpaceIds();
-    const real = [...model().nets.values()].filter(n => !tplSpaces.has(n.space_id) && ctx.spaceVisible(n.space));
-    const counts = { none: 0, multi: 0, unassigned: 0 };
-    for (const n of real) { const e = effLocation(n); if (e.mode === 'none') counts.none++; else if (e.mode === 'multi') counts.multi++; else if (!e.mode) counts.unassigned++; }
+    const counts = ctx.netIndex().counts;
     const tableEl = gridTable({
       kind: 'locations', list, ownerKey: 'locations',
       rowClass: x => `net st-${REG_STATUS_CLASS[x.status] || 'free'}`,
@@ -1084,7 +1148,7 @@ export function createRegistryUI(ctx) {
         { head: 'ASN', col: 'asn', cell: x => refSelectCell(x, 'asn_id', 'locations') },
         { head: t('AD-Site'), col: 'site', cell: x => refSelectCell(x, 'ad_site_id', 'locations') },
         { head: t('Status'), col: 'vstatus', cell: x => statusCell(x, 'locations') },
-        { head: t('Netze'), col: 'lnets', cell: x => { const a = assignedTo('location_id', x.id); return a.spaces.length || a.nets.length || a.addrs.length ? h('td', {}, ...assignedChips(a)) : h('td', { class: 'muted' }, t('nicht zugeordnet')); } },
+        { head: t('Netze'), col: 'lnets', cell: x => { const a = assignedTo('location_id', x.id); return a.spaces.length || a.nets.length || a.addrs.length ? h('td', { class: 'chip-cell' }, ...assignedChips(a, t('Netze am Standort {0}', x.code ? `${x.name} (${x.code})` : x.name))) : h('td', { class: 'muted' }, t('nicht zugeordnet')); } },
         { head: t('Gilt für'), col: 'ltotal', cls: 'num', cell: x => { const n = assignedTo('location_id', x.id).total; return h('td', { class: 'num muted' }, n ? `${n} ${n === 1 ? t('Netz') : t('Netze')}` : '–'); } },
         ...tenantCol('locations')
       ]
@@ -1179,7 +1243,7 @@ export function createRegistryUI(ctx) {
         { head: t('RT Export'), col: 'rte', cell: x => editCell(x, 'rt_export', 'vrfs') },
         { head: t('Beschreibung'), col: 'desc', cell: x => editCell(x, 'description', 'vrfs') },
         { head: t('Status'), col: 'vstatus', cell: x => statusCell(x, 'vrfs') },
-        { head: t('Netze'), col: 'vnets', cell: x => { const a = assignedTo('vrf_id', x.id); return a.spaces.length || a.nets.length ? h('td', {}, ...assignedChips(a)) : h('td', { class: 'muted' }, t('nicht zugeordnet')); } },
+        { head: t('Netze'), col: 'vnets', cell: x => { const a = assignedTo('vrf_id', x.id); return a.spaces.length || a.nets.length ? h('td', { class: 'chip-cell' }, ...assignedChips(a, t('Netze im VRF {0}', x.name))) : h('td', { class: 'muted' }, t('nicht zugeordnet')); } },
         { head: t('Überschneidungen'), col: 'conf', cell: x => conflictCell(x.id) },
         ...tenantCol('vrfs')
       ]
@@ -1333,8 +1397,9 @@ export function createRegistryUI(ctx) {
 
   function renderZones(container) {
     const list = vis([...model().zones.values()]);
-    const netsOf = z => [...model().nets.values()].filter(n => n.zone_id === z.id);
-    const without = [...model().nets.values()].filter(n => !n.zone_id && !n.space.is_template && ctx.spaceVisible(n.space)).length;
+    const idx = ctx.netIndex();
+    const netsOf = z => idx.byZone.get(z.id) || [];
+    const without = idx.withoutZone;
     const tableEl = gridTable({
       kind: 'zones', list, ownerKey: 'zones',
       rowClass: () => 'net',
@@ -1350,8 +1415,7 @@ export function createRegistryUI(ctx) {
         {
           head: t('Netze'), col: 'znets', cell: z => {
             const nets = netsOf(z);
-            return nets.length ? h('td', {}, ...nets.slice(0, 12).map(n => h('button', { class: 'chip net-chip', title: `${n.space.name}${n.name ? ` · ${n.name}` : ''}`, onclick: e => { e.stopPropagation(); goToNet(n); } }, `${n.network}/${n.prefix}`)),
-              nets.length > 12 ? h('span', { class: 'muted small' }, t('+{0} weitere', nets.length - 12)) : null) : h('td', { class: 'faint' }, t('keine Netze'));
+            return nets.length ? h('td', { class: 'chip-cell' }, ...assignedChips({ spaces: [], nets }, t('Netze der Zone {0}', z.name))) : h('td', { class: 'faint' }, t('keine Netze'));
           }
         },
         ...tenantCol('zones')

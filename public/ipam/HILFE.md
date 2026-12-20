@@ -47,6 +47,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - Unter einem Mandanten z. B. einen Bereich für alle **privaten** und einen für alle **öffentlichen** Adressen anlegen.
 - **Bereich zuordnen:** Bereich bearbeiten → „Mandant“. Ein neuer Bereich, der bei markiertem Mandanten angelegt wird, gehört gleich dazu.
 - Bereiche ohne Mandant stehen im Baum darunter – Mandanten sind kein Muss.
+- **Privat und öffentlich getrennt:** Bereich bearbeiten → „Private und öffentliche Netze getrennt anzeigen“ (oder Rechtsklick auf den Bereich). Der Baum zeigt dann je Adressfamilie zwei Äste: **IPv4 · privat** (RFC 1918, CGNAT 100.64/10, Link-Local, Loopback; bei IPv6 ULA fc00::/7 und Link-Local) und **IPv4 · öffentlich**. Maßgeblich ist das oberste Netz eines Astes – seine Unternetze bleiben beisammen. Die Einstellung gilt je Bereich für alle Benutzer.
 - **Mandant löschen:** wahlweise nur den Mandanten (die Bereiche bleiben, ohne Mandant) oder samt allen Bereichen, Netzen und Adressen.
 
 **Mandanten-Ansicht:** Oben neben der Sprache wählst du **Global** (alles) oder einen Mandanten. Mit einem Mandanten zeigen alle Ansichten – Baum, Standorte, VLANs, ASNs (auch der Plan), AD-Sites, VRFs, Zonen, Attribute, Vorlagen und Abgleich – nur dessen Einträge und die **globalen**.
@@ -101,6 +102,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 ## Adressen
 
 - **Adressen hinzufügen:** alle fehlenden, einen Bereich von … bis oder einzelne aus einer Liste.
+- Solange ein Netz **keine Adressen** hat, entfallen Belegungsleiste, Belegungsraster und die Zeilen für Netz- und Broadcast-Adresse – es steht nur „Noch keine Adressen eingetragen“.
 - **Status:** **Belegt**, **DHCP**, **Reserviert** oder **Frei**. „Frei“ heißt: der Eintrag bleibt (Hostname, MAC, Notizen), die Adresse zählt aber als frei – im Raster als leeres Kästchen mit Punkt. Eine Adresse ganz ohne Eintrag ist ebenfalls frei. Im Abgleich setzt **Als frei markieren** (lange nicht gesehen) diesen Status; auf Wunsch automatisch (Einstellungen der Integration), aber nur, wenn der Status aus dem Abgleich stammt.
 - **Belegung in Prozent:** Über der Liste zeigt eine Leiste, wie viel belegt, DHCP, reserviert und frei ist (in % und Anzahl).
 - **Belegungsraster:** jedes Kästchen ist eine Adresse; Farbe = Status. Die Spaltenzahl passt sich der Bildschirmbreite an. Klick auf ein freies Kästchen öffnet „Adresse anlegen“ mit dieser Adresse, Klick auf ein belegtes bearbeitet sie. Das Raster-Symbol rechts über der Liste blendet es ein bzw. aus.
@@ -142,6 +144,8 @@ Beispiel: VLAN-ID `{o3}` auf `10.0.8.0`, `10.0.9.0`, `10.0.10.0` ergibt 8, 9, 10
 - **Seiten:** Sehr große Listen werden auf Seiten verteilt (Standard: bis 4 096 Einträge – ein /20 – auf einer Seite). Die Grenze steht unter **Einstellungen**.
 - Die **Spaltenköpfe bleiben stehen**, wenn du scrollst – auch die Bearbeitungszeile für mehrere Zeilen. Die Knöpfe **↑ ↓** unten rechts springen ganz nach oben bzw. unten.
 - Die Spalten richten sich nach ihrem Inhalt – nichts wird umgebrochen oder abgeschnitten. Reicht der Platz nicht, lässt sich die Ansicht waagrecht scrollen.
+- **Spaltenbreite von Hand:** den rechten Rand eines Spaltenkopfs ziehen. Zu langer Inhalt endet dann mit „…“, beim Darüberfahren steht der volle Text. **Doppelklick** auf den Rand (oder Rechtsklick → „Breite automatisch“) hebt die eigene Breite wieder auf; „Alle Breiten automatisch“ gilt für die ganze Tabelle.
+- **Spaltengruppen:** Rechtsklick auf einen Spaltenkopf → „Neue Gruppe mit dieser Spalte …“ bzw. „Zu Gruppe … hinzufügen“, oder „Gruppen verwalten …“ (auch im Spalten-Dialog). Die Spalten einer Gruppe stehen nebeneinander, darüber steht der Gruppenname mit **▾/▸** zum Zu- und Aufklappen – wie in Excel. Zugeklappt bleibt eine Sammelspalte, die die Werte der Gruppe kurz zeigt (voller Inhalt beim Darüberfahren). Volltextsuche, Spaltenfilter (auch auf der Sammelspalte) und Sortieren funktionieren weiter. Gruppen und Breiten werden je Tabellenart in diesem Browser gemerkt.
 
 ## Kopieren und Einfügen
 
@@ -168,6 +172,8 @@ So reicht es meist, am Standort-Netz (z. B. dem /20) den **Standort** zu setzen.
 
 Ein Standort ist ein Ort mit Name, Kürzel, Adresse und Kontakt – und bündelt **VLAN-Gruppe, ASN und AD-Site**. Ein Netz bekommt dann nur noch „Standort Madrid“, die drei Werte folgen automatisch.
 
+- In der Übersicht stehen je Standort die ersten Netze (Standard: 3, einstellbar unter **Einstellungen → Netze je Zeile in Übersichten**). **„+ … weitere“** öffnet alle Netze des Standorts als Liste: suchen (Netz, Name, VLAN, Beschreibung, eigene Felder), nach Bereich und Status filtern, nach Spalten sortieren, Klick springt zum Netz. Dasselbe gilt für Zonen, VRFs, AD-Sites, ASNs und VLAN-Gruppen.
+
 Netze müssen keinem Standort gehören. Für jedes Netz (und jede Adresse) wählst du:
 
 | Auswahl | Bedeutung |
@@ -190,7 +196,7 @@ Netze müssen keinem Standort gehören. Für jedes Netz (und jede Adresse) wähl
 
 - In der Ansicht **Zonen** werden Sicherheitszonen angelegt: Name, Farbe, Stufe (z. B. untrusted, trusted, restricted) und Beschreibung.
 - Ein Netz gehört **keiner oder genau einer** Zone an – Spalte „Zone“ in der Netz-Tabelle, im Netz-Dialog, in der Bearbeitungszeile oder beim Aufteilen. Zonen werden **nicht** vererbt.
-- Die Tabelle zeigt je Zone ihre Netze; oben steht, wie viele Netze noch ohne Zone sind.
+- Die Tabelle zeigt je Zone die ersten Netze und **„+ … weitere“** – die vollständige, durchsuchbare Liste der Netze der Zone; oben steht, wie viele Netze noch ohne Zone sind.
 - Wird eine Zone gelöscht, sind ihre Netze danach keiner Zone zugeordnet (rückgängig machbar).
 
 ## Eigene Felder

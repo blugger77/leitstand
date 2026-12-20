@@ -47,6 +47,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 - Below a tenant, create e.g. one space for all **private** and one for all **public** addresses.
 - **Assign a space:** edit the space → “Tenant”. A new space created while a tenant is selected belongs to it straight away.
 - Spaces without a tenant are listed below – tenants are optional.
+- **Private and public separately:** edit the space → “Show private and public networks separately” (or right-click the space). The tree then shows two branches per address family: **IPv4 · private** (RFC 1918, CGNAT 100.64/10, link-local, loopback; for IPv6 ULA fc00::/7 and link-local) and **IPv4 · public**. The topmost network of a branch decides – its subnets stay together. The setting applies per space for all users.
 - **Delete tenant:** either just the tenant (the spaces are kept, without tenant) or including all spaces, networks and addresses.
 
 **Tenant view:** next to the language at the top, choose “Global” or one tenant. All views – tree, locations, VLANs, ASNs (including the plan), AD sites, VRFs, zones, attributes, templates and reconciliation – then show only its entries and the **global** ones.
@@ -106,6 +107,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 - **Searching a MAC** – in the tree search, “Search all columns” or the MAC column filter – works in any notation: `aa:bb:cc:dd:ee:ff`, `aa-bb-cc-dd-ee-ff`, `aabb.ccdd.eeff` or `aabbccddeeff`, also partially. The tree search also finds hostnames, descriptions and vendors and opens the address list of the matching network.
 - **Status:** **used**, **DHCP**, **reserved** or **free**. “Free” means the entry stays (hostname, MAC, notes) but the address counts as free – shown in the grid as an empty box with a dot. An address without any entry is free as well. In reconciliation, **Mark as free** (not seen for a long time) sets this status; optionally automatically (integration settings), but only if the status came from reconciliation.
 - **Add addresses:** all missing ones, a range from … to, or individual ones from a list.
+- As long as a network has **no addresses**, the usage grid and the rows for network and broadcast address are left out – only “No addresses yet” is shown (the usage bar as well).
 - **Usage in percent:** above the list a bar shows how much is used, DHCP, reserved and free (in % and count).
 - **Address grid:** each box is an address; colour = status. The number of columns adapts to the screen width. Clicking a free box opens “Add address” with this address, clicking a used one edits it. The grid icon on the right above the list shows or hides it.
 - **Network and broadcast address:** with IPv4 up to /30 they are normally not usable. They are still listed (locked). **Make usable …** (or edit the network → “Network and broadcast address usable”) turns them into normal addresses – e.g. for NAT pools. **/31** (point-to-point, RFC 3021) and **/32** always use all addresses.
@@ -144,6 +146,8 @@ Example: VLAN ID `{o3}` on `10.0.8.0`, `10.0.9.0`, `10.0.10.0` gives 8, 9, 10.
 - The **network** or **address** column is as wide as the longest address – nothing is cut off.
 
 - Columns size to their content – nothing wraps or gets cut off. If space runs out, the view scrolls horizontally.
+- **Column width by hand:** drag the right edge of a column header. Content that is too long then ends with “…”, hovering shows the full text. **Double-click** the edge (or right-click → “Automatic width”) removes your own width again; “All widths automatic” applies to the whole table.
+- **Column groups:** right-click a column header → “New group with this column …” or “Add to group …”, or “Manage groups …” (also in the column dialog). The columns of a group stand side by side, with the group name and **▾/▸** above to collapse and expand – like in Excel. Collapsed, a summary column shows the group's values briefly (full content on hover). Full-text search, column filters (also on the summary column) and sorting keep working. Groups and widths are remembered per table type in this browser.
 - **Tree width:** drag the divider between tree and view; double-click fits it so that all names in the tree are readable. **Text size** for the tree (left) and the view (right) is set separately under Data → Settings.
 ## Copy and paste
 
@@ -169,6 +173,8 @@ So it is usually enough to set the **location** on the site network (e.g. the /2
 ## Locations
 
 A location is a place with name, code, address and contact – and bundles **VLAN group, ASN and AD site**. A network then only gets “Location Madrid”, the three values follow automatically.
+
+- The overview shows the first networks per location (default: 3, adjustable under **Settings → Networks per row in overviews**). **“+ … more”** opens all networks of the location as a list: search (network, name, VLAN, description, custom fields), filter by space and status, sort by column, a click jumps to the network. The same applies to zones, VRFs, AD sites, ASNs and VLAN groups.
 
 Networks do not have to belong to a location. For each network (and each address) you choose:
 

@@ -834,11 +834,11 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 /* Tabellen passen sich dem Platz an: keine Umbrüche, nichts abgeschnitten – notfalls waagrecht scrollen */
 .ipam-table.fixed { table-layout: auto; width: max-content; min-width: 100%; }
 .ipam-table.fixed td, .ipam-table.fixed th { white-space: nowrap; overflow: visible; text-overflow: clip; }
-.ipam-table.fixed:not(.locked) col:not(.c-pick) { width: auto !important; }
+.ipam-table.fixed:not(.locked):not(.manual) col:not(.c-pick) { width: auto !important; }
 
 /* Spaltenfilter unter den Spaltenköpfen (ganzer Kopf bleibt oben stehen) */
 .ipam-table thead { position: sticky; top: 0; z-index: 2; }
-.ipam-table thead th { position: static; }
+.ipam-table thead th { position: relative; }
 .ipam-table tr.col-filter-row th { padding: 0 6px 6px; text-transform: none; letter-spacing: 0; }
 .ipam-table .col-filter {
   width: 100%; min-width: 44px; box-sizing: border-box; padding: 3px 7px; font-size: 12px; border-radius: 6px;
@@ -848,8 +848,9 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .ipam-table .col-filter:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .ipam-table .col-filter.on { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 /* Gefiltert: Spaltenbreiten wie ohne Filter festhalten */
-.ipam-table.fixed.locked { table-layout: fixed; min-width: 0; }
-.ipam-table.fixed.locked td { overflow: hidden; text-overflow: ellipsis; }
+.ipam-table.fixed.locked, .ipam-table.fixed.manual { table-layout: fixed; min-width: 0; }
+.ipam-table.fixed.locked td, .ipam-table.fixed.manual td { overflow: hidden; text-overflow: ellipsis; }
+.ipam-table.fixed.manual th { overflow: hidden; text-overflow: ellipsis; }
 
 /* Abgleich: Vorrang je Attribut */
 .prio-list { display: grid; gap: 6px; }
@@ -1163,3 +1164,54 @@ body.ipam-hide-page .shell, body.ipam-hide-page #edit-toggle, body.ipam-hide-pag
 .import-map tr.import-row.own > td:first-child { border-left-color: color-mix(in srgb, #8fb89a 70%, transparent); }
 .import-map tr.import-row.ignored > td { opacity: 0.6; }
 .import-map tr.import-row.ignored > td:nth-child(3) { opacity: 1; }
+
+/* Übersichten: begrenzte Netz-Chips + „weitere“ */
+td.chip-cell { white-space: normal; }
+td.chip-cell > .chip { margin: 1px 3px 1px 0; }
+.chip.more-chip { cursor: pointer; background: transparent; border-style: dashed; font-size: 11.5px; padding: 1px 8px; color: var(--muted, #9aa4b2); }
+.chip.more-chip:hover { border-color: var(--accent); color: var(--accent); }
+.icon-btn.tiny-btn { width: 22px; height: 22px; padding: 0; vertical-align: middle; opacity: 0.6; }
+.icon-btn.tiny-btn:hover { opacity: 1; }
+/* Netzliste (Zone, Standort …) */
+.modal.netlist-modal { width: min(1500px, 95vw); }
+.netlist .grid-filterbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.netlist .grid-filter { flex: 1; min-width: 260px; }
+.netlist-wrap { max-height: 64vh; overflow: auto; }
+.netlist-table { width: 100%; }
+.netlist-table thead th { position: sticky; top: 0; z-index: 1; background: var(--panel, #1a1f27); cursor: pointer; white-space: nowrap; }
+.netlist-table tr.clickable { cursor: pointer; }
+.netlist-table tr.clickable:hover td { background: rgba(255, 255, 255, 0.04); }
+.netlist-table td.ellip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.netlist-table td.center { text-align: center; padding: 10px; }
+
+/* Import läuft */
+.modal.is-busy { position: relative; }
+.import-busy { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 5; display: flex; gap: 14px; align-items: center;
+  padding: 18px 24px; border-radius: 14px; border: 1px solid var(--line); background: rgba(20, 24, 31, 0.96); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); min-width: 340px; }
+.modal.is-busy > :not(.import-busy):not(.modal-foot) { opacity: 0.35; pointer-events: none; transition: opacity 0.2s; }
+.import-busy .spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.15); border-top-color: var(--accent, #8fb3d9); animation: ipam-spin 0.9s linear infinite; flex: none; }
+@keyframes ipam-spin { to { transform: rotate(360deg); } }
+
+/* Spaltenbreite per Maus */
+.ipam-table th .col-rs { position: absolute; top: 0; right: -4px; width: 9px; height: 100%; cursor: col-resize; z-index: 2; }
+.ipam-table th .col-rs::after { content: ''; position: absolute; top: 25%; bottom: 25%; left: 4px; width: 1px; background: var(--line); opacity: 0; transition: opacity 0.15s; }
+.ipam-table th:hover .col-rs::after, body.col-resizing .col-rs::after { opacity: 1; }
+.ipam-table th.manual-w .col-rs::after { opacity: 0.8; background: var(--accent); }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
+.ipam-table th .th-label { overflow: hidden; text-overflow: ellipsis; }
+.ipam-table.fixed th { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Spaltengruppen */
+.ipam-table tr.grp-row th { padding: 2px 6px 0; border-bottom: 0; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.ipam-table tr.grp-row th.grp-head { border-bottom: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.ipam-table tr.grp-row th.grp-head.closed { border-bottom-style: dashed; }
+.grp-toggle { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; color: var(--muted, #9aa4b2); font: inherit; font-size: 11.5px; cursor: pointer; padding: 2px 4px; border-radius: 6px; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.grp-toggle:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+.grp-caret { font-size: 10px; }
+.ipam-table th.grp-stub-head { font-style: italic; }
+.ipam-table td.grp-stub { color: var(--muted, #9aa4b2); font-size: 12px; }
+.grp-dialog { display: grid; gap: 12px; }
+.grp-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.grp-card-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.grp-card-head .grp-name { flex: 1; }
+.grp-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px 12px; }

@@ -89,7 +89,7 @@ const SCHEMA = `
 
 // Spalten, die nach der ersten Version dazugekommen sind
 const COLUMNS = {
-  spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER', tenant_id: 'INTEGER' },
+  spaces: { split_private: 'INTEGER NOT NULL DEFAULT 0', is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER', tenant_id: 'INTEGER' },
   tenants: { autark: 'INTEGER NOT NULL DEFAULT 0' },
   vlan_groups: { tenant_id: 'INTEGER' }, vlans: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER' }, vrfs: { tenant_id: 'INTEGER' },
   zones: { tenant_id: 'INTEGER' }, custom_fields: { tenant_id: 'INTEGER', visible: 'INTEGER NOT NULL DEFAULT 1' },

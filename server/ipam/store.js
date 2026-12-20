@@ -54,7 +54,7 @@ function importStatus(v) {
 // hooks.onLog(action, detail): wird bei jeder protokollierten Änderung aufgerufen (Beschriftung fürs Rückgängigmachen)
 export function createStore(db, hooks = {}) {
   const q = {
-    spaces: db.prepare('SELECT id, name, description, sort, is_template, vlan_group_id, asn_id, ad_site_id, location_id, vrf_id, tenant_id FROM spaces ORDER BY is_template, sort, id'),
+    spaces: db.prepare('SELECT id, name, description, sort, is_template, split_private, vlan_group_id, asn_id, ad_site_id, location_id, vrf_id, tenant_id FROM spaces ORDER BY is_template, sort, id'),
     space: db.prepare('SELECT * FROM spaces WHERE id = ?'),
     nets: db.prepare(`SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway, vlan_group_id, asn_id, ad_site_id,
       location_id, loc_mode, vrf_id, custom, origin_id, edges_usable, zone_id, tenant_id, field_src, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix`),
@@ -169,8 +169,8 @@ export function createStore(db, hooks = {}) {
     const tenant = tenancy.tenantRef(body.tenant_id);
     const loc = spaceLocation(body);
     tenancy.checkRefs(tenant, { ...r, location_id: loc });
-    const info = db.prepare('INSERT INTO spaces (name, description, sort, vlan_group_id, asn_id, ad_site_id, vrf_id, location_id, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(name, text(body.description), sort, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id, loc, tenant);
+    const info = db.prepare('INSERT INTO spaces (name, description, sort, vlan_group_id, asn_id, ad_site_id, vrf_id, location_id, tenant_id, split_private) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(name, text(body.description), sort, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id, loc, tenant, body.split_private ? 1 : 0);
     log('Bereich angelegt', name);
     return q.space.get(Number(info.lastInsertRowid));
   }
@@ -204,6 +204,8 @@ export function createStore(db, hooks = {}) {
       .run(name, 'description' in body ? text(body.description) : space.description, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id,
         loc, tenant, space.id);
     if (Number.isInteger(body.sort)) db.prepare('UPDATE spaces SET sort = ? WHERE id = ?').run(body.sort, space.id);
+    // Darstellung: private und öffentliche Netze getrennt (eigene Äste im Baum)
+    if ('split_private' in body) db.prepare('UPDATE spaces SET split_private = ? WHERE id = ?').run(body.split_private ? 1 : 0, space.id);
     log(name !== space.name ? 'Bereich umbenannt' : 'Bereich geändert', name !== space.name ? `${space.name} → ${name}` : name);
     return q.space.get(space.id);
   }
