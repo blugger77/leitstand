@@ -1963,5 +1963,12 @@ export default {
   'Host-Adresse': 'host address',
   '/{0}-Block {1}/{0}: Netz {2} · Broadcast {3} · Hosts {4}–{5} → {6}': '/{0} block {1}/{0}: network {2} · broadcast {3} · hosts {4}–{5} → {6}',
   'Netz- bzw. Broadcast-Adresse eines /28-Blocks, falls man das Netz weiter aufteilt – Details beim Darüberfahren': 'Network or broadcast address of a /28 block, if the network were split further – details on hover',
-  'Netz/Broadcast je /28': 'Network/broadcast per /28'
+  'Netz/Broadcast je /28': 'Network/broadcast per /28',
+  'Bereich, aus dem der DHCP-Server Adressen vergibt': 'Range from which the DHCP server hands out addresses',
+  'Gateway-Adresse des Netzes': 'Gateway address of the network',
+  'Feste Zuweisung im DHCP-Server (MAC → IP)': 'Fixed assignment in the DHCP server (MAC → IP)',
+  'nicht nutzbar': 'not usable',
+  'Netz- und Broadcast-Adresse dieses Netzes – Klick zum Freischalten': 'Network and broadcast address of this network – click to enable',
+  'Netz je /28': 'Network per /28',
+  'Broadcast je /28': 'Broadcast per /28'
 };

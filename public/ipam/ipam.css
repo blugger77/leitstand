@@ -237,7 +237,7 @@
 .cell.a-reserved { background: color-mix(in srgb, var(--a-reserved) 55%, transparent); border-color: transparent; }
 .cell.a-dhcp { background: color-mix(in srgb, var(--a-dhcp) 45%, transparent); border-color: transparent; }
 .cell.edge { background: rgba(0, 0, 0, 0.35); border-color: transparent; cursor: default; }
-.cell.gw { box-shadow: inset 0 0 0 2px var(--accent); }
+.cell.gw { box-shadow: inset 0 0 0 1.5px var(--mk-gw, #6fa3d6); border-color: transparent; }
 .map-legend { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
 .map-legend .cell { width: 12px; height: 12px; cursor: default; margin-left: 10px; }
 .map-legend .cell:first-child { margin-left: 0; }
@@ -977,7 +977,7 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .modal-foot.inline { display: flex; padding: 12px 0 0; border: 0; background: none; }
 /* Pool im Raster schraffiert, Reservierung mit Ecke */
 .addr-map .cell.pool, .map-legend .cell.pool { background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--a-dhcp) 45%, transparent) 0 2px, transparent 2px 5px); }
-.addr-map .cell.res { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--a-reserved) 90%, transparent); }
+.addr-map .cell.res, .map-legend .cell.res { box-shadow: inset 0 0 0 1.5px var(--mk-res, #d1a25e); border-color: transparent; }
 /* RES-Marke und „RES +“ (nur beim Darüberfahren) */
 .res-tag { display: inline-block; margin-left: 8px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; color: var(--a-reserved); border: 1px solid color-mix(in srgb, var(--a-reserved) 50%, transparent); }
 .res-add { margin-left: 8px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; color: var(--muted); background: none; border: 1px dashed var(--line); cursor: pointer; visibility: hidden; }
@@ -1251,11 +1251,14 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .map-block { flex: 1; display: grid; gap: 2px; min-width: 0; }
 .map-block.big-gap { margin-left: 8px; }
 .map-block .cell { width: auto; height: auto; aspect-ratio: 1; min-height: 9px; border-radius: 3px; }
-/* Netz-/Broadcast-Adresse eines /28-Blocks: kleine Ecke oben links bzw. unten rechts */
-.map-block .cell { position: relative; }
-.map-block .cell.blk-net::before, .map-block .cell.blk-bc::before { content: ''; position: absolute; width: 0; height: 0; border-style: solid; opacity: 0.75; pointer-events: none; }
-.map-block .cell.blk-net::before { top: 0; left: 0; border-width: 5px 5px 0 0; border-color: var(--muted) transparent transparent transparent; }
-.map-block .cell.blk-bc::before { bottom: 0; right: 0; border-width: 0 0 5px 5px; border-color: transparent transparent var(--muted) transparent; }
-.map-legend .cell.blk-net, .map-legend .cell.blk-bc { position: relative; }
+/* Netz-/Broadcast-Adresse eines /28-Blocks: kleine farbige Ecke oben links bzw. unten rechts */
+.ipam-overlay { --mk-gw: #6fa3d6; --mk-res: #d1a25e; --mk-net: #6fbf9a; --mk-bc: #d0837a; }
+.map-block .cell, .map-legend .lg-blk .cell { position: relative; }
+.cell.blk-net::before, .cell.blk-bc::before { content: ''; position: absolute; width: 0; height: 0; border-style: solid; pointer-events: none; }
+.cell.blk-net::before { top: -1px; left: -1px; border-width: 6px 6px 0 0; border-color: var(--mk-net) transparent transparent transparent; border-top-left-radius: 3px; }
+.cell.blk-bc::before { bottom: -1px; right: -1px; border-width: 0 0 6px 6px; border-color: transparent transparent var(--mk-bc) transparent; border-bottom-right-radius: 3px; }
+.map-legend .lg.mk { gap: 5px; }
+.map-legend .lg-blk + span { margin-right: 6px; }
+.map-legend .cell.gw, .map-legend .cell.edge { cursor: default; }
 .map-legend .lg-blk { display: inline-flex; gap: 2px; flex: none; }
 .map-legend .lg-blk .cell { width: 12px; height: 12px; margin: 0; border: 1px solid var(--line); border-radius: 3px; }

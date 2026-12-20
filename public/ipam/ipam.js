@@ -3212,10 +3212,23 @@ function createView(host, opts) {
         parts.filter(([, , n]) => n > 0n).map(([k, , n]) => h('span', { class: `seg a-${k}`, style: { width: `${pctOf(n, st.total)}%` } }))),
       h('div', { class: 'map-legend small' }, parts.map(([k, l, n]) => h('span', { class: 'lg' },
         h('span', { class: `cell a-${k}` }), h('span', {}, l), h('strong', {}, `${pctOf(n, st.total).toLocaleString(locale())} %`), h('span', { class: 'muted' }, `(${num(n)})`))),
-        scopeOfNet(node) ? h('span', { class: 'lg' }, h('span', { class: 'cell pool' }), h('span', {}, t('DHCP-Pool'))) : null,
-        node.fam.v === 4 && node.size > 16n && node.size <= 1024n && showMap ? h('span', { class: 'lg', title: t('Netz- bzw. Broadcast-Adresse eines /28-Blocks, falls man das Netz weiter aufteilt – Details beim Darüberfahren') },
-          h('span', { class: 'map-block lg-blk' }, h('span', { class: 'cell blk-net' }), h('span', { class: 'cell blk-bc' })), h('span', {}, t('Netz/Broadcast je /28'))) : null,
+        ...mapLegend(node),
         edgesReserved(node) ? null : h('span', { class: 'muted' }, node.prefix >= 31 ? t('alle Adressen nutzbar (/31, /32)') : t('inkl. Netz- und Broadcast-Adresse'))));
+  }
+  // Legende der Markierungen im Raster – nur, was in diesem Netz auch vorkommt
+  function mapLegend(node) {
+    const mapOn = node.fam.v === 4 && node.size <= 1024n && showMap;
+    const inNet = addrsIn(node);
+    const item = (cls, label, title) => h('span', { class: 'lg mk', title: title || '' }, h('span', { class: `cell ${cls}` }), h('span', {}, label));
+    return [
+      scopeOfNet(node) ? item('pool', t('DHCP-Pool'), t('Bereich, aus dem der DHCP-Server Adressen vergibt')) : null,
+      mapOn && node.gateway ? item('gw', t('Gateway'), t('Gateway-Adresse des Netzes')) : null,
+      mapOn && inNet.some(a => a.dhcp_res) ? item('res', t('DHCP-Reservierung'), t('Feste Zuweisung im DHCP-Server (MAC → IP)')) : null,
+      mapOn && edgesReserved(node) ? item('edge', t('nicht nutzbar'), t('Netz- und Broadcast-Adresse dieses Netzes – Klick zum Freischalten')) : null,
+      mapOn && node.size > 16n ? h('span', { class: 'lg mk', title: t('Netz- bzw. Broadcast-Adresse eines /28-Blocks, falls man das Netz weiter aufteilt – Details beim Darüberfahren') },
+        h('span', { class: 'lg-blk' }, h('span', { class: 'cell blk-net' })), h('span', {}, t('Netz je /28')),
+        h('span', { class: 'lg-blk' }, h('span', { class: 'cell blk-bc' })), h('span', {}, t('Broadcast je /28'))) : null
+    ];
   }
 
   const MAP_KEY = 'leitstand.ipam.map';
@@ -3266,7 +3279,7 @@ function createView(host, opts) {
       const usable = Math.max(200, width - labelW - 8);
       let cols = BLOCK;
       const gapsFor = c => (c / BLOCK - 1) * 6 + Math.max(0, c / 64 - 1) * 8;
-      while (cols * 2 <= total && (usable - gapsFor(cols * 2)) / (cols * 2) >= 14) cols *= 2;
+      while (cols * 2 <= total && (usable - gapsFor(cols * 2)) / (cols * 2) >= 18) cols *= 2;
       if (grid.dataset.cols === String(cols)) return;
       grid.dataset.cols = String(cols);
       grid.style.setProperty('--label-w', `${labelW}px`);
