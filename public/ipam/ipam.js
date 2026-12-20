@@ -3260,9 +3260,32 @@ function createView(host, opts) {
     const subInfo = v => SUBS.map(({ n, prefix }) => {
       const start = node.n + ((v - node.n) / n) * n;
       const end = start + n - 1n;
-      const role = v === start ? t('wäre hier die Netzadresse') : v === end ? t('wäre hier die Broadcast-Adresse') : t('Host-Adresse');
-      return t('/{0}-Block {1}/{0}: Netz {2} · Broadcast {3} · Hosts {4}–{5} → {6}', prefix, fmtV4(start), last8(start), last8(end), last8(start + 1n), last8(end - 1n), role);
+      const role = v === start ? t('Netzadresse') : v === end ? t('Broadcast') : t('Host');
+      return { prefix, block: `${fmtV4(start)}/${prefix}`, net: last8(start), bc: last8(end), hosts: `${last8(start + 1n)} – ${last8(end - 1n)}`, role, special: v === start || v === end };
     });
+    // Infofenster beim Darüberfahren (größer und gegliedert statt Browser-Tooltip)
+    const tipFor = v => {
+      const a = byValue.get(v);
+      const edge = v < hr.first || v > hr.last;
+      const pool = sc && poolHas(sc, v);
+      const row = (k, val, cls = '') => (val ? h('div', { class: `mt-row ${cls}` }, h('span', { class: 'mt-k' }, k), h('span', { class: 'mt-v' }, val)) : null);
+      const netRole = v === node.n ? t('Netzadresse des Netzes') : v === node.last && node.prefix < 31 ? t('Broadcast-Adresse des Netzes') : t('Host-Adresse');
+      return h('div', {},
+        h('div', { class: 'mt-head' }, h('span', { class: 'mt-ip mono' }, fmtV4(v)),
+          a ? h('span', { class: `chip tiny a-${a.status}` }, ADDR_STATUS[a.status]) : h('span', { class: 'chip tiny' }, edge ? t('nicht nutzbar') : t('nicht eingetragen'))),
+        row(t('Hostname'), a?.hostname),
+        row('MAC', a?.mac ? `${a.mac}${vendorText(a.mac) ? ` · ${vendorText(a.mac)}` : ''}` : ''),
+        row(t('Beschreibung'), a?.description),
+        row(t('DNS'), a?.dns_name),
+        row(t('Rolle im Netz'), `${netRole} · ${node.network}/${node.prefix}`),
+        row(t('Gateway'), v === gw ? t('ja – Gateway des Netzes') : '', 'mk-gw'),
+        row(t('DHCP'), [pool ? t('im DHCP-Pool') : '', a?.dhcp_res ? t('feste Reservierung (MAC → IP)') : ''].filter(Boolean).join(' · '), a?.dhcp_res ? 'mk-res' : ''),
+        ...subInfo(v).map(b => h('div', { class: `mt-block${b.special ? ' special' : ''}` },
+          h('div', { class: 'mt-k' }, t('/{0}-Block {1}', b.prefix, b.block)),
+          h('div', { class: 'mt-v' }, t('Netz {0} · Broadcast {1} · Hosts {2}', b.net, b.bc, b.hosts)),
+          h('div', { class: 'mt-role' }, t('→ hier: {0}', b.role)))),
+        h('div', { class: 'mt-foot muted' }, edge && !a ? t('Klick: Netz- und Broadcast-Adresse freischalten') : a ? t('Klick: bearbeiten') : t('Klick: Adresse eintragen')));
+    };
     for (let v = node.n; v <= node.last; v++) {
       const a = byValue.get(v);
       const edge = v < hr.first || v > hr.last;
@@ -3273,8 +3296,7 @@ function createView(host, opts) {
       const cls = ['cell', a ? `a-${a.status}` : '', edge && !a ? 'edge' : '', v === gw ? 'gw' : '', pool ? 'pool' : '', a?.dhcp_res ? 'res' : '', blk].filter(Boolean).join(' ');
       const edgeText = v === node.n ? t('Netzadresse') : v === node.last && node.prefix < 31 ? t('Broadcast') : '';
       const title = `${fmtV4(v)}${a?.hostname ? ` · ${a.hostname}` : ''}${a ? ` · ${ADDR_STATUS[a.status]}` : ''}${edgeText ? ` · ${edgeText}` : ''}${v === gw ? t(' · Gateway') : ''}${pool ? t(' · DHCP-Pool') : ''}${a?.dhcp_res ? t(' · DHCP-Reservierung') : ''}${edge && !a ? t(' – nicht nutzbar, Klick zum Freischalten') : ''}`;
-      const fullTitle = SUBS.length ? `${title}\n${subInfo(v).join('\n')}` : title;
-      cells.push({ v, el: h('span', { class: cls, title: fullTitle, onclick: edge && !a ? () => enableEdges(node) : () => addressDialog(node, a, a ? null : fmtV4(v)) }) });
+      cells.push({ v, el: h('span', { class: cls, 'aria-label': title, dataset: { v: String(v) }, onclick: edge && !a ? () => enableEdges(node) : () => addressDialog(node, a, a ? null : fmtV4(v)) }) });
     }
     // Raster nach logischen Blöcken: je /28 (16 Adressen) ein Block, größere Lücke an /26-Grenzen (64).
     // Kästchen je Zeile: größte Zweierpotenz, bei der die Kästchen noch gut klickbar sind – die Breite wird ganz genutzt.
@@ -3304,6 +3326,25 @@ function createView(host, opts) {
       grid.replaceChildren(...rows);
     };
     const wrap = h('div', { class: 'addr-map' }, grid);
+    let tip = null;
+    const hideTip = () => { tip?.remove(); tip = null; };
+    wrap.addEventListener('mouseover', e => {
+      const c = e.target.closest?.('.cell[data-v]');
+      if (!c) return;
+      hideTip();
+      tip = h('div', { class: 'map-tip' }, tipFor(BigInt(c.dataset.v)));
+      document.body.append(tip);
+      const r = c.getBoundingClientRect();
+      const tw = tip.offsetWidth;
+      const th = tip.offsetHeight;
+      let left = r.right + 10;
+      if (left + tw > window.innerWidth - 8) left = r.left - tw - 10;
+      let top = r.top - 8;
+      if (top + th > window.innerHeight - 8) top = window.innerHeight - th - 8;
+      Object.assign(tip.style, { left: `${Math.max(8, left)}px`, top: `${Math.max(8, top)}px` });
+    });
+    wrap.addEventListener('mouseleave', hideTip);
+    wrap.addEventListener('click', hideTip);
     new ResizeObserver(entries => layout(entries[0].contentRect.width)).observe(wrap);
     layout(1100);
     return wrap;

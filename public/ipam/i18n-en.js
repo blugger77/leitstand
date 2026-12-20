@@ -1973,5 +1973,19 @@ export default {
   'Broadcast je /28': 'Broadcast per /28',
   'Füllung (Status):': 'Fill (status):',
   'Rahmen & Muster (zusätzlich):': 'Outline & pattern (additional):',
-  '– kombinierbar mit der Füllung, z. B. grün + schraffiert = belegte Adresse im DHCP-Pool': '– combine with the fill, e.g. green + hatched = used address in the DHCP pool'
+  '– kombinierbar mit der Füllung, z. B. grün + schraffiert = belegte Adresse im DHCP-Pool': '– combine with the fill, e.g. green + hatched = used address in the DHCP pool',
+  'Netzadresse des Netzes': 'Network address of the network',
+  'Broadcast-Adresse des Netzes': 'Broadcast address of the network',
+  'nicht eingetragen': 'not registered',
+  'Rolle im Netz': 'Role in network',
+  'ja – Gateway des Netzes': 'yes – gateway of the network',
+  'im DHCP-Pool': 'in the DHCP pool',
+  'feste Reservierung (MAC → IP)': 'fixed reservation (MAC → IP)',
+  '/{0}-Block {1}': '/{0} block {1}',
+  'Netz {0} · Broadcast {1} · Hosts {2}': 'network {0} · broadcast {1} · hosts {2}',
+  '→ hier: {0}': '→ here: {0}',
+  'Host': 'host',
+  'Klick: Netz- und Broadcast-Adresse freischalten': 'Click: enable network and broadcast address',
+  'Klick: bearbeiten': 'Click: edit',
+  'Klick: Adresse eintragen': 'Click: register address'
 };

@@ -1269,3 +1269,20 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .map-legend .lg-hint { font-size: 11.5px; }
 .map-legend .cell.blk-net::before { border-width: 6px 6px 0 0; opacity: 0.85; }
 .map-legend .cell.blk-bc::before { border-width: 0 0 6px 6px; opacity: 0.85; }
+
+/* Infofenster im Belegungsraster */
+.map-tip { position: fixed; z-index: 10001; pointer-events: none; min-width: 300px; max-width: 440px; padding: 12px 14px; border-radius: 10px;
+  background: var(--ipam-solid, #151920); border: 1px solid var(--line, rgba(255,255,255,0.12)); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+  font-size: 14px; line-height: 1.45; color: var(--text, #e6e9ee); }
+.map-tip .mt-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.map-tip .mt-ip { font-size: 17px; font-weight: 600; }
+.map-tip .mt-row { display: grid; grid-template-columns: 110px 1fr; gap: 8px; padding: 2px 0; }
+.map-tip .mt-k { color: var(--muted, #9aa4b2); font-size: 12.5px; }
+.map-tip .mt-v { overflow-wrap: anywhere; }
+.map-tip .mt-row.mk-gw .mt-v { color: var(--mk-gw, #6fa3d6); }
+.map-tip .mt-row.mk-res .mt-v { color: var(--mk-res, #d1a25e); }
+.map-tip .mt-block { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line, rgba(255,255,255,0.1)); }
+.map-tip .mt-block .mt-v { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace; font-size: 13px; }
+.map-tip .mt-role { font-size: 13px; color: var(--muted, #9aa4b2); }
+.map-tip .mt-block.special .mt-role { color: var(--text, #e6e9ee); font-weight: 600; }
+.map-tip .mt-foot { margin-top: 10px; font-size: 12px; }
