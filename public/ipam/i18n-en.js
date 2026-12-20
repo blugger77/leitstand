@@ -1938,5 +1938,7 @@ export default {
   'Von Hand gezogene Spaltenbreiten vergessen': 'Forget manually dragged column widths',
   'Breiten automatisch': 'Automatic widths',
   'Suchen …': 'Search …',
-  '{0} von {1} – Suche eingrenzen': '{0} of {1} – narrow the search'
+  '{0} von {1} – Suche eingrenzen': '{0} of {1} – narrow the search',
+  'Feine Trennlinien zwischen den Spaltenköpfen': 'Thin separator lines between column headers',
+  'Feine Trennlinien zwischen den Spalten der Datenzeilen': 'Thin separator lines between columns in data rows'
 };

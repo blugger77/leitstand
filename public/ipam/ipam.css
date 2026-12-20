@@ -1228,9 +1228,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .sel-pop-info:empty { display: none; }
 .sel-pop-info { padding: 0 4px; }
 
-/* feine Trennlinien zwischen den Spaltenköpfen (Titel- und Filterzeile) */
-.ipam-table thead tr.head-row > th:not(:last-child),
-.ipam-table thead tr.col-filter-row > th:not(:last-child) { box-shadow: inset -1px 0 0 var(--line, rgba(255, 255, 255, 0.1)); }
-.ipam-table thead tr.head-row > th.pick, .ipam-table thead tr.col-filter-row > th.pick { box-shadow: none; }
-.ipam-table thead tr.grp-row > th.grp-head { box-shadow: inset -1px 0 0 var(--line, rgba(255, 255, 255, 0.1)), inset 1px 0 0 var(--line, rgba(255, 255, 255, 0.1)); }
+/* feine Trennlinien zwischen den Spalten – Spaltenköpfe (Titel-/Filterzeile) und Datenzeilen, je in den Einstellungen schaltbar */
+.lines-head .ipam-table thead tr.head-row > th:not(:last-child):not(.pick),
+.lines-head .ipam-table thead tr.col-filter-row > th:not(:last-child):not(.pick) { box-shadow: inset -1px 0 0 var(--line, rgba(255, 255, 255, 0.1)); }
+.lines-head .ipam-table thead tr.grp-row > th.grp-head { box-shadow: inset -1px 0 0 var(--line, rgba(255, 255, 255, 0.1)), inset 1px 0 0 var(--line, rgba(255, 255, 255, 0.1)); }
+.lines-data .ipam-table tbody td:not(:last-child):not(.pick) { border-right: 1px solid color-mix(in srgb, var(--text, #e6e9ee) 11%, transparent); }
 .ipam-table th .col-rs::after { left: 4px; }

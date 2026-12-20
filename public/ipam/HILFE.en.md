@@ -432,7 +432,7 @@ Without write permission, "read only" appears next to the tenant at the top and 
 
 ## Customising the view
 
-- **Settings** (Data → Settings): **colour theme** (Leitstand, Graphite, Midnight, Forest, Sand, Plum, High contrast – all muted, instant preview), **compact layout** and from how many entries tables are split into **pages**.
+- **Settings** (Data → Settings): **colour theme** (Leitstand, Graphite, Midnight, Forest, Sand, Plum, High contrast – all muted, instant preview), **compact layout**, **thin separator lines** between columns (column headers and data rows can be switched on/off separately) and from how many entries tables are split into **pages**.
 - **Columns:** icon on the right above the table → show/hide columns and sort them by dragging. Column headers can also be moved directly in the table.
 - **Info fields:** gear in the info box, or move the fields directly.
 - The settings are per browser.

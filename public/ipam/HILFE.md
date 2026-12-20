@@ -437,7 +437,7 @@ Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpf
 
 ## Ansicht anpassen
 
-- **Einstellungen** (Daten → Einstellungen): **Farbthema** (Leitstand, Graphit, Mitternacht, Wald, Sand, Pflaume, Hoher Kontrast – alle gedämpft, Vorschau sofort), **kompakte Darstellung**, **Textgröße links (Baum) und rechts (Ansicht)** getrennt und ab wie vielen Einträgen Tabellen auf **Seiten** verteilt werden.
+- **Einstellungen** (Daten → Einstellungen): **Farbthema** (Leitstand, Graphit, Mitternacht, Wald, Sand, Pflaume, Hoher Kontrast – alle gedämpft, Vorschau sofort), **kompakte Darstellung**, **feine Trennlinien** zwischen den Spalten (Spaltenköpfe und Datenzeilen getrennt an-/ausschaltbar), **Textgröße links (Baum) und rechts (Ansicht)** getrennt und ab wie vielen Einträgen Tabellen auf **Seiten** verteilt werden.
 - **Spalten:** Symbol rechts über der Tabelle → Spalten ein-/ausblenden und per Ziehen sortieren. Spaltenköpfe lassen sich auch direkt in der Tabelle verschieben.
 - **Breite des Baums:** die Trennleiste zwischen Baum und Ansicht ziehen; Doppelklick passt sie so an, dass alle Namen im Baum lesbar sind.
 - **Info-Felder:** Zahnrad im Info-Kasten oder die Felder direkt verschieben.

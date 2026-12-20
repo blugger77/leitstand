@@ -2065,6 +2065,9 @@ function createView(host, opts) {
   const chipLimit = () => { try { const v = Number(localStorage.getItem(CHIPS_KEY)); return Number.isFinite(v) && v > 0 ? v : 3; } catch { return 3; } };
   const THEME_KEY = 'leitstand.ipam.theme';
   const DENSE_KEY = 'leitstand.ipam.dense';
+  // feine Trennlinien zwischen den Spalten: Spaltenköpfe / Datenzeilen (je an/aus)
+  const LINES_HEAD_KEY = 'leitstand.ipam.lineshead';
+  const LINES_DATA_KEY = 'leitstand.ipam.linesdata';
   const ZOOM_L_KEY = 'leitstand.ipam.zoom-left';
   // Transparenz (je Browser): Deckkraft und Glas-Unschärfe des Netzplans, Abdunklung/Unschärfe des Hintergrunds, Startseite ausblenden
   const LOOK = {
@@ -2086,9 +2089,11 @@ function createView(host, opts) {
   const loadPref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
   function applyTheme() {
     const theme = loadPref(THEME_KEY, '');
-    overlay.className = overlay.className.split(' ').filter(c => !c.startsWith('theme-') && c !== 'dense').join(' ');
+    overlay.className = overlay.className.split(' ').filter(c => !c.startsWith('theme-') && !['dense', 'lines-head', 'lines-data'].includes(c)).join(' ');
     if (theme) overlay.classList.add(`theme-${theme}`);
     if (loadPref(DENSE_KEY, '0') === '1') overlay.classList.add('dense');
+    if (loadPref(LINES_HEAD_KEY, '1') === '1') overlay.classList.add('lines-head');
+    if (loadPref(LINES_DATA_KEY, '1') === '1') overlay.classList.add('lines-data');
     const sideW = Number(loadPref('leitstand.ipam.sidew', '0'));
     if (sideW) overlay.style.setProperty('--side-w', `${sideW}px`);
     // Textgröße links (Baum) und rechts (Ansicht), in Prozent
@@ -2685,6 +2690,10 @@ function createView(host, opts) {
     const before = loadPref(THEME_KEY, '');
     let theme = before;
     const dense = h('input', { type: 'checkbox', checked: loadPref(DENSE_KEY, '0') === '1' });
+    const linesBefore = [loadPref(LINES_HEAD_KEY, '1'), loadPref(LINES_DATA_KEY, '1')];
+    const lineBox = (key, i) => h('input', { type: 'checkbox', checked: linesBefore[i] === '1', onchange: e => { try { localStorage.setItem(key, e.target.checked ? '1' : '0'); } catch { /* egal */ } applyTheme(); } });
+    const linesHead = lineBox(LINES_HEAD_KEY, 0);
+    const linesData = lineBox(LINES_DATA_KEY, 1);
     const ZOOMS = [80, 90, 100, 110, 120, 130, 140].map(z => [String(z), `${z} %`]);
     const zoomBefore = [loadPref(ZOOM_L_KEY, '100'), loadPref(ZOOM_R_KEY, '100')];
     const lookBefore = Object.fromEntries(Object.keys(LOOK).map(k => [k, look(k)]));
@@ -2716,6 +2725,7 @@ function createView(host, opts) {
         if (saved) return;
         try {
           localStorage.setItem(THEME_KEY, before); localStorage.setItem(ZOOM_L_KEY, zoomBefore[0]); localStorage.setItem(ZOOM_R_KEY, zoomBefore[1]);
+          localStorage.setItem(LINES_HEAD_KEY, linesBefore[0]); localStorage.setItem(LINES_DATA_KEY, linesBefore[1]);
           for (const [k, v] of Object.entries(lookBefore)) localStorage.setItem(LOOK[k][0], v);
         } catch { /* egal */ }
         applyTheme();
@@ -2723,6 +2733,9 @@ function createView(host, opts) {
       body: h('div', {},
         field(t('Farbthema'), list, t('Gilt nur für den Netzplan in diesem Browser. Vorschau sofort, Abbrechen stellt das vorherige wieder her.')),
         h('label', { class: 'check-row' }, dense, h('span', {}, t('Kompakte Darstellung (mehr Zeilen auf einmal sichtbar)'))),
+        h('div', { class: 'ipam-two' },
+          h('label', { class: 'check-row' }, linesHead, h('span', {}, t('Feine Trennlinien zwischen den Spaltenköpfen'))),
+          h('label', { class: 'check-row' }, linesData, h('span', {}, t('Feine Trennlinien zwischen den Spalten der Datenzeilen')))),
         h('div', { class: 'section-title ipam-set-title' }, t('Transparenz')),
         h('label', { class: 'check-row' }, hidePage, h('span', {}, t('Startseite ausblenden, solange der Netzplan offen ist (nur das Hintergrund-Video bleibt sichtbar)'))),
         h('div', { class: 'ipam-two' },
