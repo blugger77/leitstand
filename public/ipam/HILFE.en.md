@@ -71,7 +71,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 - The **number in the box** is the prefix (/24). The colour shows the status: free, planned, reserved, assigned. A dashed border means: the network has subnets.
 - Small tags on the right of a row show the **location** (code or “Transit”), **VLAN**, **ASN**, **Site**, **VRF** and the **security zone** (in its colour). They show where something is set – it applies to everything below. A **coloured** tag means: an inherited value is **overridden** here. The tooltip shows the value.
 - **Show/hide tags:** right-click in the tree → “Hide/show zones in the tree” or “Hide/show locations in the tree” (also under Settings). Default: shown; the choice applies per browser.
-- **Hide IPv6:** Settings → untick “Show IPv6 in the tree”. The IPv6 networks are kept, only their branch in the tree is left out.
+- **Hide IPv6:** Settings → untick “Show IPv6 in the tree”. The IPv6 networks are kept, only their branch in the tree is left out – and with it the “IPv4” level: networks sit directly below the space (with the split view below “Private” and “Public”).
 - **Guide lines:** the button next to the search shows or hides dashed lines. They show where a network range starts and ends. The setting is per browser.
 - **Search** (Ctrl+F): address, network, name, VLAN, location … The search starts with **Enter** (the tree stays calm while typing – even with very many networks). The tree stays complete, hits are highlighted. **Enter** (again) jumps to the next hit, **Shift+Enter** to the previous one. An address such as `10.0.8.81` finds the network it lies in.
 

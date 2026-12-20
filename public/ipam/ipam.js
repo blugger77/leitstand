@@ -73,7 +73,9 @@ function isPrivateNet(net) {
   return privRanges[v].some(r => net.n >= r.n && net.last <= r.last);
 }
 // Getrennte Bäume je Bereich: Wurzelnetz entscheidet (der ganze Ast bleibt zusammen)
-const famLabel = fam => (fam.scope === 'p' ? t('IPv{0} · privat', fam.v) : fam.scope === 'o' ? t('IPv{0} · öffentlich', fam.v) : t('IPv{0}', fam.v));
+let v6Shown = () => true;
+const famLabel = fam => (fam.scope && fam.v === 4 && !v6Shown() ? (fam.scope === 'p' ? t('Privat') : t('Öffentlich'))
+  : fam.scope === 'p' ? t('IPv{0} · privat', fam.v) : fam.scope === 'o' ? t('IPv{0} · öffentlich', fam.v) : t('IPv{0}', fam.v));
 const rootOf = net => { let r = net; while (r.parent) r = r.parent; return r; };
 const famScopeOf = net => (net.space?.split_private ? (isPrivateNet(rootOf(net)) ? 'p' : 'o') : '');
 const famKeyOf = net => `f${net.space.id}-${net.family}${famScopeOf(net)}`;
@@ -761,9 +763,16 @@ function createView(host, opts) {
       const sOpen = expanded.has(space.key);
       out.push(row(space, d, { label: space.name, sub: space.count ? netCount(space.count) : '', iconName: space.is_template ? 'mdi-file-tree-outline' : 'mdi-earth', open: sOpen }));
       if (!sOpen) return;
-      for (const v of tagOn(SHOW_V6_KEY) ? [4, 6] : [4]) {
+      const v6 = tagOn(SHOW_V6_KEY);
+      for (const v of v6 ? [4, 6] : [4]) {
         // Getrennt: private und öffentliche Netze in eigenen Ästen (leere Äste entfallen)
         const fams = space.split_private && space.roots[v].length ? ['p', 'o'].map(sc => famNode(space, v, sc)).filter(f => f.children.length) : [famNode(space, v)];
+        // Ohne IPv6 braucht es keinen Ast „IPv4“: Netze direkt unter dem Bereich (bzw. unter „Privat“/„Öffentlich“)
+        if (!v6 && !fams[0].scope) {
+          const roots = fams[0].children;
+          walk(space.is_template ? roots.filter(r => visibleTenant(r.tenant_id)) : roots, d + 1);
+          continue;
+        }
         for (const fam of fams) {
           const roots = fam.children;
           const fOpen = expanded.has(fam.key);
@@ -805,7 +814,7 @@ function createView(host, opts) {
         e.preventDefault();
         if (node && expanded.has(node.key)) { toggle(node.key, false); break; }
         const parent = node?.kind === 'net'
-          ? (node.parent || visible.find(n => n.key === famKeyOf(node)))
+          ? (node.parent || visible.find(n => n.key === famKeyOf(node)) || node.space)
           : node?.kind === 'fam' ? node.space : node?.kind === 'space' ? node.tenant : null;
         if (parent) select(parent);
         break;
@@ -1023,6 +1032,7 @@ function createView(host, opts) {
   const TAG_ZONE_KEY = 'leitstand.ipam.tagzone';
   const TAG_LOC_KEY = 'leitstand.ipam.tagloc';
   const SHOW_V6_KEY = 'leitstand.ipam.showv6'; // IPv6-Äste im Baum (Standard: an)
+  v6Shown = () => tagOn(SHOW_V6_KEY);
   const tagOn = key => { try { return localStorage.getItem(key) !== '0'; } catch { return true; } };
   const setTag = (key, on) => { try { localStorage.setItem(key, on ? '1' : '0'); } catch { /* egal */ } renderTree(); };
   const tagMenuItems = () => [
@@ -1527,7 +1537,7 @@ function createView(host, opts) {
     if (node.kind !== 'space' && node.kind !== 'tenant') {
       const v = node.kind === 'fam' ? node.v : node.family;
       const fam = famNode(space, v, node.kind === 'fam' ? node.scope : famScopeOf(node));
-      parts.push(h('button', { class: 'crumb', onclick: () => select(fam) }, famLabel(fam)));
+      if (fam.scope || v !== 4 || tagOn(SHOW_V6_KEY) || node.kind === 'fam') parts.push(h('button', { class: 'crumb', onclick: () => select(fam) }, famLabel(fam)));
     }
     if (node.kind === 'net') {
       const chain = [];
