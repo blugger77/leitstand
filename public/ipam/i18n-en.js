@@ -1945,5 +1945,6 @@ export default {
   'Spaltenbreiten zurückgesetzt': 'Column widths reset',
   'Alle Spaltenbreiten zurücksetzen': 'Reset all column widths',
   'Enter = suchen': 'Enter = search',
-  'Suchen (Enter): Adresse, Netz, Name, VLAN …': 'Search (Enter): address, network, name, VLAN …'
+  'Suchen (Enter): Adresse, Netz, Name, VLAN …': 'Search (Enter): address, network, name, VLAN …',
+  'Vollbild beenden (oder Esc lange drücken)': 'Exit full screen (or hold Esc)'
 };

@@ -4,7 +4,7 @@ The network plan is the IP address management in Leitstand: plan, split and docu
 
 ## Overview
 
-The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language, **full screen** (the network plan remembers the choice and opens in full screen again next time; Esc leaves full screen) and close. Below are the **actions** of the current view plus undo, templates, time machine, help and data.
+The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language, **full screen** (the network plan remembers the choice and opens in full screen again next time; in full screen **Esc** only closes dialogs and menus, **holding Esc** or the button leaves full screen – in Chrome/Edge via HTTPS or localhost, other browsers leave full screen on Esc right away) and close. Below are the **actions** of the current view plus undo, templates, time machine, help and data.
 
 The views:
 

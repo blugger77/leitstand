@@ -444,7 +444,7 @@ function createView(host, opts) {
   const paintFs = () => {
     const on = !!document.fullscreenElement;
     fsBtn.replaceChildren(svgIcon(on ? 'shrink' : 'expand'));
-    fsBtn.title = on ? t('Vollbild beenden') : t('Vollbild');
+    fsBtn.title = on ? t('Vollbild beenden (oder Esc lange drücken)') : t('Vollbild');
     fsBtn.classList.toggle('on', on);
   };
   function toggleFullscreen() {
@@ -452,8 +452,16 @@ function createView(host, opts) {
     fsSave(true);
     document.documentElement.requestFullscreen?.().then(() => { fsByUs = true; }).catch(() => toast(t('Der Browser hat Vollbild nicht erlaubt'), 'error'));
   }
-  document.addEventListener('fullscreenchange', paintFs);
+  // Im Vollbild Esc für den Netzplan reservieren (Chrome/Edge: Keyboard Lock) – Esc schließt dann Dialoge und Menüs,
+  // langes Drücken von Esc beendet das Vollbild. Andere Browser beenden bei Esc weiterhin das Vollbild.
+  const lockEsc = () => {
+    if (document.fullscreenElement) navigator.keyboard?.lock?.(['Escape']).catch(() => {});
+    else navigator.keyboard?.unlock?.();
+  };
+  const onFsChange = () => { paintFs(); lockEsc(); };
+  document.addEventListener('fullscreenchange', onFsChange);
   paintFs();
+  lockEsc();
   if (fsPref() && !document.fullscreenElement) {
     // braucht eine Benutzeraktion – das Öffnen des Netzplans zählt dazu; klappt es nicht, bleibt der Knopf
     document.documentElement.requestFullscreen?.().then(() => { fsByUs = true; }).catch(() => {});
@@ -4953,6 +4961,9 @@ function createView(host, opts) {
     if (document.getElementById('modals')?.children.length) return;
     if (e.key === 'Escape') {
       if (menu) { closeMenu(); return; }
+      if (selPop) { closeSelPop(); return; }
+      // im Vollbild schließt Esc nur Dialoge/Menüs – nicht den Netzplan (und damit das Vollbild)
+      if (document.fullscreenElement) return;
       close();
       return;
     }
@@ -4983,7 +4994,8 @@ function createView(host, opts) {
   function close() {
     closeMenu();
     // Vollbild, das der Netzplan selbst eingeschaltet hat, beim Schließen beenden (die Wahl bleibt gemerkt)
-    document.removeEventListener('fullscreenchange', paintFs);
+    document.removeEventListener('fullscreenchange', onFsChange);
+    navigator.keyboard?.unlock?.();
     if (fsByUs && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('mousedown', onDown, true);

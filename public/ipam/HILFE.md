@@ -4,7 +4,7 @@ Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen u
 
 ## Überblick
 
-Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache, **Vollbild** (der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild; Esc beendet das Vollbild) und Schließen. Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine, Hilfe und Daten.
+Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache, **Vollbild** (der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild; im Vollbild schließt **Esc** nur Dialoge und Menüs, **Esc lange gedrückt halten** oder der Knopf beendet das Vollbild – in Chrome/Edge über HTTPS bzw. localhost, andere Browser beenden bei Esc sofort das Vollbild) und Schließen. Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine, Hilfe und Daten.
 
 Die Ansichten:
 
