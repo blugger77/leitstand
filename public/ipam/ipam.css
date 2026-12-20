@@ -70,7 +70,7 @@
 .ipam-row.k-space .ipam-label, .ipam-row.k-fam .ipam-label { font-family: inherit; font-size: 13.5px; }
 .ipam-row.k-space .ipam-label { font-weight: 500; }
 .ipam-label.strong { font-weight: 600; }
-.ipam-sub { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.ipam-sub { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .caret { width: 14px; height: 14px; flex: none; display: grid; place-items: center; cursor: pointer; color: var(--muted); }
 .caret::before { content: ''; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s; }
 .caret.open::before { transform: rotate(45deg); margin-top: -3px; }

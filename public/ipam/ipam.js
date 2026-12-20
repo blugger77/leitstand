@@ -730,7 +730,7 @@ function createView(host, opts) {
         : h('span', { class: 'caret none' }),
       node.kind === 'net' ? badge(node) : icon(iconName, label, 'sm'),
       h('span', { class: `ipam-label${node.kind === 'net' && node.status === 'assigned' ? ' strong' : ''}` }, label),
-      sub ? h('span', { class: 'ipam-sub' }, sub) : null,
+      sub ? h('span', { class: 'ipam-sub', title: typeof sub === 'string' ? sub : '' }, sub) : null,
       node.kind === 'net' || node.kind === 'space' ? treeTags(node) : null);
   }
 
