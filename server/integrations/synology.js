@@ -44,6 +44,24 @@ export default {
   id: 'synology',
   name: 'Synology DSM',
   description: 'CPU, RAM und Belegung der Volumes.',
+  // Werte, die die Kachel zeigen kann (Auswahl im Kachel-Dialog; Schlüssel wie bei GetHomepage „fields“)
+  metrics: [
+    { key: 'resources.cpu', label: 'CPU' },
+    { key: 'resources.mem', label: 'RAM' },
+    { key: 'volumeUsed', label: 'Volume belegt' },
+    { key: 'volumeAvailable', label: 'Volume frei' }
+  ],
+  // Einrichtung auf dem Zielsystem (Doku im Kachel-Dialog und unter „Integrationen einrichten“)
+  setup: {
+    where: 'Synology DSM (Systemsteuerung)',
+    steps: [
+      'Benutzer und Gruppe → Erstellen: eigenen Benutzer anlegen, z. B. `leitstand`, mit Anwendungsrecht für **DSM**.',
+      'Für CPU und RAM reicht ein normaler Benutzer. Für die Volume-Werte (belegt/frei) muss er in der Gruppe **administrators** sein – das verlangt DSM.',
+      'Für diesen Benutzer **keine Zwei-Faktor-Anmeldung** einrichten – sonst kann sich Leitstand nicht anmelden.',
+      'URL mit Port: `https://…:5001` (bzw. `http://…:5000`).'
+    ],
+    notes: ['Volume leer lassen = alle Volumes zusammen; sonst z. B. `volume_1`.']
+  },
   fields: [
     { key: 'url', label: 'DSM-URL', type: 'url', placeholder: 'https://192.168.1.11:5001', help: 'Leer = Link der Kachel' },
     { key: 'username', label: 'Benutzer', type: 'text', required: true },
@@ -58,8 +76,8 @@ export default {
 
     const util = await call(cfg, base, ctx, 'SYNO.Core.System.Utilization', 'get');
     const cpu = Number(util.cpu?.user_load ?? 0) + Number(util.cpu?.system_load ?? 0);
-    values.push({ label: 'CPU', value: format.percent(cpu) });
-    values.push({ label: 'RAM', value: format.percent(util.memory?.real_usage) });
+    values.push({ key: 'resources.cpu', label: 'CPU', value: format.percent(cpu) });
+    values.push({ key: 'resources.mem', label: 'RAM', value: format.percent(util.memory?.real_usage) });
 
     try {
       const storage = await call(cfg, base, ctx, 'SYNO.Storage.CGI.Storage', 'load_info');
@@ -68,8 +86,8 @@ export default {
       const total = vols.reduce((s, v) => s + Number(v.size?.total || 0), 0);
       const used = vols.reduce((s, v) => s + Number(v.size?.used || 0), 0);
       if (total > 0) {
-        values.push({ label: 'Belegt', value: format.percent(used / total * 100) });
-        values.push({ label: 'Frei', value: format.bytes(total - used) });
+        values.push({ key: 'volumeUsed', label: 'Belegt', value: format.percent(used / total * 100) });
+        values.push({ key: 'volumeAvailable', label: 'Frei', value: format.bytes(total - used) });
       }
     } catch {
       // Speicherinfos nur mit Administratorrechten – CPU/RAM trotzdem anzeigen

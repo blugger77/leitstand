@@ -175,6 +175,13 @@ Die Symbole sind die eigenen animierten HA-Wetter-Icons in `public/weather/`
 
 ## Integrationen
 
+**Was auf den Zielsystemen einzurichten ist** (Benutzer, Token, Rechte), steht in Leitstand selbst:
+Bearbeitungsleiste → **Integrationen einrichten** (alle Anleitungen) bzw. im Kachel-Dialog unter
+„Einrichtung auf dem Zielsystem“. Die Texte liegen bei der jeweiligen Integration (`setup` in `server/integrations/*.js`).
+
+**Angezeigte Werte:** je Kachel wählbar (höchstens 6, nichts gewählt = alle) – wie `fields` bei GetHomepage, mit denselben Schlüsseln
+(z. B. Portainer `running`, `stopped`, `total`). Beim Import aus GetHomepage werden `fields` übernommen, auch für früher importierte Kacheln.
+
 | Integration | Zugang |
 |---|---|
 | OPNsense | API-Key + Secret |
@@ -183,7 +190,7 @@ Die Symbole sind die eigenen animierten HA-Wetter-Icons in `public/weather/`
 | Proxmox VE | API-Token (PVEAuditor reicht) |
 | Synology DSM | Benutzer ohne 2FA, für Volumes mit Adminrechten |
 | Plex | X-Plex-Token |
-| Portainer | Access Token |
+| Portainer | Access Token (Umgebung über die ID; bei Edge-Agents zählt Leitstand über Portainers eigenen Stand) |
 | Paperless-ngx | API-Token (empfohlen) oder Benutzer + Passwort – ohne Zwei-Faktor; bei Fehlern steht die Antwort von Paperless in der Meldung |
 | SABnzbd | API-Key |
 | Speedtest Tracker | API-Token (ab v1) |

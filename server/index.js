@@ -10,7 +10,7 @@ import * as format from './format.js';
 import { checkTile, checkHttp } from './monitor.js';
 import { createIpTools } from './iptools.js';
 import { loadIntegrations, describe } from './integrations/index.js';
-import { importHomepage, convertLegacy } from './importer.js';
+import { importHomepage, convertLegacy, applyLegacyFields } from './importer.js';
 import { createHomeAssistant, isEntityId } from './homeassistant.js';
 import { fromHomeAssistant, fromOpenMeteo, weatherEntities, WEATHER_PAGE_DEFAULTS } from './weather.js';
 import { createOui, extractMacs, parsePrefix } from './oui.js';
@@ -36,6 +36,8 @@ fs.mkdirSync(ICON_DIR, { recursive: true });
 const db = openDb(DATA_DIR);
 const key = loadKey(DATA_DIR);
 const integrations = await loadIntegrations();
+// Werteauswahl („fields“) aus früher importierten GetHomepage-Widgets nachtragen (einmalig, nur wo noch leer)
+try { const n = applyLegacyFields(db, key, integrations); if (n) console.log(`Werteauswahl für ${n} Kachel(n) aus GetHomepage übernommen`); } catch (err) { console.warn('Werteauswahl:', err.message); }
 const ha = createHomeAssistant(db, key);
 const secrets = { encrypt: value => encrypt(key, value), decrypt: text => decrypt(key, text) };
 // Benutzerverwaltung (eigene Datenbank iam.db); Mandanten kommen aus dem Netzplan
@@ -135,7 +137,8 @@ function publicTile(t) {
     integration: t.integration,
     legacyType: t.legacy_type,
     visibleGroups: parseJson(t.visible_groups) || [],
-    links: tileLinks(t)
+    links: tileLinks(t),
+    show: parseJson(t.show) || []
   };
 }
 
@@ -220,7 +223,11 @@ function runIntegration(tile) {
       const ctx = { ...integrationContext, baseUrl: cfg => cfg.url || tile.url };
       if (!ctx.baseUrl(config)) throw new Error('Keine URL angegeben');
       const out = await integration.fetch(config, ctx);
-      return { values: (out?.values || []).slice(0, 6).map(v => ({ label: String(v.label), value: String(v.value) })) };
+      // nur die gewählten Werte (leer = alle), in der gewählten Reihenfolge
+      const show = parseJson(tile.show);
+      let values = out?.values || [];
+      if (Array.isArray(show) && show.length) values = show.map(k => values.find(v => v.key === k)).filter(Boolean);
+      return { values: values.slice(0, 6).map(v => ({ label: String(v.label), value: String(v.value) })) };
     } catch (err) {
       return { error: err.message };
     }
@@ -722,7 +729,8 @@ function tileValues(b, existing, admin = true) {
     refresh: int(b?.refresh, 30, 5, 3600),
     config_enc: null,
     visible_groups: JSON.stringify([...new Set((Array.isArray(b?.visibleGroups) ? b.visibleGroups : []).map(Number).filter(Number.isInteger))].slice(0, 50)),
-    links: '[]'
+    links: '[]',
+    show: '[]'
   };
   const links = (Array.isArray(b?.links) ? b.links : []).slice(0, 8).map(l => ({
     name: str(l?.name, 40), url: str(l?.url, 1000), icon: str(l?.icon, 500), monitor: !!l?.monitor
@@ -733,6 +741,9 @@ function tileValues(b, existing, admin = true) {
   }
   if (kind === 'tool' && links.length) throw new Error('Tools haben keine Zusatzlinks');
   v.links = JSON.stringify(links);
+  // angezeigte Werte: nur Schlüssel, die die Integration kennt (Redakteure dürfen das ändern)
+  const metricKeys = new Set((integrations.get(b?.integration || existing?.integration)?.metrics || []).map(m => m.key));
+  v.show = JSON.stringify((Array.isArray(b?.show) ? b.show : []).map(String).filter(k => metricKeys.has(k)).slice(0, 6));
   if (!v.name) throw new Error('Name fehlt');
   if (!isHttpUrl(v.url)) throw new Error('Link muss mit http:// oder https:// beginnen');
   if (v.monitor === 'http' && !isHttpUrl(v.monitor_url)) throw new Error('Prüf-URL muss mit http:// oder https:// beginnen');
@@ -797,10 +808,10 @@ app.post('/api/tiles', requireEditor, (req, res) => {
   try {
     const v = tileValues(req.body, null, isAdminReq(req));
     const id = db.prepare(`INSERT INTO tiles
-      (group_id, kind, name, description, url, icon, new_tab, sort, monitor, monitor_url, insecure, tool, integration, refresh, config_enc, visible_groups, links)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (group_id, kind, name, description, url, icon, new_tab, sort, monitor, monitor_url, insecure, tool, integration, refresh, config_enc, visible_groups, links, show)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(groupId, v.kind, v.name, v.description, v.url, v.icon, v.new_tab, nextSort('tiles', 'group_id', groupId),
-        v.monitor, v.monitor_url, v.insecure, v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups, v.links).lastInsertRowid;
+        v.monitor, v.monitor_url, v.insecure, v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups, v.links, v.show).lastInsertRowid;
     res.json({ id: Number(id) });
   } catch (err) {
     fail(res, 400, err.message);
@@ -814,9 +825,9 @@ app.put('/api/tiles/:id', requireEditor, (req, res) => {
   try {
     const v = tileValues(req.body, existing, isAdminReq(req));
     db.prepare(`UPDATE tiles SET kind = ?, name = ?, description = ?, url = ?, icon = ?, new_tab = ?, monitor = ?,
-      monitor_url = ?, insecure = ?, tool = ?, integration = ?, refresh = ?, config_enc = ?, visible_groups = ?, links = ? WHERE id = ?`)
+      monitor_url = ?, insecure = ?, tool = ?, integration = ?, refresh = ?, config_enc = ?, visible_groups = ?, links = ?, show = ? WHERE id = ?`)
       .run(v.kind, v.name, v.description, v.url, v.icon, v.new_tab, v.monitor, v.monitor_url, v.insecure,
-        v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups, v.links, id);
+        v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups, v.links, v.show, id);
     invalidate(id);
     res.json({ ok: true });
   } catch (err) {

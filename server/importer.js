@@ -151,11 +151,37 @@ export function legacyToIntegration(w) {
   }
 }
 
+// GetHomepage „fields“ (z. B. ["running", "stopped", "total"]) in die Werteauswahl übernehmen.
+// Schlüssel sind dieselben; nur wo Leitstand anders heißt, wird umbenannt.
+const FIELD_ALIAS = { opnsense: { cpu: 'load' } };
+export function legacyShow(widget, integrationId, integrations) {
+  const fields = Array.isArray(widget?.fields) ? widget.fields : typeof widget?.fields === 'string' ? (() => { try { return JSON.parse(widget.fields); } catch { return []; } })() : [];
+  const known = new Set((integrations.get(integrationId)?.metrics || []).map(m => m.key));
+  const alias = FIELD_ALIAS[integrationId] || {};
+  return [...new Set(fields.map(f => alias[f] || String(f)).filter(f => known.has(f)))].slice(0, 6);
+}
+
+// Bereits umgewandelte Kacheln ohne Werteauswahl: „fields“ aus dem gemerkten Widget nachtragen
+export function applyLegacyFields(db, key, integrations) {
+  const rows = db.prepare("SELECT id, legacy_enc, integration FROM tiles WHERE legacy_enc IS NOT NULL AND integration IS NOT NULL AND show = ''").all();
+  const update = db.prepare('UPDATE tiles SET show = ? WHERE id = ?');
+  let n = 0;
+  for (const row of rows) {
+    let widget;
+    try { widget = decrypt(key, row.legacy_enc); } catch { continue; }
+    // '' = noch nie geprüft; danach '[]' (alle) oder die Auswahl – so läuft das nur einmal je Kachel
+    const show = legacyShow(widget, row.integration, integrations);
+    update.run(JSON.stringify(show), row.id);
+    if (show.length) n++;
+  }
+  return n;
+}
+
 // Alle Kacheln mit gemerktem Widget und noch ohne Integration umwandeln
 export function convertLegacy(db, key, integrations) {
   const report = { converted: 0, placeholders: 0, unsupported: {} };
   const rows = db.prepare('SELECT id, legacy_enc, legacy_type FROM tiles WHERE legacy_enc IS NOT NULL AND integration IS NULL').all();
-  const update = db.prepare('UPDATE tiles SET integration = ?, config_enc = ? WHERE id = ?');
+  const update = db.prepare('UPDATE tiles SET integration = ?, config_enc = ?, show = ? WHERE id = ?');
   transaction(db, () => {
     for (const row of rows) {
       let widget;
@@ -168,7 +194,7 @@ export function convertLegacy(db, key, integrations) {
       if (Object.values(mapped.config).some(isPlaceholder)) { report.placeholders++; continue; }
       // Leere Felder weglassen -> Integration nimmt Standardwerte bzw. den Link der Kachel
       const config = Object.fromEntries(Object.entries(mapped.config).filter(([, v]) => v !== undefined && v !== null && v !== ''));
-      update.run(mapped.integration, encrypt(key, config), row.id);
+      update.run(mapped.integration, encrypt(key, config), JSON.stringify(legacyShow(widget, mapped.integration, integrations)), row.id);
       report.converted++;
     }
   });

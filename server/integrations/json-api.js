@@ -22,6 +22,16 @@ export default {
   id: 'json-api',
   name: 'Eigene JSON-API',
   description: 'Fragt eine beliebige JSON-Schnittstelle ab und zeigt ausgewählte Werte an.',
+  // Einrichtung auf dem Zielsystem (Doku im Kachel-Dialog und unter „Integrationen einrichten“)
+  setup: {
+    where: 'Beliebige JSON-Schnittstelle',
+    steps: [
+      'API-URL eintragen, die JSON liefert (im Browser testen).',
+      'Braucht die Schnittstelle eine Anmeldung, Header eintragen, z. B. `Authorization: Bearer …` oder `X-API-Key: …` (eine Zeile pro Header).',
+      'Unter „Anzuzeigende Werte“ je Zeile `Bezeichnung = pfad.zum.wert | format`, z. B. `CPU = data.cpu | percent`.'
+    ],
+    notes: ['Formate: number, decimal, percent, bytes, bitrate, duration, date, text.']
+  },
   fields: [
     { key: 'url', label: 'API-URL', type: 'url', required: true, placeholder: 'http://192.168.1.10:8080/api/status' },
     { key: 'method', label: 'Methode', type: 'select', options: ['GET', 'POST'] },

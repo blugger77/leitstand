@@ -52,6 +52,24 @@ export default {
   id: 'unifi',
   name: 'UniFi Network',
   description: 'WLAN- und LAN-Clients, Access Points und Internetstatus.',
+  // Werte, die die Kachel zeigen kann (Auswahl im Kachel-Dialog; Schlüssel wie bei GetHomepage „fields“)
+  metrics: [
+    { key: 'wlan_users', label: 'WLAN-Clients' },
+    { key: 'lan_users', label: 'LAN-Clients' },
+    { key: 'wlan_devices', label: 'Access Points' },
+    { key: 'wan', label: 'Internet / Latenz' }
+  ],
+  // Einrichtung auf dem Zielsystem (Doku im Kachel-Dialog und unter „Integrationen einrichten“)
+  setup: {
+    where: 'UniFi Network (Einstellungen → Admins & Benutzer)',
+    steps: [
+      'Admin hinzufügen → **Nur lokaler Zugriff** (Restrict to local access) – kein UI-/Cloud-Konto.',
+      'Benutzername und Passwort festlegen; Rolle für die Network-App **Nur ansehen** (View Only) genügt.',
+      'Für diesen Benutzer keine Zwei-Faktor-Anmeldung.',
+      'URL: bei UniFi-OS-Konsolen (UDM, Cloud Key Gen2+, UniFi OS Server) ohne Port, z. B. `https://192.168.1.1`; beim selbst gehosteten Network-Controller mit Port `8443`.'
+    ],
+    notes: ['Site: der Kurzname aus der Adresse `/manage/<site>/…`, meist `default`.', 'Selbst signiertes Zertifikat → „Zertifikat nicht prüfen“.']
+  },
   fields: [
     { key: 'url', label: 'Controller-URL', type: 'url', placeholder: 'https://192.168.11.11:8943', help: 'Leer = Link der Kachel' },
     { key: 'username', label: 'Benutzer', type: 'text', required: true, help: 'Lokaler Benutzer, Leserechte genügen' },
@@ -76,10 +94,10 @@ export default {
     const online = (www.status || wan.status) === 'ok';
     return {
       values: [
-        { label: 'WLAN', value: ctx.format.number(wlan.num_user ?? 0) },
-        { label: 'LAN', value: ctx.format.number(lan.num_user ?? 0) },
-        { label: 'APs', value: `${ctx.format.number(wlan.num_ap ?? 0)}` },
-        { label: 'Internet', value: online ? (www.latency !== undefined ? `${www.latency} ms` : 'Online') : 'Offline' }
+        { key: 'wlan_users', label: 'WLAN', value: ctx.format.number(wlan.num_user ?? 0) },
+        { key: 'lan_users', label: 'LAN', value: ctx.format.number(lan.num_user ?? 0) },
+        { key: 'wlan_devices', label: 'APs', value: `${ctx.format.number(wlan.num_ap ?? 0)}` },
+        { key: 'wan', label: 'Internet', value: online ? (www.latency !== undefined ? `${www.latency} ms` : 'Online') : 'Offline' }
       ]
     };
   }

@@ -1132,6 +1132,7 @@ function renderEditBar() {
     h('button', { class: 'btn', onclick: openImport }, svgIcon('import'), 'Import'),
     h('button', { class: 'btn', onclick: openSettings }, svgIcon('palette'), 'Design'),
     isAdmin() ? h('button', { class: 'btn', onclick: () => openHomeAssistant() }, svgIcon('home'), 'Home Assistant') : null,
+    h('button', { class: 'btn', onclick: () => openIntegrationDocs(), title: 'Was auf den Zielsystemen einzurichten ist' }, svgIcon('key'), 'Integrationen einrichten'),
     h('button', { class: 'btn', title: 'Konto', onclick: openAccount }, svgIcon('user')),
     h('button', { class: 'btn primary', onclick: () => { state.edit = false; render(); } }, svgIcon('check'), 'Fertig'));
 }
@@ -1143,6 +1144,71 @@ async function logout() {
   state.edit = false;
   await loadBoard();
   render();
+}
+
+// ---------- Einrichtung der Integrationen (Doku) ----------
+
+// Kleines Markup aus den Anleitungen: `code` und **fett** – ohne innerHTML
+function richText(text) {
+  const out = [];
+  const re = /`([^`]+)`|\*\*([^*]+)\*\*/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(m[1] !== undefined ? h('code', {}, m[1]) : h('strong', {}, m[2]));
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function setupEl(def) {
+  const su = def?.setup;
+  if (!su) return null;
+  return h('div', { class: 'setup-doc' },
+    su.where ? h('div', { class: 'setup-where' }, 'Wo: ', su.where) : null,
+    h('ol', { class: 'setup-steps' }, su.steps.map(st => h('li', {}, richText(st)))),
+    su.notes?.length ? h('ul', { class: 'setup-notes' }, su.notes.map(n => h('li', {}, richText(n)))) : null,
+    def.metrics?.length ? h('div', { class: 'setup-metrics' }, 'Mögliche Werte: ', def.metrics.map(mt => h('span', { class: 'chip', title: `Schlüssel: ${mt.key}` }, mt.label))) : null);
+}
+
+const DOC_GENERAL = [
+  'Kachel im Bearbeitungsmodus öffnen → Typ „Dienst“ → **Integration** wählen. Zugangsdaten richtet nur ein Admin ein; sie werden verschlüsselt gespeichert und nie an den Browser zurückgegeben.',
+  'Ist die **Paperless-URL / Proxmox-URL …** leer, nimmt Leitstand den Link der Kachel.',
+  'Mit **Verbindung testen** im Kachel-Dialog sofort prüfen – die Fehlermeldung nennt meist den Grund (Zugriff verweigert, Zertifikat, Host nicht erreichbar).',
+  'Selbst signierte Zertifikate (Heimnetz): bei der Integration **Zertifikat nicht prüfen** anhaken.',
+  'Für jede Integration einen **eigenen Benutzer bzw. Token mit nur Leserechten** anlegen – so lässt er sich einzeln widerrufen.',
+  'Unter **Angezeigte Werte** wählst du je Kachel, was erscheint (höchstens 6). Nichts gewählt = alle.'
+];
+
+async function openIntegrationDocs(focus) {
+  if (!state.integrations.length) state.integrations = await api('GET', '/api/integrations').catch(() => []);
+  const list = [...state.integrations].sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  const nav = h('div', { class: 'doc-nav' });
+  const body = h('div', { class: 'doc-body' });
+  const show = id => {
+    nav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.id === id));
+    body.scrollTop = 0;
+    if (id === '_general') return body.replaceChildren(h('h3', {}, 'Allgemein'), h('ol', { class: 'setup-steps' }, DOC_GENERAL.map(t => h('li', {}, richText(t)))));
+    if (id === '_ha') return body.replaceChildren(h('h3', {}, 'Home Assistant (Wetterseite, Kalender, Geräte)'),
+      setupEl({ setup: { where: 'Home Assistant', steps: [
+        'Unten links auf das eigene Profil → Reiter **Sicherheit** → „Langlebige Zugangstoken“ → **Token erstellen**, Namen z. B. `Leitstand`. Der Token wird nur einmal angezeigt.',
+        'In Leitstand: Bearbeitungsleiste → **Home Assistant** → Adresse (z. B. `http://192.168.1.20:8123`) und Token eintragen → „Verbindung testen“.'
+      ], notes: ['Der Token hat die Rechte des Benutzers, der ihn erstellt – am besten einen eigenen HA-Benutzer ohne Admin-Rechte nehmen.'] } }));
+    const def = list.find(d => d.id === id);
+    body.replaceChildren(h('h3', {}, def.name), def.description ? h('p', { class: 'help' }, def.description) : null,
+      setupEl(def) || h('p', { class: 'muted' }, 'Keine besonderen Schritte nötig.'),
+      h('div', { class: 'doc-fields' }, h('div', { class: 'setup-where' }, 'Felder in Leitstand'),
+        h('div', { class: 'kv' }, def.fields.flatMap(f => [h('div', { class: 'kv-key' }, f.label), h('div', { class: 'kv-val' }, f.help || (f.secret ? 'geheim – wird verschlüsselt gespeichert' : ''))]))));
+  };
+  nav.append(
+    h('button', { dataset: { id: '_general' }, onclick: () => show('_general') }, 'Allgemein'),
+    h('button', { dataset: { id: '_ha' }, onclick: () => show('_ha') }, 'Home Assistant'),
+    h('div', { class: 'doc-sep' }),
+    ...list.map(d => h('button', { dataset: { id: d.id }, onclick: () => show(d.id) }, d.name)));
+  openModal({ title: 'Integrationen einrichten', wide: true, body: h('div', { class: 'doc-page' }, nav, body) });
+  show(focus && list.some(d => d.id === focus) ? focus : '_general');
 }
 
 // Formular-Bausteine
@@ -1468,6 +1534,24 @@ async function openTileForm(tileId, groupId) {
     }))
     : h('div', { class: 'help' }, 'Noch keine Gruppen angelegt (Konto → Benutzer & Rechte).'),
   'Nichts gewählt = für alle sichtbar.');
+  // Angezeigte Werte der Integration (leer = alle, höchstens 6) – darf auch ein Redakteur ändern
+  const showSel = new Set(tile?.show || []);
+  const showBox = h('div', { class: 'show-list' });
+  const showField = field('Angezeigte Werte', showBox, 'Nichts gewählt = alle Werte (höchstens 6).');
+  const paintShow = () => {
+    const def = state.integrations.find(i => i.id === (isAdmin() ? integration.value : tile?.integration));
+    const metrics = def?.metrics || [];
+    showField.style.display = kind.value === 'service' && metrics.length ? '' : 'none';
+    for (const k of [...showSel]) if (!metrics.some(m => m.key === k)) showSel.delete(k);
+    showBox.replaceChildren(...metrics.map(m => {
+      const c = checkInput(m.label, showSel.has(m.key));
+      c.input.addEventListener('change', () => {
+        if (c.input.checked && showSel.size >= 6) { c.input.checked = false; return toast('Höchstens 6 Werte', 'error'); }
+        if (c.input.checked) showSel.add(m.key); else showSel.delete(m.key);
+      });
+      return c.el;
+    }));
+  };
   const testResult = h('div', { class: 'test-result' });
   let configInputs = {};
 
@@ -1479,6 +1563,10 @@ async function openTileForm(tileId, groupId) {
     if (!def) { configBox.style.display = 'none'; return; }
     configBox.style.display = '';
     if (def.description) configBox.append(h('p', { class: 'help' }, def.description));
+    if (def.setup) configBox.append(h('details', { class: 'setup-box' },
+      h('summary', {}, `Einrichtung auf dem Zielsystem (${def.setup.where || def.name})`),
+      setupEl(def),
+      h('button', { class: 'btn small-btn', onclick: () => openIntegrationDocs(def.id) }, 'Alle Anleitungen')));
     const sameIntegration = tile?.integration === def.id;
     for (const f of def.fields) {
       const value = sameIntegration ? tile.config?.[f.key] : undefined;
@@ -1521,6 +1609,8 @@ async function openTileForm(tileId, groupId) {
     config: Object.fromEntries(Object.entries(configInputs).map(([k, get]) => [k, get()])),
     visibleGroups: [...visibleSel],
     links: kind.value === 'tool' ? [] : links.filter(l => l.name.trim() || l.url.trim()),
+    // in der Reihenfolge der Integration speichern
+    show: (state.integrations.find(i => i.id === (isAdmin() ? integration.value : tile?.integration))?.metrics || []).map(m => m.key).filter(k => showSel.has(k)),
     groupId
   });
 
@@ -1558,7 +1648,8 @@ async function openTileForm(tileId, groupId) {
   kind.addEventListener('change', sync);
   monitor.addEventListener('change', sync);
   toolSel.addEventListener('change', () => { if (!name.value) name.value = TOOLS[toolSel.value].name; sync(); });
-  integration.addEventListener('change', () => { renderConfig(); sync(); });
+  integration.addEventListener('change', () => { renderConfig(); paintShow(); sync(); });
+  kind.addEventListener('change', paintShow);
   icon.addEventListener('input', paintIcon);
   name.addEventListener('input', paintIcon);
 
@@ -1599,7 +1690,7 @@ async function openTileForm(tileId, groupId) {
         legacyNote,
         monitorField, monitorFields,
         linksField,
-        integrationField, configBox, adminNote,
+        integrationField, configBox, adminNote, showField,
         visibleField)),
     footer: [
       tile ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
@@ -1607,6 +1698,7 @@ async function openTileForm(tileId, groupId) {
       h('button', { class: 'btn primary', onclick: save }, 'Speichern')]
   });
   renderConfig();
+  paintShow();
   sync();
   setTimeout(() => name.focus(), 50);
 }

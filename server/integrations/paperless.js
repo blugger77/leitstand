@@ -11,6 +11,21 @@ export default {
   id: 'paperless',
   name: 'Paperless-ngx',
   description: 'Anzahl Dokumente und Posteingang. Am zuverlässigsten mit API-Token (Paperless: Profil → API-Auth-Token).',
+  // Werte, die die Kachel zeigen kann (Auswahl im Kachel-Dialog; Schlüssel wie bei GetHomepage „fields“)
+  metrics: [
+    { key: 'total', label: 'Dokumente' },
+    { key: 'inbox', label: 'Posteingang' }
+  ],
+  // Einrichtung auf dem Zielsystem (Doku im Kachel-Dialog und unter „Integrationen einrichten“)
+  setup: {
+    where: 'Paperless-ngx',
+    steps: [
+      'Oben rechts auf den Benutzer → „Mein Profil“ → bei **API-Auth-Token** einen Token erzeugen bzw. kopieren.',
+      'In Leitstand nur den Token eintragen (ohne „Token “ davor) – Benutzer und Passwort können dann leer bleiben.',
+      'Alternativ Benutzer + Passwort – geht nicht, wenn für den Benutzer die Zwei-Faktor-Anmeldung aktiv ist.'
+    ],
+    notes: ['Die Statistik zählt nur Dokumente, die dieser Benutzer sehen darf.', 'Liegt ein Login-Proxy (z. B. Authentik) davor, die interne Adresse von Paperless verwenden.']
+  },
   fields: [
     { key: 'url', label: 'Paperless-URL', type: 'url', placeholder: 'http://192.168.1.40:8000', help: 'Leer = Link der Kachel. Bei Unterpfad mit angeben, z. B. https://host/paperless' },
     { key: 'username', label: 'Benutzer', type: 'text', help: 'Entweder Benutzer + Passwort oder API-Token' },
@@ -61,8 +76,8 @@ export default {
     if (!s) throw new Error(`Zugriff verweigert – ${tried.join(' · ')}`);
     return {
       values: [
-        { label: 'Dokumente', value: format.number(s.documents_total) },
-        { label: 'Posteingang', value: format.number(s.documents_inbox) }
+        { key: 'total', label: 'Dokumente', value: format.number(s.documents_total) },
+        { key: 'inbox', label: 'Posteingang', value: format.number(s.documents_inbox) }
       ]
     };
   }

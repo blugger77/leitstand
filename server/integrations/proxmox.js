@@ -3,6 +3,24 @@ export default {
   id: 'proxmox',
   name: 'Proxmox VE',
   description: 'VMs, Container, CPU- und RAM-Auslastung eines Hosts.',
+  // Werte, die die Kachel zeigen kann (Auswahl im Kachel-Dialog; Schlüssel wie bei GetHomepage „fields“)
+  metrics: [
+    { key: 'vms', label: 'VMs (laufend / gesamt)' },
+    { key: 'lxc', label: 'LXC (laufend / gesamt)' },
+    { key: 'resources.cpu', label: 'CPU' },
+    { key: 'resources.mem', label: 'RAM' }
+  ],
+  // Einrichtung auf dem Zielsystem (Doku im Kachel-Dialog und unter „Integrationen einrichten“)
+  setup: {
+    where: 'Proxmox VE (Datacenter → Permissions)',
+    steps: [
+      'Users → Add: eigenen Benutzer anlegen, z. B. `leitstand`, Realm „Proxmox VE authentication server“ (`pve`). Ein Passwort ist nicht nötig.',
+      'API Tokens → Add: Benutzer wählen, Token-ID z. B. `dashboard`. Das Secret wird nur einmal angezeigt – gleich kopieren.',
+      'Permissions → Add → API Token Permission: Path `/`, Token `leitstand@pve!dashboard`, Role **PVEAuditor** (nur lesen), Propagate angehakt.',
+      'In Leitstand: Token-ID `leitstand@pve!dashboard` und das Secret eintragen. URL mit Port 8006.'
+    ],
+    notes: ['Fehlen die Rechte am Pfad `/`, liefert Proxmox keine Fehlermeldung, sondern einfach leere Listen (0 VMs).', 'Bei mehreren Nodes ohne Angabe von „Node“ werden alle zusammengezählt.']
+  },
   fields: [
     { key: 'url', label: 'Proxmox-URL', type: 'url', placeholder: 'https://192.168.1.5:8006', help: 'Leer = Link der Kachel' },
     { key: 'tokenId', label: 'Token-ID', type: 'text', required: true, placeholder: 'leitstand@pve!dashboard' },
@@ -25,10 +43,10 @@ export default {
     const running = list => list.filter(r => r.status === 'running').length;
     return {
       values: [
-        { label: 'VMs', value: `${running(vms)} / ${vms.length}` },
-        { label: 'LXC', value: `${running(lxc)} / ${lxc.length}` },
-        { label: 'CPU', value: format.percent(cpu) },
-        { label: 'RAM', value: maxmem ? format.percent(mem / maxmem * 100) : '–' }
+        { key: 'vms', label: 'VMs', value: `${running(vms)} / ${vms.length}` },
+        { key: 'lxc', label: 'LXC', value: `${running(lxc)} / ${lxc.length}` },
+        { key: 'resources.cpu', label: 'CPU', value: format.percent(cpu) },
+        { key: 'resources.mem', label: 'RAM', value: maxmem ? format.percent(mem / maxmem * 100) : '–' }
       ]
     };
   }

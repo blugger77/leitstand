@@ -123,6 +123,8 @@ function migrate(db) {
   addColumn('tiles', 'visible_groups', "TEXT NOT NULL DEFAULT ''");
   // Zusatzlinks je Kachel: JSON-Liste [{ name, url, icon, monitor }]
   addColumn('tiles', 'links', "TEXT NOT NULL DEFAULT '[]'");
+  // angezeigte Werte der Integration: JSON-Liste von Schlüsseln (leer = alle)
+  addColumn('tiles', 'show', "TEXT NOT NULL DEFAULT ''");
   // eigener Hintergrund je Tab (leer = globaler Hintergrund)
   addColumn('tabs', 'background', "TEXT NOT NULL DEFAULT ''");
   // Farbe je Tab: Akzent ('' = global, Name einer Akzentfarbe oder #rrggbb) und Farbton (-1 = global)
