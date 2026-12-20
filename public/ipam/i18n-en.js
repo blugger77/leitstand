@@ -1865,5 +1865,7 @@ export default {
   'z. B. Micetro Networks': 'e.g. Micetro Networks',
   'z. B. Verantwortlich': 'e.g. Owner',
   '{0} – Netz ohne diese Angabe übernommen': '{0} – network imported without this value',
-  'Daten (Rohtext)': 'Data (raw text)'
+  'Daten (Rohtext)': 'Data (raw text)',
+  'Liste anzeigen': 'Show list',
+  'ohne Haken werden die Netze trotzdem übernommen, nur ohne diese Zuordnung': 'unchecked, the networks are still imported, just without this assignment'
 };

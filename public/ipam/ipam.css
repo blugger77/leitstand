@@ -1142,3 +1142,9 @@ body.ipam-hide-page .shell, body.ipam-hide-page #edit-toggle, body.ipam-hide-pag
   .import-head { flex-wrap: wrap; }
   .import-map col.c-to { width: 280px; }
 }
+
+/* „Fehlende anlegen“: Zählung + aufklappbare Liste */
+.import-missing { margin-top: 10px; }
+.import-missing-list > summary { cursor: pointer; font-size: 13px; color: var(--muted, #9aa4b2); margin: 4px 0 0 26px; }
+.import-missing-group { margin: 8px 0 0 26px; }
+.import-missing-names { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; max-height: 180px; overflow: auto; }

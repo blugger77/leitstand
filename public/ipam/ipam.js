@@ -4309,7 +4309,20 @@ function createView(host, opts) {
           h('colgroup', {}, h('col', { class: 'c-col' }), h('col', { class: 'c-ex' }), h('col', { class: 'c-to' }), h('col', { class: 'c-by' })),
           h('thead', {}, h('tr', {}, ...[t('Spalte'), t('Beispiele'), t('wird zu'), t('erkannt')].map(x => h('th', {}, x)))),
           h('tbody', {}, rowsOut)),
-        missing.length ? h('label', { class: 'check-row import-missing' }, createRefs, h('span', {}, t('Fehlende anlegen: {0}', missing.join(', ')))) : null,
+        missing.length ? (() => {
+          // kompakt: Anzahl je Art; die Namen nur bei Bedarf aufklappen
+          const groups = [[t('Zonen'), res.missing.zone], [t('VRFs'), res.missing.vrf], [t('Standorte'), res.missing.location || []]].filter(g => g[1].length);
+          const det = h('details', { class: 'import-missing-list', open: !!part.showMissing, ontoggle: e => { part.showMissing = e.target.open; } },
+            h('summary', {}, t('Liste anzeigen')),
+            ...groups.map(([label, list]) => h('div', { class: 'import-missing-group' },
+              h('div', { class: 'muted small' }, `${label} (${list.length})`),
+              h('div', { class: 'import-missing-names' }, ...list.map(n => h('span', { class: 'chip tiny' }, n))))));
+          return h('div', { class: 'import-missing' },
+            h('label', { class: 'check-row' }, createRefs,
+              h('span', {}, t('Fehlende anlegen: {0}', groups.map(([label, list]) => `${list.length} ${label}`).join(', ')),
+                h('span', { class: 'muted small' }, ' – ', t('ohne Haken werden die Netze trotzdem übernommen, nur ohne diese Zuordnung')))),
+            det);
+        })() : null,
         res.errors.length ? h('div', { class: 'kv-error' }, h('div', {}, t('Diese Zeilen werden nicht übernommen:')), res.errors.slice(0, 8).map(e => h('div', {}, e)), res.errors.length > 8 ? h('div', {}, '…') : null) : null,
         res.warnings?.length ? h('div', { class: 'dhcp-msg warn' }, h('div', {}, t('{0} Hinweise (Zeilen werden übernommen):', res.warningCount || res.warnings.length)), res.warnings.slice(0, 8).map(e => h('div', {}, e)), res.warnings.length > 8 ? h('div', {}, '…') : null) : null);
     }
