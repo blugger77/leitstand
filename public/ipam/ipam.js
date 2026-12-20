@@ -761,7 +761,7 @@ function createView(host, opts) {
       const sOpen = expanded.has(space.key);
       out.push(row(space, d, { label: space.name, sub: space.count ? netCount(space.count) : '', iconName: space.is_template ? 'mdi-file-tree-outline' : 'mdi-earth', open: sOpen }));
       if (!sOpen) return;
-      for (const v of [4, 6]) {
+      for (const v of tagOn(SHOW_V6_KEY) ? [4, 6] : [4]) {
         // Getrennt: private und öffentliche Netze in eigenen Ästen (leere Äste entfallen)
         const fams = space.split_private && space.roots[v].length ? ['p', 'o'].map(sc => famNode(space, v, sc)).filter(f => f.children.length) : [famNode(space, v)];
         for (const fam of fams) {
@@ -1022,6 +1022,7 @@ function createView(host, opts) {
   // Marken im Baum ein-/ausblenden (Rechtsklick im Baum oder Einstellungen; pro Browser gemerkt, Standard: an)
   const TAG_ZONE_KEY = 'leitstand.ipam.tagzone';
   const TAG_LOC_KEY = 'leitstand.ipam.tagloc';
+  const SHOW_V6_KEY = 'leitstand.ipam.showv6'; // IPv6-Äste im Baum (Standard: an)
   const tagOn = key => { try { return localStorage.getItem(key) !== '0'; } catch { return true; } };
   const setTag = (key, on) => { try { localStorage.setItem(key, on ? '1' : '0'); } catch { /* egal */ } renderTree(); };
   const tagMenuItems = () => [
@@ -2765,6 +2766,8 @@ function createView(host, opts) {
     const tagBox = (key, i) => h('input', { type: 'checkbox', checked: tagsBefore[i], onchange: e => setTag(key, e.target.checked) });
     const tagZone = tagBox(TAG_ZONE_KEY, 0);
     const tagLoc = tagBox(TAG_LOC_KEY, 1);
+    const v6Before = tagOn(SHOW_V6_KEY);
+    const showV6 = h('input', { type: 'checkbox', checked: v6Before, onchange: e => setTag(SHOW_V6_KEY, e.target.checked) });
     const linesData = lineBox(LINES_DATA_KEY, 1);
     const ZOOMS = [80, 90, 100, 110, 120, 130, 140].map(z => [String(z), `${z} %`]);
     const zoomBefore = [loadPref(ZOOM_L_KEY, '100'), loadPref(ZOOM_R_KEY, '100')];
@@ -2798,7 +2801,7 @@ function createView(host, opts) {
         try {
           localStorage.setItem(THEME_KEY, before); localStorage.setItem(ZOOM_L_KEY, zoomBefore[0]); localStorage.setItem(ZOOM_R_KEY, zoomBefore[1]);
           localStorage.setItem(LINES_HEAD_KEY, linesBefore[0]); localStorage.setItem(LINES_DATA_KEY, linesBefore[1]);
-          localStorage.setItem(TAG_ZONE_KEY, tagsBefore[0] ? '1' : '0'); localStorage.setItem(TAG_LOC_KEY, tagsBefore[1] ? '1' : '0'); renderTree();
+          localStorage.setItem(TAG_ZONE_KEY, tagsBefore[0] ? '1' : '0'); localStorage.setItem(TAG_LOC_KEY, tagsBefore[1] ? '1' : '0'); localStorage.setItem(SHOW_V6_KEY, v6Before ? '1' : '0'); renderTree();
           for (const [k, v] of Object.entries(lookBefore)) localStorage.setItem(LOOK[k][0], v);
         } catch { /* egal */ }
         applyTheme();
@@ -2823,6 +2826,7 @@ function createView(host, opts) {
         h('div', { class: 'ipam-two' },
           h('label', { class: 'check-row' }, tagZone, h('span', {}, t('Zonen im Baum anzeigen'))),
           h('label', { class: 'check-row' }, tagLoc, h('span', {}, t('Standorte im Baum anzeigen')))),
+        h('label', { class: 'check-row' }, showV6, h('span', {}, t('IPv6 im Baum anzeigen'), h('span', { class: 'muted small' }, ' – ', t('ausgeblendet bleiben die IPv6-Netze erhalten, nur ihr Ast im Baum entfällt')))),
         h('div', { class: 'section-title ipam-set-title' }, t('Transparenz')),
         h('label', { class: 'check-row' }, hidePage, h('span', {}, t('Startseite ausblenden, solange der Netzplan offen ist (nur das Hintergrund-Video bleibt sichtbar)'))),
         h('div', { class: 'ipam-two' },
