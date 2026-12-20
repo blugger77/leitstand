@@ -605,7 +605,9 @@ export function createStore(db, hooks = {}) {
     gateway: /^(gateway|gw|router|default ?gateway)$/,
     address: /^(ip|ip ?address|ipv4 ?address|ip ?adresse|adresse|address|host ?ip)$/,
     hostname: /^(hostname|host ?name|host|dns ?name|fqdn|device ?name)$/,
-    mac: /^(mac|mac ?address|mac ?adresse|hw ?address|hardware ?address)$/
+    mac: /^(mac|mac ?address|mac ?adresse|hw ?address|hardware ?address)$/,
+    zone: /^(zone|sec ?zone|security ?zone|sicherheitszone|zone ?name)$/,
+    vrf: /^(vrf|vr|vrf ?name|routing ?instance|virtual ?router)$/
   };
   const normHead = h => String(h).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
   // Status einer Adresse aus Fremdsystemen
@@ -701,82 +703,193 @@ export function createStore(db, hooks = {}) {
     }
     // EasyIP führt den Netznamen in „Comment“ – ohne eigene Namensspalte wird er zum Namen
     if (col.name === undefined && col.description !== undefined && col.address === undefined) { col.name = col.description; delete col.description; }
-    // Korrekturen aus der Vorschau
-    if (mapping) {
-      for (const [k] of Object.entries(col)) delete col[k];
-      for (const [i, f] of Object.entries(mapping)) if (f && IMPORT_FIELDS.includes(f) && col[f] === undefined) { col[f] = Number(i); by[i] = 'manual'; }
-      hasHeader = mapping.__header !== false;
+    if (!Object.keys(col).length && !mapping) Object.assign(col, { net: 0, name: 1, description: 2 });
+    const width2 = width;
+    // Zuordnung je Spalte (Ziel als Text): automatisch erkannt oder aus der Vorschau
+    let assign = Array.from({ length: width2 }, (_, i) => Object.entries(col).find(([, c]) => c === i)?.[0] || '');
+    // weitere Text-Spalten wie „Notes“ ergänzen die Beschreibung (mehrere Spalten werden verbunden)
+    if (hasHeader) head.forEach((hn, i) => { if (!assign[i] && COLUMNS.description.test(hn)) { assign[i] = 'description'; by[i] = 'name'; } });
+    if (mapping?.cols) {
+      assign = Array.from({ length: width2 }, (_, i) => String(mapping.cols[i] ?? ''));
+      for (let i = 0; i < width2; i++) if (assign[i]) by[i] = by[i] && fieldOfAuto(i) === assign[i] ? by[i] : 'manual';
+      hasHeader = mapping.header !== false;
     }
-    if (!Object.keys(col).length) Object.assign(col, { net: 0, name: 1, description: 2 });
+    function fieldOfAuto(i) { return Object.entries(col).find(([, c]) => c === i)?.[0] || ''; }
+    const dataRows = hasHeader ? rows.slice(1) : rows;
+    const first = f => assign.indexOf(f);
+    const has = f => first(f) >= 0;
     // Adresslisten enthalten oft auch das Netz als Spalte: mit Hostname/MAC ist es eine Adressliste
-    const addressMode = col.address !== undefined && (col.net === undefined || col.hostname !== undefined || col.mac !== undefined);
-    const fieldOf = i => Object.entries(col).find(([, c]) => c === i)?.[0] || '';
-    const columns = Array.from({ length: width }, (_, i) => ({
-      index: i, header: hasHeader ? rows[0][i] ?? '' : '', field: fieldOf(i), by: fieldOf(i) ? by[i] || 'name' : '', sample: sample(i).slice(0, 3)
+    const addressMode = has('address') && (!has('net') || has('hostname') || has('mac'));
+    // vorkommende Werte je Spalte (für Entscheidungen „welche Werte, wie übernehmen“)
+    const valuesOf = i => {
+      const m = new Map();
+      for (const r of dataRows) { const v = String(r[i] ?? '').trim(); m.set(v, (m.get(v) || 0) + 1); }
+      return m.size <= 300 ? [...m.entries()].sort((a, b) => b[1] - a[1]).map(([v, n]) => ({ v, n })) : null;
+    };
+    const columns = Array.from({ length: width2 }, (_, i) => ({
+      index: i, header: hasHeader ? rows[0][i] ?? '' : '', field: assign[i], by: assign[i] ? by[i] || 'name' : '',
+      sample: dataRows.slice(0, 200).map(r => String(r[i] ?? '').trim()).filter(Boolean).slice(0, 3), values: valuesOf(i)
     }));
-    return { col, hasHeader, data: hasHeader ? rows.slice(1) : rows, addressMode, columns };
+    return { assign, hasHeader, data: dataRows, addressMode, columns };
   }
 
   // Import aus Tabelle (CSV/Text; XML wandelt der Browser vorher um). dryRun: nur zählen und prüfen, nichts schreiben.
+  // mapping: { header, cols: { i: Ziel }, values: { i: { Wert: Status | '__skip' } }, createRefs }
+  //   Ziele: Netzplan-Felder, 'zone', 'vrf', 'cf:<schlüssel>' (eigenes Feld), 'new' (eigenes Feld aus der Spalte anlegen);
+  //   Name und Beschreibung dürfen aus mehreren Spalten kommen (werden mit „ · “ verbunden).
   function importCsv(spaceId, input, { dryRun = false, mapping = null } = {}) {
     const space = requireSpace(spaceId);
     const rows = parseTable(String(input || '').slice(0, 5 * 1024 * 1024));
     if (!rows.length) fail(T('Keine Daten'));
-    const { col, data, addressMode, columns, hasHeader } = detectColumns(rows, mapping);
-    const result = { nets: 0, updated: 0, addresses: 0, addrNew: 0, addrUpdated: 0, errors: [], columns, kind: addressMode ? 'addresses' : 'nets', rows: data.length };
+    const { assign, data, addressMode, columns, hasHeader } = detectColumns(rows, mapping);
+    const kindTbl = addressMode ? 'addresses' : 'nets';
+    const holder = tenancy.isTemplateSpace(space.id) ? undefined : tenancy.spaceTenant(space.id);
+    // eigene Felder, die hier verwendet werden dürfen
+    const cfs = extras.fields().filter(f => (f.target === kindTbl || f.target === 'both') && (holder === undefined || tenancy.compatible(holder, f.tenant_id ?? null)));
+    const result = {
+      nets: 0, updated: 0, addresses: 0, addrNew: 0, addrUpdated: 0, skipped: 0, errors: [], columns, kind: kindTbl, rows: data.length,
+      customFields: cfs.map(f => ({ key: f.key, name: f.name })), missing: { zone: [], vrf: [] }, newFields: []
+    };
     const err = (row, msg) => { if (result.errors.length < 25) result.errors.push(`Zeile ${row}: ${msg}`); };
-    const val = (r, key) => (col[key] !== undefined ? r[col[key]] ?? '' : undefined);
+    result.warnings = [];
+    const warn = (row, msg) => { result.warningCount = (result.warningCount || 0) + 1; if (result.warnings.length < 25) result.warnings.push(`Zeile ${row}: ${msg}`); };
+    const idx = f => assign.indexOf(f);
+    // Vorschlag je Status-Wert (Assigned → zugewiesen …); leer = Standard des Netzplans
+    if (idx('status') >= 0 && columns[idx('status')].values) {
+      for (const x of columns[idx('status')].values) x.s = (addressMode ? addrStatus(x.v) : importStatus(x.v)) || '';
+    }
+    result.statuses = addressMode ? ADDR_STATUS : NET_STATUS;
+    // auffällige Werte markieren (VLAN-ID außerhalb 1–4094)
+    for (const i of assign.map((a, k) => (a === 'vlan_id' ? k : -1)).filter(k => k >= 0)) {
+      for (const x of columns[i].values || []) if (x.v !== '' && !(/^\d+$/.test(x.v) && Number(x.v) >= 1 && Number(x.v) <= 4094)) x.bad = T('keine VLAN-ID (1–4094)');
+    }
+    const all = f => assign.map((a, i) => (a === f ? i : -1)).filter(i => i >= 0);
+    // Wert-Entscheidungen je Spalte: '=neu' ersetzt, '__empty' leert, '__skip' lässt die Zeile aus
+    const rawCell = (r, i) => (i >= 0 ? String(r[i] ?? '').trim() : '');
+    const cell = (r, i) => {
+      const raw = rawCell(r, i);
+      const m = i >= 0 ? (mapping?.values || {})[i]?.[raw] : undefined;
+      if (typeof m === 'string' && m.startsWith('=')) return m.slice(1).trim();
+      if (m === '__empty') return '';
+      return raw;
+    };
+    const joined = (r, f) => all(f).map(i => cell(r, i)).filter(Boolean).join(' · ');
+    const valMap = mapping?.values || {};
+    const statusIdx = idx('status');
+
+    // Sicherheitszonen und VRFs über den Namen (fehlende auf Wunsch anlegen)
+    const findByName = (tbl, name) => db.prepare(`SELECT id FROM ${tbl} WHERE lower(name) = lower(?)`).get(name)?.id ?? null;
+    const refId = (tbl, name, kind) => {
+      if (!name || /^(none|kein|keine|-)$/i.test(name)) return null;
+      const id = findByName(tbl, name);
+      if (id) return id;
+      if (!result.missing[kind].includes(name)) result.missing[kind].push(name);
+      if (dryRun || !mapping?.createRefs) return undefined;
+      const now2 = now();
+      return Number(tbl === 'zones'
+        ? db.prepare('INSERT INTO zones (name, updated_at) VALUES (?, ?)').run(name, now2).lastInsertRowid
+        : db.prepare('INSERT INTO vrfs (name, updated_at) VALUES (?, ?)').run(name, now2).lastInsertRowid);
+    };
+    // Spalten als neue eigene Felder (Text)
+    const newCols = all('new');
+    const newKeys = {};
+    for (const i of newCols) {
+      const label = (columns[i].header || `Spalte ${i + 1}`).trim();
+      const base = label.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `feld_${i + 1}`;
+      let key = base;
+      for (let k = 2; db.prepare('SELECT 1 FROM custom_fields WHERE key = ?').get(key) && !cfs.some(f => f.key === key && f.name === label); k++) key = `${base}_${k}`;
+      newKeys[i] = key;
+      result.newFields.push(label);
+      if (!dryRun && !db.prepare('SELECT 1 FROM custom_fields WHERE key = ?').get(key)) {
+        db.prepare('INSERT INTO custom_fields (key, name, target, type, sort) VALUES (?, ?, ?, ?, ?)').run(key, label, kindTbl, 'text', 100 + i);
+      }
+    }
+    // eigene Felder + Zone/VRF einer Zeile
+    const extrasOf = (r, rowNo) => {
+      const b = {};
+      assign.forEach((a, i) => {
+        const v = cell(r, i);
+        if (a.startsWith('cf:') && v !== '') b[a] = v;
+        if (a === 'new' && v !== '') b[`cf:${newKeys[i]}`] = v;
+      });
+      if (!addressMode && idx('zone') >= 0) {
+        const z = refId('zones', cell(r, idx('zone')), 'zone');
+        if (z === undefined) warn(rowNo, T('Sicherheitszone „{0}“ gibt es nicht – ohne Zone übernommen (oder „Fehlende anlegen“)', cell(r, idx('zone')))); else if (z !== null) b.zone_id = z;
+      }
+      return b;
+    };
 
     transaction(db, () => {
       data.forEach((r, i) => {
         const rowNo = i + (hasHeader ? 2 : 1);
         try {
+          // Werte-Entscheidungen: Zeilen mit abgewählten Werten auslassen
+          for (const [ci, m] of Object.entries(valMap)) {
+            if (Number(ci) === statusIdx) continue;
+            if (m?.[rawCell(r, Number(ci))] === '__skip') { result.skipped++; return; }
+          }
+          const rawStatus = statusIdx >= 0 ? rawCell(r, statusIdx) : '';
+          const statusChoice = statusIdx >= 0 ? valMap[statusIdx]?.[rawStatus] : undefined;
+          if (statusChoice === '__skip') { result.skipped++; return; }
+
           if (addressMode) {
-            const ad = parseAddr(val(r, 'address') || '');
+            const ad = parseAddr(cell(r, idx('address')));
             if (!ad) return err(rowNo, 'keine gültige Adresse');
-            const body = { hostname: val(r, 'hostname'), mac: val(r, 'mac'), description: val(r, 'description') };
-            for (const k of Object.keys(body)) if (body[k] === undefined || body[k] === '') delete body[k];
-            const st = addrStatus(val(r, 'status'));
-            if (st) body.status = st;
+            const body = { hostname: joined(r, 'hostname'), mac: cell(r, idx('mac')), description: joined(r, 'description') };
+            for (const k of Object.keys(body)) if (body[k] === '') delete body[k];
+            const st = statusChoice || addrStatus(rawStatus);
+            if (st && ADDR_STATUS.includes(st)) body.status = st;
+            const extra = extrasOf(r, rowNo);
             const existing = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value));
-            if (existing) { if (!dryRun) updateAddress(existing.id, body); result.addrUpdated++; } else { if (!dryRun) createAddress({ ...body, space_id: space.id, address: fmt(ad.fam, ad.value) }); result.addrNew++; }
+            if (existing) { if (!dryRun) updateAddress(existing.id, { ...body, ...extra }); result.addrUpdated++; } else { if (!dryRun) createAddress({ ...body, ...extra, space_id: space.id, address: fmt(ad.fam, ad.value) }); result.addrNew++; }
             result.addresses++;
             return;
           }
-          let raw = String(val(r, 'net') || '').trim();
-          const mask = String(val(r, 'mask') || '').trim().replace(/^\//, '').replace(/\s*\[.*\]$/, '');
+          let raw = cell(r, idx('net'));
+          const mask = cell(r, idx('mask')).replace(/^\//, '').replace(/\s*\[.*\]$/, '');
           if (!raw) return;
           if (!raw.includes('/') && mask) raw = `${raw}/${mask}`;
           const n = parseNetwork(raw);
           if (!n || n.error || !n.given) return err(rowNo, `„${raw}“ ist kein Netz mit Präfix`);
           const network = n.addr & maskOf(n.fam, n.prefix);
           const body = {};
-          for (const key of ['name', 'description', 'vlan_name', 'location', 'gateway']) {
-            const v = val(r, key);
-            if (v !== undefined && v !== '') body[key] = v;
+          for (const key of ['name', 'description']) { const v = joined(r, key); if (v) body[key] = v; }
+          for (const key of ['vlan_name', 'location', 'gateway']) { const v = cell(r, idx(key)); if (v) body[key] = v; }
+          // ungültige VLAN-ID (0, 4095, Text …): Netz trotzdem übernehmen, VLAN weglassen, Hinweis
+          const vlan = cell(r, idx('vlan_id'));
+          if (vlan) {
+            if (/^\d+$/.test(vlan) && Number(vlan) >= 1 && Number(vlan) <= 4094) body.vlan_id = vlan;
+            else warn(rowNo, T('VLAN-ID „{0}“ ist keine Zahl von 1 bis 4094 – Netz ohne VLAN übernommen', vlan));
           }
-          const vlan = val(r, 'vlan_id');
-          if (vlan !== undefined && vlan !== '') body.vlan_id = vlan;
-          const st = importStatus(val(r, 'status'));
-          if (st) body.status = st;
+          const st = statusChoice || importStatus(rawStatus);
+          if (st && NET_STATUS.includes(st)) body.status = st;
+          if (idx('vrf') >= 0) {
+            const v = refId('vrfs', cell(r, idx('vrf')), 'vrf');
+            if (v === undefined) warn(rowNo, T('VRF „{0}“ gibt es nicht – ohne VRF übernommen (oder „Fehlende anlegen“)', cell(r, idx('vrf')))); else if (v !== null) body.vrf_id = v;
+          }
+          const extra = extrasOf(r, rowNo);
           const existing = q.netByKey.get(space.id, n.fam.v, keyOf(network), n.prefix);
           if (dryRun) { if (existing) result.updated++; else result.nets++; return; }
+          let row;
           if (existing) {
             const a = netAttrs(body, n.fam, network, n.prefix, existing);
-            db.prepare('UPDATE nets SET name = ?, description = ?, status = ?, vlan_id = ?, vlan_name = ?, location = ?, gateway = ?, updated_at = ? WHERE id = ?')
-              .run(a.name, a.description, a.status, a.vlan_id, a.vlan_name, a.location, a.gateway, now(), existing.id);
+            db.prepare('UPDATE nets SET name = ?, description = ?, status = ?, vlan_id = ?, vlan_name = ?, location = ?, gateway = ?, vrf_id = ?, updated_at = ? WHERE id = ?')
+              .run(a.name, a.description, a.status, a.vlan_id, a.vlan_name, a.location, a.gateway, a.vrf_id ?? null, now(), existing.id);
+            row = db.prepare('SELECT * FROM nets WHERE id = ?').get(existing.id);
             result.updated++;
           } else {
-            insertNet(space.id, n.fam, network, n.prefix, netAttrs(body, n.fam, network, n.prefix, {}, space.id));
+            const id = insertNet(space.id, n.fam, network, n.prefix, netAttrs(body, n.fam, network, n.prefix, {}, space.id));
+            row = db.prepare('SELECT * FROM nets WHERE id = ?').get(typeof id === 'object' ? id.id : id) || q.netByKey.get(space.id, n.fam.v, keyOf(network), n.prefix);
             result.nets++;
           }
+          if (Object.keys(extra).length && row) extras.write('nets', row, extra, { userEdit: false });
         } catch (e) {
           if (!(e instanceof IpamError)) throw e;
           err(rowNo, e.message);
         }
       });
     });
-    if (!dryRun) log('Import', `${space.name}: ${result.nets} neu, ${result.updated} aktualisiert, ${result.addresses} Adressen`);
+    if (!dryRun) log('Import', `${space.name}: ${result.nets} neu, ${result.updated} aktualisiert, ${result.addresses} Adressen${result.skipped ? `, ${result.skipped} ausgelassen` : ''}`);
     return result;
   }
 

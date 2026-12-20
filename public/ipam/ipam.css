@@ -1091,3 +1091,20 @@ body.ipam-hide-page .shell, body.ipam-hide-page #edit-toggle, body.ipam-hide-pag
 .import-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .import-map select { min-width: 170px; padding: 3px 8px; }
 .import-map td { vertical-align: middle; }
+.import-map td .btn.small-btn { margin-left: 6px; }
+.import-map .btn.warn { color: #c9b07e; border-color: color-mix(in srgb, #c9b07e 45%, transparent); }
+.import-values td { background: rgba(0, 0, 0, 0.14); }
+.import-values-list { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 4px 0; }
+.import-value { display: inline-flex; align-items: center; gap: 6px; }
+.import-value select { padding: 2px 6px; min-width: 130px; }
+.import-missing { margin-top: 8px; }
+.import-target { display: flex; align-items: center; gap: 6px; }
+.import-target select { min-width: 150px; max-width: 230px; }
+.import-values-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 6px 18px; max-height: 320px; overflow: auto; }
+.import-value { display: flex; align-items: center; gap: 8px; }
+.import-value.bad .mono { color: #d29a90; }
+.import-value select { min-width: 140px; }
+.import-repl { width: 110px; padding: 2px 6px; }
+.import-values-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.import-val-search { width: 200px; padding: 3px 8px; }
+.import-value select { width: auto; flex: none; }

@@ -3942,33 +3942,115 @@ function createView(host, opts) {
       const summary = res.kind === 'addresses'
         ? t('Adressen: {0} neu, {1} aktualisiert', res.addrNew, res.addrUpdated)
         : t('Netze: {0} neu, {1} aktualisiert', res.nets, res.updated);
-      const setField = (idx, f) => {
-        const m = {};
-        res.columns.forEach(c => { m[c.index] = c.field; });
-        if (f) for (const c of res.columns) if (m[c.index] === f) m[c.index] = '';
-        m[idx] = f;
-        m.__header = res.columns.some(c => c.header);
-        part.mapping = m;
-        schedule();
+      // aktuelle Entscheidungen als Ausgangspunkt (Spalten, Werte, fehlende Zonen/VRFs anlegen)
+      const cur = () => {
+        const m = part.mapping ? JSON.parse(JSON.stringify(part.mapping)) : { header: res.columns.some(c => c.header), cols: {}, values: {}, createRefs: false };
+        if (!part.mapping) res.columns.forEach(c => { m.cols[c.index] = c.field; });
+        return m;
       };
+      const commit = m => { part.mapping = m; schedule(); };
+      const MULTI = ['name', 'description', 'new'];
+      const setField = (idx, f) => {
+        const m = cur();
+        // ein Ziel je Spalte; Netz, Maske, Adresse usw. nur einmal – Name/Beschreibung/neue Felder mehrfach
+        if (f && !MULTI.includes(f)) for (const k of Object.keys(m.cols)) if (m.cols[k] === f) m.cols[k] = '';
+        m.cols[idx] = f;
+        commit(m);
+      };
+      const targets = [...IMPORT_FIELD_LABELS(), ['zone', t('Sicherheitszone (Name)')], ['vrf', t('VRF (Name)')],
+        ...res.customFields.map(f => [`cf:${f.key}`, t('Eigenes Feld: {0}', f.name)]), ['new', t('+ neues eigenes Feld aus dieser Spalte')]]
+        .filter(([v]) => res.kind === 'addresses' ? !['net', 'mask', 'vlan_id', 'vlan_name', 'location', 'gateway', 'zone', 'vrf'].includes(v) : !['address', 'hostname', 'mac'].includes(v));
+      const STATUS_LABEL = { assigned: t('zugewiesen'), reserved: t('reserviert'), planned: t('geplant'), free: t('frei'), used: t('belegt'), dhcp: 'DHCP' };
+      const m0 = cur();
+      const emptyCols = res.columns.filter(c => c.values && c.values.every(x => x.v === ''));
+      const showEmpty = part.showEmpty;
+      // Werte einer Spalte: je Wert entscheiden – beim Status zuordnen, sonst übernehmen / ersetzen durch … / leer / Zeile auslassen
+      const valuesRow = c => {
+        const isStatus = (m0.cols[c.index] ?? c.field) === 'status';
+        const chosen = m0.values?.[c.index] || {};
+        const setVal = (v, action) => {
+          const m = cur(); m.values = m.values || {};
+          const x = { ...(m.values[c.index] || {}) };
+          if (action === '' || action === undefined) delete x[v]; else x[v] = action;
+          m.values[c.index] = x;
+          commit(m);
+        };
+        part.valFilter = part.valFilter || {};
+        const f = part.valFilter[c.index] || { q: '', bad: c.values.some(x => x.bad) };
+        part.valFilter[c.index] = f;
+        const list = c.values.filter(x => (!f.bad || x.bad || chosen[x.v] !== undefined) && (!f.q || x.v.toLowerCase().includes(f.q.toLowerCase())));
+        const search = input(f.q, { placeholder: t('Wert suchen …'), class: 'import-val-search' });
+        search.addEventListener('change', () => { f.q = search.value; runPreview(); });
+        const badBox = h('input', { type: 'checkbox', checked: f.bad, onchange: e => { f.bad = e.target.checked; runPreview(); } });
+        const item = x => {
+          const label = x.v === '' ? t('(leer)') : x.v;
+          if (isStatus) {
+            const sel = selectEl([['', t('Standard')], ...res.statuses.map(st => [st, STATUS_LABEL[st] || st]), ['__skip', t('Zeile auslassen')]], chosen[x.v] ?? x.s ?? '');
+            sel.addEventListener('change', () => setVal(x.v, sel.value));
+            return h('div', { class: 'import-value' }, h('span', { class: 'mono' }, label), h('span', { class: 'muted small' }, `× ${x.n}`), h('span', { class: 'muted' }, '→'), sel);
+          }
+          const cur0 = chosen[x.v] || '';
+          const mode = cur0.startsWith('=') ? 'replace' : cur0;
+          const sel = selectEl([['', t('übernehmen')], ['replace', t('ersetzen durch …')], ['__empty', t('leer lassen')], ['__skip', t('Zeile auslassen')]], mode);
+          const repl = input(cur0.startsWith('=') ? cur0.slice(1) : '', { class: 'mono import-repl', placeholder: t('neuer Wert') });
+          repl.hidden = mode !== 'replace';
+          sel.addEventListener('change', () => {
+            if (sel.value === 'replace') { repl.hidden = false; repl.focus(); return; }
+            setVal(x.v, sel.value);
+          });
+          repl.addEventListener('change', () => setVal(x.v, `=${repl.value}`));
+          return h('div', { class: `import-value${x.bad ? ' bad' : ''}`, title: x.bad || '' },
+            h('span', { class: 'mono' }, label), h('span', { class: 'muted small' }, `× ${x.n}`), x.bad ? h('span', { class: 'chip tiny warn' }, x.bad) : null,
+            h('span', { class: 'muted' }, '→'), sel, repl);
+        };
+        return h('tr', { class: 'import-values' }, h('td', { colspan: 4 },
+          h('div', { class: 'import-values-tools' }, c.values.length > 12 ? search : null,
+            c.values.some(x => x.bad) ? h('label', { class: 'check-row small' }, badBox, h('span', {}, t('nur auffällige ({0})', c.values.filter(x => x.bad).length))) : null,
+            h('span', { class: 'muted small' }, t('{0} von {1} Werten', list.length, c.values.length)),
+            c.values.filter(x => x.bad).length > 1 && !isStatus ? h('button', {
+              class: 'btn small-btn', onclick: () => { const m = cur(); m.values = m.values || {}; const x = { ...(m.values[c.index] || {}) }; c.values.filter(v => v.bad).forEach(v => { x[v.v] = '__empty'; }); m.values[c.index] = x; commit(m); }
+            }, t('alle auffälligen leer lassen')) : null),
+          h('div', { class: 'import-values-list' }, list.slice(0, 300).map(item))));
+      };
+      const rowsOut = [];
+      for (const c of res.columns) {
+        if (!showEmpty && emptyCols.includes(c)) continue;
+        const sel = selectEl([['', t('– ignorieren –')], ...targets.filter(([v]) => v)], m0.cols[c.index] ?? c.field);
+        sel.addEventListener('change', () => setField(c.index, sel.value));
+        part.openVals = part.openVals || new Set(c.values?.some(x => x.bad) ? [c.index] : []);
+        if (!part.autoOpened?.has(c.index) && c.values?.some(x => x.bad)) { part.openVals.add(c.index); part.autoOpened = part.autoOpened || new Set(); part.autoOpened.add(c.index); }
+        const open = part.openVals.has(c.index);
+        const nonEmpty = (c.values || []).filter(x => x.v !== '').length;
+        const valBtn = c.values && nonEmpty ? h('button', {
+          class: `btn small-btn${(m0.values?.[c.index] && Object.keys(m0.values[c.index]).length) || c.values.some(x => x.bad) ? ' warn' : ''}`,
+          title: t('Vorkommende Werte: auswählen bzw. zuordnen'),
+          onclick: () => { if (open) part.openVals.delete(c.index); else part.openVals.add(c.index); runPreview(); }
+        }, t('Werte ({0})', c.values.length)) : null;
+        rowsOut.push(h('tr', { class: (m0.cols[c.index] ?? c.field) ? '' : 'muted' },
+          h('td', {}, c.header || t('Spalte {0}', c.index + 1)),
+          h('td', { class: 'mono small' }, c.sample.join(' · ') || '–'),
+          h('td', {}, h('div', { class: 'import-target' }, sel, valBtn)),
+          h('td', { class: 'small muted' }, (m0.cols[c.index] ?? c.field) ? byText[c.by] || byText.manual : '')));
+        if (open && c.values) rowsOut.push(valuesRow(c));
+      }
+      const missing = [...res.missing.zone.map(z => t('Zone „{0}“', z)), ...res.missing.vrf.map(v => t('VRF „{0}“', v))];
+      const createRefs = h('input', { type: 'checkbox', checked: !!m0.createRefs, onchange: e => { const m = cur(); m.createRefs = e.target.checked; commit(m); } });
       return h('div', { class: 'import-part' },
         h('div', { class: 'import-head' },
           h('strong', {}, part.label ? `${part.label} → ` : '', res.kind === 'addresses' ? t('Adressliste') : t('Netzliste')),
           h('span', { class: 'muted small' }, t('{0} Zeilen', res.rows)),
           h('span', { class: `chip tiny${res.errors.length ? ' warn' : ''}` }, summary),
+          res.skipped ? h('span', { class: 'chip tiny' }, t('{0} ausgelassen', res.skipped)) : null,
+          res.newFields.length ? h('span', { class: 'chip tiny' }, t('neue Felder: {0}', res.newFields.join(', '))) : null,
+          h('span', { class: 'tb-space' }),
+          emptyCols.length ? h('button', { class: 'btn small-btn', onclick: () => { part.showEmpty = !part.showEmpty; runPreview(); } }, showEmpty ? t('Leere Spalten ausblenden') : t('{0} leere Spalten zeigen', emptyCols.length)) : null,
           part.mapping ? h('button', { class: 'btn small-btn', onclick: () => { part.mapping = null; schedule(); } }, t('Erkennung zurücksetzen')) : null),
         h('table', { class: 'ipam-table import-map' },
           h('thead', {}, h('tr', {}, ...[t('Spalte'), t('Beispiele'), t('wird zu'), t('erkannt')].map(x => h('th', {}, x)))),
-          h('tbody', {}, res.columns.map(c => {
-            const sel = selectEl(IMPORT_FIELD_LABELS(), c.field);
-            sel.addEventListener('change', () => setField(c.index, sel.value));
-            return h('tr', { class: c.field ? '' : 'muted' },
-              h('td', {}, c.header || t('Spalte {0}', c.index + 1)),
-              h('td', { class: 'mono small' }, c.sample.join(' · ') || '–'),
-              h('td', {}, sel),
-              h('td', { class: 'small muted' }, c.field ? byText[c.by] || '' : ''));
-          }))),
-        res.errors.length ? h('div', { class: 'kv-error' }, res.errors.slice(0, 8).map(e => h('div', {}, e)), res.errors.length > 8 ? h('div', {}, '…') : null) : null);
+          h('tbody', {}, rowsOut)),
+        missing.length ? h('label', { class: 'check-row import-missing' }, createRefs, h('span', {}, t('Fehlende anlegen: {0}', missing.join(', ')))) : null,
+        res.errors.length ? h('div', { class: 'kv-error' }, h('div', {}, t('Diese Zeilen werden nicht übernommen:')), res.errors.slice(0, 8).map(e => h('div', {}, e)), res.errors.length > 8 ? h('div', {}, '…') : null) : null,
+        res.warnings?.length ? h('div', { class: 'dhcp-msg warn' }, h('div', {}, t('{0} Hinweise (Zeilen werden übernommen):', res.warningCount || res.warnings.length)), res.warnings.slice(0, 8).map(e => h('div', {}, e)), res.warnings.length > 8 ? h('div', {}, '…') : null) : null);
     }
 
     const file = h('input', {

@@ -444,7 +444,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     store.note('Import (CSV/XML)', `${sp?.name || ''}${parts.length > 1 ? ` · ${parts.length} Teile` : ''}`);
     const res = parts.map(p => store.importCsv(b.space_id, p.text, { mapping: p.mapping || null }));
     const sum = k => res.reduce((n, r) => n + (r[k] || 0), 0);
-    return { nets: sum('nets'), updated: sum('updated'), addresses: sum('addresses'), errors: res.flatMap(r => r.errors).slice(0, 25), parts: res };
+    return { nets: sum('nets'), updated: sum('updated'), addresses: sum('addresses'), errors: res.flatMap(r => r.errors).slice(0, 25), warnings: res.flatMap(r => r.warnings || []).slice(0, 25), parts: res };
   }));
   router.get('/export', (req, res) => {
     const what = req.query.what === 'addresses' ? 'addresses' : 'nets';
