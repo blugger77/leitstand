@@ -4209,6 +4209,20 @@ function createView(host, opts) {
       const targets = [...IMPORT_FIELD_LABELS(), ['zone', t('Sicherheitszone (Name)')], ['vrf', t('VRF (Name)')],
         ...res.customFields.map(f => [`cf:${f.key}`, t('Eigenes Feld: {0}', f.name)]), ['new', t('+ neues eigenes Feld aus dieser Spalte …')]]
         .filter(([v]) => res.kind === 'addresses' ? !['net', 'mask', 'vlan_id', 'vlan_name', 'location', 'loc_name', 'loc_code', 'gateway', 'zone', 'vrf'].includes(v) : !['address', 'hostname', 'mac'].includes(v));
+      // Auswahl gegliedert: eingebaute Felder / eigene Felder / neu anlegen
+      const builtIn = targets.filter(([v]) => v && !v.startsWith('cf:') && v !== 'new');
+      const own = targets.filter(([v]) => v.startsWith('cf:')).map(([v, l]) => [v, l.replace(t('Eigenes Feld: {0}', ''), '')]);
+      const targetSelect = value => {
+        const opt = ([v, l]) => h('option', { value: v }, l);
+        const s = h('select', {},
+          opt(['', t('– ignorieren –')]),
+          h('optgroup', { label: t('Eingebaute Felder') }, builtIn.map(opt)),
+          own.length ? h('optgroup', { label: t('Eigene Felder (Attribute)') }, own.map(opt)) : null,
+          h('optgroup', { label: t('Neu anlegen') }, opt(['new', t('+ neues eigenes Feld aus dieser Spalte …')])));
+        s.value = value || '';
+        return s;
+      };
+      const kindOf = f => !f ? 'ignored' : f.startsWith('cf:') ? 'own' : 'builtin';
       const STATUS_LABEL = { assigned: t('zugewiesen'), reserved: t('reserviert'), planned: t('geplant'), free: t('frei'), used: t('belegt'), dhcp: 'DHCP' };
       const m0 = cur();
       const emptyCols = res.columns.filter(c => c.values && c.values.every(x => x.v === ''));
@@ -4262,9 +4276,25 @@ function createView(host, opts) {
           h('div', { class: 'import-values-list' }, list.slice(0, 300).map(item))));
       };
       const rowsOut = [];
-      for (const c of res.columns) {
-        if (!showEmpty && emptyCols.includes(c)) continue;
-        const sel = selectEl([['', t('– ignorieren –')], ...targets.filter(([v]) => v)], m0.cols[c.index] ?? c.field);
+      const visibleCols = res.columns.filter(c => showEmpty || !emptyCols.includes(c));
+      const counts = { builtin: 0, own: 0, ignored: 0 };
+      visibleCols.forEach(c => { counts[kindOf(m0.cols[c.index] ?? c.field)]++; });
+      if (part.kindFilter && !counts[part.kindFilter]) part.kindFilter = null;
+      const filterChip = (key, label, n) => h('button', {
+        class: `chip import-sum-chip ${key}${part.kindFilter === key ? ' active' : ''}`, disabled: !n,
+        title: t('Tabelle auf diese Spalten filtern'),
+        onclick: () => { part.kindFilter = part.kindFilter === key ? null : key; runPreview(); }
+      }, label);
+      const sumBar = h('div', { class: 'import-summary' },
+        h('span', {}, t('{0} Spalten übernommen', counts.builtin + counts.own)),
+        filterChip('builtin', t('{0} eingebaute Felder', counts.builtin), counts.builtin),
+        filterChip('own', t('{0} eigene Felder', counts.own), counts.own),
+        filterChip('ignored', t('{0} ignoriert', counts.ignored), counts.ignored),
+        part.kindFilter ? h('button', { class: 'btn small-btn', onclick: () => { part.kindFilter = null; runPreview(); } }, t('alle Spalten zeigen')) : null);
+      for (const c of visibleCols) {
+        const kind = kindOf(m0.cols[c.index] ?? c.field);
+        if (part.kindFilter && kind !== part.kindFilter) continue;
+        const sel = targetSelect(m0.cols[c.index] ?? c.field);
         sel.addEventListener('change', () => {
           if (sel.value === 'new') { sel.value = m0.cols[c.index] ?? c.field ?? ''; return newFieldDialog(c, res.kind, key => setField(c.index, `cf:${key}`)); }
           setField(c.index, sel.value);
@@ -4278,7 +4308,7 @@ function createView(host, opts) {
           title: t('Vorkommende Werte: auswählen bzw. zuordnen'),
           onclick: () => { if (open) part.openVals.delete(c.index); else part.openVals.add(c.index); runPreview(); }
         }, t('Werte ({0})', c.values.length)) : null;
-        rowsOut.push(h('tr', { class: (m0.cols[c.index] ?? c.field) ? '' : 'muted' },
+        rowsOut.push(h('tr', { class: `import-row ${kind}${kind === 'ignored' ? ' muted' : ''}` },
           h('td', {}, c.header || t('Spalte {0}', c.index + 1)),
           h('td', { class: 'mono small' }, c.sample.join(' · ') || '–'),
           h('td', {}, h('div', { class: 'import-target' }, sel, valBtn || h('span', { class: 'import-val-slot' }))),
@@ -4305,6 +4335,7 @@ function createView(host, opts) {
           emptyCols.length ? h('button', { class: 'btn small-btn', onclick: () => { part.showEmpty = !part.showEmpty; runPreview(); } }, showEmpty ? t('Leere Spalten ausblenden') : t('{0} leere Spalten zeigen', emptyCols.length)) : null,
           part.mapping ? h('button', { class: 'btn small-btn', onclick: () => { part.mapping = null; part.profile = null; part.profileTried = true; schedule(); } }, t('Erkennung zurücksetzen')) : null),
         part.profile?.missing?.length ? h('div', { class: 'dhcp-msg warn' }, t('Im Profil „{0}“, aber nicht in der Datei: {1}', part.profile.name, part.profile.missing.join(', '))) : null,
+        sumBar,
         h('table', { class: 'ipam-table import-map' },
           h('colgroup', {}, h('col', { class: 'c-col' }), h('col', { class: 'c-ex' }), h('col', { class: 'c-to' }), h('col', { class: 'c-by' })),
           h('thead', {}, h('tr', {}, ...[t('Spalte'), t('Beispiele'), t('wird zu'), t('erkannt')].map(x => h('th', {}, x)))),

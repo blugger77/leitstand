@@ -417,6 +417,8 @@ Without write permission, "read only" appears next to the tenant at the top and 
 
   **New fields while importing:** “+ new custom field from this column …” opens a dialog – name from the column header, type guessed from the values (date + time, number, choice with suggested values), inheritable, visible or on demand. The field is created immediately.
 
+  **Overview:** The “becomes” selection is grouped into **Built-in fields**, **Custom fields (attributes)** and **Create new**. Above the table you see how many columns are imported (built-in / custom fields) and how many are ignored; clicking filters the table, e.g. to go through all ignored columns. Imported rows have a coloured marker on the left, ignored ones are greyed out. “Create missing” shows the number of missing zones/VRFs/locations; “Show list” expands the names.
+
   **Import profiles:** “Save as profile …” stores the mapping **per column name** (not position), the value decisions (e.g. fixing spellings of names) and “Create missing”. At the next import with similar columns the matching profile is applied automatically (“from profile”); new columns are marked **new**, profile columns missing from the file are reported at the top. After mapping, “Update profile …”. Switch or turn off the profile with the selection in the header.
 - **Export** – networks or addresses as CSV, for one space or everything.
 - **Log** – what was changed when.

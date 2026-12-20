@@ -1867,5 +1867,14 @@ export default {
   '{0} – Netz ohne diese Angabe übernommen': '{0} – network imported without this value',
   'Daten (Rohtext)': 'Data (raw text)',
   'Liste anzeigen': 'Show list',
-  'ohne Haken werden die Netze trotzdem übernommen, nur ohne diese Zuordnung': 'unchecked, the networks are still imported, just without this assignment'
+  'ohne Haken werden die Netze trotzdem übernommen, nur ohne diese Zuordnung': 'unchecked, the networks are still imported, just without this assignment',
+  'Eingebaute Felder': 'Built-in fields',
+  'Eigene Felder (Attribute)': 'Custom fields (attributes)',
+  'Neu anlegen': 'Create new',
+  'Tabelle auf diese Spalten filtern': 'Filter the table to these columns',
+  '{0} Spalten übernommen': '{0} columns imported',
+  '{0} eingebaute Felder': '{0} built-in fields',
+  '{0} eigene Felder': '{0} custom fields',
+  '{0} ignoriert': '{0} ignored',
+  'alle Spalten zeigen': 'show all columns'
 };

@@ -1148,3 +1148,18 @@ body.ipam-hide-page .shell, body.ipam-hide-page #edit-toggle, body.ipam-hide-pag
 .import-missing-list > summary { cursor: pointer; font-size: 13px; color: var(--muted, #9aa4b2); margin: 4px 0 0 26px; }
 .import-missing-group { margin: 8px 0 0 26px; }
 .import-missing-names { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; max-height: 180px; overflow: auto; }
+
+/* Import: Zusammenfassung + Markierung übernommen/ignoriert */
+.import-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; font-size: 13px; }
+.import-sum-chip { cursor: pointer; border: 1px solid var(--line); background: transparent; color: inherit; padding: 2px 10px; border-radius: 999px; font-size: 12px; }
+.import-sum-chip:disabled { opacity: 0.4; cursor: default; }
+.import-sum-chip.builtin { border-color: color-mix(in srgb, #7fa7c9 55%, transparent); }
+.import-sum-chip.own { border-color: color-mix(in srgb, #8fb89a 55%, transparent); }
+.import-sum-chip.active.builtin { background: color-mix(in srgb, #7fa7c9 22%, transparent); }
+.import-sum-chip.active.own { background: color-mix(in srgb, #8fb89a 22%, transparent); }
+.import-sum-chip.active.ignored { background: rgba(255, 255, 255, 0.08); }
+.import-map tr.import-row > td:first-child { border-left: 3px solid transparent; }
+.import-map tr.import-row.builtin > td:first-child { border-left-color: color-mix(in srgb, #7fa7c9 70%, transparent); }
+.import-map tr.import-row.own > td:first-child { border-left-color: color-mix(in srgb, #8fb89a 70%, transparent); }
+.import-map tr.import-row.ignored > td { opacity: 0.6; }
+.import-map tr.import-row.ignored > td:nth-child(3) { opacity: 1; }

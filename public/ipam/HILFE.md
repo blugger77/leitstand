@@ -422,6 +422,8 @@ Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpf
 
   **Neue Felder beim Import:** „+ neues eigenes Feld aus dieser Spalte …“ öffnet einen Dialog – Name aus dem Spaltenkopf, Typ aus den Werten geraten (Datum + Uhrzeit, Zahl, Auswahl mit vorgeschlagenen Werten), vererbbar, sichtbar oder nur einblendbar. Das Feld wird sofort angelegt.
 
+  **Übersicht:** Die Auswahl „wird zu“ ist gegliedert in **Eingebaute Felder**, **Eigene Felder (Attribute)** und **Neu anlegen**. Über der Tabelle steht, wie viele Spalten übernommen werden (eingebaute / eigene Felder) und wie viele ignoriert; ein Klick darauf filtert die Tabelle, z. B. um alle ignorierten Spalten gezielt durchzugehen. Übernommene Zeilen haben links eine farbige Markierung, ignorierte sind ausgegraut. „Fehlende anlegen“ zeigt die Anzahl fehlender Zonen/VRFs/Standorte; die Namen klappt „Liste anzeigen“ auf.
+
   **Import-Profile:** „Als Profil speichern …“ merkt sich die Zuordnung **je Spaltenname** (nicht Position), die Werte-Entscheidungen (z. B. Schreibweisen von Namen korrigieren) und „Fehlende anlegen“. Beim nächsten Import mit ähnlichen Spalten wird das passende Profil automatisch angewendet („aus Profil“); neue Spalten sind als **neu** markiert, Spalten aus dem Profil, die in der Datei fehlen, werden oben gemeldet. Nach dem Zuordnen „Profil aktualisieren …“. Profil wechseln oder ausschalten über die Auswahl im Kopf.
 - **Export** – Netze oder Adressen als CSV, für einen Bereich oder alles.
 - **Protokoll** – wann was geändert wurde.
