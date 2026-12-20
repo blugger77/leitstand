@@ -213,8 +213,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: inline-flex; align-items: center; gap: 6px;
   transition: background 0.2s, color 0.2s;
 }
-.tab:hover { color: var(--text); background: var(--faint); }
-.tab.active { color: var(--text); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.tab { --tab-color: var(--accent); position: relative; transition: background 0.2s, color 0.2s, transform 0.2s, box-shadow 0.2s; }
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--text); background: color-mix(in srgb, var(--tab-color) 26%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tab-color) 30%, transparent); }
+/* Effekte beim Darüberfahren – je Tab in dessen eigener Farbe */
+.tab.hover-soft:hover:not(.active) { background: rgba(255, 255, 255, 0.10); }
+.tab.hover-color:hover:not(.active) { background: color-mix(in srgb, var(--tab-color) 18%, rgba(255, 255, 255, 0.04)); }
+.tab.hover-underline::after { content: ''; position: absolute; left: 18%; right: 18%; bottom: 3px; height: 2px; border-radius: 2px; background: var(--tab-color); transform: scaleX(0); transition: transform 0.22s ease; }
+.tab.hover-underline:hover::after, .tab.hover-underline.active::after { transform: scaleX(1); }
+.tab.hover-lift:hover:not(.active) { background: rgba(255, 255, 255, 0.08); transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3); }
+.tab.hover-glow:hover:not(.active) { background: color-mix(in srgb, var(--tab-color) 12%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--tab-color) 55%, transparent), 0 0 16px color-mix(in srgb, var(--tab-color) 35%, transparent); }
+.tab.add:hover { background: rgba(255, 255, 255, 0.08); }
 .tab.add { border: 1px dashed var(--line); }
 .tab-edit { display: inline-flex; opacity: 0.6; }
 .tab-edit:hover { opacity: 1; }

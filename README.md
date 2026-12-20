@@ -114,7 +114,8 @@ Ohne `data/secret.key` lassen sich gespeicherte API-Keys nicht mehr entschlüsse
   einzeln überwachbar mit eigenem Status-Punkt; Strg-/Mittelklick öffnet im neuen Tab)
 - Tab bearbeiten (Stift am Tab) → Name, Spalten, **eigene Farbe** (wie global, Akzentfarbe aus der Palette oder eigene Farbe),
   **Farbton** (färbt Karten und Hintergrund leicht ein; „wie global“ = Wert aus dem Design) und **eigener Hintergrund**
-  (Bild oder Video; „Wie global“ = Design-Hintergrund bzw. Diashow). Farbe und Farbton blenden beim Tab-Wechsel weich über.
+  (Bild oder Video; „Wie global“ = Design-Hintergrund bzw. Diashow), **Effekt beim Darüberfahren** über den Tab-Knopf.
+  Farbe und Farbton blenden beim Tab-Wechsel weich über; jeder Tab-Knopf zeigt seine eigene Farbe.
 - Nach einem Update lädt sich die Seite selbst neu (Prüfung jede Minute; im Bearbeitungsmodus oder bei offenem Fenster erst danach).
 - **Design**: Akzentfarbe, Hintergrund (Bild/MP4/WebM hochladen), Abdunklung, Milchglas, Deckkraft, Schatten, Wetter-Ort
 - **Import**: `settings.yaml`, `services.yaml`, `bookmarks.yaml` aus GetHomepage. Widgets werden verschlüsselt gemerkt
@@ -150,7 +151,7 @@ Bearbeitungsmodus → **Design** (Änderungen sind sofort dahinter sichtbar, ers
 - **Schrift & Uhr:** Größe der Oberfläche, dunkler Schriftrand für helle Hintergründe; Uhr schlicht, Flip (Klappzahlen), analog oder analog + Flip, mit/ohne Sekunden, Größe;
   **LAN/WAN-IP** unter der Uhr (intern = Adresse, mit der Leitstand den Browser sieht – hinter einem Reverse-Proxy im LAN aus `X-Forwarded-For`;
   öffentlich = vom Browser über api64.ipify.org ermittelt, zeigt also auch ein VPN; ist der Dienst gesperrt, die öffentliche IP des Servers). Klick auf WAN öffnet die IP-Analyse.
-- **Tab-Wechsel:** Hintergrund sofort / überblenden / überblenden mit Zoom, Kacheln sofort / einblenden / seitlich schieben / von unten / zoomen – jeweils mit einstellbarer Dauer
+- **Tab-Wechsel:** Tab-Knopf beim Darüberfahren (keiner, aufhellen, in Tab-Farbe, unterstreichen, anheben, leuchten – Standard, je Tab änderbar), Hintergrund sofort / überblenden / überblenden mit Zoom, Kacheln sofort / einblenden / seitlich schieben / von unten / zoomen – jeweils mit einstellbarer Dauer
 - **Profile:** aktuelles Aussehen unter einem Namen speichern, laden, überschreiben, löschen
 - **Allgemein:** Titel, Links im neuen Tab, Wetter-Ort, Vorhersage 3/4/5 Tage, Websuche
 

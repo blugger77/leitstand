@@ -535,7 +535,9 @@ function renderTabs() {
   nav.classList.remove('hidden');
   const list = h('div', { class: 'tab-list' }, state.tabs.map(tab =>
     h('button', {
-      class: `tab${tab.id === state.tabId ? ' active' : ''}`,
+      // jeder Tab-Knopf in seiner eigenen Farbe; Effekt beim Darüberfahren je Tab oder global
+      class: `tab${tab.id === state.tabId ? ' active' : ''} hover-${tab.hover || state.settings.tabHoverFx || 'color'}`,
+      style: { '--tab-color': accentColor(tab.accent) || accentColor(state.settings.accent) || ACCENTS.slate.color },
       dataset: { id: tab.id },
       onclick: () => selectTab(tab.id)
     }, tab.name,
@@ -1222,10 +1224,13 @@ function openTabForm(tab) {
   tintRange.addEventListener('input', syncTint);
   tintGlobal.input.addEventListener('change', syncTint);
   syncTint();
+  const HOVER_FX = [['none', 'Keiner'], ['soft', 'Aufhellen'], ['color', 'In Tab-Farbe'], ['underline', 'Unterstreichen'], ['lift', 'Anheben'], ['glow', 'Leuchten']];
+  const globalHover = HOVER_FX.find(([v]) => v === (state.settings.tabHoverFx || 'color'))?.[1] || '';
+  const hoverSel = selectInput([['', `Wie global (${globalHover})`], ...HOVER_FX], tab?.hover || '');
   let saved = false;
   const save = async () => {
     try {
-      const body = { name: name.value, columns: Number(cols.value), background, accent, tint };
+      const body = { name: name.value, columns: Number(cols.value), background, accent, tint, hover: hoverSel.value };
       if (tab) await api('PUT', `/api/tabs/${tab.id}`, body);
       else state.tabId = (await api('POST', '/api/tabs', body)).id;
       saved = true;
@@ -1250,6 +1255,7 @@ function openTabForm(tab) {
     body: [field('Name', name), field('Spalten (auf breiten Bildschirmen)', cols),
       field('Farbe dieses Tabs', colorRow, '„G“ = Akzentfarbe aus dem Design, „+“ = eigene Farbe.'),
       field('Farbton', h('div', { class: 'tint-row' }, tintRange, tintVal, tintGlobal.el), 'Färbt Karten und Hintergrund leicht in der Tab-Farbe ein.'),
+      field('Effekt beim Darüberfahren (Tab-Knopf)', hoverSel),
       field('Hintergrund dieses Tabs', h('div', {}, bgList, bgUrl), 'Bild oder Video (animiert). „Wie global“ nimmt den Hintergrund bzw. die Diashow aus dem Design. Den Übergang beim Wechseln stellst du im Design unter „Tab-Wechsel“ ein.')],
     footer: [
       tab ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
@@ -1755,7 +1761,7 @@ function conversionRows(c) {
 const DESIGN_KEYS = ['accent', 'tint', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
   'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
   'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'showIp', 'bgSaturation', 'bgRotate',
-  'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration'];
+  'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration', 'tabHoverFx'];
 
 async function openSettings() {
   const original = JSON.parse(JSON.stringify(state.settings));
@@ -1918,6 +1924,7 @@ async function openSettings() {
       h('p', { class: 'help' }, 'Jeder Tab kann einen eigenen Hintergrund haben (Tab bearbeiten). Hier stellst du ein, wie gewechselt wird.'),
       choice('tabBgFx', 'Hintergrund', [['none', 'Sofort'], ['fade', 'Überblenden'], ['zoom', 'Überblenden mit Zoom']]),
       slider('tabBgDuration', 'Dauer Hintergrund', 200, 3000, ' ms', 100),
+      choice('tabHoverFx', 'Tab-Knopf beim Darüberfahren (Standard, je Tab änderbar)', [['none', 'Keiner'], ['soft', 'Aufhellen'], ['color', 'In Tab-Farbe'], ['underline', 'Unterstreichen'], ['lift', 'Anheben'], ['glow', 'Leuchten']]),
       choice('tabTileFx', 'Kacheln', [['none', 'Sofort'], ['fade', 'Einblenden'], ['slide', 'Seitlich schieben'], ['rise', 'Von unten'], ['zoom', 'Zoomen']]),
       slider('tabTileDuration', 'Dauer Kacheln', 100, 1200, ' ms', 50),
       h('button', { class: 'btn', onclick: () => {

@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS = {
   tabBgDuration: 900,        // ms
   tabTileFx: 'fade',         // none | fade | slide | rise | zoom
   tabTileDuration: 350,      // ms
+  tabHoverFx: 'color',       // Tab-Knöpfe: none | soft | color | underline | lift | glow
   designProfiles: [],
   weatherPage: WEATHER_PAGE_DEFAULTS,
   familyCalendar: { entity: '' }
@@ -127,6 +128,8 @@ function migrate(db) {
   // Farbe je Tab: Akzent ('' = global, Name einer Akzentfarbe oder #rrggbb) und Farbton (-1 = global)
   addColumn('tabs', 'accent', "TEXT NOT NULL DEFAULT ''");
   addColumn('tabs', 'tint', 'INTEGER NOT NULL DEFAULT -1');
+  // Effekt beim Darüberfahren über den Tab-Knopf ('' = global)
+  addColumn('tabs', 'hover', "TEXT NOT NULL DEFAULT ''");
 }
 
 export function getSettings(db) {
