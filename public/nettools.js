@@ -587,42 +587,56 @@ function renderIpInfo(root, ctx = {}) {
   // Live-Portscan von außen (HackerTarget, häufige TCP-Ports) – auf Knopfdruck, verbraucht ein Tageskontingent
   const scanSec = h('div', { class: 'ipinfo-sec' });
   let scanIp = null;
-  const STATE = { open: ['offen', 'open'], closed: ['zu', 'closed'], filtered: ['gefiltert', 'filtered'] };
+  const STATE = { open: ['offen', 'open'], closed: ['zu', 'closed'], filtered: ['gefiltert', 'filtered'], noanswer: ['nicht erreichbar', 'closed'] };
+  const extraKey = 'leitstand.portscan.extra';
+  let extraPorts = (() => { try { return localStorage.getItem(extraKey) || ''; } catch { return ''; } })();
+  const parsePorts = text => [...new Set(String(text).split(/[\s,;]+/).map(Number).filter(p => Number.isInteger(p) && p >= 1 && p <= 65535))];
   const paintScan = (state, data) => {
     const shodanPorts = new Set(last?.shodan?.ports || []);
     const head = h('div', { class: 'ipinfo-title' }, 'Portscan von außen', h('span', { class: 'chip tiny good' }, 'live'));
-    const btn = label => ctx.canEdit
-      ? h('button', { class: 'btn small-btn', onclick: () => runScan(true) }, label)
-      : h('button', { class: 'btn small-btn', onclick: () => ctx.login?.() }, 'Anmelden zum Prüfen');
+    const extraIn = h('input', { class: 'mono port-extra', value: extraPorts, placeholder: 'weitere Ports, z. B. 2222, 10443' });
+    extraIn.addEventListener('change', () => {
+      extraPorts = parsePorts(extraIn.value).join(', ');
+      extraIn.value = extraPorts;
+      try { localStorage.setItem(extraKey, extraPorts); } catch { /* egal */ }
+    });
+    const controls = label => h('div', { class: 'port-controls' }, ctx.canEdit
+      ? [extraIn, h('button', { class: 'btn small-btn', onclick: () => { extraIn.dispatchEvent(new Event('change')); runScan(true); } }, label)]
+      : h('button', { class: 'btn small-btn', onclick: () => ctx.login?.() }, 'Anmelden zum Prüfen'));
     if (state === 'idle') return scanSec.replaceChildren(head,
-      h('p', { class: 'help' }, 'Prüft jetzt aus dem Internet die häufigsten TCP-Ports (21, 22, 23, 25, 80, 110, 143, 443, 445, 3389) per Nmap über HackerTarget. Kostenlos sind etwa 50 Prüfungen pro Tag; das Ergebnis bleibt 15 Minuten gemerkt.'),
-      btn('Ports jetzt prüfen'));
-    if (state === 'busy') return scanSec.replaceChildren(head, h('div', { class: 'muted small' }, 'Scanne von außen … (dauert einige Sekunden)'));
-    if (state === 'error') return scanSec.replaceChildren(head, h('div', { class: 'error-text small' }, data), btn('Nochmal versuchen'));
+      h('p', { class: 'help' }, 'Prüft jetzt aus dem Internet, welche TCP-Ports sich verbinden lassen: die üblichen Dienste (u. a. SSH, Web, RDP, SMB, Synology, Proxmox, Home Assistant, Plex), dazu die bei Shodan gelisteten und deine weiteren Ports. Über portchecker.io, kostenlos; das Ergebnis bleibt 15 Minuten gemerkt.'),
+      controls('Ports jetzt prüfen'));
+    if (state === 'busy') return scanSec.replaceChildren(head, h('div', { class: 'muted small' }, 'Prüfe von außen … (dauert einige Sekunden)'));
+    if (state === 'error') return scanSec.replaceChildren(head, h('div', { class: 'error-text small' }, data), controls('Nochmal versuchen'));
     const open = data.ports.filter(p => p.state === 'open');
+    const binary = data.states === 'binary';
     const extra = [...shodanPorts].filter(p => !data.ports.some(x => x.port === p));
     scanSec.replaceChildren(...[head,
+      h('div', { class: 'port-summary' }, open.length
+        ? h('span', { class: 'chip warn' }, `${open.length} von ${data.ports.length} Ports offen: ${open.map(p => p.port).join(', ')}`)
+        : h('span', { class: 'chip good' }, `keiner der ${data.ports.length} geprüften Ports ist von außen erreichbar`)),
       h('div', { class: 'port-grid' }, data.ports.map(p => {
         const [label, cls] = STATE[p.state] || [p.state, 'filtered'];
-        return h('div', { class: `port-tile ${cls}`, title: `${p.port}/${p.proto} ${p.service} – ${label}${shodanPorts.has(p.port) ? ' · auch bei Shodan als offen gelistet' : ''}` },
+        return h('div', { class: `port-tile ${cls}`, title: `${p.port}/${p.proto}${p.service ? ` ${p.service}` : ''} – ${label}${shodanPorts.has(p.port) ? ' · bei Shodan als offen gelistet' : ''}` },
           h('span', { class: `port-ico ${cls}` }),
           h('span', { class: 'port-num mono' }, String(p.port)),
-          h('span', { class: 'port-svc' }, p.service || p.proto),
-          h('span', { class: 'port-state' }, label));
+          h('span', { class: 'port-svc' }, p.service || p.proto));
       })),
       h('div', { class: 'port-legend muted small' },
-        h('span', {}, h('span', { class: 'port-ico open' }), 'offen'), h('span', {}, h('span', { class: 'port-ico closed' }), 'zu (antwortet ablehnend)'),
-        h('span', {}, h('span', { class: 'port-ico filtered' }), 'gefiltert (keine Antwort – Firewall)'),
-        h('span', {}, `${open.length} offen · geprüft ${new Date(data.at).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' })} · ${data.source}`)),
-      data.hostDown ? h('div', { class: 'muted small' }, 'Keine Antwort auf irgendeinem Port – alles gefiltert (oder die Adresse ist gerade nicht erreichbar).') : null,
-      extra.length ? h('div', { class: 'help' }, `Shodan kennt außerdem: ${extra.join(', ')} – diese Ports sind nicht im Schnelltest enthalten.`) : null,
-      btn('Neu prüfen')].filter(Boolean));
+        h('span', {}, h('span', { class: 'port-ico open' }), 'offen'),
+        binary ? h('span', {}, h('span', { class: 'port-ico closed' }), 'nicht erreichbar (zu oder von der Firewall verworfen)')
+          : [h('span', {}, h('span', { class: 'port-ico closed' }), 'zu'), h('span', {}, h('span', { class: 'port-ico filtered' }), 'gefiltert (Firewall)')],
+        h('span', {}, `geprüft ${new Date(data.at).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' })} · ${data.source}`)),
+      extra.length ? h('div', { class: 'help' }, `Shodan kennt außerdem: ${extra.join(', ')} – nicht in diesem Test enthalten (z. B. UDP oder außerhalb der Liste).`) : null,
+      h('p', { class: 'help' }, 'Geprüft wird nur TCP – UDP-Dienste wie WireGuard (51820) lassen sich so nicht testen.'),
+      controls('Neu prüfen')].filter(Boolean));
   };
   const runScan = async fresh => {
     const ip = scanIp;
     paintScan('busy');
+    const ports = [...new Set([...(last?.shodan?.ports || []), ...parsePorts(extraPorts)])].join(',');
     try {
-      const d = await api('GET', `/api/portscan?ip=${encodeURIComponent(ip)}${fresh ? '&fresh=1' : ''}`);
+      const d = await api('GET', `/api/portscan?ip=${encodeURIComponent(ip)}${ports ? `&ports=${ports}` : ''}${fresh ? '&fresh=1' : ''}`);
       if (ip === scanIp) paintScan('done', d);
     } catch (err) { if (ip === scanIp) paintScan('error', err.message); }
   };

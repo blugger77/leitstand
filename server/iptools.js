@@ -211,31 +211,66 @@ export function createIpTools({ request }) {
     };
   }
 
-  // Live-Portscan von außen über HackerTarget (Nmap, häufige TCP-Ports). Ohne Schlüssel ~50 Abfragen/Tag,
-  // mit HACKERTARGET_API_KEY laut Mitgliedschaft. Ergebnis 15 Minuten gemerkt, damit das Kontingent reicht.
-  async function portscan(input, { fresh = false } = {}) {
+  // Live-Portscan von außen. Standard: portchecker.io (Open Source, kostenlos, ohne Schlüssel, nur IPv4,
+  // meldet je TCP-Port „verbindbar“ ja/nein). Mit HACKERTARGET_API_KEY stattdessen Nmap über HackerTarget
+  // (unterscheidet zu/gefiltert, aber nur dessen feste Portliste). Ergebnis 15 Minuten gemerkt.
+  const SERVICES = {
+    21: 'ftp', 22: 'ssh', 23: 'telnet', 25: 'smtp', 53: 'dns', 80: 'http', 110: 'pop3', 143: 'imap', 443: 'https',
+    445: 'smb', 465: 'smtps', 587: 'submission', 993: 'imaps', 995: 'pop3s', 1194: 'openvpn', 1723: 'pptp',
+    3000: 'web', 3306: 'mysql', 3389: 'rdp', 5000: 'synology', 5001: 'synology-ssl', 5432: 'postgres', 5900: 'vnc',
+    8000: 'web', 8006: 'proxmox', 8080: 'http-alt', 8081: 'http-alt', 8123: 'home-assistant', 8443: 'https-alt',
+    9000: 'web', 9443: 'portainer', 32400: 'plex', 51820: 'wireguard'
+  };
+  const DEFAULT_PORTS = [21, 22, 23, 25, 53, 80, 110, 143, 443, 445, 587, 993, 1194, 1723, 3306, 3389, 5000, 5001,
+    5432, 5900, 8006, 8080, 8123, 8443, 9443, 32400];
+
+  async function portscan(input, { fresh = false, ports: wanted = [] } = {}) {
     const ip = plainIp(input);
     const scope = classify(ip);
     if (!scope) throw new Error('Keine gültige IP-Adresse');
     if (!scope.public) throw new Error('Nur öffentliche Adressen lassen sich von außen prüfen');
-    if (fresh) cache.delete(`p|${ip}`);
-    return memo(`p|${ip}`, 15 * 60_000, async () => {
-      const key = process.env.HACKERTARGET_API_KEY ? `&apikey=${encodeURIComponent(process.env.HACKERTARGET_API_KEY)}` : '';
-      const res = await request(`https://api.hackertarget.com/nmap/?q=${encodeURIComponent(ip)}${key}`, { timeout: 60_000, headers: { Accept: 'text/plain' } });
-      const text = res.text || '';
-      if (res.status >= 400 || /^error|API count exceeded|exceeded/i.test(text.trim())) {
-        cache.delete(`p|${ip}`);
-        throw new Error(/exceeded/i.test(text) ? 'Tageskontingent des Portscanners aufgebraucht (HackerTarget) – morgen wieder oder mit API-Schlüssel' : `Portscanner: ${text.trim().slice(0, 160) || `HTTP ${res.status}`}`);
+    const htKey = process.env.HACKERTARGET_API_KEY || '';
+    const ports = [...new Set([...DEFAULT_PORTS, ...wanted.map(Number).filter(p => Number.isInteger(p) && p >= 1 && p <= 65535)])]
+      .sort((a, b) => a - b).slice(0, 60);
+    const key = `p|${ip}|${htKey ? 'ht' : ports.join(',')}`;
+    if (fresh) cache.delete(key);
+    return memo(key, 15 * 60_000, async () => {
+      try {
+        if (htKey) return await hackertarget(ip, htKey);
+        if (scope.version !== 4) throw new Error('Der Portscan von außen kann derzeit nur IPv4-Adressen prüfen');
+        const res = await request('https://portchecker.io/api/query', {
+          method: 'POST', timeout: 45_000,
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: { host: ip, ports }
+        });
+        if (res.status === 429) throw new Error('Portscanner gerade ausgelastet (zu viele Anfragen) – in ein paar Minuten nochmal');
+        let d;
+        try { d = res.json(); } catch { throw new Error(`Portscanner: unerwartete Antwort (HTTP ${res.status})`); }
+        if (res.status >= 400 || d.error) throw new Error(`Portscanner: ${d.msg || d.detail || `HTTP ${res.status}`}`);
+        return {
+          ip, at: new Date().toISOString(), source: 'portchecker.io', states: 'binary',
+          ports: (d.check || []).map(c => ({ port: c.port, proto: 'tcp', state: c.status ? 'open' : 'noanswer', service: SERVICES[c.port] || '' }))
+        };
+      } catch (err) {
+        cache.delete(key);
+        throw err;
       }
-      const ports = [];
-      for (const line of text.split('\n')) {
-        const m = /^(\d+)\/(tcp|udp)\s+(\S+)\s+(\S+)?/.exec(line.trim());
-        if (m) ports.push({ port: Number(m[1]), proto: m[2], state: m[3], service: m[4] || '' });
-      }
-      const down = /Host seems down|0 hosts up/i.test(text);
-      if (!ports.length && !down) throw new Error('Portscanner: unerwartete Antwort');
-      return { ip, at: new Date().toISOString(), ports, hostDown: down, source: 'HackerTarget (Nmap)' };
     });
+  }
+
+  async function hackertarget(ip, apikey) {
+    const res = await request(`https://api.hackertarget.com/nmap/?q=${encodeURIComponent(ip)}&apikey=${encodeURIComponent(apikey)}`, { timeout: 60_000, headers: { Accept: 'text/plain' } });
+    const text = res.text || '';
+    if (res.status >= 400 || /^error|exceeded/i.test(text.trim())) {
+      throw new Error(/exceeded/i.test(text) ? 'Tageskontingent bei HackerTarget aufgebraucht' : `HackerTarget: ${text.trim().slice(0, 160) || `HTTP ${res.status}`}`);
+    }
+    const ports = [];
+    for (const line of text.split('\n')) {
+      const m = /^(\d+)\/(tcp|udp)\s+(\S+)\s+(\S+)?/.exec(line.trim());
+      if (m) ports.push({ port: Number(m[1]), proto: m[2], state: m[3], service: m[4] || '' });
+    }
+    if (!ports.length && !/Host seems down|0 hosts up/i.test(text)) throw new Error('HackerTarget: unerwartete Antwort');
+    return { ip, at: new Date().toISOString(), ports, source: 'HackerTarget (Nmap)', states: 'nmap', hostDown: !ports.length };
   }
 
   async function analyze(input) {

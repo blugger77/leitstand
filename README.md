@@ -217,8 +217,10 @@ Erreichbar als Kachel (Typ „Tool“) oder direkt über die Suche: Eine Adresse
   und Abuse-Kontakt (RIPEstat), Registrierung (RDAP beim zuständigen RIR), DNS-Blocklisten (Spamhaus, SpamCop, Barracuda, DroneBL, PSBL –
   mit Gegenprobe, ob die Liste vom Server aus überhaupt abfragbar ist), Links zu bgp.he.net, AbuseIPDB, Shodan, ipinfo.io.
   **Shodan** (InternetDB, ohne Schlüssel): offene Ports, erkannte Software, mögliche CVEs, Hostnamen – Stand des letzten Shodan-Scans, **nicht in Echtzeit**.
-  **Portscan von außen** (live, ab Rolle Redakteur): Nmap über HackerTarget auf die 10 häufigsten TCP-Ports, je Port offen / zu / gefiltert.
-  Kostenlos ca. 50 Prüfungen pro Tag, Ergebnis 15 Minuten gemerkt; mit Umgebungsvariable `HACKERTARGET_API_KEY` gilt das Kontingent der Mitgliedschaft.
+  **Portscan von außen** (live, ab Rolle Redakteur): über [portchecker.io](https://portchecker.io) (Open Source, kostenlos, ohne Schlüssel, nur IPv4/TCP).
+  Geprüft werden übliche Dienste (SSH, Web, RDP, SMB, Synology, Proxmox, Home Assistant, Plex …), die bei Shodan gelisteten Ports und
+  eigene weitere Ports; je Port „offen“ oder „nicht erreichbar“. Ergebnis 15 Minuten gemerkt.
+  Optional mit Umgebungsvariable `HACKERTARGET_API_KEY` (bezahlte HackerTarget-Mitgliedschaft) stattdessen Nmap mit Unterscheidung zu/gefiltert.
   Die eigene WAN-IP (Klick unter der Uhr) wird beim Öffnen gleich geprüft, andere Adressen auf Knopfdruck.
   Der Server braucht dafür Internet (stat.ripe.net, rdap.org und die RIR-Server).
 

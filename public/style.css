@@ -933,8 +933,11 @@ body.tiles-icons .tile-link .ticon { display: none; }
 .port-chip { font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--text); text-decoration: none; }
 .port-chip.open { border-color: color-mix(in srgb, #c2ad83 45%, transparent); color: #d6c49d; }
 .port-chip.vuln { border-color: color-mix(in srgb, var(--down) 45%, transparent); color: var(--down); }
-.port-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
-.port-tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); }
+.port-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.port-summary { margin-bottom: 8px; }
+.port-controls { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.port-extra { flex: 1; max-width: 320px; padding: 4px 10px; font-size: 12px; }
+.port-tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); }
 .port-tile .port-ico { grid-row: 1 / 3; }
 .port-num { font-size: 14px; }
 .port-svc { font-size: 11px; color: var(--muted); grid-column: 2; }
