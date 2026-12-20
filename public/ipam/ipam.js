@@ -1361,7 +1361,7 @@ function createView(host, opts) {
       a.remove();
     };
     menuAt(anchor, [
-      { label: t('Import (CSV/XML) …'), icon: 'mdi-tray-arrow-down', on: viewWritable() || Object.values(acc().tenants).some(r => r !== 'ro'), run: () => importDialog() },
+      { label: t('Import (CSV/Excel/XML) …'), icon: 'mdi-tray-arrow-down', on: viewWritable() || Object.values(acc().tenants).some(r => r !== 'ro'), run: () => importDialog() },
       { sep: true },
       space ? { label: t('Export Netze „{0}“', space.name), icon: 'mdi-file-delimited-outline', run: () => dl('nets', space) } : null,
       space ? { label: t('Export Adressen „{0}“', space.name), icon: 'mdi-file-delimited-outline', run: () => dl('addresses', space) } : null,
@@ -3880,6 +3880,71 @@ function createView(host, opts) {
       return { tag: g.tag, count: g.rows.length, cols, rows: g.rows, hasIp, isNet };
     }).sort((a, b) => (b.hasIp - a.hasIp) || (b.isNet - a.isNet) || b.count - a.count);
   }
+  // Excel (.xlsx, z. B. Export aus Micetro) im Browser lesen: ZIP-Verzeichnis auslesen, Einträge entpacken
+  // (DecompressionStream), Blätter samt gemeinsamer Texte aus dem XML holen. Ergebnis je Blatt: { name, rows: [[…]] }
+  async function readXlsx(buf) {
+    const u8 = new Uint8Array(buf);
+    const dv = new DataView(buf);
+    let e = u8.length - 22;
+    while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error(t('Keine gültige Excel-Datei (.xlsx)'));
+    const dec = new TextDecoder();
+    const files = {};
+    let p = dv.getUint32(e + 16, true);
+    for (let i = 0, n = dv.getUint16(e + 10, true); i < n; i++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) break;
+      const nlen = dv.getUint16(p + 28, true);
+      const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
+      files[name] = { method: dv.getUint16(p + 10, true), size: dv.getUint32(p + 20, true), local: dv.getUint32(p + 42, true) };
+      p += 46 + nlen + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+    }
+    const read = async name => {
+      const f = files[name.replace(/^\//, '')];
+      if (!f) return null;
+      const start = f.local + 30 + dv.getUint16(f.local + 26, true) + dv.getUint16(f.local + 28, true);
+      const data = u8.subarray(start, start + f.size);
+      if (f.method === 0) return dec.decode(data);
+      if (typeof DecompressionStream === 'undefined') throw new Error(t('Dieser Browser kann .xlsx nicht entpacken – bitte als CSV exportieren'));
+      return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    };
+    const xmlOf = text => new DOMParser().parseFromString(text, 'application/xml');
+    const wb = await read('xl/workbook.xml');
+    if (!wb) throw new Error(t('Keine gültige Excel-Datei (.xlsx)'));
+    const rels = xmlOf(await read('xl/_rels/workbook.xml.rels') || '<r/>');
+    const target = {};
+    for (const r of rels.getElementsByTagName('Relationship')) target[r.getAttribute('Id')] = r.getAttribute('Target');
+    const shared = [];
+    const sst = await read('xl/sharedStrings.xml');
+    if (sst) for (const si of xmlOf(sst).getElementsByTagName('si')) shared.push([...si.getElementsByTagName('t')].map(x => x.textContent).join(''));
+    const colNo = ref => { let n = 0; for (const ch of ref.replace(/\d+/g, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+    const sheets = [];
+    for (const sh of xmlOf(wb).getElementsByTagName('sheet')) {
+      const rid = sh.getAttribute('r:id') || sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+      let path = target[rid] || '';
+      path = path.startsWith('/') ? path.slice(1) : `xl/${path}`;
+      const text = await read(path);
+      if (!text) continue;
+      const rows = [];
+      for (const row of xmlOf(text).getElementsByTagName('row')) {
+        const out = [];
+        for (const c of row.getElementsByTagName('c')) {
+          const type = c.getAttribute('t');
+          const v = c.getElementsByTagName('v')[0]?.textContent ?? '';
+          let val = type === 's' ? (shared[Number(v)] ?? '') : type === 'inlineStr' ? [...c.getElementsByTagName('t')].map(x => x.textContent).join('') : type === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : v;
+          out[c.getAttribute('r') ? colNo(c.getAttribute('r')) : out.length] = String(val).replace(/[\r\n]+/g, ' ').trim();
+        }
+        if (out.some(x => x)) rows.push(Array.from(out, x => x ?? ''));
+      }
+      if (rows.length) sheets.push({ name: sh.getAttribute('name') || `Blatt ${sheets.length + 1}`, rows });
+    }
+    if (!sheets.length) throw new Error(t('In der Excel-Datei wurden keine Daten gefunden.'));
+    return sheets;
+  }
+  const rowsToCsv = rows => {
+    const cell = v => { const x = String(v ?? ''); return /[;"\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+    const w = Math.max(...rows.map(r => r.length));
+    return rows.map(r => Array.from({ length: w }, (_, i) => cell(r[i])).join(';')).join('\n');
+  };
   const toCsv = set => {
     const cell = v => { const x = String(v ?? ''); return /[;"\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
     return [set.cols.map(cell).join(';'), ...set.rows.map(r => set.cols.map(c => cell(r[c])).join(';'))].join('\n');
@@ -3927,6 +3992,25 @@ function createView(host, opts) {
       pick.addEventListener('change', apply);
       xml = { sets };
       xmlBox.replaceChildren(field(t('XML erkannt – welche Einträge importieren?'), pick));
+      apply();
+    }
+
+    // Excel: ein Blatt oder alle Blätter (z. B. Netze und Adressen aus Micetro) in einer Aktion
+    function setSheets(sheets) {
+      const opts = [];
+      if (sheets.length > 1) opts.push(['all', t('Alle Blätter ({0}) in einer Aktion', sheets.length)]);
+      sheets.forEach((x, k) => opts.push([String(k), t('Blatt „{0}“ – {1} Zeilen', x.name, x.rows.length - 1)]));
+      const pick = selectEl(opts, opts[0][0]);
+      const apply = () => {
+        const list = pick.value === 'all' ? sheets : [sheets[Number(pick.value)]];
+        parts = list.map(x => ({ label: x.name, text: rowsToCsv(x.rows), mapping: null }));
+        area.value = parts.map(x => x.text).join('\n\n');
+        area.readOnly = parts.length > 1;
+        schedule();
+      };
+      pick.addEventListener('change', apply);
+      xml = { sheets };
+      xmlBox.replaceChildren(field(t('Excel-Datei – welche Blätter importieren?'), pick));
       apply();
     }
 
@@ -4041,6 +4125,8 @@ function createView(host, opts) {
           h('span', { class: 'muted small' }, t('{0} Zeilen', res.rows)),
           h('span', { class: `chip tiny${res.errors.length ? ' warn' : ''}` }, summary),
           res.skipped ? h('span', { class: 'chip tiny' }, t('{0} ausgelassen', res.skipped)) : null,
+          res.freeSkipped ? h('span', { class: 'chip tiny', title: t('Freie Adressen ohne Hostname, MAC oder Beschreibung werden nicht angelegt') }, t('{0} leere freie Adressen übersprungen', res.freeSkipped)) : null,
+          res.rangesSkipped ? h('span', { class: 'chip tiny warn', title: t('Bereiche von–bis, die kein CIDR-Netz sind') }, t('{0} Bereiche ohne CIDR übersprungen', res.rangesSkipped)) : null,
           res.newFields.length ? h('span', { class: 'chip tiny' }, t('neue Felder: {0}', res.newFields.join(', '))) : null,
           h('span', { class: 'tb-space' }),
           emptyCols.length ? h('button', { class: 'btn small-btn', onclick: () => { part.showEmpty = !part.showEmpty; runPreview(); } }, showEmpty ? t('Leere Spalten ausblenden') : t('{0} leere Spalten zeigen', emptyCols.length)) : null,
@@ -4054,13 +4140,23 @@ function createView(host, opts) {
     }
 
     const file = h('input', {
-      type: 'file', accept: '.csv,.txt,.tsv,.xml', hidden: true,
+      type: 'file', accept: '.csv,.txt,.tsv,.xml,.xlsx,.xls', hidden: true,
       onchange: async () => {
         const f = file.files[0];
         if (!f) return;
-        const text = await f.text();
         xmlBox.replaceChildren();
         area.readOnly = false;
+        if (/\.xlsx$/i.test(f.name)) {
+          try { setSheets(await readXlsx(await f.arrayBuffer())); } catch (err) { xmlBox.replaceChildren(h('div', { class: 'kv-error' }, err.message)); }
+          file.value = '';
+          return;
+        }
+        if (/\.xls$/i.test(f.name)) {
+          xmlBox.replaceChildren(h('div', { class: 'kv-error' }, t('Altes Excel-Format (.xls) – bitte als .xlsx oder CSV speichern bzw. exportieren.')));
+          file.value = '';
+          return;
+        }
+        const text = await f.text();
         if (/^\s*(<\?xml|<[A-Za-z])/.test(text)) setXml(text);
         else { xml = null; area.value = text; fromArea(); }
         file.value = '';
@@ -4075,9 +4171,9 @@ function createView(host, opts) {
       else if (r) modal.close();
     };
     const modal = openModal({
-      title: t('Import (CSV/XML)'), wide: true,
+      title: t('Import (CSV/Excel/XML)'), wide: true,
       body: h('div', {},
-        h('div', { class: 'ipam-two' }, field(t('In Bereich (Mandant / Bereich)'), spaceSel), field(t('Datei'), h('button', { class: 'btn', onclick: () => file.click() }, t('CSV- oder XML-Datei wählen …')))), file,
+        h('div', { class: 'ipam-two' }, field(t('In Bereich (Mandant / Bereich)'), spaceSel), field(t('Datei'), h('button', { class: 'btn', onclick: () => file.click() }, t('CSV-, Excel- oder XML-Datei wählen …')))), file,
         xmlBox,
         field(t('Daten'), area, t('Spalten werden über ihren Namen und ihren Inhalt erkannt (CIDR, Maske, MAC, IP auf Netzgrenze, Hostname …) – unten prüfen und bei Bedarf je Spalte korrigieren. Vorhandene Netze und Adressen werden aktualisiert; der Import ist eine Aktion und lässt sich rückgängig machen.')),
         previewBox)

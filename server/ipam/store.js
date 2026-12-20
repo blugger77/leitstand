@@ -594,8 +594,8 @@ export function createStore(db, hooks = {}) {
 
   // Spaltennamen (klein, „_“/„-“ und CamelCase als Leerzeichen) → Felder; deckt auch CSV/XML aus EasyIP ab
   const COLUMNS = {
-    net: /^(subnet|netz|netzwerk|network|cidr|prefix ?list|ip ?subnet|subnet ?address|network ?address|net ?address|subnet ?ip|subnet ?start)$/,
-    mask: /^(mask|maske|netmask|net ?mask|netzmaske|subnet ?mask|prefix|präfix|cidr ?länge|mask ?bits|bits|prefix ?length|subnet ?bits|cidr ?bits)$/,
+    net: /^(subnet|netz|netzwerk|network|cidr|prefix ?list|ip ?subnet|subnet ?address|network ?address|net ?address|subnet ?ip|subnet ?start|range|network ?range|ip ?range|ip ?address ?range|iprange|address ?range)$/,
+    mask: /^(mask|maske|netmask|net ?mask|netzmaske|subnet ?mask|network ?mask|prefix|präfix|cidr ?länge|mask ?bits|bits|prefix ?length|subnet ?bits|cidr ?bits)$/,
     name: /^(name|bezeichnung|netzname|title|subnet ?name|network ?name)$/,
     description: /^(description|beschreibung|comment|comments|kommentar|notiz|notes?|remarks?)$/,
     status: /^(status|type|typ|subnet ?type|ip ?status|address ?status|state)$/,
@@ -603,19 +603,23 @@ export function createStore(db, hooks = {}) {
     vlan_name: /^(vlan ?name)$/,
     location: /^(location|standort|interface|ort|site)$/,
     gateway: /^(gateway|gw|router|default ?gateway)$/,
-    address: /^(ip|ip ?address|ipv4 ?address|ip ?adresse|adresse|address|host ?ip)$/,
-    hostname: /^(hostname|host ?name|host|dns ?name|fqdn|device ?name)$/,
-    mac: /^(mac|mac ?address|mac ?adresse|hw ?address|hardware ?address)$/,
+    address: /^(ip|ip ?address|ipaddress|ipv4 ?address|ip ?adresse|adresse|address|host ?ip)$/,
+    hostname: /^(hostname|host ?name|host|dns ?names?|dns ?hosts?|dns ?host ?names?|fqdn|device ?name)$/,
+    mac: /^(mac|mac ?address|mac ?adresse|hw ?address|hardware ?address|last ?known ?mac( ?address)?)$/,
     zone: /^(zone|sec ?zone|security ?zone|sicherheitszone|zone ?name)$/,
     vrf: /^(vrf|vr|vrf ?name|routing ?instance|virtual ?router)$/
   };
+  // Verwaltungs-Spalten aus DDI-Exporten (Micetro u. a.): nie automatisch als Name/Hostname nehmen
+  const IGNORE_HEAD = /^(utili[sz]ation|ptr ?status|locked|container\??|is ?container|subnet\??|last ?seen|first ?seen|last ?discovered|discovery.*|pool|lease.*|folder|dhcp ?scope|allow ?auto ?assign.*)$/;
+  // Bereich von–bis (Micetro „from-to“), z. B. 10.1.1.0-10.1.1.255
+  const RE_RANGE = /^\d{1,3}(\.\d{1,3}){3}\s*[-–]\s*\d{1,3}(\.\d{1,3}){3}$/;
   const normHead = h => String(h).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
   // Status einer Adresse aus Fremdsystemen
   const addrStatus = v => {
     const x = String(v ?? '').toLowerCase().trim();
     if (!x) return null;
     if (/free|frei|available|unused|verfügbar/.test(x)) return 'free';
-    if (/reserv/.test(x)) return 'reserved';
+    if (/reserv|claim/.test(x)) return 'reserved';
     if (/dhcp|dynam|lease/.test(x)) return 'dhcp';
     if (/used|assign|belegt|static|statisch|in use|aktiv|active|online/.test(x)) return 'used';
     return null;
@@ -630,6 +634,18 @@ export function createStore(db, hooks = {}) {
   const RE_HOST = /^(?=.*[a-z])[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9-]{1,63})*\.?$/i;
   const IMPORT_FIELDS = ['net', 'mask', 'name', 'description', 'status', 'vlan_id', 'vlan_name', 'location', 'gateway', 'address', 'hostname', 'mac'];
 
+  // „a.b.c.d-e.f.g.h“ → CIDR, wenn der Bereich genau ein Netz ist (sonst null)
+  function rangeToCidr(text) {
+    const [a, b] = text.split(/\s*[-–]\s*/);
+    const num = x => x.split('.').reduce((n, o) => n * 256 + Number(o), 0);
+    const from = num(a);
+    const size = num(b) - from + 1;
+    if (!(size > 0) || !Number.isInteger(Math.log2(size))) return null;
+    const bits = 32 - Math.log2(size);
+    if (from % size !== 0) return null;
+    return `${a}/${bits}`;
+  }
+
   function detectColumns(rows, mapping = null) {
     const head = rows[0].map(normHead);
     const col = {};
@@ -642,10 +658,17 @@ export function createStore(db, hooks = {}) {
     // Inhalt: Anteil passender Werte in den ersten 200 Zeilen
     const sample = i => data.slice(0, 200).map(r => String(r[i] ?? '').trim()).filter(Boolean);
     const share = (i, re) => { const v = sample(i); return v.length ? v.filter(x => re.test(x)).length / v.length : 0; };
-    const free = i => !Object.values(col).includes(i);
+    const ignored = i => hasHeader && IGNORE_HEAD.test(head[i] || '');
+    const free = i => !Object.values(col).includes(i) && !ignored(i);
     const width = Math.max(...rows.slice(0, 50).map(r => r.length));
     const take = (key, i) => { if (col[key] === undefined && free(i)) { col[key] = i; by[i] = 'content'; } };
-    for (let i = 0; i < width; i++) if (share(i, RE_CIDR) > 0.8) take('net', i);
+    const netLike = x => RE_CIDR.test(x) || RE_RANGE.test(x);
+    // Micetro u. a.: Spalte „Name“ enthält das Netz (CIDR oder von–bis) → Netz statt Name
+    if (col.net === undefined && col.name !== undefined) {
+      const v = sample(col.name);
+      if (v.length && v.filter(netLike).length / v.length > 0.8) { col.net = col.name; delete col.name; by[col.net] = 'content'; }
+    }
+    for (let i = 0; i < width; i++) { const v = sample(i); if (v.length && v.filter(netLike).length / v.length > 0.8) take('net', i); }
     for (let i = 0; i < width; i++) if (share(i, RE_MAC) > 0.8) take('mac', i);
     for (let i = 0; i < width; i++) {
       if (!free(i)) continue;
@@ -835,11 +858,20 @@ export function createStore(db, hooks = {}) {
           if (addressMode) {
             const ad = parseAddr(cell(r, idx('address')));
             if (!ad) return err(rowNo, 'keine gültige Adresse');
-            const body = { hostname: joined(r, 'hostname'), mac: cell(r, idx('mac')), description: joined(r, 'description') };
+            // mehrere DNS-Namen (Micetro „DNS names“): erster wird Hostname, weitere in die Beschreibung
+            const names = joined(r, 'hostname').split(/[\s,;]+|\s·\s/).map(x => x.trim().replace(/\.$/, '')).filter(Boolean);
+            const more = names.length > 1 ? `${T('weitere DNS-Namen')}: ${names.slice(1).join(', ')}` : '';
+            const body = { hostname: names[0] || '', mac: cell(r, idx('mac')), description: [joined(r, 'description'), more].filter(Boolean).join(' · ') };
             for (const k of Object.keys(body)) if (body[k] === '') delete body[k];
             const st = statusChoice || addrStatus(rawStatus);
             if (st && ADDR_STATUS.includes(st)) body.status = st;
             const extra = extrasOf(r, rowNo);
+            // freie Adressen ohne jeden Inhalt (DDI-Exporte listen oft das ganze Netz) nicht anlegen
+            if (st === 'free' && !Object.keys(body).some(k => k !== 'status') && !Object.keys(extra).length
+              && !db.prepare('SELECT 1 FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value))) {
+              result.freeSkipped = (result.freeSkipped || 0) + 1;
+              return;
+            }
             const existing = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(space.id, ad.fam.v, keyOf(ad.value));
             if (existing) { if (!dryRun) updateAddress(existing.id, { ...body, ...extra }); result.addrUpdated++; } else { if (!dryRun) createAddress({ ...body, ...extra, space_id: space.id, address: fmt(ad.fam, ad.value) }); result.addrNew++; }
             result.addresses++;
@@ -848,6 +880,12 @@ export function createStore(db, hooks = {}) {
           let raw = cell(r, idx('net'));
           const mask = cell(r, idx('mask')).replace(/^\//, '').replace(/\s*\[.*\]$/, '');
           if (!raw) return;
+          if (RE_RANGE.test(raw)) {
+            // von–bis: nur übernehmen, wenn es genau ein CIDR-Netz ist
+            const cidr = rangeToCidr(raw);
+            if (!cidr) { result.rangesSkipped = (result.rangesSkipped || 0) + 1; return warn(rowNo, T('Bereich „{0}“ ist kein CIDR-Netz – nicht übernommen', raw)); }
+            raw = cidr;
+          }
           if (!raw.includes('/') && mask) raw = `${raw}/${mask}`;
           const n = parseNetwork(raw);
           if (!n || n.error || !n.given) return err(rowNo, `„${raw}“ ist kein Netz mit Präfix`);

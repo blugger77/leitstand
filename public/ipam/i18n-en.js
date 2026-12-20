@@ -1812,5 +1812,21 @@ export default {
   'Sicherheitszone „{0}“ gibt es nicht – ohne Zone übernommen (oder „Fehlende anlegen“)': 'Security zone “{0}” does not exist – imported without zone (or “Create missing”)',
   'VRF „{0}“ gibt es nicht – ohne VRF übernommen (oder „Fehlende anlegen“)': 'VRF “{0}” does not exist – imported without VRF (or “Create missing”)',
   'VLAN-ID „{0}“ ist keine Zahl von 1 bis 4094 – Netz ohne VLAN übernommen': 'VLAN ID “{0}” is not a number from 1 to 4094 – network imported without VLAN',
-  'keine VLAN-ID (1–4094)': 'not a VLAN ID (1–4094)'
+  'keine VLAN-ID (1–4094)': 'not a VLAN ID (1–4094)',
+  'Import (CSV/Excel/XML)': 'Import (CSV/Excel/XML)',
+  'Import (CSV/Excel/XML) …': 'Import (CSV/Excel/XML) …',
+  'CSV-, Excel- oder XML-Datei wählen …': 'Choose CSV, Excel or XML file …',
+  'Keine gültige Excel-Datei (.xlsx)': 'Not a valid Excel file (.xlsx)',
+  'Dieser Browser kann .xlsx nicht entpacken – bitte als CSV exportieren': 'This browser cannot unpack .xlsx – please export as CSV',
+  'In der Excel-Datei wurden keine Daten gefunden.': 'No data found in the Excel file.',
+  'Alle Blätter ({0}) in einer Aktion': 'All sheets ({0}) in one action',
+  'Blatt „{0}“ – {1} Zeilen': 'Sheet “{0}” – {1} rows',
+  'Excel-Datei – welche Blätter importieren?': 'Excel file – which sheets to import?',
+  'Altes Excel-Format (.xls) – bitte als .xlsx oder CSV speichern bzw. exportieren.': 'Old Excel format (.xls) – please save or export as .xlsx or CSV.',
+  'Freie Adressen ohne Hostname, MAC oder Beschreibung werden nicht angelegt': 'Free addresses without hostname, MAC or description are not created',
+  '{0} leere freie Adressen übersprungen': '{0} empty free addresses skipped',
+  'Bereiche von–bis, die kein CIDR-Netz sind': 'From–to ranges that are not a CIDR network',
+  '{0} Bereiche ohne CIDR übersprungen': '{0} non-CIDR ranges skipped',
+  'Bereich „{0}“ ist kein CIDR-Netz – nicht übernommen': 'Range “{0}” is not a CIDR network – not imported',
+  'weitere DNS-Namen': 'more DNS names'
 };
