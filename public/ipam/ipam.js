@@ -721,7 +721,7 @@ function createView(host, opts) {
       dataset: { key },
       onclick: () => select(node),
       ondblclick: () => hasKids && toggle(key),
-      oncontextmenu: e => { e.preventDefault(); select(node); showMenu(e.clientX, e.clientY, actionsFor(node)); }
+      oncontextmenu: e => { e.preventDefault(); select(node); showMenu(e.clientX, e.clientY, [...actionsFor(node), ...tagMenuItems()]); }
     },
       hasKids
         ? h('span', { class: `caret${open ? ' open' : ''}`, onclick: e => { e.stopPropagation(); toggle(key); } })
@@ -1019,11 +1019,22 @@ function createView(host, opts) {
     return h('td', {}, s);
   }
 
+  // Marken im Baum ein-/ausblenden (Rechtsklick im Baum oder Einstellungen; pro Browser gemerkt, Standard: an)
+  const TAG_ZONE_KEY = 'leitstand.ipam.tagzone';
+  const TAG_LOC_KEY = 'leitstand.ipam.tagloc';
+  const tagOn = key => { try { return localStorage.getItem(key) !== '0'; } catch { return true; } };
+  const setTag = (key, on) => { try { localStorage.setItem(key, on ? '1' : '0'); } catch { /* egal */ } renderTree(); };
+  const tagMenuItems = () => [
+    { sep: true },
+    { readonly: true, bar: false, label: tagOn(TAG_ZONE_KEY) ? t('Zonen im Baum ausblenden') : t('Zonen im Baum einblenden'), icon: tagOn(TAG_ZONE_KEY) ? 'mdi-eye-off-outline' : 'mdi-eye-outline', run: () => setTag(TAG_ZONE_KEY, !tagOn(TAG_ZONE_KEY)) },
+    { readonly: true, bar: false, label: tagOn(TAG_LOC_KEY) ? t('Standorte im Baum ausblenden') : t('Standorte im Baum einblenden'), icon: tagOn(TAG_LOC_KEY) ? 'mdi-eye-off-outline' : 'mdi-eye-outline', run: () => setTag(TAG_LOC_KEY, !tagOn(TAG_LOC_KEY)) }
+  ];
+
   // Kleine Marken im Baum: wo ein Wert gesetzt ist (gilt für alles darunter) bzw. überschrieben wird
   const TAG_SHORT = { vlan_group_id: 'VLAN', asn_id: 'ASN', ad_site_id: t('Site'), vrf_id: 'VRF' };
   function treeTags(node) {
     const tags = [];
-    const own = node.kind === 'net' || node.kind === 'space' ? ownLocation(node) : null;
+    const own = (node.kind === 'net' || node.kind === 'space') && tagOn(TAG_LOC_KEY) ? ownLocation(node) : null;
     if (own) {
       const up = node.kind === 'net' ? effLocation(parentOf(node)) : { mode: null };
       const differs = up.mode && (up.mode !== own.mode || up.id !== own.id);
@@ -1039,7 +1050,7 @@ function createView(host, opts) {
         title: t('{0}: {1}{2} · gilt für alles darunter, solange dort nichts anderes gesetzt ist', REFS[key], refName(key, node[key], true), ov ? t(' – überschreibt {0} von {1}', refName(key, ov.id), fromLabel(ov.from)) : '')
       }, TAG_SHORT[key]));
     }
-    const z = node.kind === 'net' ? zoneOf(node.zone_id) : null;
+    const z = node.kind === 'net' && tagOn(TAG_ZONE_KEY) ? zoneOf(node.zone_id) : null;
     if (z) tags.push(h('span', { class: 'tree-tag k-zone', style: z.color ? { borderColor: z.color, color: z.color } : {}, title: t('Sicherheitszone {0}', z.name) }, z.name.slice(0, 8)));
     return tags.length ? h('span', { class: 'tree-tags' }, tags) : null;
   }
@@ -2084,6 +2095,7 @@ function createView(host, opts) {
   const chipLimit = () => { try { const v = Number(localStorage.getItem(CHIPS_KEY)); return Number.isFinite(v) && v > 0 ? v : 3; } catch { return 3; } };
   const THEME_KEY = 'leitstand.ipam.theme';
   const DENSE_KEY = 'leitstand.ipam.dense';
+  const ADDMODE_KEY = 'leitstand.ipam.addmode'; // Vorauswahl in „Adressen hinzufügen“
   // feine Trennlinien zwischen den Spalten: Spaltenköpfe / Datenzeilen (je an/aus)
   const LINES_HEAD_KEY = 'leitstand.ipam.lineshead';
   const LINES_DATA_KEY = 'leitstand.ipam.linesdata';
@@ -2741,6 +2753,7 @@ function createView(host, opts) {
   // Einstellungen des Netzplans (pro Browser): Theme, Dichte, Seitengröße
   function settingsDialog() {
     const chips = selectEl([1, 2, 3, 5, 8, 12, 20, 30].map(n => [String(n), String(n)]), String(chipLimit()));
+    const addMode = selectEl([['all', t('Alle Adressen, die noch nicht eingetragen sind')], ['range', t('Einen Bereich eintragen')], ['list', t('Einzelne Adressen')]], loadPref(ADDMODE_KEY, 'all'));
     const size = selectEl(PAGE_SIZES.map(n => [String(n), t('{0} Zeilen ({1})', num(n), `/${32 - Math.log2(n)}`)]), String(pageSize()));
     const before = loadPref(THEME_KEY, '');
     let theme = before;
@@ -2748,6 +2761,10 @@ function createView(host, opts) {
     const linesBefore = [loadPref(LINES_HEAD_KEY, '1'), loadPref(LINES_DATA_KEY, '1')];
     const lineBox = (key, i) => h('input', { type: 'checkbox', checked: linesBefore[i] === '1', onchange: e => { try { localStorage.setItem(key, e.target.checked ? '1' : '0'); } catch { /* egal */ } applyTheme(); } });
     const linesHead = lineBox(LINES_HEAD_KEY, 0);
+    const tagsBefore = [tagOn(TAG_ZONE_KEY), tagOn(TAG_LOC_KEY)];
+    const tagBox = (key, i) => h('input', { type: 'checkbox', checked: tagsBefore[i], onchange: e => setTag(key, e.target.checked) });
+    const tagZone = tagBox(TAG_ZONE_KEY, 0);
+    const tagLoc = tagBox(TAG_LOC_KEY, 1);
     const linesData = lineBox(LINES_DATA_KEY, 1);
     const ZOOMS = [80, 90, 100, 110, 120, 130, 140].map(z => [String(z), `${z} %`]);
     const zoomBefore = [loadPref(ZOOM_L_KEY, '100'), loadPref(ZOOM_R_KEY, '100')];
@@ -2781,6 +2798,7 @@ function createView(host, opts) {
         try {
           localStorage.setItem(THEME_KEY, before); localStorage.setItem(ZOOM_L_KEY, zoomBefore[0]); localStorage.setItem(ZOOM_R_KEY, zoomBefore[1]);
           localStorage.setItem(LINES_HEAD_KEY, linesBefore[0]); localStorage.setItem(LINES_DATA_KEY, linesBefore[1]);
+          localStorage.setItem(TAG_ZONE_KEY, tagsBefore[0] ? '1' : '0'); localStorage.setItem(TAG_LOC_KEY, tagsBefore[1] ? '1' : '0'); renderTree();
           for (const [k, v] of Object.entries(lookBefore)) localStorage.setItem(LOOK[k][0], v);
         } catch { /* egal */ }
         applyTheme();
@@ -2802,6 +2820,9 @@ function createView(host, opts) {
         h('div', { class: 'ipam-two' },
           h('label', { class: 'check-row' }, linesHead, h('span', {}, t('Feine Trennlinien zwischen den Spaltenköpfen'))),
           h('label', { class: 'check-row' }, linesData, h('span', {}, t('Feine Trennlinien zwischen den Spalten der Datenzeilen')))),
+        h('div', { class: 'ipam-two' },
+          h('label', { class: 'check-row' }, tagZone, h('span', {}, t('Zonen im Baum anzeigen'))),
+          h('label', { class: 'check-row' }, tagLoc, h('span', {}, t('Standorte im Baum anzeigen')))),
         h('div', { class: 'section-title ipam-set-title' }, t('Transparenz')),
         h('label', { class: 'check-row' }, hidePage, h('span', {}, t('Startseite ausblenden, solange der Netzplan offen ist (nur das Hintergrund-Video bleibt sichtbar)'))),
         h('div', { class: 'ipam-two' },
@@ -2813,11 +2834,12 @@ function createView(host, opts) {
         h('div', { class: 'ipam-two' }, field(t('Textgröße links (Baum)'), zoomL), field(t('Textgröße rechts (Ansicht)'), zoomR)),
         h('div', { class: 'ipam-two' },
           field(t('Seitenweise ab'), size, t('Tabellen mit mehr Einträgen werden auf Seiten verteilt. Filter und Suche wirken immer auf alle Einträge.')),
-          field(t('Netze je Zeile in Übersichten'), chips, t('Zonen, Standorte, VRFs, AD-Sites, ASNs: so viele Netze direkt, der Rest über „+ weitere“ in einer durchsuchbaren Liste.'))))
+          field(t('Netze je Zeile in Übersichten'), chips, t('Zonen, Standorte, VRFs, AD-Sites, ASNs: so viele Netze direkt, der Rest über „+ weitere“ in einer durchsuchbaren Liste.'))),
+        field(t('„Adressen hinzufügen“: Vorauswahl'), addMode, t('Was beim Öffnen des Dialogs ausgewählt ist (geht es bei einem sehr großen Netz nicht, das Nächstpassende).')))
     });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), () => {
       saved = true;
-      try { localStorage.setItem(PAGE_KEY, size.value); localStorage.setItem(CHIPS_KEY, chips.value); localStorage.setItem(DENSE_KEY, dense.checked ? '1' : '0'); } catch { /* egal */ }
+      try { localStorage.setItem(PAGE_KEY, size.value); localStorage.setItem(CHIPS_KEY, chips.value); localStorage.setItem(ADDMODE_KEY, addMode.value); localStorage.setItem(DENSE_KEY, dense.checked ? '1' : '0'); } catch { /* egal */ }
       applyTheme();
       m.close();
       render();
@@ -4146,7 +4168,10 @@ function createView(host, opts) {
     const hr = hostRange(node);
     const have = new Set(addrsIn(node).map(a => a.v));
     const small = hr.count <= BigInt(MAX_LIST);
-    let mode = small && hr.count <= 1024n ? 'list' : 'range';
+    // Vorauswahl aus den Einstellungen (Standard: alle noch nicht eingetragenen); geht sie hier nicht, die nächstpassende
+    const allowed = { all: small, range: true, list: hr.count <= 1024n || small };
+    const pref = loadPref(ADDMODE_KEY, 'all');
+    let mode = allowed[pref] ? pref : small ? 'all' : 'range';
     const radio = (value, label, disabled) => h('label', { class: 'check' },
       h('input', { type: 'radio', name: 'addmode', value, checked: mode === value, disabled, onchange: () => { mode = value; defaultStatus(); paint(); } }), h('span', {}, label));
     const low = input(fmt(fam, hr.first), { class: 'mono' });

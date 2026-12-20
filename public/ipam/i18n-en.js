@@ -1946,5 +1946,13 @@ export default {
   'Alle Spaltenbreiten zurücksetzen': 'Reset all column widths',
   'Enter = suchen': 'Enter = search',
   'Suchen (Enter): Adresse, Netz, Name, VLAN …': 'Search (Enter): address, network, name, VLAN …',
-  'Vollbild beenden (oder Esc lange drücken)': 'Exit full screen (or hold Esc)'
+  'Vollbild beenden (oder Esc lange drücken)': 'Exit full screen (or hold Esc)',
+  '„Adressen hinzufügen“: Vorauswahl': '“Add addresses”: preselection',
+  'Was beim Öffnen des Dialogs ausgewählt ist (geht es bei einem sehr großen Netz nicht, das Nächstpassende).': 'What is selected when the dialog opens (if not possible for a very large network, the closest option).',
+  'Zonen im Baum ausblenden': 'Hide zones in the tree',
+  'Zonen im Baum einblenden': 'Show zones in the tree',
+  'Standorte im Baum ausblenden': 'Hide locations in the tree',
+  'Standorte im Baum einblenden': 'Show locations in the tree',
+  'Zonen im Baum anzeigen': 'Show zones in the tree',
+  'Standorte im Baum anzeigen': 'Show locations in the tree'
 };
