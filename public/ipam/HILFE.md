@@ -68,6 +68,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 ## Baum und Suche
 
 - **Aufklappen/Zuklappen** mit dem Pfeil links oder Doppelklick auf die Zeile.
+- **Andere Äste zuklappen:** Rechtsklick auf ein Netz (oder „privat“/„öffentlich“, IPv4/IPv6) → „Andere Äste zuklappen“. Im selben Bereich bleibt nur der Weg zu diesem Ast offen – samt dem, was darunter aufgeklappt ist; andere Bereiche bleiben, wie sie sind.
 - Die **Zahl im Kästchen** ist das Präfix (/24). Die Farbe zeigt den Status: frei, geplant, reserviert, zugewiesen. Ein gestrichelter Rahmen bedeutet: Netz hat Unternetze.
 - Rechts in der Zeile stehen kleine Marken: der **Standort** (Kürzel bzw. „Transit“), **VLAN**, **ASN**, **Site**, **VRF** und die **Sicherheitszone** (in ihrer Farbe). Sie zeigen, wo etwas gesetzt ist – es gilt für alles darunter. Eine **farbige** Marke heißt: Hier wird ein geerbter Wert **überschrieben**. Den Wert zeigt der Tooltip.
 - **Marken ein-/ausblenden:** Rechtsklick im Baum → „Zonen im Baum aus-/einblenden“ bzw. „Standorte im Baum aus-/einblenden“ (auch unter Einstellungen). Standard: eingeblendet; die Wahl gilt pro Browser.
@@ -104,6 +105,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 ## Adressen
 
 - **Adressen hinzufügen:** alle fehlenden, einen Bereich von … bis oder einzelne aus einer Liste. Vorausgewählt ist „Alle Adressen, die noch nicht eingetragen sind“ – änderbar unter Einstellungen → „„Adressen hinzufügen“: Vorauswahl“.
+- **Belegungsraster:** nutzt die ganze Breite und ist nach logischen Blöcken gegliedert – je /28 (16 Adressen) ein Block, an /26-Grenzen ein größerer Abstand. Wie viele Kästchen in eine Zeile passen, richtet sich nach der Breite.
 - Solange ein Netz **keine Adressen** hat, entfallen Belegungsleiste, Belegungsraster und die Zeilen für Netz- und Broadcast-Adresse – es steht nur „Noch keine Adressen eingetragen“.
 - **Status:** **Belegt**, **DHCP**, **Reserviert** oder **Frei**. „Frei“ heißt: der Eintrag bleibt (Hostname, MAC, Notizen), die Adresse zählt aber als frei – im Raster als leeres Kästchen mit Punkt. Eine Adresse ganz ohne Eintrag ist ebenfalls frei. Im Abgleich setzt **Als frei markieren** (lange nicht gesehen) diesen Status; auf Wunsch automatisch (Einstellungen der Integration), aber nur, wenn der Status aus dem Abgleich stammt.
 - **Belegung in Prozent:** Über der Liste zeigt eine Leiste, wie viel belegt, DHCP, reserviert und frei ist (in % und Anzahl).

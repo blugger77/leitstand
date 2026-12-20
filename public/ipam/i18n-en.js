@@ -1957,5 +1957,5 @@ export default {
   'Standorte im Baum anzeigen': 'Show locations in the tree',
   'IPv6 im Baum anzeigen': 'Show IPv6 in the tree',
   'ausgeblendet bleiben die IPv6-Netze erhalten, nur ihr Ast im Baum entfällt': 'when hidden, the IPv6 networks are kept, only their branch in the tree is left out',
-
+  'Andere Äste zuklappen': 'Collapse other branches'
 };

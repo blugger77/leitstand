@@ -68,6 +68,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 ## Tree and search
 
 - **Expand/collapse** with the arrow on the left or by double-clicking the row.
+- **Collapse other branches:** right-click a network (or “private”/“public”, IPv4/IPv6) → “Collapse other branches”. Within the same space only the path to this branch stays open – along with what is expanded below it; other spaces stay as they are.
 - The **number in the box** is the prefix (/24). The colour shows the status: free, planned, reserved, assigned. A dashed border means: the network has subnets.
 - Small tags on the right of a row show the **location** (code or “Transit”), **VLAN**, **ASN**, **Site**, **VRF** and the **security zone** (in its colour). They show where something is set – it applies to everything below. A **coloured** tag means: an inherited value is **overridden** here. The tooltip shows the value.
 - **Show/hide tags:** right-click in the tree → “Hide/show zones in the tree” or “Hide/show locations in the tree” (also under Settings). Default: shown; the choice applies per browser.
@@ -109,6 +110,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 - **Searching a MAC** – in the tree search, “Search all columns” or the MAC column filter – works in any notation: `aa:bb:cc:dd:ee:ff`, `aa-bb-cc-dd-ee-ff`, `aabb.ccdd.eeff` or `aabbccddeeff`, also partially. The tree search also finds hostnames, descriptions and vendors and opens the address list of the matching network.
 - **Status:** **used**, **DHCP**, **reserved** or **free**. “Free” means the entry stays (hostname, MAC, notes) but the address counts as free – shown in the grid as an empty box with a dot. An address without any entry is free as well. In reconciliation, **Mark as free** (not seen for a long time) sets this status; optionally automatically (integration settings), but only if the status came from reconciliation.
 - **Add addresses:** all missing ones, a range from … to, or individual ones from a list. Preselected is “All addresses not yet registered” – changeable under Settings → “Add addresses: preselection”.
+- **Usage grid:** uses the full width and is structured in logical blocks – one block per /28 (16 addresses), a larger gap at /26 boundaries. How many squares fit in a row depends on the width.
 - As long as a network has **no addresses**, the usage grid and the rows for network and broadcast address are left out – only “No addresses yet” is shown (the usage bar as well).
 - **Usage in percent:** above the list a bar shows how much is used, DHCP, reserved and free (in % and count).
 - **Address grid:** each box is an address; colour = status. The number of columns adapts to the screen width. Clicking a free box opens “Add address” with this address, clicking a used one edits it. The grid icon on the right above the list shows or hides it.

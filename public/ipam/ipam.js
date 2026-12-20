@@ -723,7 +723,7 @@ function createView(host, opts) {
       dataset: { key },
       onclick: () => select(node),
       ondblclick: () => hasKids && toggle(key),
-      oncontextmenu: e => { e.preventDefault(); select(node); showMenu(e.clientX, e.clientY, [...actionsFor(node), ...tagMenuItems()]); }
+      oncontextmenu: e => { e.preventDefault(); select(node); showMenu(e.clientX, e.clientY, [...actionsFor(node), ...focusMenuItems(node), ...tagMenuItems()]); }
     },
       hasKids
         ? h('span', { class: `caret${open ? ' open' : ''}`, onclick: e => { e.stopPropagation(); toggle(key); } })
@@ -1035,6 +1035,33 @@ function createView(host, opts) {
   v6Shown = () => tagOn(SHOW_V6_KEY);
   const tagOn = key => { try { return localStorage.getItem(key) !== '0'; } catch { return true; } };
   const setTag = (key, on) => { try { localStorage.setItem(key, on ? '1' : '0'); } catch { /* egal */ } renderTree(); };
+  // Fokus auf einen Ast: im selben Bereich alles zuklappen außer dem Weg dorthin und dem, was darunter offen ist
+  function collapseOthers(node) {
+    const space = node.kind === 'space' ? node : node.space;
+    if (!space) return;
+    const keep = new Set([space.key]);
+    if (space.tenant) keep.add(space.tenant.key);
+    if (node.kind === 'fam') keep.add(node.key);
+    if (node.kind === 'net') { keep.add(famKeyOf(node)); for (let p = node; p; p = p.parent) keep.add(p.key); }
+    const inside = n => { for (let p = n; p; p = p.parent) if (p === node) return true; return false; };
+    for (const key of [...expanded]) {
+      if (keep.has(key)) continue;
+      if (key.startsWith('n')) {
+        const n = model.nets.get(Number(key.slice(1)));
+        if (!n || n.space !== space) continue;            // andere Bereiche bleiben, wie sie sind
+        if (node.kind === 'net' && inside(n)) continue;  // offene Unteräste des gewählten Asts bleiben offen
+        if (node.kind === 'fam' && famKeyOf(n) === node.key) continue;
+        expanded.delete(key);
+      } else if (key.startsWith(`f${space.id}-`) && node.kind !== 'space') expanded.delete(key);
+    }
+    persist();
+    renderTree();
+    tree.querySelector('.ipam-row.sel')?.scrollIntoView({ block: 'nearest' });
+  }
+  const focusMenuItems = node => (node && (node.kind === 'net' || node.kind === 'fam') ? [
+    { sep: true },
+    { readonly: true, bar: false, label: t('Andere Äste zuklappen'), icon: 'mdi-arrow-collapse-vertical', run: () => collapseOthers(node) }
+  ] : []);
   const tagMenuItems = () => [
     { sep: true },
     { readonly: true, bar: false, label: tagOn(TAG_ZONE_KEY) ? t('Zonen im Baum ausblenden') : t('Zonen im Baum einblenden'), icon: tagOn(TAG_ZONE_KEY) ? 'mdi-eye-off-outline' : 'mdi-eye-outline', run: () => setTag(TAG_ZONE_KEY, !tagOn(TAG_ZONE_KEY)) },
@@ -3212,21 +3239,32 @@ function createView(host, opts) {
       const title = `${fmtV4(v)}${a?.hostname ? ` · ${a.hostname}` : ''}${a ? ` · ${ADDR_STATUS[a.status]}` : ''}${edgeText ? ` · ${edgeText}` : ''}${v === gw ? t(' · Gateway') : ''}${pool ? t(' · DHCP-Pool') : ''}${a?.dhcp_res ? t(' · DHCP-Reservierung') : ''}${edge && !a ? t(' – nicht nutzbar, Klick zum Freischalten') : ''}`;
       cells.push({ v, el: h('span', { class: cls, title, onclick: edge && !a ? () => enableEdges(node) : () => addressDialog(node, a, a ? null : fmtV4(v)) }) });
     }
+    // Raster nach logischen Blöcken: je /28 (16 Adressen) ein Block, größere Lücke an /26-Grenzen (64).
+    // Kästchen je Zeile: größte Zweierpotenz, bei der die Kästchen noch gut klickbar sind – die Breite wird ganz genutzt.
     const grid = h('div', { class: 'map-grid' });
     const total = cells.length;
-    // Spalten: größte Zweierpotenz (8–64), bei der jede Zelle mindestens 11 px breit bleibt; Zellen höchstens 15 px
+    const BLOCK = Math.min(16, total);
+    const label = v => (node.prefix < 24 ? `.${Number((v >> 8n) & 255n)}.${Number(v & 255n)}` : `.${Number(v & 255n)}`);
     const layout = width => {
-      let cols = 8;
-      while (cols * 2 <= Math.min(64, total) && (width - 48) / (cols * 2) >= 13) cols *= 2;
+      const labelW = node.prefix < 24 ? 62 : 44;
+      const usable = Math.max(200, width - labelW - 8);
+      let cols = BLOCK;
+      const gapsFor = c => (c / BLOCK - 1) * 6 + Math.max(0, c / 64 - 1) * 8;
+      while (cols * 2 <= total && (usable - gapsFor(cols * 2)) / (cols * 2) >= 14) cols *= 2;
       if (grid.dataset.cols === String(cols)) return;
       grid.dataset.cols = String(cols);
-      grid.style.gridTemplateColumns = `44px repeat(${cols}, minmax(9px, 15px))`;
-      const out = [];
-      for (let i = 0; i < total; i++) {
-        if (i % cols === 0) out.push(h('span', { class: 'map-label mono' }, `.${Number(cells[i].v & 255n)}`));
-        out.push(cells[i].el);
+      grid.style.setProperty('--label-w', `${labelW}px`);
+      const rows = [];
+      for (let i = 0; i < total; i += cols) {
+        const blocks = [];
+        for (let j = i; j < Math.min(i + cols, total); j += BLOCK) {
+          const big = j > i && (j - i) % 64 === 0;
+          blocks.push(h('div', { class: `map-block${big ? ' big-gap' : ''}`, style: { gridTemplateColumns: `repeat(${BLOCK}, 1fr)` }, title: `${fmtV4(cells[j].v)}/${node.fam.bits - Math.log2(BLOCK)}` },
+            cells.slice(j, j + BLOCK).map(c => c.el)));
+        }
+        rows.push(h('div', { class: 'map-row' }, h('span', { class: 'map-label mono' }, label(cells[i].v)), h('div', { class: 'map-blocks' }, blocks)));
       }
-      grid.replaceChildren(...out);
+      grid.replaceChildren(...rows);
     };
     const wrap = h('div', { class: 'addr-map' }, grid);
     new ResizeObserver(entries => layout(entries[0].contentRect.width)).observe(wrap);

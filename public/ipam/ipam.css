@@ -1242,3 +1242,12 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 /* Rahmen um die Tabelle wächst mit, wenn die Tabelle breiter als die Ansicht ist */
 .ipam-detail .ipam-table-wrap { width: max-content; min-width: 100%; box-sizing: border-box; }
 .ipam-set-reset { display: flex; justify-content: flex-end; margin-bottom: -6px; }
+
+/* Belegungsraster: ganze Breite, logische Blöcke (/28) mit Abständen, größere Lücke an /26-Grenzen */
+.map-grid { display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
+.map-row { display: flex; align-items: center; gap: 8px; }
+.map-row .map-label { flex: none; width: var(--label-w, 44px); font-size: 11px; color: var(--muted); }
+.map-blocks { flex: 1; display: flex; gap: 6px; min-width: 0; }
+.map-block { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.map-block.big-gap { margin-left: 8px; }
+.map-block .cell { width: auto; height: auto; aspect-ratio: 1; min-height: 9px; border-radius: 3px; }
