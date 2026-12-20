@@ -563,7 +563,78 @@ function renderIpInfo(root, ctx = {}) {
       h('div', { class: 'kv' }, list.flatMap(([k, v, copy]) => (typeof v === 'string' || typeof v === 'number' ? kvRow(k, String(v), copy) : [h('div', { class: 'kv-key' }, k), h('div', { class: 'kv-val' }, v)]))));
   };
 
+  // Shodan: Stand des letzten Shodan-Scans – ausdrücklich kein Echtzeit-Ergebnis
+  const shodanSec = r => {
+    const sh = r.shodan;
+    const body = !sh
+      ? h('div', { class: 'muted small' }, 'Shodan nicht erreichbar.')
+      : !sh.known
+        ? h('div', { class: 'muted small' }, 'Shodan hat zu dieser Adresse nichts gespeichert – beim letzten Scan war nichts erreichbar (oder die IP ist neu).')
+        : h('div', { class: 'kv' },
+          h('div', { class: 'kv-key' }, 'Offene Ports'),
+          h('div', { class: 'kv-val' }, sh.ports.length ? h('div', { class: 'port-chips' }, sh.ports.map(p => h('span', { class: 'port-chip open', title: 'laut Shodan offen' }, String(p)))) : '–'),
+          ...(sh.vulns.length ? [h('div', { class: 'kv-key' }, 'Mögliche Schwachstellen'),
+            h('div', { class: 'kv-val' }, h('div', { class: 'port-chips' }, sh.vulns.slice(0, 40).map(v => h('a', { class: 'port-chip vuln', href: `https://cvedb.shodan.io/cve/${v}`, target: '_blank', rel: 'noopener noreferrer', title: 'aus der erkannten Software-Version abgeleitet, nicht geprüft' }, v))))] : []),
+          ...(sh.cpes.length ? kvRow('Erkannte Software', sh.cpes.map(c => c.replace(/^cpe:\/[aoh]:/, '').replace(/:/g, ' ')).join('\n')) : []),
+          ...(sh.hostnames.length ? kvRow('Hostnamen', sh.hostnames.join('\n')) : []),
+          ...(sh.tags.length ? kvRow('Merkmale', sh.tags.join(', ')) : []));
+    return h('div', { class: 'ipinfo-sec' },
+      h('div', { class: 'ipinfo-title' }, 'Shodan', h('span', { class: 'chip tiny muted' }, 'nicht in Echtzeit')),
+      h('p', { class: 'help' }, 'Stand des letzten Shodan-Scans (oft Tage bis Wochen alt, Datum siehe Shodan-Link). Neu geöffnete oder geschlossene Ports erscheinen hier erst nach dem nächsten Scan. Schwachstellen leitet Shodan aus der Software-Version ab – das sind Hinweise, keine Prüfung.'),
+      body);
+  };
+
+  // Live-Portscan von außen (HackerTarget, häufige TCP-Ports) – auf Knopfdruck, verbraucht ein Tageskontingent
+  const scanSec = h('div', { class: 'ipinfo-sec' });
+  let scanIp = null;
+  const STATE = { open: ['offen', 'open'], closed: ['zu', 'closed'], filtered: ['gefiltert', 'filtered'] };
+  const paintScan = (state, data) => {
+    const shodanPorts = new Set(last?.shodan?.ports || []);
+    const head = h('div', { class: 'ipinfo-title' }, 'Portscan von außen', h('span', { class: 'chip tiny good' }, 'live'));
+    const btn = label => ctx.canEdit
+      ? h('button', { class: 'btn small-btn', onclick: () => runScan(true) }, label)
+      : h('button', { class: 'btn small-btn', onclick: () => ctx.login?.() }, 'Anmelden zum Prüfen');
+    if (state === 'idle') return scanSec.replaceChildren(head,
+      h('p', { class: 'help' }, 'Prüft jetzt aus dem Internet die häufigsten TCP-Ports (21, 22, 23, 25, 80, 110, 143, 443, 445, 3389) per Nmap über HackerTarget. Kostenlos sind etwa 50 Prüfungen pro Tag; das Ergebnis bleibt 15 Minuten gemerkt.'),
+      btn('Ports jetzt prüfen'));
+    if (state === 'busy') return scanSec.replaceChildren(head, h('div', { class: 'muted small' }, 'Scanne von außen … (dauert einige Sekunden)'));
+    if (state === 'error') return scanSec.replaceChildren(head, h('div', { class: 'error-text small' }, data), btn('Nochmal versuchen'));
+    const open = data.ports.filter(p => p.state === 'open');
+    const extra = [...shodanPorts].filter(p => !data.ports.some(x => x.port === p));
+    scanSec.replaceChildren(...[head,
+      h('div', { class: 'port-grid' }, data.ports.map(p => {
+        const [label, cls] = STATE[p.state] || [p.state, 'filtered'];
+        return h('div', { class: `port-tile ${cls}`, title: `${p.port}/${p.proto} ${p.service} – ${label}${shodanPorts.has(p.port) ? ' · auch bei Shodan als offen gelistet' : ''}` },
+          h('span', { class: `port-ico ${cls}` }),
+          h('span', { class: 'port-num mono' }, String(p.port)),
+          h('span', { class: 'port-svc' }, p.service || p.proto),
+          h('span', { class: 'port-state' }, label));
+      })),
+      h('div', { class: 'port-legend muted small' },
+        h('span', {}, h('span', { class: 'port-ico open' }), 'offen'), h('span', {}, h('span', { class: 'port-ico closed' }), 'zu (antwortet ablehnend)'),
+        h('span', {}, h('span', { class: 'port-ico filtered' }), 'gefiltert (keine Antwort – Firewall)'),
+        h('span', {}, `${open.length} offen · geprüft ${new Date(data.at).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' })} · ${data.source}`)),
+      data.hostDown ? h('div', { class: 'muted small' }, 'Keine Antwort auf irgendeinem Port – alles gefiltert (oder die Adresse ist gerade nicht erreichbar).') : null,
+      extra.length ? h('div', { class: 'help' }, `Shodan kennt außerdem: ${extra.join(', ')} – diese Ports sind nicht im Schnelltest enthalten.`) : null,
+      btn('Neu prüfen')].filter(Boolean));
+  };
+  const runScan = async fresh => {
+    const ip = scanIp;
+    paintScan('busy');
+    try {
+      const d = await api('GET', `/api/portscan?ip=${encodeURIComponent(ip)}${fresh ? '&fresh=1' : ''}`);
+      if (ip === scanIp) paintScan('done', d);
+    } catch (err) { if (ip === scanIp) paintScan('error', err.message); }
+  };
+  let last = null;
+
   const show = r => {
+    last = r;
+    if (r.public && scanIp !== r.ip) {
+      scanIp = r.ip;
+      // eigene WAN-IP: gleich prüfen, sonst auf Knopfdruck
+      if (ctx.canEdit && ctx.ownIp && ctx.ownIp === r.ip) runScan(false); else paintScan('idle');
+    }
     const ext = [
       ['bgp.he.net', `https://bgp.he.net/ip/${r.ip}`], ['AbuseIPDB', `https://www.abuseipdb.com/check/${r.ip}`],
       ['Shodan', `https://www.shodan.io/host/${r.ip}`], ['ipinfo.io', `https://ipinfo.io/${r.ip}`]
@@ -599,6 +670,8 @@ function renderIpInfo(root, ctx = {}) {
         ['Organisation', rd.org], ['Land', rd.country ? COUNTRY(rd.country) : ''], ['Typ', rd.type],
         ['Registriert', dateDe(rd.registered)], ['Geändert', dateDe(rd.changed)], ['Quelle', rd.source],
         ['Hinweise', rd.remarks?.join('\n') || '']]) : null,
+      r.public ? shodanSec(r) : null,
+      r.public ? scanSec : null,
       r.public && bl.length ? section('Blocklisten', bl.map(b => [b.name,
         h('span', { class: `bl-state ${b.state}`, title: b.detail || '' }, b.state === 'listed' ? `gelistet ${b.detail}` : b.state === 'clean' ? 'nicht gelistet' : `nicht prüfbar${b.detail ? ` (${b.detail})` : ''}`)])) : null,
       r.errors?.length ? h('div', { class: 'error-text small' }, `Nicht alle Quellen erreichbar: ${r.errors.join(' · ')}`) : null,

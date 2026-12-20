@@ -216,6 +216,10 @@ Erreichbar als Kachel (Typ „Tool“) oder direkt über die Suche: Eine Adresse
   Adresstyp (privat, CGNAT, öffentlich …), Reverse-DNS mit Vorwärts-Bestätigung, ASN/Betreiber, BGP-Präfix, ungefährer Standort
   und Abuse-Kontakt (RIPEstat), Registrierung (RDAP beim zuständigen RIR), DNS-Blocklisten (Spamhaus, SpamCop, Barracuda, DroneBL, PSBL –
   mit Gegenprobe, ob die Liste vom Server aus überhaupt abfragbar ist), Links zu bgp.he.net, AbuseIPDB, Shodan, ipinfo.io.
+  **Shodan** (InternetDB, ohne Schlüssel): offene Ports, erkannte Software, mögliche CVEs, Hostnamen – Stand des letzten Shodan-Scans, **nicht in Echtzeit**.
+  **Portscan von außen** (live, ab Rolle Redakteur): Nmap über HackerTarget auf die 10 häufigsten TCP-Ports, je Port offen / zu / gefiltert.
+  Kostenlos ca. 50 Prüfungen pro Tag, Ergebnis 15 Minuten gemerkt; mit Umgebungsvariable `HACKERTARGET_API_KEY` gilt das Kontingent der Mitgliedschaft.
+  Die eigene WAN-IP (Klick unter der Uhr) wird beim Öffnen gleich geprüft, andere Adressen auf Knopfdruck.
   Der Server braucht dafür Internet (stat.ripe.net, rdap.org und die RIR-Server).
 
 ## Netzplan (IPAM)

@@ -281,6 +281,10 @@ app.get('/api/myip', requireView, async (req, res) => res.json(await ipTools.myI
 app.get('/api/ipinfo', requireView, async (req, res) => {
   try { res.json(await ipTools.analyze(String(req.query.ip || ''))); } catch (err) { fail(res, 400, err.message); }
 });
+// Live-Portscan von außen: nur angemeldet ab Redakteur (verbraucht ein Tageskontingent beim Anbieter)
+app.get('/api/portscan', requireEditor, async (req, res) => {
+  try { res.json(await ipTools.portscan(String(req.query.ip || ''), { fresh: req.query.fresh === '1' })); } catch (err) { fail(res, 400, err.message); }
+});
 
 // Wetter für die Kopfzeile: aus Home Assistant (wenn Wetterseite aktiv und HA verbunden),
 // sonst Open-Meteo. 5 bzw. 15 Minuten zwischengespeichert.

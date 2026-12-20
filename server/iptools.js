@@ -195,6 +195,49 @@ export function createIpTools({ request }) {
     }));
   }
 
+  // Shodan InternetDB: was Shodan beim letzten Scan gesehen hat (kein Echtzeit-Stand, frei ohne Schlüssel)
+  async function shodan(ip) {
+    const res = await request(`https://internetdb.shodan.io/${encodeURIComponent(ip)}`, { timeout: 7000 });
+    if (res.status === 404) return { known: false };
+    if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+    const d = res.json();
+    return {
+      known: true,
+      ports: (d.ports || []).map(Number).sort((a, b) => a - b),
+      hostnames: d.hostnames || [],
+      cpes: d.cpes || [],
+      vulns: d.vulns || [],
+      tags: d.tags || []
+    };
+  }
+
+  // Live-Portscan von außen über HackerTarget (Nmap, häufige TCP-Ports). Ohne Schlüssel ~50 Abfragen/Tag,
+  // mit HACKERTARGET_API_KEY laut Mitgliedschaft. Ergebnis 15 Minuten gemerkt, damit das Kontingent reicht.
+  async function portscan(input, { fresh = false } = {}) {
+    const ip = plainIp(input);
+    const scope = classify(ip);
+    if (!scope) throw new Error('Keine gültige IP-Adresse');
+    if (!scope.public) throw new Error('Nur öffentliche Adressen lassen sich von außen prüfen');
+    if (fresh) cache.delete(`p|${ip}`);
+    return memo(`p|${ip}`, 15 * 60_000, async () => {
+      const key = process.env.HACKERTARGET_API_KEY ? `&apikey=${encodeURIComponent(process.env.HACKERTARGET_API_KEY)}` : '';
+      const res = await request(`https://api.hackertarget.com/nmap/?q=${encodeURIComponent(ip)}${key}`, { timeout: 60_000, headers: { Accept: 'text/plain' } });
+      const text = res.text || '';
+      if (res.status >= 400 || /^error|API count exceeded|exceeded/i.test(text.trim())) {
+        cache.delete(`p|${ip}`);
+        throw new Error(/exceeded/i.test(text) ? 'Tageskontingent des Portscanners aufgebraucht (HackerTarget) – morgen wieder oder mit API-Schlüssel' : `Portscanner: ${text.trim().slice(0, 160) || `HTTP ${res.status}`}`);
+      }
+      const ports = [];
+      for (const line of text.split('\n')) {
+        const m = /^(\d+)\/(tcp|udp)\s+(\S+)\s+(\S+)?/.exec(line.trim());
+        if (m) ports.push({ port: Number(m[1]), proto: m[2], state: m[3], service: m[4] || '' });
+      }
+      const down = /Host seems down|0 hosts up/i.test(text);
+      if (!ports.length && !down) throw new Error('Portscanner: unerwartete Antwort');
+      return { ip, at: new Date().toISOString(), ports, hostDown: down, source: 'HackerTarget (Nmap)' };
+    });
+  }
+
   async function analyze(input) {
     const ip = plainIp(input);
     const scope = classify(ip);
@@ -203,7 +246,9 @@ export function createIpTools({ request }) {
       const result = { ip, version: scope.version, public: scope.public, label: scope.label, errors: [] };
       result.reverse = await reverse(ip);
       if (!scope.public) return result;
-      const [r, reg, bl] = await Promise.allSettled([ripe(ip), rdap(ip), blocklists(ip)]);
+      const [r, reg, bl, sh] = await Promise.allSettled([ripe(ip), rdap(ip), blocklists(ip), shodan(ip)]);
+      if (sh.status === 'fulfilled') result.shodan = sh.value;
+      else result.errors.push(`Shodan: ${sh.reason?.message}`);
       if (r.status === 'fulfilled') Object.assign(result, { network: r.value });
       else result.errors.push(`RIPEstat: ${r.reason?.message}`);
       if (reg.status === 'fulfilled') result.rdap = reg.value;
@@ -214,5 +259,5 @@ export function createIpTools({ request }) {
     });
   }
 
-  return { myIp, analyze, classify };
+  return { myIp, analyze, portscan, classify };
 }

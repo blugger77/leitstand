@@ -994,7 +994,7 @@ function openTool(id, title, arg) {
   if (id === 'ipam') return openNetPlan(arg);
   const body = h('div', { class: 'tool' });
   openModal({ title: title || tool.name, body, wide: tool.wide });
-  tool.render(body, { arg, loggedIn: state.loggedIn });
+  tool.render(body, { arg, loggedIn: state.loggedIn, canEdit: canEdit(), ownIp: ipInfo?.wan || null, login: () => showLogin(true) });
 }
 
 // Netzplan (IPAM) ist ein eigenständiges Modul (public/ipam/) und wird erst bei Bedarf geladen.
