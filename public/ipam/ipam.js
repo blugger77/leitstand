@@ -4038,7 +4038,7 @@ function createView(host, opts) {
     const current = resolve(sel);
     const spaces = model.spaces.filter(sp => !sp.is_template && writable(sp));
     const spaceSel = selectEl(spaces.map(sp => [String(sp.id), sp.tenant ? `${sp.tenant.name} / ${sp.name}` : sp.name]), String((current?.kind === 'space' ? current : current?.space)?.id || spaces[0]?.id));
-    const area = h('textarea', { class: 'mono', rows: 8, placeholder: t('Tabelle einfügen (CSV, mit ; , oder Tab) oder Datei wählen …') });
+    const area = h('textarea', { class: 'mono', rows: 6, placeholder: t('Tabelle einfügen (CSV, mit ; , oder Tab) oder Datei wählen …') });
     const xmlBox = h('div', {});
     const previewBox = h('div', { class: 'import-preview' });
     let parts = []; // { label, text, mapping }
@@ -4281,7 +4281,7 @@ function createView(host, opts) {
         rowsOut.push(h('tr', { class: (m0.cols[c.index] ?? c.field) ? '' : 'muted' },
           h('td', {}, c.header || t('Spalte {0}', c.index + 1)),
           h('td', { class: 'mono small' }, c.sample.join(' · ') || '–'),
-          h('td', {}, h('div', { class: 'import-target' }, sel, valBtn)),
+          h('td', {}, h('div', { class: 'import-target' }, sel, valBtn || h('span', { class: 'import-val-slot' }))),
           h('td', { class: 'small muted' },
             part.profile?.added?.includes(c.header) ? h('span', { class: 'chip tiny warn', title: t('Diese Spalte kennt das Profil noch nicht – zuordnen und Profil neu speichern') }, t('neu')) : null,
             part.profile && !part.profile.added?.includes(c.header) && part.mapping ? t('aus Profil') : (m0.cols[c.index] ?? c.field) ? byText[c.by] || byText.manual : '')));
@@ -4306,6 +4306,7 @@ function createView(host, opts) {
           part.mapping ? h('button', { class: 'btn small-btn', onclick: () => { part.mapping = null; part.profile = null; part.profileTried = true; schedule(); } }, t('Erkennung zurücksetzen')) : null),
         part.profile?.missing?.length ? h('div', { class: 'dhcp-msg warn' }, t('Im Profil „{0}“, aber nicht in der Datei: {1}', part.profile.name, part.profile.missing.join(', '))) : null,
         h('table', { class: 'ipam-table import-map' },
+          h('colgroup', {}, h('col', { class: 'c-col' }), h('col', { class: 'c-ex' }), h('col', { class: 'c-to' }), h('col', { class: 'c-by' })),
           h('thead', {}, h('tr', {}, ...[t('Spalte'), t('Beispiele'), t('wird zu'), t('erkannt')].map(x => h('th', {}, x)))),
           h('tbody', {}, rowsOut)),
         missing.length ? h('label', { class: 'check-row import-missing' }, createRefs, h('span', {}, t('Fehlende anlegen: {0}', missing.join(', ')))) : null,
@@ -4321,6 +4322,7 @@ function createView(host, opts) {
         xmlBox.replaceChildren();
         area.readOnly = false;
         if (/\.xlsx$/i.test(f.name)) {
+          rawBox.open = false;
           try { setSheets(await readXlsx(await f.arrayBuffer())); } catch (err) { xmlBox.replaceChildren(h('div', { class: 'kv-error' }, err.message)); }
           file.value = '';
           return;
@@ -4331,6 +4333,7 @@ function createView(host, opts) {
           return;
         }
         const text = await f.text();
+        rawBox.open = false;
         if (/^\s*(<\?xml|<[A-Za-z])/.test(text)) setXml(text);
         else { xml = null; parts = [{ label: f.name, text, mapping: null }]; showText(parts); schedule(); }
         file.value = '';
@@ -4344,14 +4347,22 @@ function createView(host, opts) {
       if (r?.errors?.length) previewBox.append(h('div', { class: 'kv-error' }, t('Beim Import:'), r.errors.map(e => h('div', {}, e))));
       else if (r) modal.close();
     };
+    // Rohdaten: zum Einfügen offen; kommen sie aus einer Datei, eingeklappt (die Vorschau darunter ist das Wichtige)
+    const rawBox = h('details', { class: 'import-raw', open: true },
+      h('summary', {}, t('Daten (Rohtext)')),
+      area,
+      h('div', { class: 'help' }, t('Spalten werden über ihren Namen und ihren Inhalt erkannt (CIDR, Maske, MAC, IP auf Netzgrenze, Hostname …) – unten prüfen und bei Bedarf je Spalte korrigieren. Vorhandene Netze und Adressen werden aktualisiert; der Import ist eine Aktion und lässt sich rückgängig machen.')));
     const modal = openModal({
-      title: t('Import (CSV/Excel/XML)'), wide: true,
-      body: h('div', {},
-        h('div', { class: 'ipam-two' }, field(t('In Bereich (Mandant / Bereich)'), spaceSel), field(t('Datei'), h('button', { class: 'btn', onclick: () => file.click() }, t('CSV-, Excel- oder XML-Datei wählen …')))), file,
-        xmlBox,
-        field(t('Daten'), area, t('Spalten werden über ihren Namen und ihren Inhalt erkannt (CIDR, Maske, MAC, IP auf Netzgrenze, Hostname …) – unten prüfen und bei Bedarf je Spalte korrigieren. Vorhandene Netze und Adressen werden aktualisiert; der Import ist eine Aktion und lässt sich rückgängig machen.')),
+      title: t('Import (CSV/Excel/XML)'), wide: 'xl',
+      body: h('div', { class: 'import-body' },
+        h('div', { class: 'import-top' },
+          field(t('In Bereich (Mandant / Bereich)'), spaceSel),
+          field(t('Datei'), h('button', { class: 'btn', onclick: () => file.click() }, t('CSV-, Excel- oder XML-Datei wählen …'))),
+          xmlBox), file,
+        rawBox,
         previewBox)
     });
+    modal.overlay.querySelector('.modal').classList.add('import-modal');
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Importieren'), save)));
   }
 

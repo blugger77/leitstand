@@ -1864,5 +1864,6 @@ export default {
   'Als Profil speichern …': 'Save as profile …',
   'z. B. Micetro Networks': 'e.g. Micetro Networks',
   'z. B. Verantwortlich': 'e.g. Owner',
-  '{0} – Netz ohne diese Angabe übernommen': '{0} – network imported without this value'
+  '{0} – Netz ohne diese Angabe übernommen': '{0} – network imported without this value',
+  'Daten (Rohtext)': 'Data (raw text)'
 };
