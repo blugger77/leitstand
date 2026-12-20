@@ -71,7 +71,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - Die **Zahl im Kästchen** ist das Präfix (/24). Die Farbe zeigt den Status: frei, geplant, reserviert, zugewiesen. Ein gestrichelter Rahmen bedeutet: Netz hat Unternetze.
 - Rechts in der Zeile stehen kleine Marken: der **Standort** (Kürzel bzw. „Transit“), **VLAN**, **ASN**, **Site**, **VRF** und die **Sicherheitszone** (in ihrer Farbe). Sie zeigen, wo etwas gesetzt ist – es gilt für alles darunter. Eine **farbige** Marke heißt: Hier wird ein geerbter Wert **überschrieben**. Den Wert zeigt der Tooltip.
 - **Leitlinien:** Der Knopf neben der Suche blendet gestrichelte Linien ein bzw. aus. Sie zeigen, wo ein Netzbereich beginnt und endet. Die Einstellung gilt pro Browser.
-- **Suche** (Strg+F): Adresse, Netz, Name, VLAN, Standort … Der Baum bleibt vollständig, Treffer werden hervorgehoben. **Enter** springt zum nächsten Treffer, **Umschalt+Enter** zum vorherigen. Eine Adresse wie `10.0.8.81` findet das Netz, in dem sie liegt.
+- **Suche** (Strg+F): Adresse, Netz, Name, VLAN, Standort … Gesucht wird mit **Enter** (beim Tippen bleibt der Baum ruhig – auch bei sehr vielen Netzen). Der Baum bleibt vollständig, Treffer werden hervorgehoben. **Enter** (nochmals) springt zum nächsten Treffer, **Umschalt+Enter** zum vorherigen. Eine Adresse wie `10.0.8.81` findet das Netz, in dem sie liegt.
 
 | Taste im Baum | Wirkung |
 | --- | --- |

@@ -1943,5 +1943,7 @@ export default {
   'Feine Trennlinien zwischen den Spalten der Datenzeilen': 'Thin separator lines between columns in data rows',
   'Gezogene und gemerkte Spaltenbreiten aller Tabellen vergessen – die Spalten richten sich wieder nach ihrem Inhalt': 'Forget dragged and remembered column widths of all tables – columns size to their content again',
   'Spaltenbreiten zurückgesetzt': 'Column widths reset',
-  'Alle Spaltenbreiten zurücksetzen': 'Reset all column widths'
+  'Alle Spaltenbreiten zurücksetzen': 'Reset all column widths',
+  'Enter = suchen': 'Enter = search',
+  'Suchen (Enter): Adresse, Netz, Name, VLAN …': 'Search (Enter): address, network, name, VLAN …'
 };

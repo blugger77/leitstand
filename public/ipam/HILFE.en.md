@@ -71,7 +71,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 - The **number in the box** is the prefix (/24). The colour shows the status: free, planned, reserved, assigned. A dashed border means: the network has subnets.
 - Small tags on the right of a row show the **location** (code or “Transit”), **VLAN**, **ASN**, **Site**, **VRF** and the **security zone** (in its colour). They show where something is set – it applies to everything below. A **coloured** tag means: an inherited value is **overridden** here. The tooltip shows the value.
 - **Guide lines:** the button next to the search shows or hides dashed lines. They show where a network range starts and ends. The setting is per browser.
-- **Search** (Ctrl+F): address, network, name, VLAN, location … The tree stays complete, hits are highlighted. **Enter** jumps to the next hit, **Shift+Enter** to the previous one. An address such as `10.0.8.81` finds the network it lies in.
+- **Search** (Ctrl+F): address, network, name, VLAN, location … The search starts with **Enter** (the tree stays calm while typing – even with very many networks). The tree stays complete, hits are highlighted. **Enter** (again) jumps to the next hit, **Shift+Enter** to the previous one. An address such as `10.0.8.81` finds the network it lies in.
 
 | Key in the tree | Effect |
 | --- | --- |

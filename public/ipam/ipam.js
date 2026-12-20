@@ -314,7 +314,7 @@ function createView(host, opts) {
 
   const searchInput = h('input', {
     type: 'text', class: 'ipam-search', value: query, spellcheck: false, autocomplete: 'off',
-    placeholder: t('Suchen: Adresse, Netz, Name, VLAN …')
+    placeholder: t('Suchen (Enter): Adresse, Netz, Name, VLAN …')
   });
   const clearBtn = h('button', { class: 'icon-btn ipam-clear', title: t('Suche leeren'), onclick: () => search('') }, svgIcon('close'));
   const searchInfo = h('div', { class: 'ipam-search-info' });
@@ -677,10 +677,21 @@ function createView(host, opts) {
     runSearch();
   }
 
-  searchInput.addEventListener('input', () => { query = searchInput.value; runSearch(); });
+  // Gesucht wird mit Enter (bei vielen Netzen wäre jeder Tastendruck zäh); erneut Enter = nächster Treffer
+  searchInput.addEventListener('input', () => {
+    clearBtn.hidden = !searchInput.value;
+    const pending = searchInput.value.trim() !== query.trim();
+    searchInfo.replaceChildren(...(pending && searchInput.value.trim() ? [h('span', { class: 'muted' }, t('Enter = suchen'))] : []));
+    if (!searchInput.value.trim() && query) search('');
+    else if (!pending) paintSearchInfo();
+  });
   searchInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); nextHit(e.shiftKey ? -1 : 1); }
-    if (e.key === 'Escape' && query) { e.stopPropagation(); search(''); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (searchInput.value.trim() !== query.trim()) { query = searchInput.value; runSearch(); }
+      else nextHit(e.shiftKey ? -1 : 1);
+    }
+    if (e.key === 'Escape' && (query || searchInput.value)) { e.stopPropagation(); search(''); }
     if (e.key === 'ArrowDown') { e.preventDefault(); tree.focus(); }
   });
 
