@@ -1228,9 +1228,11 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .sel-pop-info:empty { display: none; }
 .sel-pop-info { padding: 0 4px; }
 
-/* feine Trennlinien zwischen den Spalten – Spaltenköpfe (Titel-/Filterzeile) und Datenzeilen, je in den Einstellungen schaltbar */
+/* feine Trennlinien zwischen den Spalten – Spaltenköpfe (Titel-/Filterzeile) und Datenzeilen, je in den Einstellungen schaltbar.
+   Bewusst sehr zart: halbe Pixelstärke (wo der Bildschirm sie darstellen kann) und wenig Deckkraft */
+.ipam-overlay { --vline: color-mix(in srgb, var(--text, #e6e9ee) 6%, transparent); }
 .lines-head .ipam-table thead tr.head-row > th:not(:last-child):not(.pick),
-.lines-head .ipam-table thead tr.col-filter-row > th:not(:last-child):not(.pick) { box-shadow: inset -1px 0 0 var(--line, rgba(255, 255, 255, 0.1)); }
-.lines-head .ipam-table thead tr.grp-row > th.grp-head { box-shadow: inset -1px 0 0 var(--line, rgba(255, 255, 255, 0.1)), inset 1px 0 0 var(--line, rgba(255, 255, 255, 0.1)); }
-.lines-data .ipam-table tbody td:not(:last-child):not(.pick) { border-right: 1px solid color-mix(in srgb, var(--text, #e6e9ee) 11%, transparent); }
+.lines-head .ipam-table thead tr.col-filter-row > th:not(:last-child):not(.pick) { box-shadow: inset -0.5px 0 0 var(--vline); }
+.lines-head .ipam-table thead tr.grp-row > th.grp-head { box-shadow: inset -0.5px 0 0 var(--vline), inset 0.5px 0 0 var(--vline); }
+.lines-data .ipam-table tbody td:not(:last-child):not(.pick) { border-right: 0.5px solid var(--vline); }
 .ipam-table th .col-rs::after { left: 4px; }
