@@ -542,7 +542,112 @@ function renderMac(root, ctx = {}) {
   setTimeout(() => { autosize(); input.focus(); input.select(); }, 60);
 }
 
+// ====================================================================
+// IP-Analyse: öffentliche Adressen genauer ansehen (Reverse-DNS, ASN, Standort, RDAP, Blocklisten)
+// ====================================================================
+
+const COUNTRY = code => {
+  try { return new Intl.DisplayNames(['de'], { type: 'region' }).of(code) || code; } catch { return code; }
+};
+const dateDe = d => (d ? new Date(d).toLocaleDateString('de-AT') : '');
+
+function renderIpInfo(root, ctx = {}) {
+  const input = h('input', { class: 'tool-output mono', placeholder: 'IP-Adresse, z. B. 84.115.10.20 oder 2a02:…', spellcheck: false, autocomplete: 'off' });
+  const out = h('div', { class: 'ipinfo-out' });
+  let seq = 0;
+
+  const section = (title, rows) => {
+    const list = rows.filter(r => r && r[1] !== '' && r[1] !== null && r[1] !== undefined);
+    if (!list.length) return null;
+    return h('div', { class: 'ipinfo-sec' }, h('div', { class: 'ipinfo-title' }, title),
+      h('div', { class: 'kv' }, list.flatMap(([k, v, copy]) => (typeof v === 'string' || typeof v === 'number' ? kvRow(k, String(v), copy) : [h('div', { class: 'kv-key' }, k), h('div', { class: 'kv-val' }, v)]))));
+  };
+
+  const show = r => {
+    const ext = [
+      ['bgp.he.net', `https://bgp.he.net/ip/${r.ip}`], ['AbuseIPDB', `https://www.abuseipdb.com/check/${r.ip}`],
+      ['Shodan', `https://www.shodan.io/host/${r.ip}`], ['ipinfo.io', `https://ipinfo.io/${r.ip}`]
+    ];
+    const n = r.network || {};
+    const asn = (n.asns || []).map(a => `AS${a.asn} · ${a.holder}`).join('\n');
+    const geo = n.geo ? [n.geo.city, COUNTRY(n.geo.country)].filter(Boolean).join(', ') : '';
+    const rd = r.rdap || {};
+    const rev = r.reverse || { names: [] };
+    const bl = r.blocklists || [];
+    const listed = bl.filter(b => b.state === 'listed');
+    out.replaceChildren(...[
+      h('div', { class: 'ipinfo-head' },
+        h('span', { class: 'mono ipinfo-ip' }, r.ip),
+        h('span', { class: `chip ${r.public ? '' : 'muted'}` }, `IPv${r.version} · ${r.label}`),
+        r.public && bl.length ? (listed.length
+          ? h('span', { class: 'chip bad' }, `auf ${listed.length} Blockliste(n)`)
+          : bl.some(x => x.state === 'clean')
+            ? h('span', { class: 'chip good' }, `auf keiner von ${bl.filter(x => x.state === 'clean').length} geprüften Blocklisten`)
+            : h('span', { class: 'chip muted' }, 'Blocklisten nicht prüfbar')) : null),
+      section('DNS', [
+        ['Reverse-DNS (PTR)', rev.names.join('\n') || '– kein Eintrag –'],
+        rev.names.length ? ['Vorwärts bestätigt', rev.confirmed ? 'ja – Name zeigt wieder auf diese IP' : 'nein'] : null]),
+      !r.public ? h('p', { class: 'help' }, 'Keine öffentliche Adresse – Registrierung, Standort und Blocklisten gibt es nur für öffentliche IPs.') : null,
+      r.public ? section('Netz & Betreiber', [
+        ['Autonomes System', asn || '–'],
+        ['Präfix (BGP)', n.prefix ? `${n.prefix}${n.announced === false ? ' (nicht announced)' : ''}` : ''],
+        ['Netzblock', n.block ? `${n.block.name}${n.block.desc ? ` – ${n.block.desc}` : ''}` : ''],
+        ['Standort (ungefähr)', geo],
+        ['Abuse-Kontakt', (n.abuse || []).join(', ')]]) : null,
+      r.public && r.rdap ? section('Registrierung (RDAP)', [
+        ['Netzname', rd.name], ['Kennung', rd.handle], ['Bereich', rd.range], ['CIDR', rd.cidr],
+        ['Organisation', rd.org], ['Land', rd.country ? COUNTRY(rd.country) : ''], ['Typ', rd.type],
+        ['Registriert', dateDe(rd.registered)], ['Geändert', dateDe(rd.changed)], ['Quelle', rd.source],
+        ['Hinweise', rd.remarks?.join('\n') || '']]) : null,
+      r.public && bl.length ? section('Blocklisten', bl.map(b => [b.name,
+        h('span', { class: `bl-state ${b.state}`, title: b.detail || '' }, b.state === 'listed' ? `gelistet ${b.detail}` : b.state === 'clean' ? 'nicht gelistet' : `nicht prüfbar${b.detail ? ` (${b.detail})` : ''}`)])) : null,
+      r.errors?.length ? h('div', { class: 'error-text small' }, `Nicht alle Quellen erreichbar: ${r.errors.join(' · ')}`) : null,
+      r.public ? h('div', { class: 'ipinfo-links' }, h('span', { class: 'muted small' }, 'Weiter bei:'),
+        ext.map(([name, href]) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', class: 'btn small-btn' }, name))) : null
+    ].filter(Boolean));
+  };
+
+  const run = async () => {
+    const ip = input.value.trim().replace(/\/\d+$/, '');
+    if (!ip) return out.replaceChildren();
+    const my = ++seq;
+    out.replaceChildren(h('div', { class: 'muted' }, 'Frage Quellen ab …'));
+    try {
+      const r = await api('GET', `/api/ipinfo?ip=${encodeURIComponent(ip)}`);
+      if (my === seq) show(r);
+    } catch (err) {
+      if (my === seq) out.replaceChildren(h('div', { class: 'error-text' }, err.message));
+    }
+  };
+
+  const mine = async () => {
+    try {
+      const r = await fetch('https://api64.ipify.org?format=json', { cache: 'no-store' }).then(x => x.json());
+      input.value = r.ip;
+    } catch {
+      const m = await api('GET', '/api/myip').catch(() => null);
+      input.value = m?.clientPublic || m?.server?.v4 || '';
+    }
+    run();
+  };
+
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') run(); });
+  root.append(
+    h('div', { class: 'tool-row' }, input,
+      h('button', { class: 'btn primary', onclick: run }, 'Analysieren'),
+      h('button', { class: 'btn', onclick: mine, title: 'Eigene öffentliche IP einsetzen' }, 'Meine IP')),
+    out);
+  if (ctx.arg) { input.value = ctx.arg; run(); } else setTimeout(() => input.focus(), 50);
+}
+
+// Einzelne Adresse (kein Netz)?
+export const looksLikeIp = text => {
+  const p = parseAddr(String(text || '').trim());
+  return !!p;
+};
+
 export const NET_TOOLS = {
+  ipinfo: { name: 'IP-Analyse', icon: 'mdi-ip-network-outline', wide: 'xl', render: renderIpInfo },
   subnet: { name: 'Subnetz-Rechner', icon: 'mdi-ip-network', wide: 'xl', render: renderSubnet },
   mac: { name: 'MAC-Hersteller', icon: 'mdi-expansion-card-variant', wide: 'xl', render: renderMac }
 };

@@ -1,6 +1,6 @@
 import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, copyText, weatherIcon, weatherText, setLocalIcons } from './ui.js';
 import { TOOLS } from './tools.js';
-import { looksLikeMac, looksLikeNetwork } from './nettools.js';
+import { looksLikeMac, looksLikeNetwork, looksLikeIp } from './nettools.js';
 import { mountClock } from './clock.js';
 
 const ACCENTS = {
@@ -110,12 +110,20 @@ let currentBackground = null;
 let slideTimer = null;
 let slideList = [];
 
-function showBackground(bg) {
+// Übergang: Diashow immer weich (1,4 s); beim Tab-Wechsel laut Einstellung (Art und Dauer)
+function showBackground(bg, { fx = 'fade', duration = 1400 } = {}) {
   if (bg === currentBackground) return;
   currentBackground = bg;
   const media = document.getElementById('bg-media');
   const old = [...media.children];
-  if (!bg) return media.replaceChildren();
+  const ms = fx === 'none' ? 0 : duration;
+  media.style.setProperty('--bg-fade', `${ms}ms`);
+  media.dataset.fx = fx;
+  if (!bg) {
+    old.forEach(el => el.classList.remove('show'));
+    setTimeout(() => old.forEach(el => el.remove()), ms + 50);
+    return;
+  }
   let layer;
   if (/\.(mp4|webm)(\?|$)/i.test(bg)) {
     layer = h('video', { autoplay: true, muted: true, loop: true, playsInline: true, src: bg });
@@ -128,21 +136,33 @@ function showBackground(bg) {
   media.append(layer);
   // weich überblenden, danach die alte Ebene entfernen
   requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.add('show')));
-  setTimeout(() => old.forEach(el => el.remove()), 1600);
+  setTimeout(() => old.forEach(el => el.remove()), ms + 200);
 }
 
-async function renderBackground() {
+// Hintergrund des aktuellen Tabs (eigener) oder der globale samt Diashow
+let slideFor = null;
+async function renderBackground(opts) {
   const s = state.settings;
+  const own = currentTab()?.background || '';
+  if (own) {
+    clearInterval(slideTimer);
+    slideTimer = null;
+    slideFor = null;
+    return showBackground(own, opts);
+  }
+  if (slideTimer && slideFor === s.bgRotate && slideList.includes(currentBackground)) return; // Diashow läuft schon
   clearInterval(slideTimer);
   slideTimer = null;
-  if (!(s.bgRotate > 0)) return showBackground(s.background || '');
+  slideFor = null;
+  if (!(s.bgRotate > 0)) return showBackground(s.background || '', opts);
   slideList = await api('GET', '/api/backgrounds').catch(() => []);
-  if (!slideList.length) return showBackground(s.background || '');
+  if (!slideList.length) return showBackground(s.background || '', opts);
+  slideFor = s.bgRotate;
   const next = () => {
     const others = slideList.filter(b => b !== currentBackground);
     showBackground(others.length ? others[Math.floor(Math.random() * others.length)] : slideList[0]);
   };
-  if (!slideList.includes(currentBackground)) showBackground(slideList.includes(s.background) ? s.background : slideList[0]);
+  if (!slideList.includes(currentBackground)) showBackground(slideList.includes(s.background) ? s.background : slideList[0], opts);
   slideTimer = setInterval(() => { if (!document.hidden) next(); }, s.bgRotate * 60_000);
 }
 
@@ -170,14 +190,58 @@ function renderClock() {
   const el = document.getElementById('clock');
   const s = state.settings;
   const key = s.showClock ? `${s.clockStyle}|${s.clockSeconds}` : '';
-  if (key === clockKey) return;
+  if (key === clockKey) return paintIp();
   clockKey = key;
   unmountClock?.();
   unmountClock = null;
   el.classList.toggle('hidden-widget', !s.showClock);
   if (!s.showClock) return el.replaceChildren();
   unmountClock = mountClock(el, { style: s.clockStyle, seconds: s.clockSeconds });
+  paintIp();
 }
+
+// Eigene IP unter der Uhr: intern = Adresse, mit der der Browser Leitstand erreicht;
+// öffentlich = vom Browser aus ermittelt (zeigt auch VPN), sonst die des Servers
+let ipInfo = null;
+let ipLoading = false;
+async function refreshIp() {
+  if (!state.settings.showIp) return;
+  const mine = await api('GET', '/api/myip').catch(() => null);
+  let pub = null;
+  try {
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 4000);
+    const r = await fetch('https://api64.ipify.org?format=json', { signal: ctrl.signal, cache: 'no-store' });
+    pub = (await r.json()).ip || null;
+  } catch { /* Dienst blockiert oder offline -> Sicht des Servers */ }
+  ipInfo = {
+    lan: mine?.clientPublic ? null : mine?.client || null,
+    wan: pub || mine?.clientPublic || mine?.server?.v4 || mine?.server?.v6 || null,
+    viaServer: !pub,
+    serverV4: mine?.server?.v4 || null,
+    serverV6: mine?.server?.v6 || null
+  };
+  paintIp();
+}
+
+function paintIp() {
+  const text = document.querySelector('#clock .clock-text');
+  if (!text) return;
+  let line = text.querySelector('.ip-line');
+  if (state.settings.showIp && !ipInfo && !ipLoading) { ipLoading = true; refreshIp().finally(() => { ipLoading = false; }); }
+  if (!state.settings.showIp || !ipInfo) return line?.remove();
+  if (!line) { line = h('div', { class: 'ip-line' }); text.append(line); }
+  const part = (label, ip, title, onclick) => ip ? h('span', { class: `ip-part${onclick ? ' clickable' : ''}`, title, onclick },
+    h('span', { class: 'ip-label' }, label), h('span', { class: 'mono' }, ip)) : null;
+  line.replaceChildren(...[
+    part('LAN', ipInfo.lan, 'Interne Adresse dieses Geräts (wie Leitstand sie sieht)'),
+    part('WAN', ipInfo.wan,
+      [ipInfo.viaServer ? 'Öffentliche IP des Internet-Anschlusses (vom Server ermittelt)' : 'Öffentliche IP, mit der dieser Browser im Internet sichtbar ist',
+        ipInfo.serverV6 ? `IPv6 des Servers: ${ipInfo.serverV6}` : '', 'Klicken zum Analysieren'].filter(Boolean).join('\n'),
+      () => openTool('ipinfo', null, ipInfo.wan))
+  ].filter(Boolean));
+}
+setInterval(() => { if (!document.hidden) refreshIp(); }, 5 * 60_000);
 
 // Wetter
 function renderWeather() {
@@ -481,12 +545,36 @@ function renderTabs() {
 }
 
 function selectTab(id) {
+  if (id === state.tabId) return;
+  const s = state.settings;
+  const from = state.tabs.findIndex(t => t.id === state.tabId);
+  const to = state.tabs.findIndex(t => t.id === id);
   state.tabId = id;
   store.set('leitstand.tab', String(id));
   renderTabs();
   renderGrid();
+  animateTabEnter(to >= from ? 1 : -1);
+  renderBackground({ fx: s.tabBgFx, duration: s.tabBgDuration });
   paintLive();
   refreshLive();
+}
+
+// Kacheln beim Tab-Wechsel weich einblenden (Gruppen leicht versetzt)
+function animateTabEnter(dir) {
+  const s = state.settings;
+  const grid = document.getElementById('grid');
+  if (s.tabTileFx === 'none' || !s.tabTileDuration || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  grid.style.setProperty('--tab-dur', `${s.tabTileDuration}ms`);
+  grid.style.setProperty('--tab-dir', String(dir));
+  const items = [...grid.children];
+  items.forEach((el, i) => {
+    el.classList.remove('tab-enter');
+    el.dataset.fx = s.tabTileFx;
+    el.style.animationDelay = `${Math.min(i, 8) * Math.round(s.tabTileDuration / 8)}ms`;
+    void el.offsetWidth;
+    el.classList.add('tab-enter');
+    el.addEventListener('animationend', () => { el.classList.remove('tab-enter'); el.style.animationDelay = ''; }, { once: true });
+  });
 }
 
 function currentTab() {
@@ -718,19 +806,41 @@ function tileEl(t) {
         t.description && !compact ? h('div', { class: 'tile-desc' }, t.description) : null),
       t.monitor !== 'none' ? h('span', { class: 'dot', dataset: { state: 'unknown' } }) : null,
       state.edit && t.legacyType && !t.integration ? h('span', { class: 'badge', title: 'Widget aus GetHomepage übernommen – Integration noch nicht zugeordnet' }, t.legacyType) : null),
+    t.kind !== 'tool' && t.links?.length ? tileLinksEl(t, newTab) : null,
     t.integration ? h('div', { class: 'stats' }) : null);
+}
+
+// Zusatzlinks als kleine Knöpfe; liegen in der Kachel, öffnen aber ihr eigenes Ziel
+function tileLinksEl(t, newTab) {
+  const go = (l, e, forceNew) => {
+    if (state.edit) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (forceNew || newTab) window.open(l.url, '_blank', 'noopener,noreferrer');
+    else location.href = l.url;
+  };
+  return h('div', { class: 'tile-links' }, t.links.map((l, i) => h('span', {
+    class: 'tile-link', role: 'link', tabindex: 0, title: l.url, dataset: { idx: i },
+    onclick: e => go(l, e, e.ctrlKey || e.metaKey),
+    onauxclick: e => { if (e.button === 1) go(l, e, true); },
+    onkeydown: e => { if (e.key === 'Enter') go(l, e); }
+  },
+  l.icon ? iconEl(l.icon, l.name, 'xs') : null,
+  h('span', { class: 'tile-link-name' }, l.name),
+  l.monitor ? h('span', { class: 'dot sm', dataset: { state: 'unknown' } }) : null)));
 }
 
 // Status-Punkte und Integrationswerte aktualisieren, ohne neu aufzubauen
 function paintLive() {
   for (const el of document.querySelectorAll('#grid .tile')) {
     const id = el.dataset.id;
-    const dot = el.querySelector('.dot');
-    const st = state.status[id];
-    if (dot && st) {
+    const paintDot = (dot, st) => {
+      if (!dot || !st) return;
       dot.dataset.state = st.state;
       dot.title = st.state === 'up' ? `Erreichbar${st.ms !== null ? ` · ${st.ms} ms` : ''}` : `Nicht erreichbar · ${st.detail}`;
-    }
+    };
+    paintDot(el.querySelector('.tile-main > .dot'), state.status[id]);
+    for (const link of el.querySelectorAll('.tile-link')) paintDot(link.querySelector('.dot'), state.status[`${id}:${link.dataset.idx}`]);
     const stats = el.querySelector('.stats');
     const d = state.data[id];
     if (stats && d) {
@@ -835,12 +945,13 @@ function initSearch() {
     const tool = (id, name, arg) => ({ kind: 'tool', tool: id, name, title: TOOLS[id].name, arg, icon: TOOLS[id].icon, tabName: 'Werkzeug', groupName: TOOLS[id].name });
     if (looksLikeMac(raw)) hits.push(tool('mac', `Hersteller zu ${raw}`, raw));
     else if (looksLikeNetwork(raw)) {
+      if (looksLikeIp(raw)) hits.push(tool('ipinfo', `IP ${raw} analysieren`, raw));
       hits.push(tool('subnet', `Subnetz ${raw} berechnen`, raw));
       if (state.me?.ipam) hits.push(tool('ipam', `${raw} im Netzplan suchen`, raw));
     }
     const tiles = new Set(allTiles().filter(t => t.kind === 'tool').map(t => t.tool));
     const builtin = Object.entries(TOOLS).filter(([id]) => !tiles.has(id))
-      .map(([id, t]) => ({ ...tool(id, t.name), tabName: 'Werkzeug', groupName: 'eingebaut', description: id === 'mac' ? 'mac oui vendor' : id === 'subnet' ? 'ip cidr netz maske' : '' }));
+      .map(([id, t]) => ({ ...tool(id, t.name), tabName: 'Werkzeug', groupName: 'eingebaut', description: id === 'mac' ? 'mac oui vendor' : id === 'subnet' ? 'ip cidr netz maske' : id === 'ipinfo' ? 'ip whois asn rdap blacklist public öffentlich' : '' }));
     return [...hits, ...rankTiles(builtin, raw.toLowerCase())];
   };
 
@@ -1044,11 +1155,42 @@ function checkInput(label, checked) {
 function openTabForm(tab) {
   const name = textInput(tab?.name, { placeholder: 'z. B. Privat' });
   const cols = selectInput([1, 2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} Spalten`]), String(tab?.columns || 4));
+  // Eigener Hintergrund (Bild oder Video); leer = globaler Hintergrund aus dem Design. Vorschau sofort, nur für den offenen Tab
+  let background = tab?.background || '';
+  const isCurrent = !tab || tab.id === state.tabId;
+  const previewBg = () => { if (isCurrent) showBackground(background || state.settings.background || '', { fx: 'fade', duration: 500 }); };
+  const bgList = h('div', { class: 'bg-list' });
+  const bgUrl = textInput(/^https?:/.test(background) ? background : '', { placeholder: 'oder Bild-/Video-URL (https://…)' });
+  const pick = v => { background = v; previewBg(); paintBgs(); };
+  bgUrl.addEventListener('change', () => pick(bgUrl.value.trim()));
+  async function paintBgs() {
+    const list = await api('GET', '/api/backgrounds').catch(() => []);
+    const thumb = p => /\.(mp4|webm)$/i.test(p) ? h('video', { src: p, muted: true, preload: 'metadata' }) : h('img', { src: p, alt: '', loading: 'lazy' });
+    bgList.replaceChildren(
+      h('button', { class: `bg-item none${!background ? ' active' : ''}`, onclick: () => { bgUrl.value = ''; pick(''); } }, 'Wie global (Design)'),
+      ...list.map(p => h('div', { class: `bg-item${background === p ? ' active' : ''}`, onclick: () => { bgUrl.value = ''; pick(p); } },
+        thumb(p), /\.(mp4|webm)$/i.test(p) ? h('span', { class: 'bg-tag' }, 'Video') : null)),
+      h('label', { class: 'bg-item upload' }, svgIcon('upload'), 'Hochladen',
+        h('input', { type: 'file', accept: 'image/*,video/mp4,video/webm', hidden: true, onchange: async e => {
+          const file = e.target.files[0];
+          if (!file) return;
+          toast(`Lade ${file.name} hoch …`);
+          try {
+            const res = await fetch('/api/backgrounds', { method: 'POST', credentials: 'same-origin', headers: { 'X-Filename': file.name, 'Content-Type': 'application/octet-stream' }, body: file });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Upload fehlgeschlagen');
+            pick(data.path);
+          } catch (err) { toast(err.message, 'error'); }
+        } })));
+  }
+  paintBgs();
+  let saved = false;
   const save = async () => {
     try {
-      const body = { name: name.value, columns: Number(cols.value) };
+      const body = { name: name.value, columns: Number(cols.value), background };
       if (tab) await api('PUT', `/api/tabs/${tab.id}`, body);
       else state.tabId = (await api('POST', '/api/tabs', body)).id;
+      saved = true;
       modal.close();
       await loadBoard();
     } catch (err) { toast(err.message, 'error'); }
@@ -1061,7 +1203,10 @@ function openTabForm(tab) {
   };
   const modal = openModal({
     title: tab ? 'Tab bearbeiten' : 'Neuer Tab',
-    body: [field('Name', name), field('Spalten (auf breiten Bildschirmen)', cols)],
+    wide: true,
+    onClose: () => { if (!saved) renderBackground({ fx: 'fade', duration: 500 }); },
+    body: [field('Name', name), field('Spalten (auf breiten Bildschirmen)', cols),
+      field('Hintergrund dieses Tabs', h('div', {}, bgList, bgUrl), 'Bild oder Video (animiert). „Wie global“ nimmt den Hintergrund bzw. die Diashow aus dem Design. Den Übergang beim Wechseln stellst du im Design unter „Tab-Wechsel“ ein.')],
     footer: [
       tab ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
       h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
@@ -1233,6 +1378,30 @@ async function openTileForm(tileId, groupId) {
   const insecure = checkInput('Zertifikat nicht prüfen (selbst signiert)', tile?.insecure);
   const monitorFields = h('div', { class: 'sub' }, field('Prüfziel (URL oder Host)', monitorUrl), insecure.el);
 
+  // Zusatzlinks: weitere Ziele (z. B. Unterseiten, Admin-Oberfläche) als kleine Knöpfe in der Kachel
+  const links = (tile?.links || []).map(l => ({ ...l }));
+  const linksBox = h('div', { class: 'links-edit' });
+  const paintLinks = () => {
+    linksBox.replaceChildren(...links.map((l, i) => {
+      const nameIn = textInput(l.name, { placeholder: 'Name, z. B. Admin' });
+      const urlIn = textInput(l.url, { placeholder: 'https://…/unterseite', type: 'url' });
+      const iconIn = textInput(l.icon, { placeholder: 'Icon (optional)' });
+      const mon = checkInput('überwachen', l.monitor);
+      nameIn.addEventListener('input', () => { l.name = nameIn.value; });
+      urlIn.addEventListener('input', () => { l.url = urlIn.value; });
+      iconIn.addEventListener('input', () => { l.icon = iconIn.value; });
+      mon.input.addEventListener('change', () => { l.monitor = mon.input.checked; });
+      return h('div', { class: 'link-edit' },
+        h('div', { class: 'link-edit-row' }, nameIn, urlIn),
+        h('div', { class: 'link-edit-row' }, iconIn, mon.el,
+          h('button', { class: 'icon-btn', title: 'Link entfernen', onclick: () => { links.splice(i, 1); paintLinks(); } }, svgIcon('trash'))));
+    }), links.length < 8
+      ? h('button', { class: 'btn add-link', onclick: () => { links.push({ name: '', url: '', icon: '', monitor: false }); paintLinks(); linksBox.querySelector('.link-edit:last-of-type input')?.focus(); } }, svgIcon('plus'), 'Link hinzufügen')
+      : null);
+  };
+  paintLinks();
+  const linksField = field('Zusatzlinks', linksBox, 'Erscheinen als kleine Knöpfe in der Kachel. „überwachen“ prüft den Link per HTTP – der Punkt steht direkt am Knopf.');
+
   const toolSel = selectInput(Object.entries(TOOLS).map(([id, t]) => [id, t.name]), tile?.tool || 'password');
   const toolField = field('Tool', toolSel);
 
@@ -1301,6 +1470,7 @@ async function openTileForm(tileId, groupId) {
     refresh: Number(refresh.value),
     config: Object.fromEntries(Object.entries(configInputs).map(([k, get]) => [k, get()])),
     visibleGroups: [...visibleSel],
+    links: kind.value === 'tool' ? [] : links.filter(l => l.name.trim() || l.url.trim()),
     groupId
   });
 
@@ -1327,6 +1497,7 @@ async function openTileForm(tileId, groupId) {
     linkFields.forEach(f => { f.style.display = k === 'tool' ? 'none' : ''; });
     toolField.style.display = k === 'tool' ? '' : 'none';
     monitorField.style.display = k === 'tool' ? 'none' : '';
+    linksField.style.display = k === 'tool' ? 'none' : '';
     monitorFields.style.display = k !== 'tool' && monitor.value !== 'none' ? '' : 'none';
     insecure.el.style.display = monitor.value === 'http' ? '' : 'none';
     integrationField.style.display = k === 'service' && isAdmin() ? '' : 'none';
@@ -1377,6 +1548,7 @@ async function openTileForm(tileId, groupId) {
       h('div', { class: 'form-col' },
         legacyNote,
         monitorField, monitorFields,
+        linksField,
         integrationField, configBox, adminNote,
         visibleField)),
     footer: [
@@ -1538,7 +1710,8 @@ function conversionRows(c) {
 // Design-Einstellungen mit Live-Vorschau, in Bereiche gegliedert (wie die TV-App)
 const DESIGN_KEYS = ['accent', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
   'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
-  'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'bgSaturation', 'bgRotate'];
+  'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'showIp', 'bgSaturation', 'bgRotate',
+  'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration'];
 
 async function openSettings() {
   const original = JSON.parse(JSON.stringify(state.settings));
@@ -1693,7 +1866,19 @@ async function openSettings() {
       toggle('showClock', 'Uhr und Datum anzeigen'),
       choice('clockStyle', 'Uhr', [['simple', 'Schlicht'], ['flip', 'Flip (digital)'], ['analog', 'Analog'], ['both', 'Analog + Flip']]),
       toggle('clockSeconds', 'Sekunden anzeigen'),
+      toggle('showIp', 'Interne und öffentliche IP unter der Uhr anzeigen'),
       slider('clockScale', 'Größe der Uhr', 60, 200, ' %', 5)]],
+    ['Tab-Wechsel', [
+      h('p', { class: 'help' }, 'Jeder Tab kann einen eigenen Hintergrund haben (Tab bearbeiten). Hier stellst du ein, wie gewechselt wird.'),
+      choice('tabBgFx', 'Hintergrund', [['none', 'Sofort'], ['fade', 'Überblenden'], ['zoom', 'Überblenden mit Zoom']]),
+      slider('tabBgDuration', 'Dauer Hintergrund', 200, 3000, ' ms', 100),
+      choice('tabTileFx', 'Kacheln', [['none', 'Sofort'], ['fade', 'Einblenden'], ['slide', 'Seitlich schieben'], ['rise', 'Von unten'], ['zoom', 'Zoomen']]),
+      slider('tabTileDuration', 'Dauer Kacheln', 100, 1200, ' ms', 50),
+      h('button', { class: 'btn', onclick: () => {
+        animateTabEnter(1);
+        const back = currentBackground;
+        if (back) { showBackground('', { fx: s.tabBgFx, duration: s.tabBgDuration }); setTimeout(() => showBackground(back, { fx: s.tabBgFx, duration: s.tabBgDuration }), s.tabBgDuration + 100); }
+      } }, 'Vorschau')]],
     ['Profile', [
       h('p', { class: 'help' }, 'Ein Profil merkt sich das komplette Aussehen (Farben, Hintergrund, Layout, Kacheln, Schrift).'),
       profileBox]],
@@ -1765,6 +1950,7 @@ initSearch();
 loadBoard().then(() => {
   refreshLive();
   refreshWeather();
+  refreshIp();
 });
 setInterval(() => { if (!document.hidden) refreshLive(); }, 15_000);
 setInterval(() => { if (!document.hidden) refreshWeather(); }, 15 * 60_000);

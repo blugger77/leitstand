@@ -35,9 +35,15 @@ export const DEFAULT_SETTINGS = {
   clockStyle: 'both',        // simple | flip | analog | both
   clockSeconds: false,
   clockScale: 100,
+  showIp: true,              // interne und öffentliche IP unter der Uhr
   // Hintergrund
   bgSaturation: 100,
   bgRotate: 0,               // Minuten, 0 = keine Diashow
+  // Tab-Wechsel
+  tabBgFx: 'fade',           // none | fade | zoom
+  tabBgDuration: 900,        // ms
+  tabTileFx: 'fade',         // none | fade | slide | rise | zoom
+  tabTileDuration: 350,      // ms
   designProfiles: [],
   weatherPage: WEATHER_PAGE_DEFAULTS,
   familyCalendar: { entity: '' }
@@ -113,6 +119,10 @@ function migrate(db) {
   addColumn('groups', 'widget_config', 'TEXT');
   // Sichtbarkeit je Kachel: JSON-Liste von Gruppen-IDs der Benutzerverwaltung (leer = alle)
   addColumn('tiles', 'visible_groups', "TEXT NOT NULL DEFAULT ''");
+  // Zusatzlinks je Kachel: JSON-Liste [{ name, url, icon, monitor }]
+  addColumn('tiles', 'links', "TEXT NOT NULL DEFAULT '[]'");
+  // eigener Hintergrund je Tab (leer = globaler Hintergrund)
+  addColumn('tabs', 'background', "TEXT NOT NULL DEFAULT ''");
 }
 
 export function getSettings(db) {

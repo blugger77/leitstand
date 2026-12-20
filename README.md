@@ -109,7 +109,10 @@ Ohne `data/secret.key` lassen sich gespeicherte API-Keys nicht mehr entschlüsse
 
 - **Stift unten rechts** → Anmelden → Bearbeitungsmodus (ab Rolle Redakteur)
 - Kacheln, Gruppen und Tabs per **Drag & Drop** verschieben
-- Kachel anklicken (im Bearbeitungsmodus) → Name, Link, Icon, Überwachung, Integration
+- Kachel anklicken (im Bearbeitungsmodus) → Name, Link, Icon, Überwachung, Integration, **Zusatzlinks**
+  (bis zu 8 weitere Ziele, z. B. Admin-Seite oder Unterseiten – erscheinen als kleine Knöpfe in der Kachel,
+  einzeln überwachbar mit eigenem Status-Punkt; Strg-/Mittelklick öffnet im neuen Tab)
+- Tab bearbeiten (Stift am Tab) → Name, Spalten, **eigener Hintergrund** (Bild oder Video; „Wie global“ = Design-Hintergrund bzw. Diashow)
 - **Design**: Akzentfarbe, Hintergrund (Bild/MP4/WebM hochladen), Abdunklung, Milchglas, Deckkraft, Schatten, Wetter-Ort
 - **Import**: `settings.yaml`, `services.yaml`, `bookmarks.yaml` aus GetHomepage. Widgets werden verschlüsselt gemerkt
   und – wo es eine passende Integration gibt – samt Zugangsdaten automatisch übernommen.
@@ -141,7 +144,10 @@ Bearbeitungsmodus → **Design** (Änderungen sind sofort dahinter sichtbar, ers
 - **Farbe & Hintergrund:** Akzentfarbe, Bild/Video, Abdunklung, Unschärfe, Sättigung, Diashow (wechselt zufällig durch alle hochgeladenen Hintergründe)
 - **Layout:** Seitenbreite (begrenzt, breit, ganze Bildschirmbreite), Spalten wie im Tab oder automatisch die Breite füllend, Mindestbreite, Abstand, Milchglas, Deckkraft, Schatten
 - **Kacheln:** Darstellung (Liste, Karten, nur Symbole), Ecken, Effekt beim Darüberfahren, Größe, Beschreibung an/aus
-- **Schrift & Uhr:** Größe der Oberfläche, dunkler Schriftrand für helle Hintergründe; Uhr schlicht, Flip (Klappzahlen), analog oder analog + Flip, mit/ohne Sekunden, Größe
+- **Schrift & Uhr:** Größe der Oberfläche, dunkler Schriftrand für helle Hintergründe; Uhr schlicht, Flip (Klappzahlen), analog oder analog + Flip, mit/ohne Sekunden, Größe;
+  **LAN/WAN-IP** unter der Uhr (intern = Adresse, mit der Leitstand den Browser sieht – hinter einem Reverse-Proxy im LAN aus `X-Forwarded-For`;
+  öffentlich = vom Browser über api64.ipify.org ermittelt, zeigt also auch ein VPN; ist der Dienst gesperrt, die öffentliche IP des Servers). Klick auf WAN öffnet die IP-Analyse.
+- **Tab-Wechsel:** Hintergrund sofort / überblenden / überblenden mit Zoom, Kacheln sofort / einblenden / seitlich schieben / von unten / zoomen – jeweils mit einstellbarer Dauer
 - **Profile:** aktuelles Aussehen unter einem Namen speichern, laden, überschreiben, löschen
 - **Allgemein:** Titel, Links im neuen Tab, Wetter-Ort, Vorhersage 3/4/5 Tage, Websuche
 
@@ -174,7 +180,7 @@ Die Symbole sind die eigenen animierten HA-Wetter-Icons in `public/weather/`
 | Synology DSM | Benutzer ohne 2FA, für Volumes mit Adminrechten |
 | Plex | X-Plex-Token |
 | Portainer | Access Token |
-| Paperless-ngx | API-Token |
+| Paperless-ngx | API-Token (empfohlen) oder Benutzer + Passwort – ohne Zwei-Faktor; bei Fehlern steht die Antwort von Paperless in der Meldung |
 | SABnzbd | API-Key |
 | Speedtest Tracker | API-Token (ab v1) |
 | Eigene JSON-API | frei konfigurierbar |
@@ -206,6 +212,11 @@ Erreichbar als Kachel (Typ „Tool“) oder direkt über die Suche: Eine Adresse
   Suche nach Herstellername liefert dessen Präfixe.
   Die Herstellerliste (Wireshark/IEEE) ist im Image enthalten und wird täglich nach `/data/oui.tsv`
   aktualisiert (abschalten mit `OUI_AUTO_UPDATE=false`), angemeldet auch per Knopf „Aktualisieren“.
+- **IP-Analyse**: einzelne Adresse in die Suche tippen → „IP … analysieren“, oder Klick auf die WAN-IP unter der Uhr.
+  Adresstyp (privat, CGNAT, öffentlich …), Reverse-DNS mit Vorwärts-Bestätigung, ASN/Betreiber, BGP-Präfix, ungefährer Standort
+  und Abuse-Kontakt (RIPEstat), Registrierung (RDAP beim zuständigen RIR), DNS-Blocklisten (Spamhaus, SpamCop, Barracuda, DroneBL, PSBL –
+  mit Gegenprobe, ob die Liste vom Server aus überhaupt abfragbar ist), Links zu bgp.he.net, AbuseIPDB, Shodan, ipinfo.io.
+  Der Server braucht dafür Internet (stat.ripe.net, rdap.org und die RIR-Server).
 
 ## Netzplan (IPAM)
 
@@ -320,6 +331,7 @@ Aufbau – bewusst vom Rest getrennt, damit man es später herauslösen kann:
 
 - **HTTP**: Antwort unter 400 sowie 401/403 gilt als erreichbar. Für selbst signierte Zertifikate „Zertifikat nicht prüfen“ aktivieren.
 - **Ping**: ICMP-Ping auf den Host (Docker erlaubt das standardmäßig).
+- **Zusatzlinks**: mit „überwachen“ per HTTP geprüft (Zertifikatseinstellung der Kachel gilt mit).
 
 ## Eigene Integration hinzufügen
 

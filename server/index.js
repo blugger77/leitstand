@@ -7,7 +7,8 @@ import { openDb, getSettings, saveSettings, transaction, DEFAULT_SETTINGS } from
 import { loadKey, encrypt, decrypt } from './security.js';
 import { request, requestJson, joinUrl } from './http.js';
 import * as format from './format.js';
-import { checkTile } from './monitor.js';
+import { checkTile, checkHttp } from './monitor.js';
+import { createIpTools } from './iptools.js';
 import { loadIntegrations, describe } from './integrations/index.js';
 import { importHomepage, convertLegacy } from './importer.js';
 import { createHomeAssistant, isEntityId } from './homeassistant.js';
@@ -57,7 +58,7 @@ ipam = createIpamModule({
 });
 const WIDGETS = ['calendar'];
 const CAL_COLORS = /^#[0-9a-f]{6}$/i;
-const TOOLS = ['password', 'subnet', 'mac', 'ipam', 'familycal'];
+const TOOLS = ['password', 'subnet', 'mac', 'ipinfo', 'ipam', 'familycal'];
 const KINDS = ['service', 'bookmark', 'tool'];
 const MONITORS = ['none', 'http', 'ping'];
 
@@ -133,8 +134,15 @@ function publicTile(t) {
     tool: t.tool,
     integration: t.integration,
     legacyType: t.legacy_type,
-    visibleGroups: parseJson(t.visible_groups) || []
+    visibleGroups: parseJson(t.visible_groups) || [],
+    links: tileLinks(t)
   };
+}
+
+// Zusatzlinks einer Kachel (kleine Knöpfe unter dem Namen), jeweils optional überwacht
+function tileLinks(t) {
+  const list = parseJson(t.links);
+  return Array.isArray(list) ? list : [];
 }
 
 function loadBoard(req) {
@@ -145,6 +153,7 @@ function loadBoard(req) {
     id: tab.id,
     name: tab.name,
     columns: tab.columns,
+    background: tab.background || '',
     groups: groups.filter(g => g.tab_id === tab.id).map(g => ({
       id: g.id,
       name: g.name,
@@ -187,7 +196,7 @@ async function cached(cache, id, ttlMs, producer) {
 }
 
 function invalidate(id) {
-  statusCache.delete(id);
+  for (const k of statusCache.keys()) if (k === id || String(k) === String(id) || String(k).startsWith(`${id}:`)) statusCache.delete(k);
   dataCache.delete(id);
 }
 
@@ -246,9 +255,16 @@ app.get('/api/board', requireView, (req, res) => {
 });
 
 app.get('/api/status', requireView, async (req, res) => {
-  const tiles = tilesOfTab(int(req.query.tab, 0, 0, 1e9), req).filter(t => t.monitor !== 'none');
-  const results = await mapLimit(tiles, 8, t => cached(statusCache, t.id, 30_000, () => checkTile(t)));
-  res.json(Object.fromEntries(tiles.map((t, i) => [t.id, results[i]])));
+  // Hauptlink und überwachte Zusatzlinks; Zusatzlinks unter dem Schlüssel „Kachel:Index“
+  const jobs = [];
+  for (const t of tilesOfTab(int(req.query.tab, 0, 0, 1e9), req)) {
+    if (t.monitor !== 'none') jobs.push([String(t.id), () => checkTile(t)]);
+    tileLinks(t).forEach((l, i) => {
+      if (l.monitor) jobs.push([`${t.id}:${i}`, () => checkHttp(l.url, !!t.insecure)]);
+    });
+  }
+  const results = await mapLimit(jobs, 8, ([id, run]) => cached(statusCache, id, 30_000, run));
+  res.json(Object.fromEntries(jobs.map(([id], i) => [id, results[i]])));
 });
 
 app.get('/api/data', requireView, async (req, res) => {
@@ -258,6 +274,13 @@ app.get('/api/data', requireView, async (req, res) => {
 });
 
 app.get('/api/integrations', requireView, (req, res) => res.json(describe(integrations)));
+
+// Eigene IP (intern/öffentlich) und Analyse öffentlicher IPs – server/iptools.js
+const ipTools = createIpTools({ request });
+app.get('/api/myip', requireView, async (req, res) => res.json(await ipTools.myIp(req)));
+app.get('/api/ipinfo', requireView, async (req, res) => {
+  try { res.json(await ipTools.analyze(String(req.query.ip || ''))); } catch (err) { fail(res, 400, err.message); }
+});
 
 // Wetter für die Kopfzeile: aus Home Assistant (wenn Wetterseite aktiv und HA verbunden),
 // sonst Open-Meteo. 5 bzw. 15 Minuten zwischengespeichert.
@@ -407,18 +430,21 @@ app.post('/api/ha/family/ws', requireView, async (req, res) => {
 // ---------- Bearbeiten (nur angemeldet) ----------
 
 // Wertebereiche und erlaubte Werte der Design-Einstellungen (sonst 0–100 bzw. freier Text)
-const RANGES = { weatherDays: [3, 5], minColumn: [200, 520], gap: [0, 48], radius: [0, 32], tileScale: [70, 150], uiScale: [70, 150], textOutline: [0, 2], clockScale: [60, 200], bgSaturation: [0, 200], bgRotate: [0, 1440] };
+const RANGES = { tabBgDuration: [0, 4000], tabTileDuration: [0, 1500], weatherDays: [3, 5], minColumn: [200, 520], gap: [0, 48], radius: [0, 32], tileScale: [70, 150], uiScale: [70, 150], textOutline: [0, 2], clockScale: [60, 200], bgSaturation: [0, 200], bgRotate: [0, 1440] };
 const ENUMS = {
   pageWidth: ['normal', 'wide', 'full'],
   columnsMode: ['tab', 'auto'],
   tileStyle: ['list', 'cards', 'icons'],
   hoverFx: ['none', 'lift', 'glow', 'zoom'],
   clockStyle: ['simple', 'flip', 'analog', 'both'],
+  tabBgFx: ['none', 'fade', 'zoom'],
+  tabTileFx: ['none', 'fade', 'slide', 'rise', 'zoom'],
   accent: ['slate', 'sage', 'sand', 'rose', 'steel', 'lavender']
 };
 const DESIGN_KEYS = ['accent', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
   'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
-  'uiScale', 'textOutline', 'clockStyle', 'clockSeconds', 'clockScale', 'bgSaturation', 'bgRotate'];
+  'uiScale', 'textOutline', 'clockStyle', 'clockSeconds', 'clockScale', 'showIp', 'bgSaturation', 'bgRotate',
+  'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration'];
 
 function cleanSettings(b) {
   const values = {};
@@ -556,18 +582,29 @@ app.get('/api/homeassistant/calendars', requireEditor, async (req, res) => {
 });
 
 // Tabs
+// Hintergrund eines Tabs: leer (= global), hochgeladener Hintergrund oder http(s)-URL; null = ungültig
+function tabBackground(b) {
+  const v = str(b?.background, 1000);
+  if (!v) return '';
+  return isHttpUrl(v) || /^\/backgrounds\/[^/]+$/.test(v) ? v : null;
+}
+
 app.post('/api/tabs', requireEditor, (req, res) => {
   const name = str(req.body?.name, 80);
   if (!name) return fail(res, 400, 'Name fehlt');
-  const id = db.prepare('INSERT INTO tabs (name, sort, columns) VALUES (?, ?, ?)')
-    .run(name, nextSort('tabs'), int(req.body?.columns, 4, 1, 8)).lastInsertRowid;
+  const background = tabBackground(req.body);
+  if (background === null) return fail(res, 400, 'Ungültiger Hintergrund');
+  const id = db.prepare('INSERT INTO tabs (name, sort, columns, background) VALUES (?, ?, ?, ?)')
+    .run(name, nextSort('tabs'), int(req.body?.columns, 4, 1, 8), background).lastInsertRowid;
   res.json({ id: Number(id) });
 });
 
 app.put('/api/tabs/:id', requireEditor, (req, res) => {
   const name = str(req.body?.name, 80);
   if (!name) return fail(res, 400, 'Name fehlt');
-  db.prepare('UPDATE tabs SET name = ?, columns = ? WHERE id = ?').run(name, int(req.body?.columns, 4, 1, 8), int(req.params.id, 0, 0, 1e9));
+  const background = tabBackground(req.body);
+  if (background === null) return fail(res, 400, 'Ungültiger Hintergrund');
+  db.prepare('UPDATE tabs SET name = ?, columns = ?, background = ? WHERE id = ?').run(name, int(req.body?.columns, 4, 1, 8), background, int(req.params.id, 0, 0, 1e9));
   res.json({ ok: true });
 });
 
@@ -651,8 +688,18 @@ function tileValues(b, existing, admin = true) {
     integration: kind === 'service' && integrations.has(b?.integration) ? b.integration : null,
     refresh: int(b?.refresh, 30, 5, 3600),
     config_enc: null,
-    visible_groups: JSON.stringify([...new Set((Array.isArray(b?.visibleGroups) ? b.visibleGroups : []).map(Number).filter(Number.isInteger))].slice(0, 50))
+    visible_groups: JSON.stringify([...new Set((Array.isArray(b?.visibleGroups) ? b.visibleGroups : []).map(Number).filter(Number.isInteger))].slice(0, 50)),
+    links: '[]'
   };
+  const links = (Array.isArray(b?.links) ? b.links : []).slice(0, 8).map(l => ({
+    name: str(l?.name, 40), url: str(l?.url, 1000), icon: str(l?.icon, 500), monitor: !!l?.monitor
+  })).filter(l => l.name || l.url);
+  for (const l of links) {
+    if (!l.name) throw new Error('Zusatzlink: Name fehlt');
+    if (!isHttpUrl(l.url)) throw new Error(`Zusatzlink „${l.name}“: Link muss mit http:// oder https:// beginnen`);
+  }
+  if (kind === 'tool' && links.length) throw new Error('Tools haben keine Zusatzlinks');
+  v.links = JSON.stringify(links);
   if (!v.name) throw new Error('Name fehlt');
   if (!isHttpUrl(v.url)) throw new Error('Link muss mit http:// oder https:// beginnen');
   if (v.monitor === 'http' && !isHttpUrl(v.monitor_url)) throw new Error('Prüf-URL muss mit http:// oder https:// beginnen');
@@ -717,10 +764,10 @@ app.post('/api/tiles', requireEditor, (req, res) => {
   try {
     const v = tileValues(req.body, null, isAdminReq(req));
     const id = db.prepare(`INSERT INTO tiles
-      (group_id, kind, name, description, url, icon, new_tab, sort, monitor, monitor_url, insecure, tool, integration, refresh, config_enc, visible_groups)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (group_id, kind, name, description, url, icon, new_tab, sort, monitor, monitor_url, insecure, tool, integration, refresh, config_enc, visible_groups, links)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(groupId, v.kind, v.name, v.description, v.url, v.icon, v.new_tab, nextSort('tiles', 'group_id', groupId),
-        v.monitor, v.monitor_url, v.insecure, v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups).lastInsertRowid;
+        v.monitor, v.monitor_url, v.insecure, v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups, v.links).lastInsertRowid;
     res.json({ id: Number(id) });
   } catch (err) {
     fail(res, 400, err.message);
@@ -734,9 +781,9 @@ app.put('/api/tiles/:id', requireEditor, (req, res) => {
   try {
     const v = tileValues(req.body, existing, isAdminReq(req));
     db.prepare(`UPDATE tiles SET kind = ?, name = ?, description = ?, url = ?, icon = ?, new_tab = ?, monitor = ?,
-      monitor_url = ?, insecure = ?, tool = ?, integration = ?, refresh = ?, config_enc = ?, visible_groups = ? WHERE id = ?`)
+      monitor_url = ?, insecure = ?, tool = ?, integration = ?, refresh = ?, config_enc = ?, visible_groups = ?, links = ? WHERE id = ?`)
       .run(v.kind, v.name, v.description, v.url, v.icon, v.new_tab, v.monitor, v.monitor_url, v.insecure,
-        v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups, id);
+        v.tool, v.integration, v.refresh, v.config_enc, v.visible_groups, v.links, id);
     invalidate(id);
     res.json({ ok: true });
   } catch (err) {
