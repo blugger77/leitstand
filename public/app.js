@@ -110,6 +110,7 @@ function applyTheme() {
   body.toggle('no-desc', !s.showDescriptions);
   ['free', 'rows', 'uniform'].forEach(v => body.toggle(`align-${v}`, (s.tileAlign || 'free') === v));
   body.toggle('equal-groups', !!s.equalGroups);
+  body.toggle('list-dividers', !!s.listDividers);
   body.toggle('outline-1', s.textOutline === 1);
   body.toggle('outline-2', s.textOutline === 2);
 }
@@ -1892,7 +1893,7 @@ function conversionRows(c) {
 }
 
 // Design-Einstellungen mit Live-Vorschau, in Bereiche gegliedert (wie die TV-App)
-const DESIGN_KEYS = ['accent', 'tint', 'tileAlign', 'equalGroups', 'iconScale', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
+const DESIGN_KEYS = ['accent', 'tint', 'listDividers', 'tileAlign', 'equalGroups', 'iconScale', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
   'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
   'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'showIp', 'bgSaturation', 'bgRotate',
   'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration', 'tabHoverFx'];
@@ -2045,6 +2046,7 @@ async function openSettings() {
       slider('shadow', 'Schatten', 0, 100, ' %')]],
     ['Kacheln', [
       choice('tileStyle', 'Darstellung', [['list', 'Liste'], ['cards', 'Karten'], ['icons', 'Nur Symbole']]),
+      toggle('listDividers', 'Feine Trennlinien zwischen den Kacheln (bei „Liste“)'),
       choice('radius', 'Ecken', [[0, 'Eckig'], [6, 'Leicht gerundet'], [12, 'Gerundet'], [16, 'Rund'], [24, 'Sehr rund']]),
       choice('hoverFx', 'Effekt beim Darüberfahren', [['none', 'Keiner'], ['lift', 'Anheben'], ['glow', 'Leuchten'], ['zoom', 'Vergrößern']]),
       slider('tileScale', 'Größe der Kacheln', 70, 150, ' %', 5),

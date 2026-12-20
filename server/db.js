@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = {
   gap: 20,
   // Kacheln
   tileStyle: 'list',         // list | cards | icons
+  listDividers: false,       // feine Trennlinien zwischen Kacheln (Darstellung Liste)
   tileAlign: 'free',         // free | rows (Zeilen gruppenübergreifend angleichen) | uniform (alle gleich hoch)
   equalGroups: false,        // Gruppen in einer Zeile gleich hoch
   radius: 16,

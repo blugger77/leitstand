@@ -149,7 +149,7 @@ Bearbeitungsmodus → **Design** (Änderungen sind sofort dahinter sichtbar, ers
 - **Layout:** Seitenbreite (begrenzt, breit, ganze Bildschirmbreite), Spalten wie im Tab oder automatisch die Breite füllend,
   **Kacheln ausrichten** (frei / Zeilen angleichen – die n-te Kachel nebeneinanderliegender Gruppen gleich hoch, Namen und Werte auf einer Linie / alle gleich hoch),
   Gruppen einer Zeile gleich hoch, Mindestbreite, Abstand, Milchglas, Deckkraft, Schatten
-- **Kacheln:** Darstellung (Liste, Karten, nur Symbole), Ecken, Effekt beim Darüberfahren, Größe, Größe der Icons (eigener Regler), Beschreibung an/aus
+- **Kacheln:** Darstellung (Liste – optional mit feinen Trennlinien –, Karten, nur Symbole), Ecken, Effekt beim Darüberfahren, Größe, Größe der Icons (eigener Regler), Beschreibung an/aus
 - **Schrift & Uhr:** Größe der Oberfläche, dunkler Schriftrand für helle Hintergründe; Uhr schlicht, Flip (Klappzahlen), analog oder analog + Flip, mit/ohne Sekunden, Größe;
   **LAN/WAN-IP** unter der Uhr (intern = Adresse, mit der Leitstand den Browser sieht – hinter einem Reverse-Proxy im LAN aus `X-Forwarded-For`;
   öffentlich = vom Browser über api64.ipify.org ermittelt, zeigt also auch ein VPN; ist der Dienst gesperrt, die öffentliche IP des Servers). Klick auf WAN öffnet die IP-Analyse.

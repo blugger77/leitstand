@@ -1020,3 +1020,11 @@ body.tiles-icons .tile-link .ticon { display: none; }
 body.align-rows .tile-list:not(.row) > .tile, body.align-uniform .tile-list:not(.row) > .tile { display: flex; flex-direction: column; }
 body.align-rows .tile-list:not(.row) > .tile > .stats, body.align-uniform .tile-list:not(.row) > .tile > .stats { margin-top: auto; padding-top: 8px; }
 body.equal-groups #grid { align-items: stretch; }
+
+/* Darstellung Liste: feine, eingerückte Trennlinie zwischen zwei Kacheln (mittig im Abstand) */
+body.tiles-list.list-dividers .tile-list:not(.row) > .tile + .tile::before {
+  content: ''; position: absolute; left: 10px; right: 10px; top: -2.5px; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line) 12%, var(--line) 88%, transparent);
+  pointer-events: none;
+}
+body.tiles-list.list-dividers .tile-list:not(.row) { gap: 5px; }
