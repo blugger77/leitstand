@@ -4,7 +4,7 @@ Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen u
 
 ## Überblick
 
-Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache und Schließen. Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine, Hilfe und Daten.
+Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache, **Vollbild** (der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild; Esc beendet das Vollbild) und Schließen. Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine, Hilfe und Daten.
 
 Die Ansichten:
 
@@ -197,9 +197,10 @@ Netze müssen keinem Standort gehören. Für jedes Netz (und jede Adresse) wähl
 
 In der Ansicht **Attribute** (auch über **Daten → Attribute …**) werden zusätzliche Felder verwaltet, z. B. Verantwortlich, Ticket, Kostenstelle. Die Tabelle zeigt je Feld Typ, Geltung, API-Schlüssel und **wie oft es befüllt ist**.
 
-- Typ: Text, Zahl, Datum oder Auswahl (feste Werte).
+- Typ: Text, Zahl, Datum, **Datum + Uhrzeit** (JJJJ-MM-TT HH:MM:SS) oder Auswahl (feste Werte).
 - Gilt für Netze, Adressen oder beides.
 - **Vererben:** Unternetze und Adressen übernehmen den Wert, solange sie keinen eigenen haben (blass mit ↑).
+- **Spalte sichtbar / einblendbar:** sichtbare Felder erscheinen standardmäßig als Tabellenspalte, einblendbare erst über „Spalten wählen“ (z. B. selten gebrauchte Micetro-Attribute).
 - Eigene Felder erscheinen als Spalten (ein-/ausblendbar), in den Dialogen, in der Bearbeitungszeile, beim Kopieren/Einfügen und in der Suche.
 - **Bereinigen …** entfernt alle Werte eines Felds, das Feld bleibt.
 - **Löschen:** Ein Feld, das noch irgendwo befüllt ist, lässt sich nicht einfach löschen. Es geht nur zusammen mit einer vollständigen Bereinigung – zur Bestätigung wird der Feldname eingegeben. Alles ist rückgängig machbar.
@@ -416,6 +417,12 @@ Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpf
 ## Daten: Import, Export, Protokoll
 
 - **Import (CSV/Excel/XML)** – Ziel ist der gewählte Bereich (Mandant / Bereich). Datei wählen oder Tabelle einfügen. Spalten werden **über den Namen und über den Inhalt** erkannt (CIDR, Masken 255.255.255.0 oder 24, IP auf Netzgrenze mit Maske daneben, MAC, Hostnamen, IP-Spalte in Netzlisten als Gateway – auch ohne Kopfzeile). In der Vorschau legst du je Spalte fest, **wozu** sie wird: Netzplan-Feld, Sicherheitszone oder VRF (über den Namen; fehlende auf Wunsch anlegen), ein vorhandenes eigenes Feld oder **ein neues eigenes Feld aus der Spalte**; Name und Beschreibung dürfen aus mehreren Spalten kommen. Mit **Werte** entscheidest du je vorkommendem Wert: beim Status die Zuordnung (z. B. Assigned → zugewiesen) oder „Zeile auslassen“, sonst übernehmen, **ersetzen durch …**, leer lassen oder Zeile auslassen. Ungültige VLAN-IDs werden markiert („nur auffällige“) – ersetzen oder ohne VLAN übernehmen. Leere Spalten sind ausgeblendet. Bei **XML** (z. B. aus EasyIP) werden die wiederkehrenden Einträge zu Tabellen; **Alles** importiert Netze und Adressen in einer Aktion. Vorhandene Netze und Adressen werden aktualisiert; der Import lässt sich rückgängig machen. **Excel (.xlsx)** wird direkt gelesen (alle Blätter in einer Aktion oder einzeln; altes .xls bitte als .xlsx/CSV speichern). **Micetro**-Exporte werden verstanden: „Range“ bzw. „Name“ mit CIDR oder von–bis (von–bis nur, wenn es genau ein CIDR-Netz ist – sonst Hinweis), „Network_address“/„Network_mask“, „Title“, „IP Address“, „State“ (Assigned → belegt, Claimed → reserviert, Free → frei), „DNS names“ (erster Name wird Hostname, weitere kommen in die Beschreibung), „Last Known MAC Address“. Verwaltungsspalten wie Utilization, Locked, PTR Status oder Last Seen werden nicht automatisch übernommen – bei Bedarf als eigenes Feld zuordnen. Freie Adressen ohne Hostname, MAC oder Beschreibung werden nicht angelegt. Micetro exportiert in der Netzwerkliste höchstens 500 Zeilen auf einmal – größere Mengen über **Reports** („Run once“, CSV oder XML) exportieren; beide Report-Formate werden direkt gelesen (CSV mit mehrzeiligen Werten, XML mit `fieldDefinition`/`row`/`col`). Beim Report: `name` (CIDR) wird zum Netz, `Title` zum Namen, `IPAM Status` zum Status (Not Assigned → frei), `VLAN Name or Purpose` zum VLAN-Namen, `Security Zone` zur Zone; `None`, `-` und `undefined` gelten als leer; die Wurzel-Container `0.0.0.0/0` und `::/0` werden übersprungen. Bei den Hosts wird `dnsHostName` zum Hostnamen (Punkt am Ende entfernt), das eigene Feld `Hostname` und `Description` zur Beschreibung; mehrere Zeilen derselben IP (eine je A-Record) werden zusammengeführt; ohne `IPAM Status` gilt `claimed` = reserviert, `dynamic`/`hasLease` = DHCP. Owner-, Planner- und Standortkürzel-Spalten bei Bedarf als **neues eigenes Feld** übernehmen. Erst die Netze, dann die Hosts importieren.
+
+  **Standorte:** `Location` und `Location Shortname` werden zu **Standort-Objekten** (Name + Kürzel) – gesucht über das Kürzel, sonst den Namen, fehlende mit „Fehlende anlegen“ angelegt. Hat das übergeordnete Netz denselben Standort, erbt das Unternetz ihn nur (eine spätere Änderung wirkt dann auf alle). Weicht ein Name bei gleichem Kürzel ab, gibt es einen Hinweis. Das Textfeld **Interface** (früher „Interface/Ort“) ist nur noch für Interfaces gedacht (z. B. EasyIP `INTERFACE`).
+
+  **Neue Felder beim Import:** „+ neues eigenes Feld aus dieser Spalte …“ öffnet einen Dialog – Name aus dem Spaltenkopf, Typ aus den Werten geraten (Datum + Uhrzeit, Zahl, Auswahl mit vorgeschlagenen Werten), vererbbar, sichtbar oder nur einblendbar. Das Feld wird sofort angelegt.
+
+  **Import-Profile:** „Als Profil speichern …“ merkt sich die Zuordnung **je Spaltenname** (nicht Position), die Werte-Entscheidungen (z. B. Schreibweisen von Namen korrigieren) und „Fehlende anlegen“. Beim nächsten Import mit ähnlichen Spalten wird das passende Profil automatisch angewendet („aus Profil“); neue Spalten sind als **neu** markiert, Spalten aus dem Profil, die in der Datei fehlen, werden oben gemeldet. Nach dem Zuordnen „Profil aktualisieren …“. Profil wechseln oder ausschalten über die Auswahl im Kopf.
 - **Export** – Netze oder Adressen als CSV, für einen Bereich oder alles.
 - **Protokoll** – wann was geändert wurde.
 

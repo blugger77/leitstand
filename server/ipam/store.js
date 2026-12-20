@@ -610,7 +610,9 @@ export function createStore(db, hooks = {}) {
     status: /^(status|type|typ|subnet ?type|ip ?status|address ?status|state|ipam ?status)$/,
     vlan_id: /^(vlan|vlan ?id|vlan ?number|vlan ?no)$/,
     vlan_name: /^(vlan ?name|vlan ?name ?or ?purpose|vlan ?purpose)$/,
-    location: /^(location|standort|interface|ort|site)$/,
+    location: /^(interface|interface ?name|if)$/,
+    loc_code: /^(location ?short ?name|location ?code|site ?code|standort ?kürzel|standortkürzel|standort ?code|kürzel)$/,
+    loc_name: /^(location|location ?name|standort|standort ?name|ort|site)$/,
     gateway: /^(gateway|gw|router|default ?gateway)$/,
     address: /^(ip|ip ?address|ipaddress|ipv4 ?address|ip ?adresse|adresse|address|host ?ip)$/,
     hostname: /^(hostname|host ?name|host|dns ?names?|dns ?hosts?|dns ?host ?names?|fqdn|device ?name)$/,
@@ -645,7 +647,7 @@ export function createStore(db, hooks = {}) {
   const RE_MASK = /^(255|254|252|248|240|224|192|128|0)\.(255|254|252|248|240|224|192|128|0)\.(255|254|252|248|240|224|192|128|0)\.(255|254|252|248|240|224|192|128|0)$|^\/?\d{1,2}$/;
   const RE_MAC = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$|^([0-9a-f]{4}\.){2}[0-9a-f]{4}$|^[0-9a-f]{12}$/i;
   const RE_HOST = /^(?=.*[a-z])[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9-]{1,63})*\.?$/i;
-  const IMPORT_FIELDS = ['net', 'mask', 'name', 'description', 'status', 'vlan_id', 'vlan_name', 'location', 'gateway', 'address', 'hostname', 'mac'];
+  const IMPORT_FIELDS = ['net', 'mask', 'name', 'description', 'status', 'vlan_id', 'vlan_name', 'location', 'loc_name', 'loc_code', 'gateway', 'address', 'hostname', 'mac'];
 
   // „a.b.c.d-e.f.g.h“ → CIDR, wenn der Bereich genau ein Netz ist (sonst null)
   function rangeToCidr(text) {
@@ -812,7 +814,7 @@ export function createStore(db, hooks = {}) {
     const cfs = extras.fields().filter(f => (f.target === kindTbl || f.target === 'both') && (holder === undefined || tenancy.compatible(holder, f.tenant_id ?? null)));
     const result = {
       nets: 0, updated: 0, addresses: 0, addrNew: 0, addrUpdated: 0, skipped: 0, errors: [], columns, kind: kindTbl, rows: data.length,
-      customFields: cfs.map(f => ({ key: f.key, name: f.name })), missing: { zone: [], vrf: [] }, newFields: []
+      customFields: cfs.map(f => ({ key: f.key, name: f.name })), missing: { zone: [], vrf: [], location: [] }, newFields: []
     };
     const err = (row, msg) => { if (result.errors.length < 25) result.errors.push(`Zeile ${row}: ${msg}`); };
     result.warnings = [];
@@ -879,6 +881,34 @@ export function createStore(db, hooks = {}) {
       const now2 = now();
       return Number(db.prepare(`INSERT INTO ${tbl === 'zones' ? 'zones' : 'vrfs'} (name, tenant_id, updated_at) VALUES (?, ?, ?)`).run(name, holder ?? null, now2).lastInsertRowid);
     };
+    // Standort-Objekte über Kürzel bzw. Name (Micetro: „Location“ + „Location Shortname“); fehlende auf Wunsch anlegen
+    const locCache = new Map();
+    const locWarned = new Set();
+    const locRef = (name, code, rowNo) => {
+      name = PLACEHOLDER.test(name) ? '' : name;
+      code = PLACEHOLDER.test(code) ? '' : code;
+      if (!name && !code) return null;
+      const key = `${code.toLowerCase()}|${name.toLowerCase()}`;
+      if (locCache.has(key)) return locCache.get(key);
+      const ok = list => list.filter(x => holder === undefined || tenancy.compatible(holder, x.tenant_id ?? null));
+      let hit = code ? ok(db.prepare("SELECT id, name, code, tenant_id FROM locations WHERE code != '' AND lower(code) = lower(?)").all(code))[0] : null;
+      if (!hit && name) hit = ok(db.prepare('SELECT id, name, code, tenant_id FROM locations WHERE lower(name) = lower(?)').all(name))[0];
+      if (hit) {
+        // gleiches Kürzel, anderer Name (oder umgekehrt): Hinweis, vorhandener Standort bleibt
+        const clash = (code && hit.code && hit.code.toLowerCase() !== code.toLowerCase()) || (name && code && hit.name.toLowerCase() !== name.toLowerCase());
+        if (clash && !locWarned.has(key)) { locWarned.add(key); warn(rowNo, T('Standort „{0}“ ({1}) weicht ab vom vorhandenen „{2}“ ({3}) – vorhandener wird verwendet', name || '–', code || '–', hit.name, hit.code || '–')); }
+        locCache.set(key, hit.id);
+        return hit.id;
+      }
+      const label = code && name ? `${name} (${code})` : name || code;
+      if (!result.missing.location.includes(label)) result.missing.location.push(label);
+      if (dryRun || !mapping?.createRefs) { locCache.set(key, undefined); return undefined; }
+      const id = Number(db.prepare('INSERT INTO locations (name, code, tenant_id, updated_at) VALUES (?, ?, ?, ?)').run(name || code, code, holder ?? null, now()).lastInsertRowid);
+      locCache.set(key, id);
+      return id;
+    };
+    const locNets = []; // Netze mit Standort aus dem Import (danach: wo möglich vom Elternnetz erben)
+
     // Spalten als neue eigene Felder (Text)
     const newCols = all('new');
     const newKeys = {};
@@ -901,9 +931,14 @@ export function createStore(db, hooks = {}) {
         if (a.startsWith('cf:') && v !== '') b[a] = v;
         if (a === 'new' && v !== '') b[`cf:${newKeys[i]}`] = v;
       });
+      if (!addressMode && (idx('loc_name') >= 0 || idx('loc_code') >= 0)) {
+        const id = locRef(cell(r, idx('loc_name')), cell(r, idx('loc_code')), rowNo);
+        if (id === undefined) { if (!mapping?.createRefs) warn(rowNo, T('Standort „{0}“ gibt es nicht – ohne Standort übernommen (oder „Fehlende anlegen“)', cell(r, idx('loc_name')) || cell(r, idx('loc_code'))));
+        } else if (id !== null) b.location_ref = id;
+      }
       if (!addressMode && idx('zone') >= 0) {
         const z = refId('zones', cell(r, idx('zone')), 'zone');
-        if (z === undefined) warn(rowNo, T('Sicherheitszone „{0}“ gibt es nicht – ohne Zone übernommen (oder „Fehlende anlegen“)', cell(r, idx('zone')))); else if (z !== null) b.zone_id = z;
+        if (z === undefined) { if (!mapping?.createRefs) warn(rowNo, T('Sicherheitszone „{0}“ gibt es nicht – ohne Zone übernommen (oder „Fehlende anlegen“)', cell(r, idx('zone')))); } else if (z !== null) b.zone_id = z;
       }
       return b;
     };
@@ -973,7 +1008,7 @@ export function createStore(db, hooks = {}) {
           if (st && NET_STATUS.includes(st)) body.status = st;
           if (idx('vrf') >= 0) {
             const v = refId('vrfs', cell(r, idx('vrf')), 'vrf');
-            if (v === undefined) warn(rowNo, T('VRF „{0}“ gibt es nicht – ohne VRF übernommen (oder „Fehlende anlegen“)', cell(r, idx('vrf')))); else if (v !== null) body.vrf_id = v;
+            if (v === undefined) { if (!mapping?.createRefs) warn(rowNo, T('VRF „{0}“ gibt es nicht – ohne VRF übernommen (oder „Fehlende anlegen“)', cell(r, idx('vrf')))); } else if (v !== null) body.vrf_id = v;
           }
           const extra = extrasOf(r, rowNo);
           const existing = q.netByKey.get(space.id, n.fam.v, keyOf(network), n.prefix);
@@ -990,12 +1025,38 @@ export function createStore(db, hooks = {}) {
             row = db.prepare('SELECT * FROM nets WHERE id = ?').get(typeof id === 'object' ? id.id : id) || q.netByKey.get(space.id, n.fam.v, keyOf(network), n.prefix);
             result.nets++;
           }
-          if (Object.keys(extra).length && row) extras.write('nets', row, extra, { userEdit: false });
+          if (Object.keys(extra).length && row) {
+            // ungültiger Wert in einem Zusatzfeld: Netz bleibt übernommen, nur dieser Wert fehlt
+            try { extras.write('nets', row, extra, { userEdit: false }); } catch (e) {
+              if (!(e instanceof IpamError)) throw e;
+              warn(rowNo, T('{0} – Netz ohne diese Angabe übernommen', e.message));
+            }
+          }
+          if (row && extra.location_ref) locNets.push(row.id);
         } catch (e) {
           if (!(e instanceof IpamError)) throw e;
           err(rowNo, e.message);
         }
       });
+      // Standort nur dort fest setzen, wo er vom Elternnetz abweicht – sonst erben (eine Änderung wirkt dann auf alle Unternetze)
+      if (!dryRun && locNets.length) {
+        const parentOf = db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey <= ? AND ekey >= ? AND prefix < ? ORDER BY prefix DESC LIMIT 1');
+        const byId = db.prepare('SELECT * FROM nets WHERE id = ?');
+        const effective = n => {
+          for (let cur = parentOf.get(n.space_id, n.family, n.skey, n.ekey, n.prefix); cur; cur = parentOf.get(cur.space_id, cur.family, cur.skey, cur.ekey, cur.prefix)) {
+            if (cur.loc_mode === 'none' || cur.loc_mode === 'multi') return cur.loc_mode;
+            if (cur.location_id) return cur.location_id;
+          }
+          return db.prepare('SELECT location_id FROM spaces WHERE id = ?').get(n.space_id)?.location_id ?? null;
+        };
+        for (const id of locNets) {
+          const n = byId.get(id);
+          if (n && !n.loc_mode && n.location_id && effective(n) === n.location_id) {
+            db.prepare('UPDATE nets SET location_id = NULL WHERE id = ?').run(id);
+            result.locInherited = (result.locInherited || 0) + 1;
+          }
+        }
+      }
     });
     if (!dryRun) log('Import', `${space.name}: ${result.nets} neu, ${result.updated} aktualisiert, ${result.addresses} Adressen${result.skipped ? `, ${result.skipped} ausgelassen` : ''}`);
     return result;

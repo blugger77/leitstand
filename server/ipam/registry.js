@@ -114,7 +114,7 @@ export const REGISTRY_SCHEMA = `
 `;
 
 export const REGISTRY_TABLES = ['tenants', 'zones', 'vlan_groups', 'vlans', 'asns', 'asn_links', 'ad_sites', 'locations', 'loc_links', 'vrfs', 'custom_fields'];
-const FIELD_TYPES = ['text', 'number', 'date', 'select'];
+const FIELD_TYPES = ['text', 'number', 'date', 'datetime', 'select'];
 const FIELD_TARGETS = ['nets', 'addresses', 'both'];
 
 const str = (v, max = 200) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, max);
@@ -562,6 +562,8 @@ export function createRegistry(db, store) {
       type: 'type' in body ? (FIELD_TYPES.includes(body.type) ? body.type : 'text') : cur.type ?? 'text',
       options: 'options' in body ? String(body.options ?? '').split(',').map(o => o.trim()).filter(Boolean).join(', ').slice(0, 1000) : cur.options ?? '',
       inherit: 'inherit' in body ? (body.inherit ? 1 : 0) : cur.inherit ?? 0,
+      // 1 = als Spalte standardmäßig sichtbar, 0 = nur einblendbar
+      visible: 'visible' in body ? (body.visible === false || body.visible === 0 || body.visible === '0' ? 0 : 1) : cur.visible ?? 1,
       tenant_id: tenantIn(body, cur)
     };
     if (!a.name) fail(T('Name fehlt'));
@@ -575,8 +577,8 @@ export function createRegistry(db, store) {
     let key = base;
     for (let i = 2; db.prepare('SELECT 1 FROM custom_fields WHERE key = ?').get(key); i++) key = `${base}_${i}`;
     const sort = (db.prepare('SELECT MAX(sort) AS m FROM custom_fields').get().m ?? 0) + 1;
-    const id = Number(db.prepare('INSERT INTO custom_fields (key, name, target, type, options, inherit, sort, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(key, a.name, a.target, a.type, a.options, a.inherit, sort, a.tenant_id).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO custom_fields (key, name, target, type, options, inherit, visible, sort, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(key, a.name, a.target, a.type, a.options, a.inherit, a.visible, sort, a.tenant_id).lastInsertRowid);
     log('Eigenes Feld angelegt', a.name);
     return requireField(id);
   }
@@ -584,7 +586,7 @@ export function createRegistry(db, store) {
   function updateField(id, body) {
     const f = requireField(id);
     const a = fieldAttrs(body, f);
-    db.prepare('UPDATE custom_fields SET name = ?, target = ?, type = ?, options = ?, inherit = ? WHERE id = ?').run(a.name, a.target, a.type, a.options, a.inherit, f.id);
+    db.prepare('UPDATE custom_fields SET name = ?, target = ?, type = ?, options = ?, inherit = ?, visible = ? WHERE id = ?').run(a.name, a.target, a.type, a.options, a.inherit, a.visible, f.id);
     tenancy.setTenant('custom_fields', f, a.tenant_id);
     if (Number.isInteger(body.sort)) db.prepare('UPDATE custom_fields SET sort = ? WHERE id = ?').run(body.sort, f.id);
     log('Eigenes Feld geändert', a.name);
@@ -875,7 +877,7 @@ export function createRegistry(db, store) {
       locations: db.prepare('SELECT * FROM locations ORDER BY lower(name)').all(),
       loc_links: db.prepare('SELECT kind, ref_id, location_id FROM loc_links').all(),
       vrfs: db.prepare('SELECT * FROM vrfs ORDER BY lower(name)').all(),
-      custom_fields: db.prepare('SELECT * FROM custom_fields ORDER BY sort, id').all().map(f => ({ ...f, inherit: !!f.inherit, usage: fieldUsage(f) }))
+      custom_fields: db.prepare('SELECT * FROM custom_fields ORDER BY sort, id').all().map(f => ({ ...f, inherit: !!f.inherit, visible: f.visible !== 0, usage: fieldUsage(f) }))
     };
   }
 

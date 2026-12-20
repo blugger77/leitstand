@@ -75,6 +75,16 @@ const SCHEMA = `
     action  TEXT NOT NULL,
     detail  TEXT NOT NULL DEFAULT ''
   );
+
+  -- Import-Profile: gespeicherte Zuordnung je Quelle (z. B. „Micetro Networks“), erkannt über die Spaltenköpfe
+  CREATE TABLE IF NOT EXISTS import_profiles (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    kind        TEXT NOT NULL DEFAULT 'nets',
+    headers     TEXT NOT NULL DEFAULT '[]',
+    mapping     TEXT NOT NULL DEFAULT '{}',
+    updated_at  TEXT NOT NULL DEFAULT ''
+  );
 `;
 
 // Spalten, die nach der ersten Version dazugekommen sind
@@ -82,7 +92,7 @@ const COLUMNS = {
   spaces: { is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER', tenant_id: 'INTEGER' },
   tenants: { autark: 'INTEGER NOT NULL DEFAULT 0' },
   vlan_groups: { tenant_id: 'INTEGER' }, vlans: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER' }, vrfs: { tenant_id: 'INTEGER' },
-  zones: { tenant_id: 'INTEGER' }, custom_fields: { tenant_id: 'INTEGER' },
+  zones: { tenant_id: 'INTEGER' }, custom_fields: { tenant_id: 'INTEGER', visible: 'INTEGER NOT NULL DEFAULT 1' },
   nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
     location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", vrf_id: 'INTEGER', custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER',
     edges_usable: 'INTEGER NOT NULL DEFAULT 0', zone_id: 'INTEGER', tenant_id: 'INTEGER', field_src: "TEXT NOT NULL DEFAULT '{}'" },
@@ -445,6 +455,33 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const res = parts.map(p => store.importCsv(b.space_id, p.text, { mapping: p.mapping || null }));
     const sum = k => res.reduce((n, r) => n + (r[k] || 0), 0);
     return { nets: sum('nets'), updated: sum('updated'), addresses: sum('addresses'), errors: res.flatMap(r => r.errors).slice(0, 25), warnings: res.flatMap(r => r.warnings || []).slice(0, 25), parts: res };
+  }));
+  // Import-Profile: Zuordnung über Spaltennamen (nicht Position) – { cols: { Kopf: Ziel }, values: { Kopf: { Wert: Aktion } }, createRefs }
+  // Profile speichern darf, wer irgendwo schreiben (importieren) darf
+  const needProfileWrite = req => {
+    const a = accOf(req);
+    if (!a.superuser && a.global !== 'rw' && !Object.values(a.tenants || {}).some(r => r === 'rw' || r === 'admin')) throw new AccessError(T('Keine Schreibrechte'));
+  };
+  const profileOut = p => ({ id: p.id, name: p.name, kind: p.kind, headers: JSON.parse(p.headers || '[]'), mapping: JSON.parse(p.mapping || '{}'), updated_at: p.updated_at });
+  router.get('/import/profiles', read(() => db.prepare('SELECT * FROM import_profiles ORDER BY lower(name)').all().map(profileOut)));
+  router.post('/import/profiles', read(req => {
+    const b = body(req);
+    needProfileWrite(req);
+    const name = String(b.name || '').trim().slice(0, 80);
+    if (!name) store.internal.fail(T('Name fehlt'));
+    const headers = (Array.isArray(b.headers) ? b.headers : []).map(x => String(x).slice(0, 200)).slice(0, 300);
+    const m = b.mapping || {};
+    const mapping = JSON.stringify({ cols: m.cols || {}, values: m.values || {}, createRefs: !!m.createRefs });
+    const at = new Date().toISOString();
+    db.prepare(`INSERT INTO import_profiles (name, kind, headers, mapping, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(name) DO UPDATE SET kind = excluded.kind, headers = excluded.headers, mapping = excluded.mapping, updated_at = excluded.updated_at`)
+      .run(name, b.kind === 'addresses' ? 'addresses' : 'nets', JSON.stringify(headers), mapping, at);
+    return profileOut(db.prepare('SELECT * FROM import_profiles WHERE name = ?').get(name));
+  }));
+  router.delete('/import/profiles/:id', read(req => {
+    needProfileWrite(req);
+    db.prepare('DELETE FROM import_profiles WHERE id = ?').run(Number(req.params.id));
+    return { ok: true };
   }));
   router.get('/export', (req, res) => {
     const what = req.query.what === 'addresses' ? 'addresses' : 'nets';

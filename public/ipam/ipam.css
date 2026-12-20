@@ -1108,3 +1108,7 @@ body.ipam-hide-page .shell, body.ipam-hide-page #edit-toggle, body.ipam-hide-pag
 .import-values-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
 .import-val-search { width: 200px; padding: 3px 8px; }
 .import-value select { width: auto; flex: none; }
+.import-profile { display: flex; gap: 6px; align-items: center; }
+.import-profile select { width: auto; max-width: 240px; padding: 3px 8px; font-size: 12px; }
+.ipam-fs .svg-icon { fill: none; stroke: currentColor; }
+.ipam-fs.on { color: var(--accent, #8ea3c0); }

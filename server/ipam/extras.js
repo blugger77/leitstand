@@ -16,7 +16,7 @@ export function createExtras(db, { fail, tenancy }) {
   const requireLocation = id => db.prepare('SELECT * FROM locations WHERE id = ?').get(Number(id)) || fail(T('Standort nicht gefunden'));
 
   // body.location_ref: '' (erben) | 'none' | 'multi' | <id>; bei 'multi' body.location_ids = [ids]
-  // ("location" ist das ältere Textfeld „Interface/Ort“ der Netze)
+  // ("location" ist das Textfeld „Interface“ der Netze)
   function locationOf(body) {
     if (!('location_ref' in body)) return null;
     const v = body.location_ref === null || body.location_ref === undefined ? '' : String(body.location_ref);
@@ -36,7 +36,16 @@ export function createExtras(db, { fail, tenancy }) {
     if (v === '' || v === '-') return '';
     if (v.length > 500) fail(T('{0}: zu lang', field.name));
     if (field.type === 'number' && !/^-?\d+([.,]\d+)?$/.test(v)) fail(T('{0}: Zahl erwartet', field.name));
-    if (field.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) fail(T('{0}: Datum als JJJJ-MM-TT', field.name));
+    // Datum: eine mitgelieferte Uhrzeit wird abgeschnitten; Datum + Uhrzeit: „JJJJ-MM-TT HH:MM[:SS]“ (auch mit „T“)
+    const dt = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(v);
+    if (field.type === 'date') {
+      if (!dt) fail(T('{0}: Datum als JJJJ-MM-TT', field.name));
+      return dt[1];
+    }
+    if (field.type === 'datetime') {
+      if (!dt) fail(T('{0}: Datum und Uhrzeit als JJJJ-MM-TT HH:MM:SS', field.name));
+      return `${dt[1]} ${dt[2] ?? '00'}:${dt[3] ?? '00'}:${dt[4] ?? '00'}`;
+    }
     if (field.type === 'select') {
       const opts = field.options.split(',').map(o => o.trim()).filter(Boolean);
       if (!opts.includes(v)) fail(T('{0}: erlaubt sind {1}', field.name, opts.join(', ')));

@@ -1216,7 +1216,7 @@ export function createRegistryUI(ctx) {
   // Eigene Felder
   // ====================================================================
 
-  const FIELD_TYPES = { text: t('Text'), number: t('Zahl'), date: t('Datum'), select: t('Auswahl') };
+  const FIELD_TYPES = { text: t('Text'), number: t('Zahl'), date: t('Datum'), datetime: t('Datum + Uhrzeit'), select: t('Auswahl') };
   const FIELD_TARGETS = { nets: t('Netze'), addresses: t('Adressen'), both: t('Netze und Adressen') };
 
   function fieldEditDialog(f = null, after) {
@@ -1225,15 +1225,17 @@ export function createRegistryUI(ctx) {
     const type = selectEl(Object.entries(FIELD_TYPES), f?.type || 'text');
     const options = input(f?.options || '', { placeholder: t('Produktion, Test, Labor') });
     const inherit = h('input', { type: 'checkbox', checked: !!f?.inherit });
+    const visible = h('input', { type: 'checkbox', checked: f ? f.visible !== false : true });
     const optField = field(t('Auswahlwerte'), options, t('mit Komma getrennt'));
     const paint = () => { optField.hidden = type.value !== 'select'; };
     type.addEventListener('change', paint);
     paint();
     const tf = tenantField(f);
-    const values = () => withTenant({ name: name.value, target: target.value, type: type.value, options: options.value, inherit: inherit.checked }, tf);
+    const values = () => withTenant({ name: name.value, target: target.value, type: type.value, options: options.value, inherit: inherit.checked, visible: visible.checked }, tf);
     modal(f ? t('Feld „{0}“ bearbeiten', f.name) : t('Eigenes Feld anlegen'), h('div', {},
       field(t('Name'), name), h('div', { class: 'ipam-two' }, field(t('Gilt für'), target), field(t('Typ'), type)), optField, tf.el,
-      h('label', { class: 'check-row' }, inherit, h('span', {}, t('Vererben – Unternetze und Adressen übernehmen den Wert, solange sie keinen eigenen haben')))),
+      h('label', { class: 'check-row' }, inherit, h('span', {}, t('Vererben – Unternetze und Adressen übernehmen den Wert, solange sie keinen eigenen haben'))),
+      h('label', { class: 'check-row' }, visible, h('span', {}, t('Standardmäßig als Spalte sichtbar – sonst nur einblendbar (Spalten wählen)')))),
     t('Speichern'), m => act(() => (f ? api('PUT', `${API}/fields/${f.id}`, values()) : api('POST', `${API}/fields`, values())),
       f ? t('Feld gespeichert') : t('Feld angelegt'), () => { m.close(); after?.(); return null; }));
     setTimeout(() => name.focus(), 50);
@@ -1279,6 +1281,7 @@ export function createRegistryUI(ctx) {
         h('td', {}, FIELD_TARGETS[f.target]),
         hasTenants ? h('td', {}, f.tenant_id ? tenantNameOf(f.tenant_id) : h('span', { class: 'faint' }, t('global'))) : null,
         h('td', {}, f.inherit ? t('ja') : h('span', { class: 'faint' }, t('nein'))),
+        h('td', {}, f.visible !== false ? t('sichtbar') : h('span', { class: 'faint' }, t('einblendbar'))),
         h('td', { class: 'small' }, f.type === 'select' ? f.options : h('span', { class: 'faint' }, '–')),
         h('td', {}, n
           ? h('span', { class: 'use-count' }, [f.usage.nets ? (f.usage.nets === 1 ? t('1 Netz') : t('{0} Netze', f.usage.nets)) : '', f.usage.addresses ? (f.usage.addresses === 1 ? t('1 Adresse') : t('{0} Adressen', f.usage.addresses)) : ''].filter(Boolean).join(' · '))
@@ -1299,7 +1302,7 @@ export function createRegistryUI(ctx) {
         h('button', { class: 'btn small-btn', onclick: () => fieldEditDialog() }, t('Feld anlegen …'))),
       list.length
         ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table fields-table' },
-          h('thead', {}, h('tr', {}, [t('Name'), t('Schlüssel (API)'), t('Typ'), t('Gilt für'), ...(hasTenants ? [t('Mandant')] : []), t('Vererbt'), t('Auswahlwerte'), t('Verwendung'), ''].map(x => h('th', {}, x)))),
+          h('thead', {}, h('tr', {}, [t('Name'), t('Schlüssel (API)'), t('Typ'), t('Gilt für'), ...(hasTenants ? [t('Mandant')] : []), t('Vererbt'), t('Spalte'), t('Auswahlwerte'), t('Verwendung'), ''].map(x => h('th', {}, x)))),
           h('tbody', {}, rows)))
         : h('div', { class: 'ipam-empty muted' }, t('Noch keine eigenen Felder – „Feld anlegen …“, z. B. Verantwortlich, Ticket oder Kostenstelle.'))));
   }

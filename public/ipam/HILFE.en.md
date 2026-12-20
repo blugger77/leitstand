@@ -4,7 +4,7 @@ The network plan is the IP address management in Leitstand: plan, split and docu
 
 ## Overview
 
-The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language and close. Below are the **actions** of the current view plus undo, templates, time machine, help and data.
+The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language, **full screen** (the network plan remembers the choice and opens in full screen again next time; Esc leaves full screen) and close. Below are the **actions** of the current view plus undo, templates, time machine, help and data.
 
 The views:
 
@@ -199,9 +199,10 @@ Networks do not have to belong to a location. For each network (and each address
 
 The **Attributes** view (also **Data → Attributes …**) manages additional fields, e.g. owner, ticket, cost centre. The table shows each field's type, scope, API key and **how often it has a value**.
 
-- Type: text, number, date or choice (fixed values).
+- Type: text, number, date, **date + time** (YYYY-MM-DD HH:MM:SS) or choice (fixed values).
 - Applies to networks, addresses or both.
 - **Inherit:** subnets and addresses take over the value as long as they have none of their own (faded with ↑).
+- **Column visible / on demand:** visible fields appear as a table column by default, on-demand fields only via “Choose columns” (e.g. rarely used Micetro attributes).
 - Custom fields appear as columns (can be shown/hidden), in the dialogs, in the edit row, when copying/pasting and in the search.
 - **Clean up …** removes all values of a field; the field itself stays.
 - **Delete:** a field that still has values somewhere cannot simply be deleted. It is only possible together with a full clean-up – type the field name to confirm. Everything can be undone.
@@ -411,6 +412,12 @@ Without write permission, "read only" appears next to the tenant at the top and 
 ## Data: import, export, log
 
 - **Import (CSV/Excel/XML)** – the target is the selected space (tenant / space). Choose a file or paste a table. Columns are detected **by name and by content** (CIDR, masks 255.255.255.0 or 24, an IP on a network boundary with a mask next to it, MAC, hostnames, an IP column in network lists as gateway – even without a header row). In the preview you decide per column **what it becomes**: a network plan field, security zone or VRF (by name; missing ones can be created), an existing custom field or **a new custom field from the column**; name and description may come from several columns. With **Values** you decide per occurring value: for status the mapping (e.g. Assigned → assigned) or “skip row”, otherwise keep, **replace with …**, leave empty or skip the row. Invalid VLAN IDs are flagged (“only conspicuous”) – replace them or import without VLAN. Empty columns are hidden. For **XML** (e.g. from EasyIP) the repeating entries become tables; **All** imports networks and addresses in one action. Existing networks and addresses are updated; the import can be undone. **Excel (.xlsx)** is read directly (all sheets in one action or one at a time; please save old .xls as .xlsx/CSV). **Micetro** exports are understood: “Range” or “Name” with CIDR or from–to (from–to only if it is exactly one CIDR network – otherwise a note), “Network_address”/“Network_mask”, “Title”, “IP Address”, “State” (Assigned → used, Claimed → reserved, Free → free), “DNS names” (the first name becomes the hostname, further names go into the description), “Last Known MAC Address”. Admin columns such as Utilization, Locked, PTR Status or Last Seen are not mapped automatically – assign them to a custom field if needed. Free addresses without hostname, MAC or description are not created. In the network list Micetro exports at most 500 rows at a time – export larger sets via **Reports** (“Run once”, CSV or XML); both report formats are read directly (CSV with multi-line values, XML with `fieldDefinition`/`row`/`col`). In the report: `name` (CIDR) becomes the network, `Title` the name, `IPAM Status` the status (Not Assigned → free), `VLAN Name or Purpose` the VLAN name, `Security Zone` the zone; `None`, `-` and `undefined` count as empty; the root containers `0.0.0.0/0` and `::/0` are skipped. For hosts, `dnsHostName` becomes the host name (trailing dot removed), the custom field `Hostname` and `Description` go into the description; several rows of the same IP (one per A record) are merged; without `IPAM Status`, `claimed` = reserved and `dynamic`/`hasLease` = DHCP. Take over owner, planner and site-code columns as a **new custom field** if needed. Import networks first, then hosts.
+
+  **Locations:** `Location` and `Location Shortname` become **location objects** (name + code) – looked up by code, otherwise by name; missing ones are created with “Create missing”. If the parent network has the same location, the subnet only inherits it (a later change then applies to all). A different name for the same code gives a note. The text field **Interface** (formerly “Interface/place”) is only meant for interfaces now (e.g. EasyIP `INTERFACE`).
+
+  **New fields while importing:** “+ new custom field from this column …” opens a dialog – name from the column header, type guessed from the values (date + time, number, choice with suggested values), inheritable, visible or on demand. The field is created immediately.
+
+  **Import profiles:** “Save as profile …” stores the mapping **per column name** (not position), the value decisions (e.g. fixing spellings of names) and “Create missing”. At the next import with similar columns the matching profile is applied automatically (“from profile”); new columns are marked **new**, profile columns missing from the file are reported at the top. After mapping, “Update profile …”. Switch or turn off the profile with the selection in the header.
 - **Export** – networks or addresses as CSV, for one space or everything.
 - **Log** – what was changed when.
 

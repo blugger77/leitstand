@@ -122,6 +122,10 @@ Ohne `data/secret.key` lassen sich gespeicherte API-Keys nicht mehr entschlüsse
   und – wo es eine passende Integration gibt – samt Zugangsdaten automatisch übernommen.
   Für frühere Importe: Import → „Gemerkte Widgets übernehmen“. Werte mit `{{HOMEPAGE_VAR_…}}` müssen in der Kachel eingetragen werden.
 - **Home Assistant**: Bearbeitungsleiste → „Home Assistant“ → Adresse und Long-Lived Access Token (verschlüsselt gespeichert).
+- **Netzplan-Import** (CSV, Excel, XML – u. a. EasyIP und Micetro-Reports): Zuordnung je Spalte, Werte-Entscheidungen,
+  **Import-Profile** (Zuordnung je Spaltenname speichern, beim nächsten Import automatisch angewendet, neue/fehlende Spalten markiert),
+  eigene Felder direkt aus einer Spalte anlegen (Typ inkl. Datum + Uhrzeit, sichtbar oder nur einblendbar),
+  Standorte als Objekte (Name + Kürzel, Erben vom Elternnetz). Netzplan oben rechts: **Vollbild**, wird gemerkt.
 - **Schnell-Eingabe**: Gruppe anlegen → Inhalt „Schnell-Eingabe (Werkzeuge)“. Großes Eingabefeld über die volle Breite:
   IP, Netz, MAC oder Hostname einfügen → Leitstand erkennt die Art und bietet passende Aktionen an
   (IP analysieren, Ports prüfen, Subnetz, Hersteller, Auflösen, im Netzplan suchen, Websuche); Enter = erste Aktion.

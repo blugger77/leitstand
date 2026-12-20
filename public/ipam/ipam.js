@@ -410,6 +410,29 @@ function createView(host, opts) {
     persist();
     render();
   }
+  // Browser-Vollbild; der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild
+  const FS_KEY = 'leitstand.ipam.fullscreen';
+  const fsPref = () => { try { return localStorage.getItem(FS_KEY) === '1'; } catch { return false; } };
+  const fsSave = on => { try { localStorage.setItem(FS_KEY, on ? '1' : '0'); } catch { /* egal */ } };
+  let fsByUs = false;
+  const fsBtn = h('button', { class: 'icon-btn ipam-fs', onclick: () => toggleFullscreen() });
+  const paintFs = () => {
+    const on = !!document.fullscreenElement;
+    fsBtn.replaceChildren(svgIcon(on ? 'shrink' : 'expand'));
+    fsBtn.title = on ? t('Vollbild beenden') : t('Vollbild');
+    fsBtn.classList.toggle('on', on);
+  };
+  function toggleFullscreen() {
+    if (document.fullscreenElement) { fsSave(false); fsByUs = false; document.exitFullscreen?.().catch(() => {}); return; }
+    fsSave(true);
+    document.documentElement.requestFullscreen?.().then(() => { fsByUs = true; }).catch(() => toast(t('Der Browser hat Vollbild nicht erlaubt'), 'error'));
+  }
+  document.addEventListener('fullscreenchange', paintFs);
+  paintFs();
+  if (fsPref() && !document.fullscreenElement) {
+    // braucht eine Benutzeraktion – das Öffnen des Netzplans zählt dazu; klappt es nicht, bleibt der Knopf
+    document.documentElement.requestFullscreen?.().then(() => { fsByUs = true; }).catch(() => {});
+  }
   const overlay = h('div', { class: 'ipam-overlay' },
     h('div', { class: 'ipam glass' },
       // Kopfzeile: oben Kontext (Mandant) und Ansichten, darunter die Aktionen der Ansicht
@@ -428,6 +451,7 @@ function createView(host, opts) {
             setTimeout(() => openIpam(host, {}), 220);
           }
         }, label))),
+        fsBtn,
         h('button', { class: 'icon-btn', title: t('Schließen (Esc)'), onclick: () => close() }, svgIcon('close'))),
       h('div', { class: 'ipam-bar' }, toolbar),
       mainNets,
@@ -1018,7 +1042,7 @@ function createView(host, opts) {
   // Eigene Felder: nur gemeinsame und die des Mandanten (holder) bzw. der aktuellen Mandanten-Ansicht
   const cfFor = (kind, ...rest) => model.customFields.filter(f => (f.target === 'both' || f.target === kind)
     && (rest.length ? fits(rest[0], f.tenant_id ?? null) : visibleTenant(f.tenant_id)));
-  const CF_TYPE = { text: t('Text'), number: t('Zahl'), date: t('Datum'), select: t('Auswahl') };
+  const CF_TYPE = { text: t('Text'), number: t('Zahl'), date: t('Datum'), datetime: t('Datum + Uhrzeit'), select: t('Auswahl') };
   function cfCell(item, f, kind) {
     const td = editCell(item, `cf:${f.key}`, kind);
     const r = cfValue(item, f);
@@ -1035,11 +1059,14 @@ function createView(host, opts) {
       const ph = !own && r.value ? t('erbt: {0}', r.value) : f.type === 'date' ? t('JJJJ-MM-TT') : '';
       const el = f.type === 'select'
         ? selectEl([['', ph || '–'], ...f.options.split(',').map(o => o.trim()).filter(Boolean).map(o => [o, o])], own)
-        : input(own, { type: f.type === 'date' ? 'date' : f.type === 'number' ? 'number' : 'text', placeholder: ph });
+        : f.type === 'datetime'
+          ? input(own.replace(' ', 'T'), { type: 'datetime-local', step: 1, placeholder: ph })
+          : input(own, { type: f.type === 'date' ? 'date' : f.type === 'number' ? 'number' : 'text', placeholder: ph });
       return { f, el };
     });
   }
-  const cfValues = list => Object.fromEntries(list.map(({ f, el }) => [`cf:${f.key}`, el.value]));
+  // Datum + Uhrzeit: Browser liefert „JJJJ-MM-TTTHH:MM[:SS]“ → gespeichert mit Leerzeichen
+  const cfValues = list => Object.fromEntries(list.map(({ f, el }) => [`cf:${f.key}`, f.type === 'datetime' ? el.value.replace('T', ' ') : el.value]));
 
   // Abgleich/Integrationen/Zeitpläne (eigene Datei, erst bei Bedarf geladen)
   let syncOpen = 0;
@@ -1449,9 +1476,9 @@ function createView(host, opts) {
       mono: ['vlan_id'],
       // Sammelleiste: Hauptfelder, weitere unter „Mehr …“
       fields: [['name', t('Name')], ['vlan_id', t('VLAN-ID')], ['vlan_name', t('VLAN-Name')]],
-      get moreFields() { return [['location', t('Interface/Ort')], ...cfFor('nets').map(f => [`cf:${f.key}`, f.name])]; },
+      get moreFields() { return [['location', t('Interface')], ...cfFor('nets').map(f => [`cf:${f.key}`, f.name])]; },
       get copy() {
-        return [['name', t('Name')], ['status', t('Status')], ['vlan_id', t('VLAN-ID')], ['vlan_name', t('VLAN-Name')], ['location_ref', t('Standort')], ['location', t('Interface/Ort')],
+        return [['name', t('Name')], ['status', t('Status')], ['vlan_id', t('VLAN-ID')], ['vlan_name', t('VLAN-Name')], ['location_ref', t('Standort')], ['location', t('Interface')],
           ['description', t('Beschreibung')], ['vlan_group_id', t('VLAN-Gruppe')], ['asn_id', 'ASN'], ['ad_site_id', t('AD-Site')], ['vrf_id', 'VRF'], ['zone_id', t('Zone')],
           ...cfFor('nets').map(f => [`cf:${f.key}`, f.name])];
       },
@@ -2447,7 +2474,7 @@ function createView(host, opts) {
   // Spaltenköpfe je Tabelle (für „Spalten anpassen“; Reihenfolge = Standard). Dritter Wert true = anfangs ausgeblendet
   const COLUMN_HEADS = {
     nets: [['net', t('Netz')], ['name', t('Name')], ['status', t('Status')], ['vid', t('VLAN-ID')], ['vname', t('VLAN-Name')], ['locobj', t('Standort')], ['zone', t('Zone')],
-      ['vgrp', t('VLAN-Gruppe'), true], ['asn', 'ASN', true], ['site', t('AD-Site'), true], ['vrf', 'VRF', true], ['loc', t('Interface/Ort'), true],
+      ['vgrp', t('VLAN-Gruppe'), true], ['asn', 'ASN', true], ['site', t('AD-Site'), true], ['vrf', 'VRF', true], ['loc', t('Interface'), true],
       ['size', t('Größe')], ['use', t('Belegung')]],
     vlans: [['vid', t('VLAN-ID')], ['name', t('Name')], ['desc', t('Beschreibung')], ['group', t('Gruppe')], ['vstatus', t('Status')], ['vuse', t('Verwendung')], ['tenant', t('Mandant')]],
     asns: [['asn', 'ASN'], ['name', t('Name')], ['desc', t('Beschreibung')], ['atype', t('Typ')], ['stages', t('Stages')], ['vstatus', t('Status')], ['ups', t('Upstreams')], ['peers', t('Peers')],
@@ -2462,7 +2489,8 @@ function createView(host, opts) {
   };
   const headsOf = kind => [
     ...COLUMN_HEADS[kind].filter(([id]) => id !== 'tenant' || model.tenants.length).map(([id, head, hidden]) => ({ id, head, hidden: !!hidden })),
-    ...(kind === 'nets' || kind === 'addresses' ? cfFor(kind).map(f => ({ id: `cf-${f.key}`, head: f.name })) : [])
+    // eigene Felder: „einblendbar“ = Spalte standardmäßig ausgeblendet
+    ...(kind === 'nets' || kind === 'addresses' ? cfFor(kind).map(f => ({ id: `cf-${f.key}`, head: f.name, hidden: f.visible === false })) : [])
   ];
   const COLUMN_TITLES = {
     nets: t('Spalten der Netz-Tabelle'), addresses: t('Spalten der Adress-Tabelle'), vlans: t('Spalten der VLAN-Tabelle'), asns: t('Spalten der ASN-Tabelle'),
@@ -2504,7 +2532,7 @@ function createView(host, opts) {
         { head: 'ASN', col: 'asn', cell: n => refCell(n, 'asn_id') },
         { head: t('AD-Site'), col: 'site', cell: n => refCell(n, 'ad_site_id') },
         { head: 'VRF', col: 'vrf', cell: n => refCell(n, 'vrf_id') },
-        { head: t('Interface/Ort'), col: 'loc', cell: n => editCell(n, 'location', 'nets') },
+        { head: t('Interface'), col: 'loc', cell: n => editCell(n, 'location', 'nets') },
         ...cfFor('nets').map(f => ({ head: f.name, col: `cf-${f.key}`, cell: n => cfCell(n, f, 'nets') })),
         { head: t('Größe'), col: 'size', cls: 'num', cell: n => h('td', { class: 'num muted' }, big(n.size)) },
         { head: t('Belegung'), col: 'use', cell: n => h('td', {}, usageBar(usage(n))) }
@@ -3966,8 +3994,45 @@ function createView(host, opts) {
   // Import mit Vorschau: Spalten werden über Namen und Inhalt erkannt und lassen sich je Spalte korrigieren.
   // XML: wiederkehrende Einträge werden zu Tabellen; „Alles“ importiert Netze und Adressen in einer Aktion.
   const IMPORT_FIELD_LABELS = () => [['', t('– ignorieren –')], ['net', t('Netz')], ['mask', t('Maske / Präfix')], ['name', t('Name')], ['description', t('Beschreibung')],
-    ['status', t('Status')], ['vlan_id', t('VLAN-ID')], ['vlan_name', t('VLAN-Name')], ['location', t('Standort')], ['gateway', t('Gateway')],
+    ['status', t('Status')], ['vlan_id', t('VLAN-ID')], ['vlan_name', t('VLAN-Name')], ['loc_name', t('Standort (Name)')], ['loc_code', t('Standort (Kürzel)')],
+    ['location', t('Interface')], ['gateway', t('Gateway')],
     ['address', t('IP-Adresse')], ['hostname', t('Hostname')], ['mac', t('MAC-Adresse')]];
+
+  // Eigenes Feld direkt beim Import anlegen: Name aus dem Spaltenkopf, Typ aus den Werten geraten,
+  // Auswahlwerte vorgeschlagen; sichtbar oder nur einblendbar, vererbbar (Netze). Das Feld wird sofort angelegt.
+  function newFieldDialog(c, kind, done) {
+    const vals = (c.values || []).map(x => x.v).filter(v => v && !/^(none|-|n\/a|null|undefined)$/i.test(v));
+    const all = re => vals.length > 0 && vals.every(v => re.test(v));
+    const guess = all(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/) ? 'datetime' : all(/^\d{4}-\d{2}-\d{2}$/) ? 'date'
+      : all(/^-?\d+([.,]\d+)?$/) ? 'number' : vals.length && new Set(vals).size <= 12 && (c.values || []).length < 300 && vals.length >= 3 ? 'select' : 'text';
+    const name = input((c.header || '').trim(), { placeholder: t('z. B. Verantwortlich') });
+    const type = selectEl([['text', t('Text')], ['number', t('Zahl')], ['date', t('Datum')], ['datetime', t('Datum + Uhrzeit')], ['select', t('Auswahl')]], guess);
+    const options = input([...new Set(vals)].slice(0, 30).join(', '), {});
+    const optField = field(t('Auswahlwerte'), options, t('mit Komma getrennt – aus den Werten der Spalte vorgeschlagen'));
+    const inherit = h('input', { type: 'checkbox' });
+    const visible = h('input', { type: 'checkbox', checked: true });
+    const paint = () => { optField.hidden = type.value !== 'select'; };
+    type.addEventListener('change', paint);
+    paint();
+    const box = { close: () => m.close() };
+    const m = openModal({
+      title: t('Eigenes Feld aus Spalte „{0}“', c.header || ''),
+      body: h('div', {},
+        h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Typ'), type)), optField,
+        kind === 'nets' ? h('label', { class: 'check-row' }, inherit, h('span', {}, t('Vererben – Unternetze und Adressen übernehmen den Wert, solange sie keinen eigenen haben'))) : null,
+        h('label', { class: 'check-row' }, visible, h('span', {}, t('Standardmäßig als Spalte sichtbar – sonst nur einblendbar (Spalten wählen)'))),
+        h('div', { class: 'help' }, t('Das Feld wird sofort angelegt und gilt für {0}. Bearbeiten und Löschen unter „Attribute“.', kind === 'nets' ? t('Netze') : t('Adressen')))),
+      footer: footer(box, t('Anlegen'), async () => {
+        try {
+          const f = await api('POST', `${API}/fields`, { name: name.value, type: type.value, options: options.value, target: kind, inherit: inherit.checked, visible: visible.checked });
+          m.close();
+          await reload();
+          done(f.key);
+        } catch (err) { toast(err.message, 'error'); }
+      })
+    });
+    setTimeout(() => name.focus(), 50);
+  }
 
   function importDialog() {
     const current = resolve(sel);
@@ -4038,7 +4103,88 @@ function createView(host, opts) {
       if (!parts.length) { previewBox.replaceChildren(); return; }
       let r;
       try { r = await api('POST', `${API}/import/preview`, { space_id: Number(spaceSel.value), parts: parts.map(p => ({ text: p.text, mapping: p.mapping })) }); } catch (err) { previewBox.replaceChildren(h('div', { class: 'kv-error' }, err.message)); return; }
+      // gespeichertes Profil passend zu den Spaltenköpfen automatisch anwenden (einmal je Teil)
+      let applied = false;
+      r.parts.forEach((res, k) => {
+        const part = parts[k];
+        if (part.mapping || part.profileTried) return;
+        part.profileTried = true;
+        const best = bestProfile(res);
+        if (best) { applyProfile(part, res, best); applied = true; }
+      });
+      if (applied) return runPreview();
       previewBox.replaceChildren(...r.parts.map((res, k) => partView(parts[k], res)));
+    }
+
+    // ---- Import-Profile (Zuordnung über Spaltennamen gespeichert) ----
+    let profiles = [];
+    api('GET', `${API}/import/profiles`).then(list => { profiles = list; }).catch(() => {});
+    const profHeads = res => res.columns.map(c => c.header).filter(Boolean);
+    function bestProfile(res) {
+      const heads = new Set(profHeads(res));
+      if (!heads.size) return null;
+      let best = null;
+      for (const p of profiles.filter(x => x.kind === res.kind)) {
+        const common = p.headers.filter(x => heads.has(x)).length;
+        const score = common / new Set([...p.headers, ...heads]).size; // Jaccard
+        if (score >= 0.6 && (!best || score > best.score)) best = { p, score };
+      }
+      return best?.p || null;
+    }
+    function applyProfile(part, res, p) {
+      const known = new Set(p.headers);
+      const cfKeys = new Set(res.customFields.map(f => `cf:${f.key}`));
+      const m = { header: true, cols: {}, values: {}, createRefs: !!p.mapping.createRefs };
+      for (const c of res.columns) {
+        if (c.header && c.header in (p.mapping.cols || {})) {
+          const target = p.mapping.cols[c.header];
+          m.cols[c.index] = target.startsWith('cf:') && !cfKeys.has(target) ? '' : target; // Feld inzwischen gelöscht
+        } else m.cols[c.index] = c.field; // neue Spalte: automatische Erkennung
+        if (c.header && p.mapping.values?.[c.header]) m.values[c.index] = { ...p.mapping.values[c.header] };
+      }
+      part.mapping = m;
+      const heads = profHeads(res);
+      part.profile = { id: p.id, name: p.name, added: heads.filter(x => !known.has(x)), missing: p.headers.filter(x => !heads.includes(x)) };
+    }
+    function saveProfile(part, res) {
+      const m = part.mapping || { cols: Object.fromEntries(res.columns.map(c => [c.index, c.field])), values: {}, createRefs: false };
+      const name = input(part.profile?.name || '', { placeholder: t('z. B. Micetro Networks') });
+      const box = { close: () => mm.close() };
+      const mm = openModal({
+        title: t('Import-Profil speichern'),
+        body: h('div', {}, field(t('Name'), name, t('Gleicher Name überschreibt das Profil. Beim nächsten Import mit gleichen Spalten wird es automatisch angewendet.')),
+          h('div', { class: 'help' }, t('Gespeichert werden die Zuordnung je Spaltenname, die Werte-Entscheidungen und „Fehlende anlegen“.'))),
+        footer: footer(box, t('Speichern'), async () => {
+          const cols = {};
+          const values = {};
+          for (const c of res.columns) {
+            if (!c.header) continue;
+            cols[c.header] = String(m.cols?.[c.index] ?? '');
+            if (m.values?.[c.index] && Object.keys(m.values[c.index]).length) values[c.header] = m.values[c.index];
+          }
+          try {
+            const p = await api('POST', `${API}/import/profiles`, { name: name.value, kind: res.kind, headers: profHeads(res), mapping: { cols, values, createRefs: !!m.createRefs } });
+            profiles = [...profiles.filter(x => x.id !== p.id), p];
+            part.profile = { id: p.id, name: p.name, added: [], missing: [] };
+            mm.close();
+            toast(t('Profil „{0}“ gespeichert', p.name));
+            runPreview();
+          } catch (err) { toast(err.message, 'error'); }
+        })
+      });
+      setTimeout(() => name.focus(), 50);
+    }
+    function profileControls(part, res) {
+      const list = profiles.filter(x => x.kind === res.kind);
+      const sel = selectEl([['', t('– kein Profil –')], ...list.map(p => [String(p.id), t('Profil: {0}', p.name)])], String(part.profile?.id || ''));
+      sel.addEventListener('change', () => {
+        const p = list.find(x => String(x.id) === sel.value);
+        if (p) applyProfile(part, res, p); else { part.profile = null; part.mapping = null; part.profileTried = true; }
+        schedule();
+      });
+      return h('div', { class: 'import-profile' },
+        list.length ? sel : null,
+        h('button', { class: 'btn small-btn', onclick: () => saveProfile(part, res) }, part.profile ? t('Profil aktualisieren …') : t('Als Profil speichern …')));
     }
     function partView(part, res) {
       const byText = { name: t('über den Namen'), content: t('über den Inhalt'), manual: t('von dir') };
@@ -4061,8 +4207,8 @@ function createView(host, opts) {
         commit(m);
       };
       const targets = [...IMPORT_FIELD_LABELS(), ['zone', t('Sicherheitszone (Name)')], ['vrf', t('VRF (Name)')],
-        ...res.customFields.map(f => [`cf:${f.key}`, t('Eigenes Feld: {0}', f.name)]), ['new', t('+ neues eigenes Feld aus dieser Spalte')]]
-        .filter(([v]) => res.kind === 'addresses' ? !['net', 'mask', 'vlan_id', 'vlan_name', 'location', 'gateway', 'zone', 'vrf'].includes(v) : !['address', 'hostname', 'mac'].includes(v));
+        ...res.customFields.map(f => [`cf:${f.key}`, t('Eigenes Feld: {0}', f.name)]), ['new', t('+ neues eigenes Feld aus dieser Spalte …')]]
+        .filter(([v]) => res.kind === 'addresses' ? !['net', 'mask', 'vlan_id', 'vlan_name', 'location', 'loc_name', 'loc_code', 'gateway', 'zone', 'vrf'].includes(v) : !['address', 'hostname', 'mac'].includes(v));
       const STATUS_LABEL = { assigned: t('zugewiesen'), reserved: t('reserviert'), planned: t('geplant'), free: t('frei'), used: t('belegt'), dhcp: 'DHCP' };
       const m0 = cur();
       const emptyCols = res.columns.filter(c => c.values && c.values.every(x => x.v === ''));
@@ -4119,7 +4265,10 @@ function createView(host, opts) {
       for (const c of res.columns) {
         if (!showEmpty && emptyCols.includes(c)) continue;
         const sel = selectEl([['', t('– ignorieren –')], ...targets.filter(([v]) => v)], m0.cols[c.index] ?? c.field);
-        sel.addEventListener('change', () => setField(c.index, sel.value));
+        sel.addEventListener('change', () => {
+          if (sel.value === 'new') { sel.value = m0.cols[c.index] ?? c.field ?? ''; return newFieldDialog(c, res.kind, key => setField(c.index, `cf:${key}`)); }
+          setField(c.index, sel.value);
+        });
         part.openVals = part.openVals || new Set(c.values?.some(x => x.bad) ? [c.index] : []);
         if (!part.autoOpened?.has(c.index) && c.values?.some(x => x.bad)) { part.openVals.add(c.index); part.autoOpened = part.autoOpened || new Set(); part.autoOpened.add(c.index); }
         const open = part.openVals.has(c.index);
@@ -4133,10 +4282,12 @@ function createView(host, opts) {
           h('td', {}, c.header || t('Spalte {0}', c.index + 1)),
           h('td', { class: 'mono small' }, c.sample.join(' · ') || '–'),
           h('td', {}, h('div', { class: 'import-target' }, sel, valBtn)),
-          h('td', { class: 'small muted' }, (m0.cols[c.index] ?? c.field) ? byText[c.by] || byText.manual : '')));
+          h('td', { class: 'small muted' },
+            part.profile?.added?.includes(c.header) ? h('span', { class: 'chip tiny warn', title: t('Diese Spalte kennt das Profil noch nicht – zuordnen und Profil neu speichern') }, t('neu')) : null,
+            part.profile && !part.profile.added?.includes(c.header) && part.mapping ? t('aus Profil') : (m0.cols[c.index] ?? c.field) ? byText[c.by] || byText.manual : '')));
         if (open && c.values) rowsOut.push(valuesRow(c));
       }
-      const missing = [...res.missing.zone.map(z => t('Zone „{0}“', z)), ...res.missing.vrf.map(v => t('VRF „{0}“', v))];
+      const missing = [...res.missing.zone.map(z => t('Zone „{0}“', z)), ...res.missing.vrf.map(v => t('VRF „{0}“', v)), ...(res.missing.location || []).map(l => t('Standort „{0}“', l))];
       const createRefs = h('input', { type: 'checkbox', checked: !!m0.createRefs, onchange: e => { const m = cur(); m.createRefs = e.target.checked; commit(m); } });
       return h('div', { class: 'import-part' },
         h('div', { class: 'import-head' },
@@ -4150,8 +4301,10 @@ function createView(host, opts) {
           res.rangesSkipped ? h('span', { class: 'chip tiny warn', title: t('Bereiche von–bis, die kein CIDR-Netz sind') }, t('{0} Bereiche ohne CIDR übersprungen', res.rangesSkipped)) : null,
           res.newFields.length ? h('span', { class: 'chip tiny' }, t('neue Felder: {0}', res.newFields.join(', '))) : null,
           h('span', { class: 'tb-space' }),
+          profileControls(part, res),
           emptyCols.length ? h('button', { class: 'btn small-btn', onclick: () => { part.showEmpty = !part.showEmpty; runPreview(); } }, showEmpty ? t('Leere Spalten ausblenden') : t('{0} leere Spalten zeigen', emptyCols.length)) : null,
-          part.mapping ? h('button', { class: 'btn small-btn', onclick: () => { part.mapping = null; schedule(); } }, t('Erkennung zurücksetzen')) : null),
+          part.mapping ? h('button', { class: 'btn small-btn', onclick: () => { part.mapping = null; part.profile = null; part.profileTried = true; schedule(); } }, t('Erkennung zurücksetzen')) : null),
+        part.profile?.missing?.length ? h('div', { class: 'dhcp-msg warn' }, t('Im Profil „{0}“, aber nicht in der Datei: {1}', part.profile.name, part.profile.missing.join(', '))) : null,
         h('table', { class: 'ipam-table import-map' },
           h('thead', {}, h('tr', {}, ...[t('Spalte'), t('Beispiele'), t('wird zu'), t('erkannt')].map(x => h('th', {}, x)))),
           h('tbody', {}, rowsOut)),
@@ -4253,6 +4406,9 @@ function createView(host, opts) {
 
   function close() {
     closeMenu();
+    // Vollbild, das der Netzplan selbst eingeschaltet hat, beim Schließen beenden (die Wahl bleibt gemerkt)
+    document.removeEventListener('fullscreenchange', paintFs);
+    if (fsByUs && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('mousedown', onDown, true);
     overlay.classList.remove('show');
