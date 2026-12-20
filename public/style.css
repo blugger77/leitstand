@@ -1,5 +1,8 @@
 /* Leitstand – ruhiges Milchglas-Design mit gedämpften Farben */
 
+/* Farbe weich überblenden (Tab-Wechsel) */
+@property --accent { syntax: '<color>'; inherits: true; initial-value: #8ea3c0; }
+@property --tint { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
 :root {
   --accent: #8ea3c0;
   --glass-blur: 18px;
@@ -63,14 +66,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 #bg-dim {
   position: absolute; inset: 0;
   background:
-    radial-gradient(ellipse at 50% 0%, rgba(142, 163, 192, 0.08), transparent 60%),
+    radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) calc(8% + var(--tint)), transparent), transparent 65%),
+    linear-gradient(color-mix(in srgb, var(--accent) calc(var(--tint) * 0.5), transparent), color-mix(in srgb, var(--accent) calc(var(--tint) * 0.5), transparent)),
     rgba(10, 12, 16, var(--bg-dim));
 }
 
 /* ---------- Milchglas ---------- */
 
 .glass {
-  background: rgba(24, 28, 36, var(--card-alpha));
+  background: linear-gradient(color-mix(in srgb, var(--accent) var(--tint), transparent), color-mix(in srgb, var(--accent) var(--tint), transparent)), rgba(24, 28, 36, var(--card-alpha));
   backdrop-filter: blur(var(--glass-blur)) saturate(140%);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
   border: 1px solid var(--line);
@@ -937,15 +941,42 @@ body.tiles-icons .tile-link .ticon { display: none; }
 .port-summary { margin-bottom: 8px; }
 .port-controls { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
 .port-extra { flex: 1; max-width: 320px; padding: 4px 10px; font-size: 12px; }
-.port-tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); }
-.port-tile .port-ico { grid-row: 1 / 3; }
+.port-tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 9px; align-items: center; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); }
+.port-tile .port-lock { grid-row: 1 / 3; }
 .port-num { font-size: 14px; }
 .port-svc { font-size: 11px; color: var(--muted); grid-column: 2; }
-.port-state { display: none; }
-.port-tile.open { border-color: color-mix(in srgb, #c2ad83 50%, transparent); background: color-mix(in srgb, #c2ad83 8%, transparent); }
-.port-ico { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: -1px; margin-right: 5px; }
-.port-tile .port-ico { margin-right: 0; }
-.port-ico.open { background: #c2ad83; box-shadow: 0 0 0 3px color-mix(in srgb, #c2ad83 22%, transparent); }
-.port-ico.closed { border: 2px solid var(--muted); opacity: 0.8; }
-.port-ico.filtered { background: var(--up); opacity: 0.85; }
+.port-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.port-head .ipinfo-title { margin-bottom: 0; }
+.seg.small { padding: 2px; border-radius: 9px; }
+.seg.small button { padding: 3px 10px; font-size: 12px; }
+.port-lock { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; }
+.port-lock .svg-icon { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+.port-lock.inline { width: 18px; height: 18px; vertical-align: -4px; margin-right: 4px; color: var(--up); }
+.chip .svg-icon { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; }
+/* Ampel: offen = rötlich (Achtung), zu = grün (sicher) */
+.port-view-safe .port-tile.is-open { border-color: color-mix(in srgb, var(--down) 55%, transparent); background: color-mix(in srgb, var(--down) 12%, transparent); }
+.port-view-safe .port-tile.is-open .port-lock, .port-key.port-view-safe .port-lock.is-open { color: var(--down); background: color-mix(in srgb, var(--down) 18%, transparent); }
+.port-view-safe .port-tile.is-shut .port-lock, .port-key.port-view-safe .port-lock.is-shut { color: var(--up); background: color-mix(in srgb, var(--up) 14%, transparent); }
+.port-view-safe .port-tile.is-shut .port-num { color: var(--muted); }
+/* Schlösser: neutral, nur das Symbol zeigt den Zustand; offen leicht hervorgehoben */
+.port-view-locks .port-tile .port-lock, .port-key.port-view-locks .port-lock { color: var(--muted); }
+.port-view-locks .port-tile.is-open { border-color: color-mix(in srgb, var(--text) 35%, transparent); }
+.port-view-locks .port-tile.is-open .port-lock, .port-key.port-view-locks .port-lock.is-open { color: var(--text); }
+/* Nur offene */
+.port-view-open .port-tile.is-open { border-color: color-mix(in srgb, var(--down) 55%, transparent); background: color-mix(in srgb, var(--down) 12%, transparent); }
+.port-view-open .port-tile .port-lock, .port-key.port-view-open .port-lock.is-open { color: var(--down); }
+.port-key.port-view-open .port-lock.is-shut { color: var(--up); }
+.port-shut-list { font-size: 12.5px; color: var(--muted); margin: 6px 0 8px; line-height: 1.6; }
+.port-key { display: inline-flex; align-items: center; gap: 5px; }
+.port-key .port-lock { width: 18px; height: 18px; }
 .port-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 6px; }
+
+/* Farbe je Tab */
+:root { transition: --accent var(--theme-fade, 600ms) ease, --tint var(--theme-fade, 600ms) ease; }
+.tab-swatches { flex-wrap: wrap; align-items: center; }
+.swatch.global { display: grid; place-items: center; font-size: 11px; font-weight: 600; color: rgba(10, 12, 16, 0.75); }
+.swatch.custom { position: relative; display: grid; place-items: center; color: var(--muted); border: 2px dashed var(--line); overflow: hidden; }
+.swatch.custom.active { border-style: solid; border-color: var(--text); }
+.swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.tint-row { display: flex; align-items: center; gap: 12px; }
+.tint-row input[type="range"] { flex: 1; }

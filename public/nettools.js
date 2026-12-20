@@ -1,6 +1,6 @@
 // Netzwerk-Tools: Subnetz-Rechner (IPv4/IPv6) und MAC-Hersteller-Suche.
 // Die Rechenlogik (BigInt, IPv4 und IPv6) liegt in ipcore.js.
-import { h, api, copyText, toast } from './ui.js';
+import { h, api, copyText, toast, svgIcon } from './ui.js';
 import {
   FAM, parseAddr, fmt, fmtV4, fmtV6, fmtV6Full, allOnes, maskOf, parseNetwork,
   rangeLabel, v4Class, calcNetwork, reverseZone, num, big, summarize
@@ -589,6 +589,8 @@ function renderIpInfo(root, ctx = {}) {
   let scanIp = null;
   const STATE = { open: ['offen', 'open'], closed: ['zu', 'closed'], filtered: ['gefiltert', 'filtered'], noanswer: ['nicht erreichbar', 'closed'] };
   const extraKey = 'leitstand.portscan.extra';
+  const viewKey = 'leitstand.portscan.view';
+  let portView = (() => { try { return localStorage.getItem(viewKey) || 'safe'; } catch { return 'safe'; } })();
   let extraPorts = (() => { try { return localStorage.getItem(extraKey) || ''; } catch { return ''; } })();
   const parsePorts = text => [...new Set(String(text).split(/[\s,;]+/).map(Number).filter(p => Number.isInteger(p) && p >= 1 && p <= 65535))];
   const paintScan = (state, data) => {
@@ -609,23 +611,35 @@ function renderIpInfo(root, ctx = {}) {
     if (state === 'busy') return scanSec.replaceChildren(head, h('div', { class: 'muted small' }, 'Prüfe von außen … (dauert einige Sekunden)'));
     if (state === 'error') return scanSec.replaceChildren(head, h('div', { class: 'error-text small' }, data), controls('Nochmal versuchen'));
     const open = data.ports.filter(p => p.state === 'open');
+    const shut = data.ports.filter(p => p.state !== 'open');
     const binary = data.states === 'binary';
     const extra = [...shodanPorts].filter(p => !data.ports.some(x => x.port === p));
-    scanSec.replaceChildren(...[head,
+    // Darstellung (im Browser gemerkt): Ampel = offen rot / zu grün, Schlösser = neutral mit Schloss-Symbol, Nur offene
+    const views = [['safe', 'Ampel'], ['locks', 'Schlösser'], ['open', 'Nur offene']];
+    const viewSel = h('div', { class: 'seg small' }, views.map(([id, label]) => h('button', {
+      class: portView === id ? 'on' : '',
+      onclick: () => { portView = id; try { localStorage.setItem(viewKey, id); } catch { /* egal */ } paintScan('done', data); }
+    }, label)));
+    const stateText = p => (p.state === 'open' ? 'offen – von außen erreichbar' : p.state === 'closed' ? 'zu – lehnt ab' : p.state === 'filtered' ? 'zu – Firewall verwirft' : 'zu – von außen nicht erreichbar');
+    const tile = p => h('div', {
+      class: `port-tile ${p.state === 'open' ? 'is-open' : 'is-shut'}`,
+      title: `${p.port}/${p.proto}${p.service ? ` ${p.service}` : ''} – ${stateText(p)}${shodanPorts.has(p.port) ? ' · bei Shodan als offen gelistet' : ''}`
+    }, h('span', { class: 'port-lock' }, svgIcon(p.state === 'open' ? 'unlock' : 'lock')),
+    h('span', { class: 'port-num mono' }, String(p.port)),
+    h('span', { class: 'port-svc' }, p.service || p.proto));
+    const body = portView === 'open'
+      ? [open.length ? h('div', { class: 'port-grid' }, open.map(tile)) : null,
+        h('div', { class: 'port-shut-list' }, h('span', { class: 'port-lock inline' }, svgIcon('lock')),
+          `${shut.length} Ports zu: `, h('span', { class: 'mono' }, shut.map(p => p.port).join(', ')))]
+      : [h('div', { class: 'port-grid' }, data.ports.map(tile))];
+    scanSec.replaceChildren(...[h('div', { class: 'port-head' }, head, viewSel),
       h('div', { class: 'port-summary' }, open.length
-        ? h('span', { class: 'chip warn' }, `${open.length} von ${data.ports.length} Ports offen: ${open.map(p => p.port).join(', ')}`)
-        : h('span', { class: 'chip good' }, `keiner der ${data.ports.length} geprüften Ports ist von außen erreichbar`)),
-      h('div', { class: 'port-grid' }, data.ports.map(p => {
-        const [label, cls] = STATE[p.state] || [p.state, 'filtered'];
-        return h('div', { class: `port-tile ${cls}`, title: `${p.port}/${p.proto}${p.service ? ` ${p.service}` : ''} – ${label}${shodanPorts.has(p.port) ? ' · bei Shodan als offen gelistet' : ''}` },
-          h('span', { class: `port-ico ${cls}` }),
-          h('span', { class: 'port-num mono' }, String(p.port)),
-          h('span', { class: 'port-svc' }, p.service || p.proto));
-      })),
+        ? h('span', { class: 'chip bad' }, svgIcon('unlock'), `${open.length} von ${data.ports.length} Ports offen: ${open.map(p => p.port).join(', ')}`)
+        : h('span', { class: 'chip good' }, svgIcon('lock'), `alle ${data.ports.length} geprüften Ports sind zu`)),
+      h('div', { class: `port-view-${portView}` }, ...body.filter(Boolean)),
       h('div', { class: 'port-legend muted small' },
-        h('span', {}, h('span', { class: 'port-ico open' }), 'offen'),
-        binary ? h('span', {}, h('span', { class: 'port-ico closed' }), 'nicht erreichbar (zu oder von der Firewall verworfen)')
-          : [h('span', {}, h('span', { class: 'port-ico closed' }), 'zu'), h('span', {}, h('span', { class: 'port-ico filtered' }), 'gefiltert (Firewall)')],
+        h('span', { class: `port-key port-view-${portView}` }, h('span', { class: 'port-lock is-open' }, svgIcon('unlock')), 'offen (von außen erreichbar)'),
+        h('span', { class: `port-key port-view-${portView}` }, h('span', { class: 'port-lock is-shut' }, svgIcon('lock')), binary ? 'zu (abgelehnt oder von der Firewall verworfen)' : 'zu / gefiltert'),
         h('span', {}, `geprüft ${new Date(data.at).toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' })} · ${data.source}`)),
       extra.length ? h('div', { class: 'help' }, `Shodan kennt außerdem: ${extra.join(', ')} – nicht in diesem Test enthalten (z. B. UDP oder außerhalb der Liste).`) : null,
       h('p', { class: 'help' }, 'Geprüft wird nur TCP – UDP-Dienste wie WireGuard (51820) lassen sich so nicht testen.'),

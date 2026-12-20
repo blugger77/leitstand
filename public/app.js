@@ -78,10 +78,16 @@ async function refreshWeather() {
 
 const PAGE_WIDTHS = { normal: '1880px', wide: '2560px', full: 'none' };
 
+const accentColor = v => (ACCENTS[v]?.color || (/^#[0-9a-f]{6}$/i.test(v || '') ? v : ''));
+
 function applyTheme() {
   const s = state.settings;
   const root = document.documentElement.style;
-  root.setProperty('--accent', (ACCENTS[s.accent] || ACCENTS.slate).color);
+  // Farbe: Tab-eigene Werte vor den globalen (Design)
+  const tab = currentTab();
+  root.setProperty('--accent', accentColor(tab?.accent) || accentColor(s.accent) || ACCENTS.slate.color);
+  root.setProperty('--tint', `${tab && tab.tint >= 0 ? tab.tint : s.tint || 0}%`);
+  root.setProperty('--theme-fade', `${s.tabBgFx === 'none' ? 0 : Math.max(300, s.tabBgDuration)}ms`);
   root.setProperty('--glass-blur', `${s.glassBlur}px`);
   root.setProperty('--card-alpha', String(s.cardOpacity / 100));
   root.setProperty('--shadow-alpha', String(s.shadow / 100 * 0.55));
@@ -551,6 +557,7 @@ function selectTab(id) {
   const to = state.tabs.findIndex(t => t.id === id);
   state.tabId = id;
   store.set('leitstand.tab', String(id));
+  applyTheme();
   renderTabs();
   renderGrid();
   animateTabEnter(to >= from ? 1 : -1);
@@ -1184,10 +1191,41 @@ function openTabForm(tab) {
         } })));
   }
   paintBgs();
+
+  // Farbe dieses Tabs: Akzent (wie global / Palette / eigene) und Farbton auf Karten und Hintergrund
+  const orig = { accent: tab?.accent || '', tint: tab?.tint ?? -1 };
+  let accent = orig.accent;
+  let tint = orig.tint;
+  const previewTheme = () => {
+    if (!isCurrent || !tab) return;
+    const t = currentTab();
+    Object.assign(t, { accent, tint });
+    applyTheme();
+  };
+  const colorRow = h('div', { class: 'swatches tab-swatches' });
+  const custom = h('input', { type: 'color', value: /^#/.test(accent) ? accent : '#8ea3c0', title: 'Eigene Farbe' });
+  const paintColors = () => colorRow.replaceChildren(
+    h('button', { class: `swatch global${!accent ? ' active' : ''}`, title: `Wie global (${ACCENTS[state.settings.accent]?.label || ''})`, style: { background: accentColor(state.settings.accent) }, onclick: () => { accent = ''; paintColors(); previewTheme(); } }, 'G'),
+    ...Object.entries(ACCENTS).map(([id, a]) => h('button', { class: `swatch${accent === id ? ' active' : ''}`, title: a.label, style: { background: a.color }, onclick: () => { accent = id; paintColors(); previewTheme(); } })),
+    h('label', { class: `swatch custom${/^#/.test(accent) ? ' active' : ''}`, title: 'Eigene Farbe', style: { background: /^#/.test(accent) ? accent : '' } }, /^#/.test(accent) ? null : '+', custom));
+  custom.addEventListener('input', () => { accent = custom.value; paintColors(); previewTheme(); });
+  paintColors();
+  const tintGlobal = checkInput('Farbton wie global', tint < 0);
+  const tintVal = h('span', { class: 'range-value' });
+  const tintRange = h('input', { type: 'range', min: 0, max: 40, value: tint < 0 ? state.settings.tint || 0 : tint });
+  const syncTint = () => {
+    tintRange.disabled = tintGlobal.input.checked;
+    tint = tintGlobal.input.checked ? -1 : Number(tintRange.value);
+    tintVal.textContent = tintGlobal.input.checked ? `${state.settings.tint || 0} % (global)` : `${tint} %`;
+    previewTheme();
+  };
+  tintRange.addEventListener('input', syncTint);
+  tintGlobal.input.addEventListener('change', syncTint);
+  syncTint();
   let saved = false;
   const save = async () => {
     try {
-      const body = { name: name.value, columns: Number(cols.value), background };
+      const body = { name: name.value, columns: Number(cols.value), background, accent, tint };
       if (tab) await api('PUT', `/api/tabs/${tab.id}`, body);
       else state.tabId = (await api('POST', '/api/tabs', body)).id;
       saved = true;
@@ -1204,8 +1242,14 @@ function openTabForm(tab) {
   const modal = openModal({
     title: tab ? 'Tab bearbeiten' : 'Neuer Tab',
     wide: true,
-    onClose: () => { if (!saved) renderBackground({ fx: 'fade', duration: 500 }); },
+    onClose: () => {
+      if (saved) return;
+      if (tab && isCurrent) { Object.assign(currentTab(), orig); applyTheme(); }
+      renderBackground({ fx: 'fade', duration: 500 });
+    },
     body: [field('Name', name), field('Spalten (auf breiten Bildschirmen)', cols),
+      field('Farbe dieses Tabs', colorRow, '„G“ = Akzentfarbe aus dem Design, „+“ = eigene Farbe.'),
+      field('Farbton', h('div', { class: 'tint-row' }, tintRange, tintVal, tintGlobal.el), 'Färbt Karten und Hintergrund leicht in der Tab-Farbe ein.'),
       field('Hintergrund dieses Tabs', h('div', {}, bgList, bgUrl), 'Bild oder Video (animiert). „Wie global“ nimmt den Hintergrund bzw. die Diashow aus dem Design. Den Übergang beim Wechseln stellst du im Design unter „Tab-Wechsel“ ein.')],
     footer: [
       tab ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
@@ -1708,7 +1752,7 @@ function conversionRows(c) {
 }
 
 // Design-Einstellungen mit Live-Vorschau, in Bereiche gegliedert (wie die TV-App)
-const DESIGN_KEYS = ['accent', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
+const DESIGN_KEYS = ['accent', 'tint', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
   'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
   'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'showIp', 'bgSaturation', 'bgRotate',
   'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration'];
@@ -1836,6 +1880,8 @@ async function openSettings() {
   const sections = [
     ['Farbe & Hintergrund', [
       field('Akzentfarbe', accentRow),
+      slider('tint', 'Farbton auf Karten und Hintergrund (Standard für alle Tabs)', 0, 40, ' %'),
+      h('p', { class: 'help' }, 'Jeder Tab kann eigene Farbe und eigenen Farbton haben (Stift am Tab) – sonst gilt das hier.'),
       field('Hintergrund', bgList),
       h('div', { class: 'field' }, bgUrl),
       h('div', { class: 'two-col' },
@@ -1953,6 +1999,25 @@ loadBoard().then(() => {
   refreshIp();
 });
 setInterval(() => { if (!document.hidden) refreshLive(); }, 15_000);
+
+// Nach einem Update (neues Image) die Seite selbst neu laden – aber nicht mitten im Bearbeiten
+let uiVersion = null;
+let versionNoted = false;
+async function checkVersion() {
+  const v = await api('GET', '/api/version').then(r => r.ui).catch(() => null);
+  if (!v) return;
+  if (!uiVersion) { uiVersion = v; return; }
+  if (v === uiVersion) return;
+  if (state.edit || document.querySelector('#modals .overlay')) {
+    if (!versionNoted) toast('Neue Leitstand-Version verfügbar – wird nach dem Schließen geladen');
+    versionNoted = true;
+    return;
+  }
+  location.reload();
+}
+checkVersion();
+setInterval(() => { if (!document.hidden) checkVersion(); }, 60_000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 setInterval(() => { if (!document.hidden) refreshWeather(); }, 15 * 60_000);
 setInterval(() => {
   if (document.hidden) return;

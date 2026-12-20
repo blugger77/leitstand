@@ -5,6 +5,7 @@ import { WEATHER_PAGE_DEFAULTS } from './weather.js';
 export const DEFAULT_SETTINGS = {
   title: 'Leitstand',
   accent: 'slate',
+  tint: 0,                   // Farbton der Akzentfarbe auf Karten und Hintergrund (0–40 %)
   background: '',
   backgroundDim: 70,
   backgroundBlur: 0,
@@ -123,6 +124,9 @@ function migrate(db) {
   addColumn('tiles', 'links', "TEXT NOT NULL DEFAULT '[]'");
   // eigener Hintergrund je Tab (leer = globaler Hintergrund)
   addColumn('tabs', 'background', "TEXT NOT NULL DEFAULT ''");
+  // Farbe je Tab: Akzent ('' = global, Name einer Akzentfarbe oder #rrggbb) und Farbton (-1 = global)
+  addColumn('tabs', 'accent', "TEXT NOT NULL DEFAULT ''");
+  addColumn('tabs', 'tint', 'INTEGER NOT NULL DEFAULT -1');
 }
 
 export function getSettings(db) {

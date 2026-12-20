@@ -154,6 +154,8 @@ function loadBoard(req) {
     name: tab.name,
     columns: tab.columns,
     background: tab.background || '',
+    accent: tab.accent || '',
+    tint: tab.tint ?? -1,
     groups: groups.filter(g => g.tab_id === tab.id).map(g => ({
       id: g.id,
       name: g.name,
@@ -272,6 +274,21 @@ app.get('/api/data', requireView, async (req, res) => {
   const results = await mapLimit(tiles, 6, runIntegration);
   res.json(Object.fromEntries(tiles.map((t, i) => [t.id, results[i]])));
 });
+
+// Version der Oberfläche (Prüfsumme aller Dateien unter public/) – der Browser lädt neu, wenn sie sich ändert
+const UI_VERSION = (() => {
+  const hash = crypto.createHash('sha1');
+  const walk = dir => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else hash.update(e.name).update(fs.readFileSync(full));
+    }
+  };
+  try { walk(path.join(root, 'public')); } catch { hash.update(String(Date.now())); }
+  return hash.digest('hex').slice(0, 12);
+})();
+app.get('/api/version', (req, res) => res.json({ ui: UI_VERSION }));
 
 app.get('/api/integrations', requireView, (req, res) => res.json(describe(integrations)));
 
@@ -435,7 +452,7 @@ app.post('/api/ha/family/ws', requireView, async (req, res) => {
 // ---------- Bearbeiten (nur angemeldet) ----------
 
 // Wertebereiche und erlaubte Werte der Design-Einstellungen (sonst 0–100 bzw. freier Text)
-const RANGES = { tabBgDuration: [0, 4000], tabTileDuration: [0, 1500], weatherDays: [3, 5], minColumn: [200, 520], gap: [0, 48], radius: [0, 32], tileScale: [70, 150], uiScale: [70, 150], textOutline: [0, 2], clockScale: [60, 200], bgSaturation: [0, 200], bgRotate: [0, 1440] };
+const RANGES = { tint: [0, 40], tabBgDuration: [0, 4000], tabTileDuration: [0, 1500], weatherDays: [3, 5], minColumn: [200, 520], gap: [0, 48], radius: [0, 32], tileScale: [70, 150], uiScale: [70, 150], textOutline: [0, 2], clockScale: [60, 200], bgSaturation: [0, 200], bgRotate: [0, 1440] };
 const ENUMS = {
   pageWidth: ['normal', 'wide', 'full'],
   columnsMode: ['tab', 'auto'],
@@ -446,7 +463,7 @@ const ENUMS = {
   tabTileFx: ['none', 'fade', 'slide', 'rise', 'zoom'],
   accent: ['slate', 'sage', 'sand', 'rose', 'steel', 'lavender']
 };
-const DESIGN_KEYS = ['accent', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
+const DESIGN_KEYS = ['accent', 'tint', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
   'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
   'uiScale', 'textOutline', 'clockStyle', 'clockSeconds', 'clockScale', 'showIp', 'bgSaturation', 'bgRotate',
   'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration'];
@@ -594,13 +611,19 @@ function tabBackground(b) {
   return isHttpUrl(v) || /^\/backgrounds\/[^/]+$/.test(v) ? v : null;
 }
 
+// Akzentfarbe eines Tabs: leer (= global), eine der Akzentfarben oder eigene Farbe #rrggbb
+const tabAccent = b => {
+  const v = str(b?.accent, 20);
+  return ENUMS.accent.includes(v) || /^#[0-9a-f]{6}$/i.test(v) ? v : '';
+};
+
 app.post('/api/tabs', requireEditor, (req, res) => {
   const name = str(req.body?.name, 80);
   if (!name) return fail(res, 400, 'Name fehlt');
   const background = tabBackground(req.body);
   if (background === null) return fail(res, 400, 'Ungültiger Hintergrund');
-  const id = db.prepare('INSERT INTO tabs (name, sort, columns, background) VALUES (?, ?, ?, ?)')
-    .run(name, nextSort('tabs'), int(req.body?.columns, 4, 1, 8), background).lastInsertRowid;
+  const id = db.prepare('INSERT INTO tabs (name, sort, columns, background, accent, tint) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(name, nextSort('tabs'), int(req.body?.columns, 4, 1, 8), background, tabAccent(req.body), int(req.body?.tint, -1, -1, 40)).lastInsertRowid;
   res.json({ id: Number(id) });
 });
 
@@ -609,7 +632,8 @@ app.put('/api/tabs/:id', requireEditor, (req, res) => {
   if (!name) return fail(res, 400, 'Name fehlt');
   const background = tabBackground(req.body);
   if (background === null) return fail(res, 400, 'Ungültiger Hintergrund');
-  db.prepare('UPDATE tabs SET name = ?, columns = ?, background = ? WHERE id = ?').run(name, int(req.body?.columns, 4, 1, 8), background, int(req.params.id, 0, 0, 1e9));
+  db.prepare('UPDATE tabs SET name = ?, columns = ?, background = ?, accent = ?, tint = ? WHERE id = ?')
+    .run(name, int(req.body?.columns, 4, 1, 8), background, tabAccent(req.body), int(req.body?.tint, -1, -1, 40), int(req.params.id, 0, 0, 1e9));
   res.json({ ok: true });
 });
 
@@ -893,7 +917,8 @@ app.use('/api/ipam', iam.requireIpam, ipam.router);
 // ---------- Oberfläche ----------
 
 app.use('/vendor/sortable.min.js', (req, res) => res.sendFile(path.join(root, 'node_modules/sortablejs/Sortable.min.js')));
-app.use(express.static(path.join(root, 'public')));
+// Oberflächen-Dateien immer neu prüfen lassen (ETag), damit nach einem Update keine alten Skripte laufen
+app.use(express.static(path.join(root, 'public'), { setHeaders: res => res.setHeader('Cache-Control', 'no-cache') }));
 
 app.listen(PORT, () => {
   console.log(`Leitstand läuft auf Port ${PORT} (${integrations.size} Integrationen geladen)`);

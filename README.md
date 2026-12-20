@@ -112,7 +112,10 @@ Ohne `data/secret.key` lassen sich gespeicherte API-Keys nicht mehr entschlüsse
 - Kachel anklicken (im Bearbeitungsmodus) → Name, Link, Icon, Überwachung, Integration, **Zusatzlinks**
   (bis zu 8 weitere Ziele, z. B. Admin-Seite oder Unterseiten – erscheinen als kleine Knöpfe in der Kachel,
   einzeln überwachbar mit eigenem Status-Punkt; Strg-/Mittelklick öffnet im neuen Tab)
-- Tab bearbeiten (Stift am Tab) → Name, Spalten, **eigener Hintergrund** (Bild oder Video; „Wie global“ = Design-Hintergrund bzw. Diashow)
+- Tab bearbeiten (Stift am Tab) → Name, Spalten, **eigene Farbe** (wie global, Akzentfarbe aus der Palette oder eigene Farbe),
+  **Farbton** (färbt Karten und Hintergrund leicht ein; „wie global“ = Wert aus dem Design) und **eigener Hintergrund**
+  (Bild oder Video; „Wie global“ = Design-Hintergrund bzw. Diashow). Farbe und Farbton blenden beim Tab-Wechsel weich über.
+- Nach einem Update lädt sich die Seite selbst neu (Prüfung jede Minute; im Bearbeitungsmodus oder bei offenem Fenster erst danach).
 - **Design**: Akzentfarbe, Hintergrund (Bild/MP4/WebM hochladen), Abdunklung, Milchglas, Deckkraft, Schatten, Wetter-Ort
 - **Import**: `settings.yaml`, `services.yaml`, `bookmarks.yaml` aus GetHomepage. Widgets werden verschlüsselt gemerkt
   und – wo es eine passende Integration gibt – samt Zugangsdaten automatisch übernommen.
@@ -141,7 +144,7 @@ Weitere Möglichkeiten:
 
 Bearbeitungsmodus → **Design** (Änderungen sind sofort dahinter sichtbar, erst „Speichern“ übernimmt sie):
 
-- **Farbe & Hintergrund:** Akzentfarbe, Bild/Video, Abdunklung, Unschärfe, Sättigung, Diashow (wechselt zufällig durch alle hochgeladenen Hintergründe)
+- **Farbe & Hintergrund:** Akzentfarbe, Farbton auf Karten und Hintergrund (Standard für alle Tabs), Bild/Video, Abdunklung, Unschärfe, Sättigung, Diashow (wechselt zufällig durch alle hochgeladenen Hintergründe)
 - **Layout:** Seitenbreite (begrenzt, breit, ganze Bildschirmbreite), Spalten wie im Tab oder automatisch die Breite füllend, Mindestbreite, Abstand, Milchglas, Deckkraft, Schatten
 - **Kacheln:** Darstellung (Liste, Karten, nur Symbole), Ecken, Effekt beim Darüberfahren, Größe, Beschreibung an/aus
 - **Schrift & Uhr:** Größe der Oberfläche, dunkler Schriftrand für helle Hintergründe; Uhr schlicht, Flip (Klappzahlen), analog oder analog + Flip, mit/ohne Sekunden, Größe;
@@ -219,7 +222,8 @@ Erreichbar als Kachel (Typ „Tool“) oder direkt über die Suche: Eine Adresse
   **Shodan** (InternetDB, ohne Schlüssel): offene Ports, erkannte Software, mögliche CVEs, Hostnamen – Stand des letzten Shodan-Scans, **nicht in Echtzeit**.
   **Portscan von außen** (live, ab Rolle Redakteur): über [portchecker.io](https://portchecker.io) (Open Source, kostenlos, ohne Schlüssel, nur IPv4/TCP).
   Geprüft werden übliche Dienste (SSH, Web, RDP, SMB, Synology, Proxmox, Home Assistant, Plex …), die bei Shodan gelisteten Ports und
-  eigene weitere Ports; je Port „offen“ oder „nicht erreichbar“. Ergebnis 15 Minuten gemerkt.
+  eigene weitere Ports; je Port offenes oder geschlossenes Schloss. Darstellung umschaltbar (im Browser gemerkt):
+  **Ampel** (offen rot, zu grün), **Schlösser** (neutral) oder **Nur offene** (geschlossene als Liste). Ergebnis 15 Minuten gemerkt.
   Optional mit Umgebungsvariable `HACKERTARGET_API_KEY` (bezahlte HackerTarget-Mitgliedschaft) stattdessen Nmap mit Unterscheidung zu/gefiltert.
   Die eigene WAN-IP (Klick unter der Uhr) wird beim Öffnen gleich geprüft, andere Adressen auf Knopfdruck.
   Der Server braucht dafür Internet (stat.ripe.net, rdap.org und die RIR-Server).
