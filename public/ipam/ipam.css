@@ -1241,3 +1241,4 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .ipam-table select.ref-sel { max-width: 300px; }
 /* Rahmen um die Tabelle wächst mit, wenn die Tabelle breiter als die Ansicht ist */
 .ipam-detail .ipam-table-wrap { width: max-content; min-width: 100%; box-sizing: border-box; }
+.ipam-set-reset { display: flex; justify-content: flex-end; margin-bottom: -6px; }

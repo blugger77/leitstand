@@ -1940,5 +1940,8 @@ export default {
   'Suchen …': 'Search …',
   '{0} von {1} – Suche eingrenzen': '{0} of {1} – narrow the search',
   'Feine Trennlinien zwischen den Spaltenköpfen': 'Thin separator lines between column headers',
-  'Feine Trennlinien zwischen den Spalten der Datenzeilen': 'Thin separator lines between columns in data rows'
+  'Feine Trennlinien zwischen den Spalten der Datenzeilen': 'Thin separator lines between columns in data rows',
+  'Gezogene und gemerkte Spaltenbreiten aller Tabellen vergessen – die Spalten richten sich wieder nach ihrem Inhalt': 'Forget dragged and remembered column widths of all tables – columns size to their content again',
+  'Spaltenbreiten zurückgesetzt': 'Column widths reset',
+  'Alle Spaltenbreiten zurücksetzen': 'Reset all column widths'
 };

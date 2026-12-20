@@ -2246,24 +2246,26 @@ function createView(host, opts) {
         const idx = [...th.parentElement.children].indexOf(th);
         const colEl = table.querySelector('colgroup')?.children[idx];
         const startX = e.clientX;
-        const startW = th.getBoundingClientRect().width;
+        // Textgröße der Ansicht (CSS-zoom): Bildschirm-Pixel ↔ Layout-Pixel umrechnen
+        const ratio = (th.getBoundingClientRect().width / (th.offsetWidth || 1)) || 1;
+        const startW = th.offsetWidth;
         // alle Spalten auf ihre aktuelle Breite festhalten, damit nur die gezogene sich ändert
         const heads = [...th.parentElement.children];
         const cs = [...(table.querySelector('colgroup')?.children || [])];
         // aktuelle Breiten messen, dann auf festes Layout umschalten – so bewegt sich nur der gezogene Rand
-        const widths = heads.map(x => x.getBoundingClientRect().width);
+        const widths = heads.map(x => x.offsetWidth);
         heads.forEach((x, i) => { if (cs[i]) cs[i].style.width = `${widths[i]}px`; x.style.minWidth = ''; });
         table.style.width = `${widths.reduce((sum, x) => sum + x, 0)}px`;
         table.classList.add('manual');
         // Breiten der übrigen Spalten merken, damit sie nach dem Loslassen genau so bleiben
         const keep = {};
         heads.forEach((x, i) => { const id = x.dataset.col; if (id) keep[id] = widths[i]; });
-        const baseTable = table.getBoundingClientRect().width;
+        const baseTable = table.offsetWidth;
         resizing = true;
         document.body.classList.add('col-resizing');
         let w = startW;
         const move = ev => {
-          w = Math.max(36, startW + ev.clientX - startX);
+          w = Math.max(36, startW + (ev.clientX - startX) / ratio);
           if (colEl) colEl.style.width = `${w}px`;
           table.style.width = `${baseTable + w - startW}px`;
         };
@@ -2732,6 +2734,17 @@ function createView(host, opts) {
         applyTheme();
       },
       body: h('div', {},
+        h('div', { class: 'ipam-set-reset' },
+          h('button', {
+            class: 'btn small-btn', title: t('Gezogene und gemerkte Spaltenbreiten aller Tabellen vergessen – die Spalten richten sich wieder nach ihrem Inhalt'),
+            onclick: () => {
+              try { localStorage.removeItem(MANUALW_KEY); localStorage.removeItem(COLW_KEY); } catch { /* egal */ }
+              for (const k of Object.keys(seenWidths)) delete seenWidths[k];
+              for (const v of views.values()) v.widths = null;
+              render();
+              toast(t('Spaltenbreiten zurückgesetzt'));
+            }
+          }, t('Alle Spaltenbreiten zurücksetzen'))),
         field(t('Farbthema'), list, t('Gilt nur für den Netzplan in diesem Browser. Vorschau sofort, Abbrechen stellt das vorherige wieder her.')),
         h('label', { class: 'check-row' }, dense, h('span', {}, t('Kompakte Darstellung (mehr Zeilen auf einmal sichtbar)'))),
         h('div', { class: 'ipam-two' },
@@ -3257,7 +3270,11 @@ function createView(host, opts) {
       modal.close();
       render();
     };
-    const reset = () => { saveLayout(name, null); if (name.startsWith('table-')) stableWidths(name.slice(6), null); modal.close(); render(); };
+    const reset = () => {
+      saveLayout(name, null);
+      if (name.startsWith('table-')) { const kind = name.slice(6); stableWidths(kind, null); const all = readJson(MANUALW_KEY); delete all[kind]; writeJson(MANUALW_KEY, all); delete seenWidths[kind]; views.get(kind) && (views.get(kind).widths = null); }
+      modal.close(); render();
+    };
     const modal = openModal({ title, body: h('div', {}, h('p', { class: 'muted small' }, t('Häkchen = sichtbar. Zum Sortieren die Zeilen ziehen – Spaltenköpfe lassen sich auch direkt in der Tabelle ziehen.')), list) });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' },
       footer(modal, t('Übernehmen'), save, [h('button', { class: 'btn', onclick: reset }, t('Zurücksetzen')),
