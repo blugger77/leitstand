@@ -2134,6 +2134,7 @@ function createView(host, opts) {
   const THEME_KEY = 'leitstand.ipam.theme';
   const DENSE_KEY = 'leitstand.ipam.dense';
   const ADDMODE_KEY = 'leitstand.ipam.addmode'; // Vorauswahl in „Adressen hinzufügen“
+  const MAPSTYLE_KEY = 'leitstand.ipam.mapstyle'; // Raster: 'band' (Pool als Band, Reservierung als Rahmen) | 'classic' (Schraffur)
   // feine Trennlinien zwischen den Spalten: Spaltenköpfe / Datenzeilen (je an/aus)
   const LINES_HEAD_KEY = 'leitstand.ipam.lineshead';
   const LINES_DATA_KEY = 'leitstand.ipam.linesdata';
@@ -2158,7 +2159,8 @@ function createView(host, opts) {
   const loadPref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
   function applyTheme() {
     const theme = loadPref(THEME_KEY, '');
-    overlay.className = overlay.className.split(' ').filter(c => !c.startsWith('theme-') && !['dense', 'lines-head', 'lines-data'].includes(c)).join(' ');
+    overlay.className = overlay.className.split(' ').filter(c => !c.startsWith('theme-') && !['dense', 'lines-head', 'lines-data', 'map-band'].includes(c)).join(' ');
+    if (loadPref(MAPSTYLE_KEY, 'band') === 'band') overlay.classList.add('map-band');
     if (theme) overlay.classList.add(`theme-${theme}`);
     if (loadPref(DENSE_KEY, '0') === '1') overlay.classList.add('dense');
     if (loadPref(LINES_HEAD_KEY, '1') === '1') overlay.classList.add('lines-head');
@@ -2791,6 +2793,9 @@ function createView(host, opts) {
   // Einstellungen des Netzplans (pro Browser): Theme, Dichte, Seitengröße
   function settingsDialog() {
     const chips = selectEl([1, 2, 3, 5, 8, 12, 20, 30].map(n => [String(n), String(n)]), String(chipLimit()));
+    const mapStyleBefore = loadPref(MAPSTYLE_KEY, 'band');
+    const mapStyle = selectEl([['band', t('Pool als gelbes Band, Reservierung als oranger Rahmen')], ['classic', t('Pool schraffiert, Reservierung als ockerfarbener Rahmen (bisher)')]], mapStyleBefore);
+    mapStyle.addEventListener('change', () => { try { localStorage.setItem(MAPSTYLE_KEY, mapStyle.value); } catch { /* egal */ } applyTheme(); });
     const addMode = selectEl([['all', t('Alle Adressen, die noch nicht eingetragen sind')], ['range', t('Einen Bereich eintragen')], ['list', t('Einzelne Adressen')]], loadPref(ADDMODE_KEY, 'all'));
     const size = selectEl(PAGE_SIZES.map(n => [String(n), t('{0} Zeilen ({1})', num(n), `/${32 - Math.log2(n)}`)]), String(pageSize()));
     const before = loadPref(THEME_KEY, '');
@@ -2838,6 +2843,7 @@ function createView(host, opts) {
         try {
           localStorage.setItem(THEME_KEY, before); localStorage.setItem(ZOOM_L_KEY, zoomBefore[0]); localStorage.setItem(ZOOM_R_KEY, zoomBefore[1]);
           localStorage.setItem(LINES_HEAD_KEY, linesBefore[0]); localStorage.setItem(LINES_DATA_KEY, linesBefore[1]);
+          localStorage.setItem(MAPSTYLE_KEY, mapStyleBefore);
           localStorage.setItem(TAG_ZONE_KEY, tagsBefore[0] ? '1' : '0'); localStorage.setItem(TAG_LOC_KEY, tagsBefore[1] ? '1' : '0'); localStorage.setItem(SHOW_V6_KEY, v6Before ? '1' : '0'); renderTree();
           for (const [k, v] of Object.entries(lookBefore)) localStorage.setItem(LOOK[k][0], v);
         } catch { /* egal */ }
@@ -2876,6 +2882,7 @@ function createView(host, opts) {
         h('div', { class: 'ipam-two' },
           field(t('Seitenweise ab'), size, t('Tabellen mit mehr Einträgen werden auf Seiten verteilt. Filter und Suche wirken immer auf alle Einträge.')),
           field(t('Netze je Zeile in Übersichten'), chips, t('Zonen, Standorte, VRFs, AD-Sites, ASNs: so viele Netze direkt, der Rest über „+ weitere“ in einer durchsuchbaren Liste.'))),
+        field(t('Belegungsraster: DHCP-Darstellung'), mapStyle, t('Wie DHCP-Pool und DHCP-Reservierungen im Raster markiert werden. Die Füllung zeigt immer den Status.')),
         field(t('„Adressen hinzufügen“: Vorauswahl'), addMode, t('Was beim Öffnen des Dialogs ausgewählt ist (geht es bei einem sehr großen Netz nicht, das Nächstpassende).')))
     });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), () => {
@@ -3220,7 +3227,9 @@ function createView(host, opts) {
         const marks = mapLegend(node).filter(Boolean);
         return marks.length ? h('div', { class: 'map-legend small' },
           h('span', { class: 'lg-title muted' }, t('Rahmen & Muster (zusätzlich):')), ...marks,
-          scopeOfNet(node) || addrsIn(node).some(a => a.dhcp_res) ? h('span', { class: 'muted lg-hint' }, t('– kombinierbar mit der Füllung, z. B. grün + schraffiert = belegte Adresse im DHCP-Pool')) : null) : null;
+          scopeOfNet(node) || addrsIn(node).some(a => a.dhcp_res) ? h('span', { class: 'muted lg-hint' }, loadPref(MAPSTYLE_KEY, 'band') === 'band'
+            ? t('– kombinierbar mit der Füllung, z. B. grün + gelbes Band = belegte Adresse im DHCP-Pool, Band + oranger Rahmen = Reservierung im Pool')
+            : t('– kombinierbar mit der Füllung, z. B. grün + schraffiert = belegte Adresse im DHCP-Pool')) : null) : null;
       })());
   }
   // Legende der Markierungen im Raster – nur, was in diesem Netz auch vorkommt

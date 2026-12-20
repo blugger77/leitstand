@@ -1286,3 +1286,11 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .map-tip .mt-role { font-size: 13px; color: var(--muted, #9aa4b2); }
 .map-tip .mt-block.special .mt-role { color: var(--text, #e6e9ee); font-weight: 600; }
 .map-tip .mt-foot { margin-top: 10px; font-size: 12px; }
+
+/* Raster-Darstellung „Band“: DHCP-Pool als gelbes Band unter den Kästchen, Reservierung als oranger Rahmen */
+.ipam-overlay.map-band { --mk-res: #e08a45; --mk-pool: #d6bf5c; }
+.map-band .addr-map .cell.pool, .map-band .map-legend .cell.pool { background-image: none; box-shadow: 0 4px 0 -1px var(--mk-pool); }
+.map-band .addr-map .cell.pool.res { box-shadow: inset 0 0 0 1.5px var(--mk-res), 0 4px 0 -1px var(--mk-pool); }
+.map-band .addr-map .cell.pool.gw { box-shadow: inset 0 0 0 1.5px var(--mk-gw), 0 4px 0 -1px var(--mk-pool); }
+.map-band .map-grid { gap: 7px; }
+.map-band .map-legend .cell.pool { margin-bottom: 3px; }
