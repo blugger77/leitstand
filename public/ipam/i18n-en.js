@@ -1970,5 +1970,8 @@ export default {
   'nicht nutzbar': 'not usable',
   'Netz- und Broadcast-Adresse dieses Netzes – Klick zum Freischalten': 'Network and broadcast address of this network – click to enable',
   'Netz je /28': 'Network per /28',
-  'Broadcast je /28': 'Broadcast per /28'
+  'Broadcast je /28': 'Broadcast per /28',
+  'Füllung (Status):': 'Fill (status):',
+  'Rahmen & Muster (zusätzlich):': 'Outline & pattern (additional):',
+  '– kombinierbar mit der Füllung, z. B. grün + schraffiert = belegte Adresse im DHCP-Pool': '– combine with the fill, e.g. green + hatched = used address in the DHCP pool'
 };

@@ -3210,10 +3210,18 @@ function createView(host, opts) {
     return h('div', { class: 'addr-stats' },
       h('div', { class: 'stack-bar', title: parts.map(([, l, n]) => `${l}: ${num(n)} (${pctOf(n, st.total).toLocaleString(locale())} %)`).join(' · ') },
         parts.filter(([, , n]) => n > 0n).map(([k, , n]) => h('span', { class: `seg a-${k}`, style: { width: `${pctOf(n, st.total)}%` } }))),
-      h('div', { class: 'map-legend small' }, parts.map(([k, l, n]) => h('span', { class: 'lg' },
-        h('span', { class: `cell a-${k}` }), h('span', {}, l), h('strong', {}, `${pctOf(n, st.total).toLocaleString(locale())} %`), h('span', { class: 'muted' }, `(${num(n)})`))),
-        ...mapLegend(node),
-        edgesReserved(node) ? null : h('span', { class: 'muted' }, node.prefix >= 31 ? t('alle Adressen nutzbar (/31, /32)') : t('inkl. Netz- und Broadcast-Adresse'))));
+      // Legende in zwei Zeilen: Füllung = Status, Rahmen/Muster = Zusatz (beides kombiniert sich)
+      h('div', { class: 'map-legend small' },
+        h('span', { class: 'lg-title muted' }, t('Füllung (Status):')),
+        parts.map(([k, l, n]) => h('span', { class: 'lg' },
+          h('span', { class: `cell a-${k}` }), h('span', {}, l), h('strong', {}, `${pctOf(n, st.total).toLocaleString(locale())} %`), h('span', { class: 'muted' }, `(${num(n)})`))),
+        edgesReserved(node) ? null : h('span', { class: 'muted' }, node.prefix >= 31 ? t('alle Adressen nutzbar (/31, /32)') : t('inkl. Netz- und Broadcast-Adresse'))),
+      (() => {
+        const marks = mapLegend(node).filter(Boolean);
+        return marks.length ? h('div', { class: 'map-legend small' },
+          h('span', { class: 'lg-title muted' }, t('Rahmen & Muster (zusätzlich):')), ...marks,
+          scopeOfNet(node) || addrsIn(node).some(a => a.dhcp_res) ? h('span', { class: 'muted lg-hint' }, t('– kombinierbar mit der Füllung, z. B. grün + schraffiert = belegte Adresse im DHCP-Pool')) : null) : null;
+      })());
   }
   // Legende der Markierungen im Raster – nur, was in diesem Netz auch vorkommt
   function mapLegend(node) {
