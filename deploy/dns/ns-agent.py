@@ -1,0 +1,1015 @@
+#!/usr/bin/env python3
+"""
+Leitstand DNS-Agent für BIND9 (ns1 = Primary, ns2 = Secondary).
+
+Der Agent läuft neben BIND im selben Container (LXC oder später Docker) und
+ - erzeugt die BIND-Konfiguration aus einer Einstellungsdatei (settings.json),
+ - legt Zonen an bzw. entfernt sie (nur Primary; der Secondary folgt über die Catalog-Zone),
+ - liefert Status und Statistik (BIND-Statistikkanal),
+ - sichert Konfiguration und Zonen als .tar.gz und spielt Sicherungen geprüft wieder ein
+   (bei Fehlern automatisch zurück zum vorherigen Stand).
+
+Einträge in den Zonen (A, AAAA, PTR, CNAME …) schreibt der Leitstand direkt per
+Dynamic DNS (RFC 2136) mit TSIG-Schlüssel – nicht über diesen Agenten.
+
+Nur Python-Standardbibliothek. Aufrufe:
+  ns-agent.py init  --role primary|secondary …   Erstinstallation (Schlüssel, Token, Zertifikat, Konfiguration)
+  ns-agent.py render                              Konfiguration neu erzeugen und prüfen (ohne Neuladen)
+  ns-agent.py serve                               HTTPS-API starten
+  ns-agent.py token                               neues API-Token erzeugen (altes wird ungültig)
+"""
+
+import argparse
+import base64
+import datetime
+import hashlib
+import hmac
+import io
+import ipaddress
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = '1.0.0'
+CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
+AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
+SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
+CATALOG = 'catalog.leitstand'
+LOCK = threading.Lock()
+
+# Standardwerte für Debian/Ubuntu-BIND
+AGENT_DEFAULTS = {
+    'listen': '0.0.0.0',
+    'port': 9053,
+    'cert': os.path.join(CONF_DIR, 'agent.crt'),
+    'key': os.path.join(CONF_DIR, 'agent.key'),
+    'etc_dir': '/etc/bind',
+    'lib_dir': '/var/lib/bind',
+    'cache_dir': '/var/cache/bind',
+    'named_conf': '/etc/bind/named.conf',
+    'checkconf': ['named-checkconf'],
+    'checkzone': ['named-checkzone'],
+    'rndc': ['rndc'],
+    'service_start': ['systemctl', 'start', 'named'],
+    'service_stop': ['systemctl', 'stop', 'named'],
+    'allowed_clients': [],
+    'backup_dir': '/var/backups/leitstand-dns',
+}
+
+SETTINGS_DEFAULTS = {
+    'role': 'primary',
+    'hostname': 'ns1',
+    'listen': ['any'],
+    'listen_v6': ['any'],
+    'port': 53,
+    'allow_query': ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1', '::1', 'fc00::/7'],
+    'allow_recursion': ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1', '::1', 'fc00::/7'],
+    'recursion': True,
+    'forwarders': [],
+    'forward_only': False,
+    'forward_zones': [],
+    'dnssec_validation': 'auto',
+    'nameservers': [],        # [{"name": "ns1.my.home.", "ip": "192.168.11.53"}, …] – NS-Einträge neuer Zonen
+    'primary': None,          # Secondary: {"ip": "…", "port": 53}
+    'secondaries': [],        # Primary: [{"ip": "…", "port": 53}, …] – NOTIFY und Zonentransfer
+    'zones': [],              # Primary: [{"name": "my.home", "ttl": 3600}, …]
+    'soa': {'refresh': 3600, 'retry': 900, 'expire': 1209600, 'minimum': 3600, 'rname': 'hostmaster'},
+    'default_ttl': 3600,
+    'stats_port': 8053,
+    # nur für Sonderfälle/Tests: eigene rndc-Steuerung, PID-Datei, Absenderadresse für NOTIFY/Transfers
+    'controls': None,         # {"ip": "127.0.0.1", "port": 953}
+    'pid_file': None,
+    'transfer_source': None,
+}
+
+
+# ---------------------------------------------------------------- Hilfen
+
+def load_json(path, defaults):
+    data = {}
+    if os.path.exists(path):
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    out = json.loads(json.dumps(defaults))
+    out.update(data)
+    return out
+
+
+def save_json(path, data, mode=0o600):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f'{path}.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write('\n')
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def agent_cfg():
+    return load_json(AGENT_FILE, AGENT_DEFAULTS)
+
+
+def settings():
+    return load_json(SETTINGS_FILE, SETTINGS_DEFAULTS)
+
+
+def run(cmd, timeout=30, check=False, input_bytes=None):
+    p = subprocess.run(cmd, capture_output=True, timeout=timeout, input=input_bytes)
+    out = (p.stdout + p.stderr).decode('utf-8', 'replace').strip()
+    if check and p.returncode != 0:
+        raise AgentError(f'{" ".join(cmd[:2])}: {out or p.returncode}')
+    return p.returncode, out
+
+
+class AgentError(Exception):
+    def __init__(self, msg, status=400):
+        super().__init__(msg)
+        self.status = status
+
+
+def fqdn(name):
+    name = str(name or '').strip().lower()
+    if not name:
+        raise AgentError('Name fehlt')
+    return name if name.endswith('.') else f'{name}.'
+
+
+ZONE_RE = re.compile(r'^(?=.{1,253}\.?$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.?$')
+
+
+def zone_name(name):
+    z = str(name or '').strip().lower().rstrip('.')
+    if not z or not ZONE_RE.match(z) or z == CATALOG:
+        raise AgentError(f'Ungültiger Zonenname: {name}')
+    return z
+
+
+def ip_ok(value):
+    try:
+        ipaddress.ip_address(str(value).strip())
+        return str(value).strip()
+    except ValueError:
+        raise AgentError(f'Ungültige IP-Adresse: {value}')
+
+
+def acl_item(value):
+    v = str(value).strip()
+    if v in ('any', 'none', 'localhost', 'localnets'):
+        return v
+    try:
+        ipaddress.ip_network(v, strict=False)
+        return v
+    except ValueError:
+        raise AgentError(f'Ungültiges Netz in der Liste: {value}')
+
+
+def tsig_secret():
+    return base64.b64encode(secrets.token_bytes(32)).decode()
+
+
+def zone_file(cfg, zone):
+    return os.path.join(cfg['lib_dir'], 'leitstand', f'{zone}.db')
+
+
+def serial_now():
+    return int(datetime.datetime.now().strftime('%Y%m%d') + '01')
+
+
+def endpoint(e):
+    """{"ip": …, "port": …} → '1.2.3.4 port 53'"""
+    if isinstance(e, str):
+        e = {'ip': e}
+    return f'{ip_ok(e["ip"])} port {int(e.get("port") or 53)}'
+
+
+# ---------------------------------------------------------------- Konfiguration erzeugen
+
+def render_files(cfg, st):
+    """Liefert {Pfad: Inhalt} für alle von uns verwalteten Dateien."""
+    etc = cfg['etc_dir']
+    lib = cfg['lib_dir']
+    ls_etc = os.path.join(etc, 'leitstand')
+    head = '// Von Leitstand erzeugt – nicht von Hand ändern, Einstellungen kommen aus dem Netzplan.\n'
+    q = ' '.join(f'{acl_item(x)};' for x in st['allow_query']) or 'none;'
+    r = ' '.join(f'{acl_item(x)};' for x in st['allow_recursion']) or 'none;'
+    port = int(st['port'])
+    listen = ' '.join(f'{x};' for x in (st['listen'] or ['any']))
+    listen6 = ' '.join(f'{x};' for x in (st['listen_v6'] or ['none']))
+    o = [head,
+         f'include "{os.path.join(ls_etc, "keys.conf")}";\n',
+         f'acl "ls-query" {{ {q} }};',
+         f'acl "ls-recursion" {{ {r} }};\n',
+         'options {',
+         f'    directory "{cfg["cache_dir"]}";',
+         f'    listen-on port {port} {{ {listen} }};',
+         f'    listen-on-v6 port {port} {{ {listen6} }};',
+         '    allow-query { ls-query; };',
+         f'    recursion {"yes" if st["recursion"] else "no"};',
+         '    allow-recursion { ls-recursion; };',
+         '    allow-transfer { none; };',
+         f'    dnssec-validation {st["dnssec_validation"]};',
+         '    zone-statistics yes;',
+         '    version "not disclosed";']
+    if st['forwarders']:
+        o.append(f'    forwarders {{ {" ".join(ip_ok(x) + ";" for x in st["forwarders"])} }};')
+        o.append(f'    forward {"only" if st["forward_only"] else "first"};')
+    if st.get('pid_file'):
+        o.append(f'    pid-file "{st["pid_file"]}";')
+    if st.get('transfer_source'):
+        o.append(f'    transfer-source {ip_ok(st["transfer_source"])};')
+        o.append(f'    notify-source {ip_ok(st["transfer_source"])};')
+    if st['role'] == 'secondary':
+        p = st.get('primary') or {}
+        o += ['    allow-new-zones yes;',
+              '    catalog-zones {',
+              f'        zone "{CATALOG}" default-primaries {{ {endpoint(p)} key "ns-xfer"; }}',
+              f'            zone-directory "{os.path.join(lib, "leitstand", "catz")}" in-memory no;',
+              '    };']
+    o.append('};\n')
+    o.append(f'statistics-channels {{ inet 127.0.0.1 port {int(st["stats_port"])} allow {{ 127.0.0.1; }}; }};')
+    if st.get('controls'):
+        c = st['controls']
+        o.append(f'\ninclude "{os.path.join(etc, "rndc.key")}";')
+        o.append(f'controls {{ inet {ip_ok(c["ip"])} port {int(c["port"])} allow {{ localhost; }} keys {{ "rndc-key"; }}; }};')
+    files = {os.path.join(ls_etc, 'options.conf'): '\n'.join(o) + '\n'}
+
+    # Zonen
+    z = [head]
+    for fz in st['forward_zones']:
+        name = zone_name(fz['name'])
+        fw = ' '.join(ip_ok(x) + ';' for x in fz.get('forwarders') or [])
+        if not fw:
+            continue
+        z.append(f'zone "{name}" {{ type forward; forward only; forwarders {{ {fw} }}; }};')
+    if st['role'] == 'primary':
+        notify = ' '.join(f'{endpoint(s)} key "ns-xfer";' for s in st['secondaries'])
+        notify_line = f'notify explicit; also-notify {{ {notify} }};' if notify else 'notify no;'
+        z.append(f'\nzone "{CATALOG}" {{\n    type primary;\n    file "{zone_file(cfg, CATALOG)}";\n'
+                 f'    allow-query {{ localhost; key "ns-xfer"; }};\n    allow-transfer {{ key "ns-xfer"; }};\n    {notify_line}\n}};')
+        for zz in st['zones']:
+            name = zone_name(zz['name'])
+            z.append(f'\nzone "{name}" {{\n    type primary;\n    file "{zone_file(cfg, name)}";\n'
+                     f'    allow-update {{ key "leitstand"; }};\n    allow-transfer {{ key "ns-xfer"; key "leitstand"; }};\n'
+                     f'    {notify_line}\n}};')
+    else:
+        p = st.get('primary') or {}
+        z.append(f'\nzone "{CATALOG}" {{\n    type secondary;\n    file "{zone_file(cfg, CATALOG)}";\n'
+                 f'    primaries {{ {endpoint(p)} key "ns-xfer"; }};\n    allow-query {{ localhost; }};\n}};')
+    files[os.path.join(ls_etc, 'zones.conf')] = '\n'.join(z) + '\n'
+    return files
+
+
+def catalog_content(st, path=None):
+    """Catalog-Zone (Version 2): listet alle Zonen des Primary für den Secondary.
+    Die Seriennummer steigt bei jeder Änderung – auch bei mehreren Änderungen in derselben Sekunde."""
+    prev = 0
+    if path and os.path.exists(path):
+        m = re.search(r'SOA\s+\S+\s+\S+\s+\(\s*(\d+)', open(path, encoding='utf-8').read())
+        prev = int(m.group(1)) if m else 0
+    serial = max(int(time.time()), prev + 1) % 4294967296
+    lines = ['$TTL 3600',
+             f'@ IN SOA invalid. invalid. ( {serial} 3600 600 2419200 3600 )',
+             '@ IN NS invalid.',
+             'version IN TXT "2"']
+    for zz in st['zones']:
+        name = zone_name(zz['name'])
+        label = hashlib.sha1(name.encode()).hexdigest()
+        lines.append(f'{label}.zones IN PTR {name}.')
+    return '\n'.join(lines) + '\n'
+
+
+def _catalog_members(text):
+    return sorted(re.findall(r'IN PTR (\S+)', text))
+
+
+def new_zone_content(st, zone, ttl):
+    ns = st['nameservers'] or [{'name': f'{st["hostname"]}.{zone}.', 'ip': None}]
+    soa = st['soa']
+    mname = fqdn(ns[0]['name'])
+    rname = f'{soa.get("rname", "hostmaster")}.{zone}.'
+    lines = [f'$TTL {int(ttl)}',
+             f'@ IN SOA {mname} {rname} ( {serial_now()} {int(soa["refresh"])} {int(soa["retry"])} {int(soa["expire"])} {int(soa["minimum"])} )']
+    for n in ns:
+        lines.append(f'@ IN NS {fqdn(n["name"])}')
+    # Glue: Namen des Nameservers innerhalb der Zone brauchen eine Adresse in der Zone
+    for n in ns:
+        name = fqdn(n['name'])
+        if n.get('ip') and (name == f'{zone}.' or name.endswith(f'.{zone}.')):
+            rel = name[:-(len(zone) + 2)] if name != f'{zone}.' else '@'
+            rtype = 'AAAA' if ':' in n['ip'] else 'A'
+            lines.append(f'{rel} IN {rtype} {ip_ok(n["ip"])}')
+    return '\n'.join(lines) + '\n'
+
+
+def checkconf(cfg, zones=True):
+    cmd = list(cfg['checkconf']) + (['-z'] if zones else []) + [cfg['named_conf']]
+    return run(cmd, timeout=60)
+
+
+def rndc(cfg, *args, check=True, timeout=30):
+    return run(list(cfg['rndc']) + list(args), timeout=timeout, check=check)
+
+
+def apply_config(cfg, st, reload=True, new_zones=()):
+    """Dateien schreiben, prüfen, BIND neu konfigurieren – bei Fehlern alles zurück."""
+    files = render_files(cfg, st)
+    if st['role'] == 'primary':
+        cat_path = zone_file(cfg, CATALOG)
+        new_cat = catalog_content(st, cat_path)
+        # nur neu schreiben, wenn sich die Zonenliste geändert hat (sonst unnötige Transfers)
+        old_cat = open(cat_path, encoding='utf-8').read() if os.path.exists(cat_path) else ''
+        if _catalog_members(old_cat) != _catalog_members(new_cat) or not old_cat:
+            files[cat_path] = new_cat
+    created = []
+    for z, ttl in new_zones:
+        path = zone_file(cfg, z)
+        if not os.path.exists(path):
+            files[path] = new_zone_content(st, z, ttl)
+            created.append(path)
+    catz = os.path.join(cfg['lib_dir'], 'leitstand', 'catz')
+    os.makedirs(catz, exist_ok=True)
+    _bind_owned(os.path.join(catz, '.'))
+    old = {}
+    for path, content in files.items():
+        old[path] = open(path, encoding='utf-8').read() if os.path.exists(path) else None
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(content)
+        if os.path.abspath(path).startswith(os.path.abspath(cfg['lib_dir']) + os.sep):
+            _bind_owned(path)          # Zonen: BIND schreibt (dynamische Updates, Journal)
+        else:
+            _root_bind_readable(path)  # Konfiguration: root gehört sie, BIND liest nur
+    code, out = checkconf(cfg, zones=True)
+    if code != 0:
+        _restore(old)
+        raise AgentError(f'Konfiguration fehlerhaft – nichts übernommen: {out}')
+    if reload:
+        code, out = rndc(cfg, 'reconfig', check=False)
+        if code != 0:
+            _restore(old)
+            rndc(cfg, 'reconfig', check=False)
+            raise AgentError(f'BIND hat die Konfiguration abgelehnt – zurückgesetzt: {out}')
+        if st['role'] == 'primary':
+            rndc(cfg, 'reload', CATALOG, check=False)
+    return {'written': sorted(files), 'created_zones': created}
+
+
+def _restore(old):
+    for path, content in old.items():
+        if content is None:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+        else:
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(content)
+
+
+def _root_bind_readable(path):
+    try:
+        import grp
+        gid = grp.getgrnam('bind').gr_gid
+        os.chown(path, 0, gid)
+        os.chown(os.path.dirname(path), 0, gid)
+        os.chmod(path, 0o640 if path.endswith('keys.conf') else 0o644)
+    except (KeyError, PermissionError, ImportError):
+        pass
+
+
+def _bind_owned(path):
+    """Zonendateien müssen für BIND (Benutzer bind) beschreibbar sein (dynamische Updates, Journal)."""
+    try:
+        import pwd
+        import grp
+        uid = pwd.getpwnam('bind').pw_uid
+        gid = grp.getgrnam('bind').gr_gid
+        os.chown(path, uid, gid)
+        os.chown(os.path.dirname(path), uid, gid)
+    except (KeyError, PermissionError, ImportError):
+        pass
+
+
+# ---------------------------------------------------------------- Status, Statistik
+
+def soa_serial(st, zone):
+    """SOA-Seriennummer über eine DNS-Abfrage an den eigenen Server (ohne externe Werkzeuge)."""
+    host = '127.0.0.1'
+    if st['listen'] and st['listen'][0] not in ('any', 'none'):
+        host = st['listen'][0]
+    try:
+        return _query_soa(host, int(st['port']), zone)
+    except OSError:
+        return None
+
+
+def _query_soa(host, port, zone):
+    qid = secrets.randbelow(65535)
+    q = qid.to_bytes(2, 'big') + b'\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00'
+    for label in zone.rstrip('.').split('.'):
+        q += bytes([len(label)]) + label.encode()
+    q += b'\x00\x00\x06\x00\x01'  # SOA IN
+    with socket.socket(socket.AF_INET6 if ':' in host else socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(2)
+        s.sendto(q, (host, port))
+        data, _ = s.recvfrom(4096)
+    if int.from_bytes(data[6:8], 'big') == 0:
+        return None
+    # Frage überspringen, erste Antwort lesen
+    pos = 12
+    while data[pos] != 0:
+        pos += data[pos] + 1
+    pos += 5
+    pos = _skip_name(data, pos)
+    pos += 10  # type, class, ttl, rdlength
+    pos = _skip_name(data, pos)
+    pos = _skip_name(data, pos)
+    return int.from_bytes(data[pos:pos + 4], 'big')
+
+
+def _skip_name(data, pos):
+    while True:
+        b = data[pos]
+        if b == 0:
+            return pos + 1
+        if b & 0xC0 == 0xC0:
+            return pos + 2
+        pos += b + 1
+
+
+def bind_stats(st):
+    url = f'http://127.0.0.1:{int(st["stats_port"])}/json/v1'
+    with urllib.request.urlopen(url, timeout=5) as r:
+        return json.loads(r.read().decode())
+
+
+def stats_summary(raw):
+    """Kurzfassung des BIND-Statistikkanals: Anfragen, Antwortcodes, Typen, je Zone."""
+    ns = raw.get('nsstats', {})
+    zones = {}
+    for view in (raw.get('views') or {}).values():
+        for z in view.get('zones') or []:
+            if z.get('type') == 'builtin' or z.get('name') in ('.', 'localhost', '0.in-addr.arpa', '127.in-addr.arpa', '255.in-addr.arpa', '_bind'):
+                continue
+            rc = z.get('rcodes') or {}
+            zones[z['name']] = {'type': z.get('type'), 'serial': z.get('serial'), 'queries': sum(int(v) for v in (z.get('qtypes') or {}).values()) or sum(int(v) for v in rc.values()),
+                                'rcodes': rc}
+    return {
+        'boot_time': raw.get('boot-time'), 'current_time': raw.get('current-time'), 'version': raw.get('version'),
+        'requests': int(ns.get('Requestv4', 0)) + int(ns.get('Requestv6', 0)),
+        'udp': int(ns.get('QryUDP', 0)), 'tcp': int(ns.get('QryTCP', 0)),
+        'recursion': int(ns.get('QryRecursion', 0)),
+        'success': int(ns.get('QrySuccess', 0)), 'nxdomain': int(ns.get('QryNXDOMAIN', 0)),
+        'servfail': int(ns.get('QrySERVFAIL', 0)), 'refused': int((raw.get('rcodes') or {}).get('REFUSED', 0)),
+        'rcodes': raw.get('rcodes') or {}, 'qtypes': raw.get('qtypes') or {},
+        'updates': {k: int(v) for k, v in ns.items() if k.startswith('Update')},
+        'xfers': {k: int(v) for k, v in ns.items() if 'Xfr' in k or 'AXFR' in k or 'IXFR' in k},
+        'zones': zones,
+    }
+
+
+def status(cfg, st):
+    code, out = rndc(cfg, 'status', check=False, timeout=10)
+    running = code == 0
+    zone_names = [zone_name(z['name']) for z in st['zones']] if st['role'] == 'primary' else []
+    if st['role'] == 'secondary':
+        catz = os.path.join(cfg['lib_dir'], 'leitstand', 'catz')
+        try:
+            stats = bind_stats(st)
+            for view in (stats.get('views') or {}).values():
+                for z in view.get('zones') or []:
+                    if z.get('type') == 'secondary' and z.get('name') != CATALOG:
+                        zone_names.append(z['name'])
+        except OSError:
+            pass
+        zone_names = sorted(set(zone_names))
+    _, named_v = run(['named', '-v'], check=False)
+    return {
+        'agent': VERSION, 'role': st['role'], 'hostname': st['hostname'] or socket.gethostname(),
+        'bind': named_v, 'running': running, 'rndc': out.splitlines()[:12] if running else out,
+        'zones': [{'name': z, 'serial': soa_serial(st, z) if running else None} for z in zone_names],
+        'forwarders': st['forwarders'], 'forward_zones': st['forward_zones'],
+        'primary': st.get('primary'), 'secondaries': st['secondaries'], 'nameservers': st['nameservers'],
+    }
+
+
+# ---------------------------------------------------------------- Sicherung / Wiederherstellung
+
+BACKUP_PARTS = ('etc_dir', 'lib_dir')
+
+
+def make_backup(cfg, st):
+    if st['role'] == 'primary':
+        # dynamische Änderungen (Journal) in die Zonendateien schreiben, damit die Sicherung vollständig ist
+        rndc(cfg, 'sync', '-clean', check=False, timeout=60)
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz') as tar:
+        meta = {'agent': VERSION, 'role': st['role'], 'hostname': st['hostname'], 'created': datetime.datetime.now().isoformat(timespec='seconds')}
+        data = json.dumps(meta, indent=2).encode()
+        info = tarfile.TarInfo('leitstand-backup.json')
+        info.size = len(data)
+        info.mtime = int(time.time())
+        tar.addfile(info, io.BytesIO(data))
+        for part in BACKUP_PARTS:
+            tar.add(cfg[part], arcname=part)
+        tar.add(CONF_DIR, arcname='agent_dir', filter=lambda ti: None if ti.name.endswith(('agent.key', 'agent.json')) else ti)
+    return buf.getvalue()
+
+
+def _safe_members(tar):
+    for m in tar.getmembers():
+        n = m.name
+        if n.startswith('/') or '..' in n.split('/') or m.issym() and ('..' in (m.linkname or '') or (m.linkname or '').startswith('/')):
+            raise AgentError(f'Unzulässiger Pfad in der Sicherung: {n}')
+        if not (n == 'leitstand-backup.json' or n.split('/')[0] in (*BACKUP_PARTS, 'agent_dir')):
+            raise AgentError(f'Unbekannter Inhalt in der Sicherung: {n}')
+        yield m
+
+
+def restore_backup(cfg, data):
+    try:
+        tar = tarfile.open(fileobj=io.BytesIO(data), mode='r:gz')
+    except tarfile.TarError:
+        raise AgentError('Keine gültige Sicherung (.tar.gz erwartet)')
+    with tar:
+        members = list(_safe_members(tar))
+        if not any(m.name == 'leitstand-backup.json' for m in members):
+            raise AgentError('Keine Leitstand-DNS-Sicherung')
+        meta = json.load(tar.extractfile('leitstand-backup.json'))
+        cur = settings()
+        if meta.get('role') and meta['role'] != cur['role']:
+            raise AgentError(f'Sicherung stammt von einem {meta["role"]} – dieser Server ist {cur["role"]}')
+        # Seriennummern vorher merken: der Secondary übernimmt nur höhere – die Sicherung kann ältere enthalten
+        old_serials = {}
+        if cur['role'] == 'primary':
+            for z in cur['zones']:
+                old_serials[zone_name(z['name'])] = soa_serial(cur, zone_name(z['name'])) or 0
+        # aktuellen Stand sichern (für den Rückweg)
+        os.makedirs(cfg['backup_dir'], exist_ok=True)
+        before = make_backup(cfg, cur)
+        stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+        before_path = os.path.join(cfg['backup_dir'], f'vor-wiederherstellung-{stamp}.tar.gz')
+        with open(before_path, 'wb') as f:
+            f.write(before)
+        run(cfg['service_stop'], check=False, timeout=60)
+        _wait_stopped(cfg)
+        try:
+            _extract(cfg, tar, members)
+            if cur['role'] == 'primary':
+                _bump_serials(cfg, old_serials)
+            code, out = checkconf(cfg, zones=True)
+            if code != 0:
+                raise AgentError(f'Sicherung fehlerhaft – vorheriger Stand wiederhergestellt: {out}')
+            run(cfg['service_start'], check=False, timeout=60)
+            if not _wait_running(cfg):
+                raise AgentError('BIND startet mit der Sicherung nicht – vorheriger Stand wiederhergestellt')
+        except Exception:
+            run(cfg['service_stop'], check=False, timeout=60)
+            _wait_stopped(cfg)
+            with tarfile.open(fileobj=io.BytesIO(before), mode='r:gz') as old:
+                _extract(cfg, old, list(_safe_members(old)))
+            run(cfg['service_start'], check=False, timeout=60)
+            _wait_running(cfg)
+            raise
+    return {'restored': meta, 'previous_saved_as': before_path}
+
+
+def _extract(cfg, tar, members):
+    targets = {'etc_dir': cfg['etc_dir'], 'lib_dir': cfg['lib_dir'], 'agent_dir': CONF_DIR}
+    for part, target in targets.items():
+        sub = [m for m in members if m.name == part or m.name.startswith(part + '/')]
+        if not sub:
+            continue
+        keep = {'agent.json', 'agent.key', 'agent.crt'} if part == 'agent_dir' else set()
+        for entry in os.listdir(target) if os.path.isdir(target) else []:
+            if entry in keep:
+                continue
+            p = os.path.join(target, entry)
+            shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.remove(p)
+        with tempfile.TemporaryDirectory() as tmp:
+            for m in sub:
+                tar.extract(m, tmp, filter='data') if hasattr(tarfile, 'data_filter') else tar.extract(m, tmp)
+            src = os.path.join(tmp, part)
+            for entry in os.listdir(src):
+                if entry in keep:
+                    continue
+                s = os.path.join(src, entry)
+                d = os.path.join(target, entry)
+                shutil.copytree(s, d, symlinks=True) if os.path.isdir(s) else shutil.copy2(s, d)
+        if part == 'lib_dir':
+            for root, dirs, fs in os.walk(target):
+                for n in dirs + fs:
+                    _bind_owned(os.path.join(root, n))
+        if part == 'etc_dir':
+            _fix_etc_perms(target)
+
+
+SOA_RE = re.compile(r'(\sSOA\s+\S+\s+\S+\s*\(\s*)(\d+)', re.S)
+
+
+def _bump_serials(cfg, old_serials):
+    """Nach dem Wiederherstellen: Seriennummern über den bisherigen Stand heben, damit der Secondary nachzieht."""
+    d = os.path.join(cfg['lib_dir'], 'leitstand')
+    for f in os.listdir(d) if os.path.isdir(d) else []:
+        if not f.endswith('.db'):
+            continue
+        name = f[:-3]
+        path = os.path.join(d, f)
+        text = open(path, encoding='utf-8').read()
+        m = SOA_RE.search(text)
+        if not m:
+            continue
+        cur = int(m.group(2))
+        floor = int(time.time()) if name == CATALOG else serial_now()
+        new = max(cur + 1, old_serials.get(name, 0) + 1, floor) % 4294967296
+        text = text[:m.start(2)] + str(new) + text[m.end(2):]
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+        _bind_owned(path)
+
+
+def _fix_etc_perms(etc):
+    """Nach dem Entpacken: Konfiguration root:bind lesbar, Schlüssel nur root/bind (0640)."""
+    try:
+        import grp
+        gid = grp.getgrnam('bind').gr_gid
+    except (KeyError, ImportError):
+        gid = None
+    for root, dirs, fs in os.walk(etc):
+        for d in dirs:
+            p = os.path.join(root, d)
+            if gid is not None:
+                os.chown(p, 0, gid)
+            os.chmod(p, 0o2755)
+        for f in fs:
+            p = os.path.join(root, f)
+            if os.path.islink(p):
+                continue
+            if gid is not None:
+                os.chown(p, 0, gid)
+            os.chmod(p, 0o640 if f.endswith('.key') or f == 'keys.conf' else 0o644)
+
+
+def _wait_stopped(cfg, seconds=30):
+    for _ in range(seconds):
+        if rndc(cfg, 'status', check=False, timeout=5)[0] != 0:
+            time.sleep(1)  # Ports/PID-Datei freigeben lassen
+            return True
+        time.sleep(1)
+    return False
+
+
+def _wait_running(cfg, seconds=20):
+    for _ in range(seconds):
+        if rndc(cfg, 'status', check=False, timeout=5)[0] == 0:
+            return True
+        time.sleep(1)
+    return False
+
+
+# ---------------------------------------------------------------- Einstellungen ändern
+
+EDITABLE = ('forwarders', 'forward_only', 'forward_zones', 'allow_query', 'allow_recursion', 'recursion',
+            'dnssec_validation', 'nameservers', 'secondaries', 'primary', 'soa', 'default_ttl')
+
+
+def update_settings(cfg, body):
+    with LOCK:
+        st = settings()
+        old = json.loads(json.dumps(st))
+        for k in EDITABLE:
+            if k in body:
+                st[k] = body[k]
+        # Prüfen (wirft bei Fehlern)
+        [ip_ok(x) for x in st['forwarders']]
+        [acl_item(x) for x in st['allow_query'] + st['allow_recursion']]
+        for fz in st['forward_zones']:
+            zone_name(fz['name']); [ip_ok(x) for x in fz.get('forwarders') or []]
+        for n in st['nameservers']:
+            fqdn(n['name']); n.get('ip') and ip_ok(n['ip'])
+        if st['dnssec_validation'] not in ('auto', 'yes', 'no'):
+            raise AgentError('dnssec_validation: auto, yes oder no')
+        try:
+            result = apply_config(cfg, st)
+        except Exception:
+            apply_config(cfg, old, reload=False)
+            raise
+        save_json(SETTINGS_FILE, st)
+        return result
+
+
+def add_zone(cfg, body):
+    with LOCK:
+        st = settings()
+        if st['role'] != 'primary':
+            raise AgentError('Zonen werden auf dem Primary angelegt – der Secondary übernimmt sie automatisch')
+        name = zone_name(body.get('name'))
+        if any(zone_name(z['name']) == name for z in st['zones']):
+            raise AgentError(f'Zone {name} gibt es schon', 409)
+        ttl = int(body.get('ttl') or st['default_ttl'])
+        st['zones'].append({'name': name, 'ttl': ttl})
+        result = apply_config(cfg, st, new_zones=[(name, ttl)])
+        save_json(SETTINGS_FILE, st)
+        return {'zone': name, **result}
+
+
+def remove_zone(cfg, name, purge=False):
+    with LOCK:
+        st = settings()
+        if st['role'] != 'primary':
+            raise AgentError('Zonen werden auf dem Primary entfernt')
+        name = zone_name(name)
+        if not any(zone_name(z['name']) == name for z in st['zones']):
+            raise AgentError(f'Zone {name} gibt es nicht', 404)
+        st['zones'] = [z for z in st['zones'] if zone_name(z['name']) != name]
+        result = apply_config(cfg, st)
+        save_json(SETTINGS_FILE, st)
+        # Dateien nicht sofort löschen: in den Papierkorb (purge = wirklich weg)
+        path = zone_file(cfg, name)
+        for p in (path, path + '.jnl'):
+            if os.path.exists(p):
+                if purge:
+                    os.remove(p)
+                else:
+                    trash = os.path.join(cfg['lib_dir'], 'leitstand', 'papierkorb')
+                    os.makedirs(trash, exist_ok=True)
+                    shutil.move(p, os.path.join(trash, f'{os.path.basename(p)}.{int(time.time())}'))
+        return {'removed': name, **result}
+
+
+# ---------------------------------------------------------------- HTTPS-API
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = f'leitstand-dns/{VERSION}'
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write(f'{self.address_string()} {fmt % args}\n')
+
+    def _send(self, status, body, ctype='application/json'):
+        data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _auth(self):
+        cfg = agent_cfg()
+        if cfg['allowed_clients']:
+            ip = ipaddress.ip_address(self.client_address[0])
+            if not any(ip in ipaddress.ip_network(n, strict=False) for n in cfg['allowed_clients']):
+                raise AgentError('Zugriff von dieser Adresse nicht erlaubt', 403)
+        h = self.headers.get('Authorization', '')
+        token = h[7:] if h.startswith('Bearer ') else ''
+        if not token or not hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), cfg.get('token_sha256', '')):
+            raise AgentError('Token fehlt oder ist falsch', 401)
+        return cfg
+
+    def _body(self, limit=1 << 20):
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > limit:
+            raise AgentError('Anfrage zu groß', 413)
+        return self.rfile.read(n) if n else b''
+
+    def _json(self):
+        raw = self._body()
+        try:
+            return json.loads(raw or b'{}')
+        except ValueError:
+            raise AgentError('JSON erwartet')
+
+    def _route(self, method):
+        path = self.path.split('?')[0].rstrip('/')
+        query = dict(p.split('=', 1) for p in self.path.split('?', 1)[1].split('&') if '=' in p) if '?' in self.path else {}
+        if method == 'GET' and path == '/api/health':
+            return self._send(200, {'ok': True, 'agent': VERSION})
+        cfg = self._auth()
+        st = settings()
+        if method == 'GET' and path == '/api/status':
+            return self._send(200, status(cfg, st))
+        if method == 'GET' and path == '/api/settings':
+            return self._send(200, {k: st[k] for k in ('role', 'hostname', *EDITABLE, 'zones')})
+        if method == 'PUT' and path == '/api/settings':
+            return self._send(200, update_settings(cfg, self._json()))
+        if method == 'GET' and path == '/api/zones':
+            return self._send(200, status(cfg, st)['zones'])
+        if method == 'POST' and path == '/api/zones':
+            return self._send(201, add_zone(cfg, self._json()))
+        if method == 'DELETE' and path.startswith('/api/zones/'):
+            return self._send(200, remove_zone(cfg, path[len('/api/zones/'):], purge=query.get('purge') == '1'))
+        if method == 'GET' and path == '/api/stats':
+            raw = bind_stats(st)
+            return self._send(200, raw if query.get('raw') == '1' else stats_summary(raw))
+        if method == 'GET' and path == '/api/check':
+            code, out = checkconf(cfg, zones=True)
+            return self._send(200, {'ok': code == 0, 'output': out})
+        if method == 'GET' and path == '/api/backup':
+            with LOCK:
+                data = make_backup(cfg, st)
+            self.send_response(200)
+            name = f'{st["hostname"]}-dns-{datetime.datetime.now().strftime("%Y%m%d-%H%M%S")}.tar.gz'
+            self.send_header('Content-Type', 'application/gzip')
+            self.send_header('Content-Disposition', f'attachment; filename="{name}"')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return None
+        if method == 'POST' and path == '/api/restore':
+            with LOCK:
+                return self._send(200, restore_backup(cfg, self._body(limit=200 << 20)))
+        raise AgentError('Unbekannter Pfad', 404)
+
+    def _handle(self, method):
+        try:
+            self._route(method)
+        except AgentError as e:
+            self._send(e.status, {'error': str(e)})
+        except Exception as e:  # noqa: BLE001 – Fehler an den Leitstand melden statt die Verbindung zu kappen
+            self._send(500, {'error': f'{type(e).__name__}: {e}'})
+
+    def do_GET(self):
+        self._handle('GET')
+
+    def do_POST(self):
+        self._handle('POST')
+
+    def do_PUT(self):
+        self._handle('PUT')
+
+    def do_DELETE(self):
+        self._handle('DELETE')
+
+
+def serve():
+    cfg = agent_cfg()
+    srv = ThreadingHTTPServer((cfg['listen'], int(cfg['port'])), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(cfg['cert'], cfg['key'])
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    print(f'Leitstand DNS-Agent {VERSION} auf https://{cfg["listen"]}:{cfg["port"]}', flush=True)
+    srv.serve_forever()
+
+
+# ---------------------------------------------------------------- Erstinstallation
+
+def new_token(cfg):
+    token = secrets.token_urlsafe(32)
+    cfg['token_sha256'] = hashlib.sha256(token.encode()).hexdigest()
+    save_json(AGENT_FILE, cfg)
+    return token
+
+
+def make_cert(cfg, hostname, ips):
+    san = ','.join([f'DNS:{hostname}'] + [f'IP:{ip}' for ip in ips if ip])
+    run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '3650',
+         '-keyout', cfg['key'], '-out', cfg['cert'], '-subj', f'/CN={hostname}', '-addext', f'subjectAltName={san}'],
+        check=True, timeout=60)
+    os.chmod(cfg['key'], 0o600)
+    _, fp = run(['openssl', 'x509', '-in', cfg['cert'], '-noout', '-fingerprint', '-sha256'], check=True)
+    return fp.split('=', 1)[-1].strip()
+
+
+def init(args):
+    cfg = agent_cfg()
+    if args.agent_port:
+        cfg['port'] = args.agent_port
+    if args.allowed_clients:
+        cfg['allowed_clients'] = [str(ipaddress.ip_network(x, strict=False)) for x in args.allowed_clients.split(',') if x.strip()]
+    for k in ('etc_dir', 'lib_dir', 'cache_dir', 'named_conf', 'backup_dir'):
+        v = getattr(args, k, None)
+        if v:
+            cfg[k] = v
+    if args.rndc:
+        cfg['rndc'] = args.rndc.split()
+    os.makedirs(CONF_DIR, exist_ok=True)
+    os.chmod(CONF_DIR, 0o700)
+    st = settings()
+    st['role'] = args.role
+    st['hostname'] = args.hostname
+    if args.ip:
+        st['nameservers'] = st['nameservers'] or []
+    if args.forwarders:
+        st['forwarders'] = [ip_ok(x) for x in args.forwarders.split(',') if x.strip()]
+    if args.port:
+        st['port'] = args.port
+    if args.listen:
+        st['listen'] = args.listen.split(',')
+        st['listen_v6'] = ['none']
+    if args.stats_port:
+        st['stats_port'] = args.stats_port
+    if args.controls:
+        ip, port = args.controls.rsplit(':', 1)
+        st['controls'] = {'ip': ip, 'port': int(port)}
+    if args.pid_file:
+        st['pid_file'] = args.pid_file
+    if args.transfer_source:
+        st['transfer_source'] = args.transfer_source
+    if args.role == 'secondary':
+        if not args.primary_ip or not args.xfer_secret:
+            raise AgentError('Secondary braucht --primary-ip und --xfer-secret (vom Primary)')
+        st['primary'] = {'ip': ip_ok(args.primary_ip), 'port': int(args.primary_port or 53)}
+    else:
+        st['secondaries'] = [{'ip': ip_ok(x.split(':')[0]), 'port': int(x.split(':')[1]) if ':' in x else 53}
+                             for x in (args.secondaries or '').split(',') if x.strip()]
+    # Schlüssel: ns-xfer (Primary ↔ Secondary), leitstand (dynamische Updates/Lesen, nur Primary)
+    xfer = args.xfer_secret or tsig_secret()
+    keys = [f'key "ns-xfer" {{ algorithm hmac-sha256; secret "{xfer}"; }};']
+    leit = None
+    if args.role == 'primary':
+        leit = tsig_secret()
+        keys.append(f'key "leitstand" {{ algorithm hmac-sha256; secret "{leit}"; }};')
+    keyfile = os.path.join(cfg['etc_dir'], 'leitstand', 'keys.conf')
+    os.makedirs(os.path.dirname(keyfile), exist_ok=True)
+    with open(keyfile, 'w', encoding='utf-8') as f:
+        f.write('// Von Leitstand erzeugt – TSIG-Schlüssel (geheim halten)\n' + '\n'.join(keys) + '\n')
+    os.chmod(keyfile, 0o640)
+    try:
+        import grp
+        os.chown(keyfile, 0, grp.getgrnam('bind').gr_gid)
+    except (KeyError, PermissionError, ImportError):
+        pass
+    # BIND-Hauptdateien auf unsere Dateien umstellen (Originale bleiben als .orig erhalten)
+    for name, inc in (('named.conf.options', 'options.conf'), ('named.conf.local', 'zones.conf')):
+        p = os.path.join(cfg['etc_dir'], name)
+        if os.path.exists(p) and not os.path.exists(p + '.orig'):
+            shutil.copy2(p, p + '.orig')
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write(f'// Von Leitstand verwaltet – siehe {os.path.join(cfg["etc_dir"], "leitstand")}\n'
+                    f'include "{os.path.join(cfg["etc_dir"], "leitstand", inc)}";\n')
+    save_json(SETTINGS_FILE, st)
+    apply_config(cfg, st, reload=False)
+    token = new_token(cfg)
+    fp = make_cert(cfg, args.hostname, [args.ip])
+    summary = {
+        'role': args.role, 'hostname': args.hostname, 'ip': args.ip,
+        'agent_url': f'https://{args.ip or args.hostname}:{cfg["port"]}', 'agent_token': token, 'agent_cert_sha256': fp,
+        'tsig_leitstand': {'name': 'leitstand', 'algorithm': 'hmac-sha256', 'secret': leit} if leit else None,
+        'tsig_ns_xfer': {'name': 'ns-xfer', 'algorithm': 'hmac-sha256', 'secret': xfer} if args.role == 'primary' else None,
+    }
+    path = os.path.join(CONF_DIR, 'zugangsdaten.json')
+    save_json(path, summary)
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Leitstand DNS-Agent (BIND9)')
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    i = sub.add_parser('init', help='Erstinstallation')
+    i.add_argument('--role', choices=('primary', 'secondary'), required=True)
+    i.add_argument('--hostname', required=True)
+    i.add_argument('--ip', help='eigene IP (für Zertifikat und Ausgabe)')
+    i.add_argument('--primary-ip')
+    i.add_argument('--primary-port', type=int)
+    i.add_argument('--secondaries', help='Primary: IPs der Secondaries, Komma-getrennt (ip oder ip:port)')
+    i.add_argument('--xfer-secret', help='Secondary: Schlüssel ns-xfer vom Primary')
+    i.add_argument('--forwarders', help='Komma-getrennt, z. B. 192.168.11.91')
+    i.add_argument('--allowed-clients', help='Netze/IPs, die den Agenten aufrufen dürfen (z. B. Leitstand-IP)')
+    i.add_argument('--agent-port', type=int)
+    # nur für Tests/Sonderfälle
+    i.add_argument('--port', type=int)
+    i.add_argument('--listen')
+    i.add_argument('--stats-port', type=int)
+    i.add_argument('--controls')
+    i.add_argument('--pid-file')
+    i.add_argument('--transfer-source')
+    i.add_argument('--etc-dir')
+    i.add_argument('--lib-dir')
+    i.add_argument('--cache-dir')
+    i.add_argument('--named-conf')
+    i.add_argument('--backup-dir')
+    i.add_argument('--rndc')
+    sub.add_parser('render', help='Konfiguration neu erzeugen und prüfen')
+    sub.add_parser('serve', help='HTTPS-API starten')
+    sub.add_parser('token', help='neues API-Token erzeugen')
+    a = ap.parse_args()
+    try:
+        if a.cmd == 'init':
+            init(a)
+        elif a.cmd == 'render':
+            print(json.dumps(apply_config(agent_cfg(), settings(), reload=False), indent=2, ensure_ascii=False))
+        elif a.cmd == 'serve':
+            serve()
+        elif a.cmd == 'token':
+            print(new_token(agent_cfg()))
+    except AgentError as e:
+        print(f'Fehler: {e}', file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()
