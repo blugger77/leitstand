@@ -4,7 +4,7 @@ Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen u
 
 ## Überblick
 
-Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache, **Vollbild** (der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild; im Vollbild schließt **Esc** nur Dialoge und Menüs, **Esc lange gedrückt halten** oder der Knopf beendet das Vollbild – in Chrome/Edge über HTTPS bzw. localhost, andere Browser beenden bei Esc sofort das Vollbild) und Schließen. Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine, Hilfe und Daten.
+Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache, **Vollbild** (der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild; im Vollbild schließt **Esc** nur Dialoge und Menüs, **Esc lange gedrückt halten** oder der Knopf beendet das Vollbild – in Chrome/Edge über HTTPS bzw. localhost, andere Browser beenden bei Esc sofort das Vollbild) und Schließen (nur über das X – Esc schließt den Netzplan nicht). Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine, Hilfe und Daten.
 
 Die Ansichten:
 
@@ -460,4 +460,4 @@ Unter **Daten → Einstellungen → Transparenz** (je Browser): **Startseite aus
 | Enter / Tab / Esc | beim Bearbeiten: speichern + weiter / nächstes Feld / verwerfen |
 | ↑ ↓ ← → | beim Bearbeiten: Zeile darüber/darunter, vorheriges/nächstes Feld (← → am Textanfang bzw. -ende) |
 | Einfg / F2 / Entf | im Baum: anlegen / bearbeiten / löschen |
-| Esc | Menü bzw. Netzplan schließen |
+| Esc | Dialog, Menü bzw. Auswahlliste schließen (der Netzplan selbst schließt nur über das X) |

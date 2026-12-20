@@ -487,7 +487,7 @@ function createView(host, opts) {
           }
         }, label))),
         fsBtn,
-        h('button', { class: 'icon-btn', title: t('Schließen (Esc)'), onclick: () => close() }, svgIcon('close'))),
+        h('button', { class: 'icon-btn', title: t('Schließen'), onclick: () => close() }, svgIcon('close'))),
       h('div', { class: 'ipam-bar' }, toolbar),
       mainNets,
       mainOther));
@@ -5001,9 +5001,7 @@ function createView(host, opts) {
     if (e.key === 'Escape') {
       if (menu) { closeMenu(); return; }
       if (selPop) { closeSelPop(); return; }
-      // im Vollbild schließt Esc nur Dialoge/Menüs – nicht den Netzplan (und damit das Vollbild)
-      if (document.fullscreenElement) return;
-      close();
+      // Esc schließt nur Dialoge, Menüs und Auswahllisten – nie den Netzplan selbst (dafür das X oben rechts)
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); searchInput.focus(); searchInput.select(); return; }

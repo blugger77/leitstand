@@ -4,7 +4,7 @@ The network plan is the IP address management in Leitstand: plan, split and docu
 
 ## Overview
 
-The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language, **full screen** (the network plan remembers the choice and opens in full screen again next time; in full screen **Esc** only closes dialogs and menus, **holding Esc** or the button leaves full screen – in Chrome/Edge via HTTPS or localhost, other browsers leave full screen on Esc right away) and close. Below are the **actions** of the current view plus undo, templates, time machine, help and data.
+The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language, **full screen** (the network plan remembers the choice and opens in full screen again next time; in full screen **Esc** only closes dialogs and menus, **holding Esc** or the button leaves full screen – in Chrome/Edge via HTTPS or localhost, other browsers leave full screen on Esc right away) and close (only via the X – Esc does not close the network plan). Below are the **actions** of the current view plus undo, templates, time machine, help and data.
 
 The views:
 
@@ -454,4 +454,4 @@ Under **Data → Settings → Transparency** (per browser): **hide the start pag
 | Enter / Tab / Esc | while editing: save + next / next field / discard |
 | ↑ ↓ ← → | while editing: row above/below, previous/next field (← → at the start/end of the text) |
 | Ins / F2 / Del | in the tree: create / edit / delete |
-| Esc | close menu or network plan |
+| Esc | Close dialog, menu or selection list (the network plan itself only closes via the X) |
