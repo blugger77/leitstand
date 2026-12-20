@@ -1,5 +1,5 @@
 import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, copyText, weatherIcon, weatherText, setLocalIcons } from './ui.js';
-import { TOOLS } from './tools.js';
+import { TOOLS, generatePassword } from './tools.js';
 import { looksLikeMac, looksLikeNetwork, looksLikeIp } from './nettools.js';
 import { mountClock } from './clock.js';
 
@@ -642,6 +642,7 @@ function renderGrid() {
 
 function groupEl(group, cols) {
   if (group.widget === 'calendar') return calendarGroupEl(group);
+  if (group.widget === 'quick') return quickGroupEl(group);
   const isRow = group.layout === 'row';
   const list = h('div', {
     class: `tile-list${isRow ? ' row' : ''}`,
@@ -662,13 +663,112 @@ function groupEl(group, cols) {
     });
   }
 
-  return h('section', { class: `group glass${isRow ? ' span-all' : ''}`, dataset: { id: group.id } },
+  // Darstellung je Gruppe (sonst wie im Design); optional eingebaut/extern kennzeichnen
+  const style = group.tileStyle || state.settings.tileStyle || 'list';
+  return h('section', { class: `group glass ts-${style}${group.markOrigin ? ' mark-origin' : ''}${isRow ? ' span-all' : ''}`, dataset: { id: group.id } },
     h('div', { class: 'group-head' },
       h('h2', {}, group.name),
       state.edit ? h('div', { class: 'group-actions' },
         h('button', { class: 'icon-btn', title: 'Kachel hinzufügen', onclick: () => openTileForm(null, group.id) }, svgIcon('plus')),
         h('button', { class: 'icon-btn', title: 'Gruppe bearbeiten', onclick: () => openGroupForm(group) }, svgIcon('pencil'))) : null),
     list);
+}
+
+// ---------- Schnell-Eingabe: einfügen, erkennen, passende Aktion ----------
+
+const RE_HOST = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.?$/i;
+function quickKind(raw) {
+  const v = raw.trim();
+  if (!v) return null;
+  if (looksLikeMac(v) && !v.includes('/')) return { kind: 'mac', label: 'MAC-Adresse' };
+  if (looksLikeIp(v)) {
+    const priv = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(v) || /^(f[cd]|fe[89ab])/i.test(v);
+    return { kind: 'ip', label: priv ? 'private IP-Adresse' : (v.includes(':') ? 'öffentliche IPv6-Adresse' : 'öffentliche IPv4-Adresse'), public: !priv };
+  }
+  if (looksLikeNetwork(v)) return { kind: 'net', label: 'Netz / Bereich' };
+  if (RE_HOST.test(v) && /[a-z]/i.test(v)) return { kind: 'host', label: v.includes('.') ? 'Hostname / Domain' : 'Hostname' };
+  return { kind: 'text', label: 'Text' };
+}
+
+function quickGroupEl(group) {
+  const input = h('input', { type: 'text', class: 'quick-input mono', placeholder: 'IP, Netz, MAC oder Hostname einfügen …', spellcheck: false, autocomplete: 'off' });
+  const kindEl = h('span', { class: 'quick-kind muted small' });
+  const actions = h('div', { class: 'quick-actions' });
+  const extra = h('div', { class: 'quick-extra' });
+  const act = (icon, label, run, primary) => ({ icon, label, run, primary });
+
+  const actionsFor = v => {
+    const k = quickKind(v);
+    if (!k) return [];
+    const list = [];
+    if (k.kind === 'ip') {
+      list.push(act('mdi-magnify', 'IP analysieren', () => openTool('ipinfo', null, v)));
+      if (k.public) list.push(act('mdi-lock-open-variant-outline', 'Ports prüfen', () => openTool('ipinfo', null, v, { autoScan: true })));
+      list.push(act('mdi-calculator-variant-outline', 'Subnetz berechnen', () => openTool('subnet', null, v)));
+    }
+    if (k.kind === 'net') list.push(act('mdi-calculator-variant-outline', 'Subnetz berechnen', () => openTool('subnet', null, v)));
+    if (k.kind === 'mac') list.push(act('mdi-expansion-card-variant', 'Hersteller suchen', () => openTool('mac', null, v)));
+    if (k.kind === 'host') list.push(act('mdi-dns-outline', 'Auflösen', () => resolveHost(v)));
+    if (['ip', 'net', 'mac', 'host'].includes(k.kind) && state.me?.ipam) list.push(act('mdi-lan', 'Im Netzplan suchen', () => openTool('ipam', null, v)));
+    if (k.kind === 'host' || k.kind === 'text') list.push(act('mdi-web', 'Im Web suchen', () => {
+      const url = (state.settings.searchUrl || 'https://duckduckgo.com/?q=') + encodeURIComponent(v);
+      window.open(url, '_blank', 'noopener');
+    }));
+    if (list.length) list[0].primary = true;
+    return list;
+  };
+
+  const resolveHost = async name => {
+    extra.replaceChildren(h('span', { class: 'muted small' }, `Löse ${name} auf …`));
+    try {
+      const r = await api('GET', `/api/resolve?name=${encodeURIComponent(name)}`);
+      if (!r.addresses.length) return extra.replaceChildren(h('span', { class: 'muted small' }, `${name}: keine Adresse gefunden`));
+      extra.replaceChildren(h('span', { class: 'muted small' }, `${name} →`), ...r.addresses.map(a => h('button', {
+        class: 'quick-chip mono', title: 'IP analysieren', onclick: () => openTool('ipinfo', null, a)
+      }, a)));
+    } catch (err) { extra.replaceChildren(h('span', { class: 'error-text small' }, err.message)); }
+  };
+
+  let current = [];
+  const paint = () => {
+    const v = input.value.trim();
+    const k = quickKind(v);
+    kindEl.textContent = k ? `erkannt: ${k.label}` : '';
+    current = actionsFor(v);
+    extra.replaceChildren();
+    actions.replaceChildren(...(v ? current : [
+      act('mdi-magnify', 'IP-Analyse', () => openTool('ipinfo')),
+      act('mdi-calculator-variant-outline', 'Subnetz-Rechner', () => openTool('subnet')),
+      act('mdi-expansion-card-variant', 'MAC-Hersteller', () => openTool('mac')),
+      ...(state.me?.ipam ? [act('mdi-lan', 'Netzplan', () => openTool('ipam'))] : [])
+    ]).map(a => h('button', { class: `quick-btn${a.primary ? ' primary' : ''}`, onclick: a.run },
+      iconEl(a.icon, a.label, 'xs'), a.label, a.primary ? h('span', { class: 'quick-enter' }, '↵') : null)));
+  };
+  input.addEventListener('input', paint);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && current[0]) { e.preventDefault(); current[0].run(); }
+    if (e.key === 'Escape') { input.value = ''; paint(); }
+  });
+  input.addEventListener('paste', () => setTimeout(paint, 0));
+
+  // Passwort immer griffbereit
+  const pw = h('span', { class: 'mono quick-pw' });
+  const newPw = () => { pw.textContent = generatePassword(20, { upper: true, lower: true, digits: true, symbols: true, noSimilar: true }).value; };
+  newPw();
+  const pwRow = h('div', { class: 'quick-pw-row' },
+    h('span', { class: 'muted small' }, 'Passwort'), pw,
+    h('button', { class: 'icon-btn', title: 'Kopieren', onclick: async () => { await copyText(pw.textContent); toast('Passwort kopiert'); newPw(); } }, svgIcon('copy')),
+    h('button', { class: 'icon-btn', title: 'Neues Passwort', onclick: newPw }, svgIcon('refresh')),
+    h('button', { class: 'btn small-btn', onclick: () => openTool('password') }, 'Mehr …'));
+
+  paint();
+  return h('section', { class: 'group glass span-all quick-group', dataset: { id: group.id } },
+    h('div', { class: 'group-head' },
+      h('h2', {}, group.name),
+      state.edit ? h('div', { class: 'group-actions' },
+        h('button', { class: 'icon-btn', title: 'Gruppe bearbeiten', onclick: () => openGroupForm(group) }, svgIcon('pencil'))) : null),
+    h('div', { class: 'quick-row' }, svgIcon('search'), input, kindEl),
+    actions, extra, pwRow);
 }
 
 // ---------- Kalender (aus Home Assistant) ----------
@@ -816,7 +916,7 @@ function tileEl(t) {
     h('div', { class: 'tile-main' },
       iconEl(t.icon || tool?.icon, t.name, compact ? 'sm' : 'md'),
       h('div', { class: 'tile-text' },
-        h('div', { class: 'tile-name' }, t.name),
+        h('div', { class: 'tile-name' }, t.name, t.kind !== 'tool' && t.url ? h('span', { class: 'ext-mark', 'aria-hidden': 'true' }, '↗') : null),
         t.description && !compact ? h('div', { class: 'tile-desc' }, t.description) : null),
       t.monitor !== 'none' ? h('span', { class: 'dot', dataset: { state: 'unknown' } }) : null,
       state.edit && t.legacyType && !t.integration ? h('span', { class: 'badge', title: 'Widget aus GetHomepage übernommen – Integration noch nicht zugeordnet' }, t.legacyType) : null),
@@ -876,10 +976,10 @@ function paintLive() {
 function alignTiles() {
   const grid = document.getElementById('grid');
   const mode = state.settings.tileAlign || 'free';
-  const lists = [...grid.querySelectorAll('.group > .tile-list:not(.row)')];
+  const lists = [...grid.querySelectorAll('.group:not(.ts-icons) > .tile-list:not(.row)')];
   const tilesOf = l => [...l.children].filter(el => el.classList.contains('tile'));
   lists.forEach(l => tilesOf(l).forEach(t => { t.style.minHeight = ''; }));
-  if (mode === 'free' || state.settings.tileStyle === 'icons' || window.innerWidth < 700) return;
+  if (mode === 'free' || window.innerWidth < 700) return;
   const set = (tiles, hgt) => tiles.forEach(t => { t.style.minHeight = `${hgt}px`; });
   if (mode === 'uniform') {
     for (const kind of ['bookmark', 'other']) {
@@ -1037,7 +1137,7 @@ function initSearch() {
 
 // ---------- Tools ----------
 
-function openTool(id, title, arg) {
+function openTool(id, title, arg, extra = {}) {
   const tool = TOOLS[id];
   if (!tool) return toast('Tool nicht gefunden', 'error');
   if (tool.login && !state.loggedIn) return showLogin(true, () => openTool(id, title, arg));
@@ -1046,7 +1146,7 @@ function openTool(id, title, arg) {
   if (id === 'ipam') return openNetPlan(arg);
   const body = h('div', { class: 'tool' });
   openModal({ title: title || tool.name, body, wide: tool.wide });
-  tool.render(body, { arg, loggedIn: state.loggedIn, canEdit: canEdit(), ownIp: ipInfo?.wan || null, login: () => showLogin(true) });
+  tool.render(body, { arg, loggedIn: state.loggedIn, canEdit: canEdit(), ownIp: ipInfo?.wan || null, login: () => showLogin(true), ...extra });
 }
 
 // Netzplan (IPAM) ist ein eigenständiges Modul (public/ipam/) und wird erst bei Bedarf geladen.
@@ -1380,7 +1480,12 @@ const CAL_PALETTE = ['#8ea3c0', '#93ab9b', '#bfa98a', '#b8959a', '#a59cc0', '#7f
 async function openGroupForm(group) {
   const name = textInput(group?.name, { placeholder: 'z. B. Netzwerk' });
   const tabSel = selectInput(state.tabs.map(t => [String(t.id), t.name]), String(state.tabId));
-  const content = selectInput([['', 'Kacheln'], ['calendar', 'Kalender (Home Assistant)']], group?.widget || '');
+  const content = selectInput([['', 'Kacheln'], ['quick', 'Schnell-Eingabe (Werkzeuge)'], ['calendar', 'Kalender (Home Assistant)']], group?.widget || '');
+  const styleNames = { list: 'Liste', cards: 'Karten', icons: 'Nur Symbole' };
+  const tileStyle = selectInput([['', `Wie im Design (${styleNames[state.settings.tileStyle] || 'Liste'})`], ['list', 'Liste'], ['cards', 'Karten'], ['icons', 'Nur Symbole (Raster)']], group?.tileStyle || '');
+  const styleField = field('Darstellung der Kacheln', tileStyle, 'Nur für diese Gruppe – z. B. Werkzeuge als Symbol-Raster, Dienste als Liste.');
+  const markOrigin = checkInput('Eingebaute Tools und externe Links unterscheiden', group?.markOrigin);
+  const markField = h('div', { class: 'field' }, markOrigin.el, h('div', { class: 'help' }, 'Eingebaute Tools mit gefüllter Fläche, externe Links mit Rahmen und ↗.'));
   const layout = selectInput([['column', 'Liste (untereinander)'], ['row', 'Zeile (volle Breite)']], group?.layout || 'column');
   const cols = selectInput([2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} Spalten`]), String(group?.columns || 4));
   const layoutField = field('Darstellung', layout);
@@ -1422,9 +1527,13 @@ async function openGroupForm(group) {
   let calendarsLoaded = false;
   const sync = () => {
     const isCal = content.value === 'calendar';
+    const isWidget = !!content.value;
     calBox.style.display = isCal ? '' : 'none';
-    layoutField.style.display = isCal ? 'none' : '';
-    colsField.style.display = !isCal && layout.value === 'row' ? '' : 'none';
+    layoutField.style.display = isWidget ? 'none' : '';
+    styleField.style.display = isWidget ? 'none' : '';
+    markField.style.display = isWidget ? 'none' : '';
+    colsField.style.display = !isWidget && layout.value === 'row' ? '' : 'none';
+    if (content.value === 'quick' && !name.value) name.value = 'Schnell-Eingabe';
     if (isCal && !calendarsLoaded) { calendarsLoaded = true; loadCalendars(); }
     if (isCal && !name.value) name.value = 'Kalender';
   };
@@ -1439,8 +1548,10 @@ async function openGroupForm(group) {
         layout: layout.value,
         columns: Number(cols.value),
         tabId: Number(tabSel.value),
-        widget: isCal ? 'calendar' : null,
-        widgetConfig: isCal ? { days: Number(daysSel.value), calendars: [...picks.values()] } : null
+        widget: content.value || null,
+        widgetConfig: isCal ? { days: Number(daysSel.value), calendars: [...picks.values()] } : null,
+        tileStyle: tileStyle.value,
+        markOrigin: markOrigin.input.checked
       };
       if (group) await api('PUT', `/api/groups/${group.id}`, body);
       else await api('POST', '/api/groups', body);
@@ -1450,7 +1561,7 @@ async function openGroupForm(group) {
     } catch (err) { toast(err.message, 'error'); }
   };
   const remove = async () => {
-    const what = group.widget === 'calendar' ? `Kalender „${group.name}“` : `Gruppe „${group.name}“ mit allen Kacheln`;
+    const what = group.widget === 'calendar' ? `Kalender „${group.name}“` : group.widget === 'quick' ? `Schnell-Eingabe „${group.name}“` : `Gruppe „${group.name}“ mit allen Kacheln`;
     if (!await confirmDialog({ message: `${what} löschen?` })) return;
     await api('DELETE', `/api/groups/${group.id}`);
     modal.close();
@@ -1458,7 +1569,7 @@ async function openGroupForm(group) {
   };
   const modal = openModal({
     title: group ? 'Gruppe bearbeiten' : 'Neue Gruppe',
-    body: [field('Name', name), field('Tab', tabSel), field('Inhalt', content), layoutField, colsField, calBox],
+    body: [field('Name', name), field('Tab', tabSel), field('Inhalt', content), layoutField, colsField, styleField, markField, calBox],
     footer: [
       group ? h('button', { class: 'btn danger left', onclick: remove }, svgIcon('trash'), 'Löschen') : null,
       h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),

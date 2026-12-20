@@ -58,7 +58,7 @@ ipam = createIpamModule({
   // Hersteller zu einer MAC (OUI-Liste des Leitstands)
   macVendor: hex => oui.describe(hex)
 });
-const WIDGETS = ['calendar'];
+const WIDGETS = ['calendar', 'quick'];
 const CAL_COLORS = /^#[0-9a-f]{6}$/i;
 const TOOLS = ['password', 'subnet', 'mac', 'ipinfo', 'ipam', 'familycal'];
 const KINDS = ['service', 'bookmark', 'tool'];
@@ -167,6 +167,8 @@ function loadBoard(req) {
       columns: g.columns,
       widget: g.widget,
       widgetConfig: parseJson(g.widget_config),
+      tileStyle: g.tile_style || '',
+      markOrigin: !!g.mark_origin,
       tiles: tiles.filter(t => t.group_id === g.id && tileVisible(t, req)).map(publicTile)
     }))
   }));
@@ -306,6 +308,17 @@ app.get('/api/myip', requireView, async (req, res) => res.json(await ipTools.myI
 app.get('/api/ipinfo', requireView, async (req, res) => {
   try { res.json(await ipTools.analyze(String(req.query.ip || ''))); } catch (err) { fail(res, 400, err.message); }
 });
+// Hostname auflösen (Schnell-Eingabe): A und AAAA über den Resolver des Servers
+app.get('/api/resolve', requireView, async (req, res) => {
+  const name = String(req.query.name || '').trim().replace(/\.$/, '');
+  if (!/^(?=.{1,253}$)[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*$/i.test(name)) return fail(res, 400, 'Ungültiger Name');
+  const { promises: dnsp } = await import('node:dns');
+  const tries = await Promise.allSettled([dnsp.resolve4(name), dnsp.resolve6(name), dnsp.lookup(name, { all: true })]);
+  const addrs = new Set();
+  for (const t of tries) if (t.status === 'fulfilled') for (const a of t.value) addrs.add(typeof a === 'string' ? a : a.address);
+  res.json({ name, addresses: [...addrs] });
+});
+
 // Live-Portscan von außen: nur angemeldet ab Redakteur (verbraucht ein Tageskontingent beim Anbieter)
 app.get('/api/portscan', requireEditor, async (req, res) => {
   const ports = String(req.query.ports || '').split(',').filter(Boolean).slice(0, 40);
@@ -673,7 +686,9 @@ function groupValues(b) {
     layout: widget ? 'row' : (b?.layout === 'row' ? 'row' : 'column'),
     columns: int(b?.columns, 4, 1, 8),
     widget,
-    widget_config: widgetConfig ? JSON.stringify(widgetConfig) : null
+    widget_config: widgetConfig ? JSON.stringify(widgetConfig) : null,
+    tile_style: ['list', 'cards', 'icons'].includes(b?.tileStyle) ? b.tileStyle : '',
+    mark_origin: b?.markOrigin ? 1 : 0
   };
 }
 
@@ -682,8 +697,8 @@ app.post('/api/groups', requireEditor, (req, res) => {
   const tabId = int(req.body?.tabId, 0, 0, 1e9);
   if (!v.name) return fail(res, 400, 'Name fehlt');
   if (!db.prepare('SELECT id FROM tabs WHERE id = ?').get(tabId)) return fail(res, 400, 'Tab nicht gefunden');
-  const id = db.prepare('INSERT INTO groups (tab_id, name, sort, layout, columns, widget, widget_config) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(tabId, v.name, nextSort('groups', 'tab_id', tabId), v.layout, v.columns, v.widget, v.widget_config).lastInsertRowid;
+  const id = db.prepare('INSERT INTO groups (tab_id, name, sort, layout, columns, widget, widget_config, tile_style, mark_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(tabId, v.name, nextSort('groups', 'tab_id', tabId), v.layout, v.columns, v.widget, v.widget_config, v.tile_style, v.mark_origin).lastInsertRowid;
   res.json({ id: Number(id) });
 });
 
@@ -700,8 +715,8 @@ app.put('/api/groups/:id', requireEditor, (req, res) => {
     tabId = wantedTab;
     sort = nextSort('groups', 'tab_id', wantedTab);
   }
-  db.prepare('UPDATE groups SET name = ?, layout = ?, columns = ?, tab_id = ?, sort = ?, widget = ?, widget_config = ? WHERE id = ?')
-    .run(v.name, v.layout, v.columns, tabId, sort, v.widget, v.widget_config, id);
+  db.prepare('UPDATE groups SET name = ?, layout = ?, columns = ?, tab_id = ?, sort = ?, widget = ?, widget_config = ?, tile_style = ?, mark_origin = ? WHERE id = ?')
+    .run(v.name, v.layout, v.columns, tabId, sort, v.widget, v.widget_config, v.tile_style, v.mark_origin, id);
   calendarCache.clear();
   res.json({ ok: true });
 });

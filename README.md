@@ -122,6 +122,12 @@ Ohne `data/secret.key` lassen sich gespeicherte API-Keys nicht mehr entschlüsse
   und – wo es eine passende Integration gibt – samt Zugangsdaten automatisch übernommen.
   Für frühere Importe: Import → „Gemerkte Widgets übernehmen“. Werte mit `{{HOMEPAGE_VAR_…}}` müssen in der Kachel eingetragen werden.
 - **Home Assistant**: Bearbeitungsleiste → „Home Assistant“ → Adresse und Long-Lived Access Token (verschlüsselt gespeichert).
+- **Schnell-Eingabe**: Gruppe anlegen → Inhalt „Schnell-Eingabe (Werkzeuge)“. Großes Eingabefeld über die volle Breite:
+  IP, Netz, MAC oder Hostname einfügen → Leitstand erkennt die Art und bietet passende Aktionen an
+  (IP analysieren, Ports prüfen, Subnetz, Hersteller, Auflösen, im Netzplan suchen, Websuche); Enter = erste Aktion.
+  Darunter ein frisches Passwort zum Kopieren.
+- **Gruppe bearbeiten** → „Darstellung der Kacheln“ (wie im Design / Liste / Karten / nur Symbole) gilt nur für diese Gruppe;
+  „Eingebaute Tools und externe Links unterscheiden“: Tools mit gefüllter Fläche, externe Links mit Rahmen und ↗.
 - **Kalender**: Gruppe anlegen → Inhalt „Kalender (Home Assistant)“ → Kalender auswählen und Farben vergeben.
   Beginnt links immer mit heute (rückt um Mitternacht weiter), zeigt eine oder zwei Wochen; Wochenende getönt.
 - **Suche**: einfach lostippen, Pfeiltasten und Enter. Ohne Treffer → Websuche.

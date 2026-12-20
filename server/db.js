@@ -123,6 +123,9 @@ function migrate(db) {
   };
   addColumn('groups', 'widget', 'TEXT');
   addColumn('groups', 'widget_config', 'TEXT');
+  // Darstellung der Kacheln je Gruppe ('' = wie im Design) und Kennzeichnung eingebaut/extern
+  addColumn('groups', 'tile_style', "TEXT NOT NULL DEFAULT ''");
+  addColumn('groups', 'mark_origin', 'INTEGER NOT NULL DEFAULT 0');
   // Sichtbarkeit je Kachel: JSON-Liste von Gruppen-IDs der Benutzerverwaltung (leer = alle)
   addColumn('tiles', 'visible_groups', "TEXT NOT NULL DEFAULT ''");
   // Zusatzlinks je Kachel: JSON-Liste [{ name, url, icon, monitor }]

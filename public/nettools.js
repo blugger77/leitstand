@@ -661,7 +661,7 @@ function renderIpInfo(root, ctx = {}) {
     if (r.public && scanIp !== r.ip) {
       scanIp = r.ip;
       // eigene WAN-IP: gleich prüfen, sonst auf Knopfdruck
-      if (ctx.canEdit && ctx.ownIp && ctx.ownIp === r.ip) runScan(false); else paintScan('idle');
+      if (ctx.canEdit && (ctx.autoScan || (ctx.ownIp && ctx.ownIp === r.ip))) runScan(false); else paintScan('idle');
     }
     const ext = [
       ['bgp.he.net', `https://bgp.he.net/ip/${r.ip}`], ['AbuseIPDB', `https://www.abuseipdb.com/check/${r.ip}`],

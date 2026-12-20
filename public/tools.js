@@ -22,7 +22,7 @@ function randomInt(max) {
   return buf[0] % max;
 }
 
-function generatePassword(length, options) {
+export function generatePassword(length, options) {
   const pools = Object.keys(SETS)
     .filter(k => options[k])
     .map(k => (options.noSimilar ? SETS[k].replace(SIMILAR, '') : SETS[k]));

@@ -177,7 +177,9 @@ const PATHS = {
   key: 'M14 10a4 4 0 1 0-4 4l1.5 1.5H13v2h2v2h3v-3l-4-4.5z',
   shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
-  unlock: 'M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 6.6-1.6'
+  unlock: 'M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 6.6-1.6',
+  copy: 'M9 9h10v11H9zM5 15V4h10',
+  refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7'
 };
 
 export function svgIcon(name) {
