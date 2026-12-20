@@ -1936,5 +1936,7 @@ export default {
   'Spalten zu auf-/zuklappbaren Gruppen zusammenfassen': 'Combine columns into collapsible groups',
   'Gruppen …': 'Groups …',
   'Von Hand gezogene Spaltenbreiten vergessen': 'Forget manually dragged column widths',
-  'Breiten automatisch': 'Automatic widths'
+  'Breiten automatisch': 'Automatic widths',
+  'Suchen …': 'Search …',
+  '{0} von {1} – Suche eingrenzen': '{0} of {1} – narrow the search'
 };

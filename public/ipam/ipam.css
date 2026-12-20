@@ -1215,3 +1215,22 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .grp-card-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
 .grp-card-head .grp-name { flex: 1; }
 .grp-cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px 12px; }
+
+/* Auswahlfeld mit Live-Suche */
+.sel-pop { position: fixed; z-index: 10000; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px;
+  border: 1px solid var(--line, rgba(255,255,255,0.12)); background: var(--ipam-solid, #151920); box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55); font-size: 13px; }
+.sel-pop-q { width: 100%; box-sizing: border-box; padding: 6px 9px; border-radius: 7px; border: 1px solid var(--line, rgba(255,255,255,0.12)); background: rgba(255, 255, 255, 0.05); color: inherit; font: inherit; }
+.sel-pop-q:focus { outline: none; border-color: color-mix(in srgb, var(--accent, #8fb3d9) 60%, transparent); }
+.sel-pop-list { max-height: 300px; overflow-y: auto; }
+.sel-pop-item { padding: 5px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sel-pop-item.active { background: color-mix(in srgb, var(--accent, #8fb3d9) 18%, transparent); }
+.sel-pop-item.cur { font-weight: 600; }
+.sel-pop-info:empty { display: none; }
+.sel-pop-info { padding: 0 4px; }
+
+/* feine Trennlinien zwischen den Spaltenköpfen (Titel- und Filterzeile) */
+.ipam-table thead tr.head-row > th:not(:last-child),
+.ipam-table thead tr.col-filter-row > th:not(:last-child) { box-shadow: inset -1px 0 0 var(--line, rgba(255, 255, 255, 0.1)); }
+.ipam-table thead tr.head-row > th.pick, .ipam-table thead tr.col-filter-row > th.pick { box-shadow: none; }
+.ipam-table thead tr.grp-row > th.grp-head { box-shadow: inset -1px 0 0 var(--line, rgba(255, 255, 255, 0.1)), inset 1px 0 0 var(--line, rgba(255, 255, 255, 0.1)); }
+.ipam-table th .col-rs::after { left: 4px; }

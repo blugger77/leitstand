@@ -968,7 +968,7 @@ function createView(host, opts) {
   }
   // Auswahl-Element (Dialoge, Tabelle); onPick bekommt den Request-Teil
   function locSelect(item, onPick, { lazy = false, options = locOptions(item) } = {}) {
-    const s = (lazy ? lazySelect : selectEl)(options, locValue(item));
+    const s = lazy ? lazySelect(options, locValue(item)) : searchableSelect(selectEl(options, locValue(item)));
     let last = s.value;
     s.addEventListener('change', () => {
       if (s.value === 'multi' || s.value.startsWith('multi:')) {
@@ -1025,7 +1025,7 @@ function createView(host, opts) {
     return tags.length ? h('span', { class: 'tree-tags' }, tags) : null;
   }
 
-  const refSelect = (node, key, holder = holderOf(node)) => selectEl([['', node.kind === 'net' ? inheritText(node, key) : t('keine')], ...refOptions(key, holder)], String(node[key] ?? ''));
+  const refSelect = (node, key, holder = holderOf(node)) => searchableSelect(selectEl([['', node.kind === 'net' ? inheritText(node, key) : t('keine')], ...refOptions(key, holder)], String(node[key] ?? '')));
 
   // Auswahl direkt in der Tabellenzeile – ohne eigenen Wert wird der geerbte blass angezeigt
   function refCell(n, key) {
@@ -1050,7 +1050,7 @@ function createView(host, opts) {
     .map(z => [String(z.id), `${z.level ? `${z.name} (${z.level})` : z.name}${z.tenant_id && !tenantView ? ` · ${tenantNameOf(z.tenant_id)}` : ''}`]);
   const zoneDot = z => h('span', { class: 'zone-dot', style: { background: z?.color || 'var(--muted)' } });
   function zoneSelect(n, holder = holderOf(n)) {
-    return selectEl([['', t('keine Zone')], ...zoneOptions(holder)], String(n?.zone_id ?? ''));
+    return searchableSelect(selectEl([['', t('keine Zone')], ...zoneOptions(holder)], String(n?.zone_id ?? '')));
   }
   function zoneCell(n) {
     const z = zoneOf(n.zone_id);
@@ -1168,7 +1168,7 @@ function createView(host, opts) {
   const getRegistryUI = () => registryUI || (registryUI = createRegistryUI({
     h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText,
     API, REG_STATUS, REG_STATUS_CLASS,
-    model: () => model, netIndex: () => netIndex(), chipLimit, NET_STATUS, locFull, act, reload, gridTable, editCell, statusCell, footer, field, input, selectEl, lazySelect, menuAt, showMenu, goToNet,
+    model: () => model, searchableSelect, netIndex: () => netIndex(), chipLimit, NET_STATUS, locFull, act, reload, gridTable, editCell, statusCell, footer, field, input, selectEl, lazySelect, menuAt, showMenu, goToNet,
     customizeColumns: kind => customizeColumns(kind), inherited, effLocation, goToSpace, refName, refOptions, locText, fromLabel, zoneDot, setMode: m => setMode(m),
     visibleTenant, viewTenantId, tenantOptions, tenantNameOf, fits, tenantCell: (item, kind) => tenantCell(item, kind), spaceVisible: sp => spaceVisible(sp),
     templateSpaceIds: () => new Set(model.spaces.filter(sp => sp.is_template).map(sp => sp.id)),
@@ -1854,7 +1854,7 @@ function createView(host, opts) {
       const c = common(field);
       const opts = [...(c.same ? [] : [[KEEP, MIXED]]), ...options];
       if (c.same && c.value && !opts.some(([v]) => v === c.value)) opts.push([c.value, showValue(kind, field, c.value)]);
-      const sel = selectEl(opts, c.same ? c.value : KEEP);
+      const sel = searchableSelect(selectEl(opts, c.same ? c.value : KEEP));
       sel.classList.toggle('mixed', !c.same);
       sel.dataset.initial = c.same ? c.value : KEEP;
       sel.addEventListener('change', () => sel.classList.toggle('dirty', sel.value !== sel.dataset.initial));
@@ -2224,6 +2224,8 @@ function createView(host, opts) {
     writeJson(MANUALW_KEY, all);
   }
   let resizing = false;
+  // zuletzt angezeigte Breiten je Tabelle (damit beim Ziehen nichts springt)
+  const seenWidths = {};
   // Griff am rechten Rand des Spaltenkopfs: ziehen = Breite, Doppelklick = wieder automatisch
   function resizeHandle(kind, c) {
     return h('span', {
@@ -2242,8 +2244,14 @@ function createView(host, opts) {
         // alle Spalten auf ihre aktuelle Breite festhalten, damit nur die gezogene sich ändert
         const heads = [...th.parentElement.children];
         const cs = [...(table.querySelector('colgroup')?.children || [])];
-        heads.forEach((x, i) => { if (cs[i]) cs[i].style.width = `${x.getBoundingClientRect().width}px`; x.style.minWidth = ''; });
-        table.style.width = `${heads.reduce((sum, x) => sum + x.getBoundingClientRect().width, 0)}px`;
+        // aktuelle Breiten messen, dann auf festes Layout umschalten – so bewegt sich nur der gezogene Rand
+        const widths = heads.map(x => x.getBoundingClientRect().width);
+        heads.forEach((x, i) => { if (cs[i]) cs[i].style.width = `${widths[i]}px`; x.style.minWidth = ''; });
+        table.style.width = `${widths.reduce((sum, x) => sum + x, 0)}px`;
+        table.classList.add('manual');
+        // Breiten der übrigen Spalten merken, damit sie nach dem Loslassen genau so bleiben
+        const keep = {};
+        heads.forEach((x, i) => { const id = x.dataset.col; if (id) keep[id] = widths[i]; });
         const baseTable = table.getBoundingClientRect().width;
         resizing = true;
         document.body.classList.add('col-resizing');
@@ -2257,6 +2265,7 @@ function createView(host, opts) {
           document.removeEventListener('pointermove', move);
           document.removeEventListener('pointerup', up);
           document.body.classList.remove('col-resizing');
+          seenWidths[kind] = { ...(seenWidths[kind] || {}), ...keep };
           setManualWidth(kind, c.col, w);
           setTimeout(() => { resizing = false; render(); });
         };
@@ -2494,14 +2503,9 @@ function createView(host, opts) {
       // Von Hand gesetzte Breiten: alle Spalten fest, übriger Platz nur für die automatischen Spalten
       let fixW = null;
       if (!lockW && vcols.some(c => manual[c.col])) {
-        const base = Object.fromEntries(vcols.map(c => [c.col, manual[c.col] || remembered[c.col] || (c.stub ? 150 : 110)]));
-        const autoCols = vcols.filter(c => !manual[c.col] && !c.stub);
-        const sum = vcols.reduce((n, c) => n + base[c.col], 40);
-        if (avail > 0 && sum < avail && autoCols.length) {
-          const autoSum = autoCols.reduce((n, c) => n + base[c.col], 0);
-          for (const c of autoCols) base[c.col] = Math.floor(base[c.col] + (avail - sum) * (base[c.col] / autoSum));
-        }
-        fixW = base;
+        // übrige Spalten so breit wie zuletzt angezeigt (sonst gemerkt) – nichts umverteilen, damit nichts springt
+        const seen = seenWidths[kind] || {};
+        fixW = Object.fromEntries(vcols.map(c => [c.col, manual[c.col] || seen[c.col] || view.widths?.[c.col] || remembered[c.col] || (c.stub ? 150 : 110)]));
       }
       const sorted = view.sort && vcols.some(c => c.col === view.sort.col);
       let rows;
@@ -2571,6 +2575,7 @@ function createView(host, opts) {
               style: lockW ? { width: `${lockW[c.col] || 80}px` } : fixW ? { width: `${fixW[c.col]}px` } : manual[c.col] ? { width: `${manual[c.col]}px` } : c.stub ? { width: '150px' } : (c.col === 'net' && kind === 'nets') || (c.col === 'addr' && kind === 'addresses') ? { width: addrWidth(fullList, kind, extraRows) } : {}
             }))),
             h('thead', {}, groups.length ? groupHeadRow(kind, vcols) : null, h('tr', { class: 'head-row' }, h('th', { class: 'pick' }, allBox), vcols.map(c => h('th', {
+              dataset: { col: c.col },
               class: `${c.cls || ''} movable sortable${view.sort?.col === c.col ? ' sorted' : ''}${c.stub ? ' grp-stub-head' : ''}${c.group ? ' in-group' : ''}${manual[c.col] ? ' manual-w' : ''}`, draggable: 'true',
               style: !lockW && !fixW && keepW?.[c.col] ? { minWidth: `${keepW[c.col]}px` } : {},
               title: c.stub ? t('Zugeklappte Gruppe „{0}“: {1} – Rechtsklick für Gruppen und Breiten', c.head, c.group.cols.map(id => cols.find(x => x.col === id)?.head).filter(Boolean).join(', '))
@@ -3391,6 +3396,99 @@ function createView(host, opts) {
     s.value = value;
     return s;
   }
+  // Lange Auswahllisten (Standorte, Zonen, VLAN-Gruppen …): statt der nativen Liste ein Aufklappfeld mit Live-Suche.
+  // Das <select> bleibt das eigentliche Feld – gewählt wird über value + change, bestehende Handler greifen weiter.
+  const SEARCH_MIN = 10;
+  let selPop = null;
+  function closeSelPop() { selPop?.close(); }
+  function searchableSelect(s, getOptions = () => [...s.options].map(o => [o.value, o.textContent])) {
+    const open = (initial = '') => {
+      closeSelPop();
+      const opts = getOptions();
+      const r = s.getBoundingClientRect();
+      const q = h('input', { type: 'search', class: 'sel-pop-q', placeholder: t('Suchen …'), value: initial, spellcheck: false, autocomplete: 'off' });
+      const list = h('div', { class: 'sel-pop-list', role: 'listbox' });
+      const info = h('div', { class: 'sel-pop-info muted small' });
+      const pop = h('div', { class: 'sel-pop' }, q, list, info);
+      let shown = [];
+      let active = 0;
+      const pick = v => {
+        close();
+        s.fill?.();
+        if (![...s.options].some(o => o.value === v)) s.append(h('option', { value: v }, opts.find(o => o[0] === v)?.[1] || v));
+        if (s.value !== v) { s.value = v; s.dispatchEvent(new Event('change', { bubbles: true })); }
+        s.focus({ preventScroll: true });
+      };
+      const paintActive = () => {
+        [...list.children].forEach((el, i) => el.classList.toggle('active', i === active));
+        list.children[active]?.scrollIntoView({ block: 'nearest' });
+      };
+      const paint = () => {
+        const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const hits = opts.filter(([, l]) => { const x = String(l).toLowerCase(); return words.every(w => x.includes(w)); });
+        shown = hits.slice(0, 400);
+        const cur = s.value;
+        active = Math.max(0, words.length ? 0 : shown.findIndex(o => o[0] === cur));
+        list.replaceChildren(...shown.map(([v, l], i) => h('div', {
+          class: `sel-pop-item${v === cur ? ' cur' : ''}`, role: 'option',
+          onmousedown: e => e.preventDefault(), onclick: () => pick(v), onmousemove: () => { if (active !== i) { active = i; paintActive(); } }
+        }, l)));
+        info.textContent = hits.length > shown.length ? t('{0} von {1} – Suche eingrenzen', shown.length, hits.length) : !hits.length ? t('Keine Treffer.') : '';
+        paintActive();
+      };
+      q.addEventListener('input', paint);
+      q.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(shown.length - 1, active + 1); paintActive(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); paintActive(); }
+        else if (e.key === 'PageDown') { e.preventDefault(); active = Math.min(shown.length - 1, active + 10); paintActive(); }
+        else if (e.key === 'PageUp') { e.preventDefault(); active = Math.max(0, active - 10); paintActive(); }
+        else if (e.key === 'Enter') { e.preventDefault(); if (shown[active]) pick(shown[active][0]); }
+        else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); close(); s.focus({ preventScroll: true }); }
+      });
+      const outside = e => { if (!pop.contains(e.target) && e.target !== s) close(); };
+      const onScroll = e => { if (!pop.contains(e.target)) close(); };
+      function close() {
+        pop.remove();
+        document.removeEventListener('pointerdown', outside, true);
+        window.removeEventListener('scroll', onScroll, true);
+        window.removeEventListener('resize', close);
+        if (selPop?.pop === pop) selPop = null;
+      }
+      selPop = { pop, close };
+      document.body.append(pop);
+      // unter dem Feld, bei zu wenig Platz darüber; mindestens so breit wie das Feld
+      const w = Math.max(r.width, 260);
+      const left = Math.min(r.left, window.innerWidth - w - 8);
+      const below = window.innerHeight - r.bottom;
+      Object.assign(pop.style, { left: `${Math.max(8, left)}px`, width: `${w}px` });
+      if (below < 300 && r.top > below) pop.style.bottom = `${window.innerHeight - r.top + 4}px`; else pop.style.top = `${r.bottom + 4}px`;
+      paint();
+      q.focus();
+      if (initial) q.setSelectionRange(initial.length, initial.length);
+      setTimeout(() => {
+        document.addEventListener('pointerdown', outside, true);
+        window.addEventListener('scroll', onScroll, true);
+        window.addEventListener('resize', close);
+      });
+    };
+    const many = () => getOptions().length >= SEARCH_MIN;
+    s.addEventListener('mousedown', e => {
+      if (e.button !== 0 || s.disabled || !many()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (selPop && document.body.contains(selPop.pop)) { closeSelPop(); return; }
+      s.focus({ preventScroll: true });
+      open();
+    });
+    s.addEventListener('keydown', e => {
+      if (s.disabled || !many()) return;
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'F4' || (e.altKey && e.key === 'ArrowDown')) { e.preventDefault(); open(); }
+      else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); open(e.key); }
+    });
+    s.dataset.searchable = '1';
+    return s;
+  }
+
   // Auswahl in Tabellenzeilen: zunächst nur der aktuelle Eintrag, die übrigen erst beim Anklicken/Fokus.
   // (Hunderte Standorte × viele Zeilen wären sonst zehntausende <option>-Elemente bei jedem Klick.)
   function lazySelect(options, value) {
@@ -3406,7 +3504,10 @@ function createView(host, opts) {
       s.replaceChildren(...options.map(([a, l]) => h('option', { value: a }, l)));
       s.value = keep;
     };
-    for (const ev of ['mousedown', 'focus', 'keydown', 'touchstart']) s.addEventListener(ev, s.fill, { passive: true });
+    for (const ev of ['focus', 'touchstart']) s.addEventListener(ev, s.fill, { passive: true });
+    // lange Listen: Aufklappfeld mit Suche (füllt die Optionen erst beim Auswählen)
+    if (options.length >= SEARCH_MIN) searchableSelect(s, () => options);
+    else for (const ev of ['mousedown', 'keydown']) s.addEventListener(ev, s.fill, { passive: true });
     return s;
   }
   const statusSeg = (value, labels = NET_STATUS) => {
@@ -3502,7 +3603,7 @@ function createView(host, opts) {
     const split = h('input', { type: 'checkbox', checked: !!space?.split_private });
     // Auswahlfelder zeigen nur gemeinsame Einträge und die des gewählten Mandanten
     const KEYS = ['vlan_group_id', 'asn_id', 'ad_site_id', 'location_id', 'vrf_id'];
-    const refs = Object.fromEntries(KEYS.map(k => [k, selectEl([], '')]));
+    const refs = Object.fromEntries(KEYS.map(k => [k, searchableSelect(selectEl([], ''))]));
     const fill = () => {
       const holder = tenantSel.value ? Number(tenantSel.value) : null;
       for (const k of KEYS) {
@@ -3694,7 +3795,7 @@ function createView(host, opts) {
     const cStep = input('', { type: 'number', min: 0, max: 1000, placeholder: t('z. B. 10') });
     const cVname = input(pa.vlan_name || '', { placeholder: t('z. B. Clients') });
     const cZone = zoneSelect({ zone_id: pa.zone_id ?? null }, holderOf(node));
-    const cVrf = selectEl([['', inheritText({ kind: 'net', parent: node, space: node.space }, 'vrf_id')], ...refOptions('vrf_id', holderOf(node))], String(pa.vrf_id ?? ''));
+    const cVrf = searchableSelect(selectEl([['', inheritText({ kind: 'net', parent: node, space: node.space }, 'vrf_id')], ...refOptions('vrf_id', holderOf(node))], String(pa.vrf_id ?? '')));
     let cLoc = pa.location_ref !== undefined ? { location_ref: pa.location_ref, location_ids: pa.location_ids } : {};
     const cLocSel = locSelect({ kind: 'net', parent: node, space: node.space, loc_mode: '', location_id: null }, b => { cLoc = b; });
     if (pa.location_ref && !String(pa.location_ref).startsWith('multi')) cLocSel.value = String(pa.location_ref);
