@@ -3335,14 +3335,29 @@ function createView(host, opts) {
       grid.replaceChildren(...rows);
     };
     const wrap = h('div', { class: 'addr-map' }, grid);
+    // Infofenster: immer nur eines; verschwindet, sobald die Maus nicht mehr auf einem Kästchen ist,
+    // beim Scrollen, Klicken oder wenn das Raster neu aufgebaut wird
     let tip = null;
-    const hideTip = () => { tip?.remove(); tip = null; };
+    let shownFor = null;
+    const onMove = e => { if (!e.target?.closest?.('.addr-map .cell[data-v]') || !wrap.isConnected) hideTip(); };
+    const hideTip = () => {
+      document.querySelectorAll('.map-tip').forEach(x => x.remove());
+      tip = null; shownFor = null;
+      document.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('scroll', hideTip, true);
+      window.removeEventListener('blur', hideTip);
+    };
     wrap.addEventListener('mouseover', e => {
       const c = e.target.closest?.('.cell[data-v]');
-      if (!c) return;
+      if (!c) { hideTip(); return; }
+      if (shownFor === c && tip) return;
       hideTip();
+      shownFor = c;
       tip = h('div', { class: 'map-tip' }, tipFor(BigInt(c.dataset.v)));
       document.body.append(tip);
+      document.addEventListener('pointermove', onMove, true);
+      window.addEventListener('scroll', hideTip, true);
+      window.addEventListener('blur', hideTip);
       const r = c.getBoundingClientRect();
       const tw = tip.offsetWidth;
       const th = tip.offsetHeight;
@@ -3353,6 +3368,7 @@ function createView(host, opts) {
       Object.assign(tip.style, { left: `${Math.max(8, left)}px`, top: `${Math.max(8, top)}px` });
     });
     wrap.addEventListener('mouseleave', hideTip);
+    wrap.addEventListener('mouseout', e => { if (!e.relatedTarget?.closest?.('.cell[data-v]')) hideTip(); });
     wrap.addEventListener('click', hideTip);
     new ResizeObserver(entries => layout(entries[0].contentRect.width)).observe(wrap);
     layout(1100);
@@ -3496,6 +3512,7 @@ function createView(host, opts) {
   }
 
   function renderDetail() {
+    document.querySelectorAll('.map-tip').forEach(x => x.remove());
     tableCtx = null;
     const node = resolve(sel);
     if (!node) { detail.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Links einen Bereich oder ein Netz auswählen.'))); return; }
@@ -5154,6 +5171,7 @@ function createView(host, opts) {
   document.addEventListener('mousedown', onDown, true);
 
   function close() {
+    document.querySelectorAll('.map-tip, .sel-pop').forEach(x => x.remove());
     closeMenu();
     // Vollbild, das der Netzplan selbst eingeschaltet hat, beim Schließen beenden (die Wahl bleibt gemerkt)
     document.removeEventListener('fullscreenchange', onFsChange);
