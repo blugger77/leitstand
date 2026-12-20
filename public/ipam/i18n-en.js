@@ -1992,5 +1992,6 @@ export default {
   'Pool schraffiert, Reservierung als ockerfarbener Rahmen (bisher)': 'Pool hatched, reservation as ochre outline (previous)',
   'Belegungsraster: DHCP-Darstellung': 'Usage grid: DHCP display',
   'Wie DHCP-Pool und DHCP-Reservierungen im Raster markiert werden. Die Füllung zeigt immer den Status.': 'How DHCP pool and DHCP reservations are marked in the grid. The fill always shows the status.',
-  '– kombinierbar mit der Füllung, z. B. grün + gelbes Band = belegte Adresse im DHCP-Pool, Band + oranger Rahmen = Reservierung im Pool': '– combine with the fill, e.g. green + yellow band = used address in the DHCP pool, band + orange outline = reservation in the pool'
+  '– kombinierbar mit der Füllung, z. B. grün + gelbes Band = belegte Adresse im DHCP-Pool, Band + oranger Rahmen = Reservierung im Pool': '– combine with the fill, e.g. green + yellow band = used address in the DHCP pool, band + orange outline = reservation in the pool',
+  'DHCP-Hilfe: Pool, Reservierung, Konflikte': 'DHCP help: pool, reservation, conflicts'
 };

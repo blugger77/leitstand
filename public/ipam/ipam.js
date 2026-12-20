@@ -3222,16 +3222,103 @@ function createView(host, opts) {
         h('span', { class: 'lg-title muted' }, t('Füllung (Status):')),
         parts.map(([k, l, n]) => h('span', { class: 'lg' },
           h('span', { class: `cell a-${k}` }), h('span', {}, l), h('strong', {}, `${pctOf(n, st.total).toLocaleString(locale())} %`), h('span', { class: 'muted' }, `(${num(n)})`))),
-        edgesReserved(node) ? null : h('span', { class: 'muted' }, node.prefix >= 31 ? t('alle Adressen nutzbar (/31, /32)') : t('inkl. Netz- und Broadcast-Adresse'))),
+        edgesReserved(node) ? null : h('span', { class: 'muted' }, node.prefix >= 31 ? t('alle Adressen nutzbar (/31, /32)') : t('inkl. Netz- und Broadcast-Adresse')),
+        mapLegend(node).some(Boolean) ? null : dhcpHelpBtn()),
       (() => {
         const marks = mapLegend(node).filter(Boolean);
         return marks.length ? h('div', { class: 'map-legend small' },
           h('span', { class: 'lg-title muted' }, t('Rahmen & Muster (zusätzlich):')), ...marks,
           scopeOfNet(node) || addrsIn(node).some(a => a.dhcp_res) ? h('span', { class: 'muted lg-hint' }, loadPref(MAPSTYLE_KEY, 'band') === 'band'
             ? t('– kombinierbar mit der Füllung, z. B. grün + gelbes Band = belegte Adresse im DHCP-Pool, Band + oranger Rahmen = Reservierung im Pool')
-            : t('– kombinierbar mit der Füllung, z. B. grün + schraffiert = belegte Adresse im DHCP-Pool')) : null) : null;
+            : t('– kombinierbar mit der Füllung, z. B. grün + schraffiert = belegte Adresse im DHCP-Pool')) : null,
+          dhcpHelpBtn()) : null;
       })());
   }
+  // Kleine DHCP-Hilfe direkt am Raster (Sprache des Netzplans)
+  const dhcpHelpBtn = () => h('button', { class: 'icon-btn dhcp-help-btn', title: t('DHCP-Hilfe: Pool, Reservierung, Konflikte'), onclick: () => dhcpHelpDialog() }, h('span', {}, '?'), h('span', { class: 'dhcp-help-lbl' }, 'DHCP'));
+  function dhcpHelpDialog() {
+    const de = lang() === 'de';
+    const band = loadPref(MAPSTYLE_KEY, 'band') === 'band';
+    const b = x => h('strong', {}, x);
+    // Beispiel-Kästchen genau wie im Raster (gleiche Klassen)
+    const tile = cls => h('span', { class: `cell ${cls}` });
+    const tiles = (...cls) => h('span', { class: 'dh-tiles addr-map' }, cls.map(tile));
+    const S = (title, ...items) => h('section', { class: 'dh-sec' }, h('h3', {}, title), h('ul', {}, items.map(x => h('li', {}, ...(Array.isArray(x) ? x : [x])))));
+    const T = (title, rows) => h('section', { class: 'dh-sec' }, h('h3', {}, title),
+      h('div', { class: 'dh-legend' }, rows.map(([cls, text]) => h('div', { class: 'dh-row' }, tiles(...(Array.isArray(cls) ? cls : [cls])), h('div', {}, ...(Array.isArray(text) ? text : [text]))))));
+    const poolTxt = band ? (de ? 'gelbes Band' : 'yellow band') : (de ? 'schraffiert' : 'hatched');
+    const resTxt = band ? (de ? 'oranger Rahmen' : 'orange outline') : (de ? 'ockerfarbener Rahmen' : 'ochre outline');
+    const body = de ? [
+      T('Füllung = Status (Dokumentation)', [
+        ['a-used', [b('Belegt'), ' – Adresse ist vergeben (z. B. Server, Drucker, Gerät mit fester IP).']],
+        ['a-dhcp', [b('DHCP'), ' – per DHCP vergeben (Lease).']],
+        ['a-reserved', [b('Reserviert'), ' – freigehalten, noch nicht in Benutzung.']],
+        ['', [b('Frei'), ' – nichts eingetragen.']]
+      ]),
+      T('Rahmen & Muster = Zusatz', [
+        ['pool', [b(`DHCP-Pool (${poolTxt})`), ' – Bereich, aus dem der DHCP-Server dynamisch vergibt.']],
+        ['res', [b(`DHCP-Reservierung (${resTxt})`), ' – feste Zuordnung MAC → IP im DHCP-Server.']],
+        ['gw', [b('Gateway (blauer Rahmen)'), ' – Standard-Gateway des Netzes.']],
+        ['edge', [b('Dunkel'), ' – Netz- bzw. Broadcast-Adresse des Netzes, nicht nutzbar.']],
+        [['blk-net', 'blk-bc'], [b('Ecken'), ' – Netz- (grün, oben links) bzw. Broadcast-Adresse (rot, unten rechts) eines /28-Blocks; diese fielen beim weiteren Aufteilen weg.']]
+      ]),
+      T('Beispiele', [
+        [['a-used pool'], ['Belegt + Pool: Gerät hat eine Adresse aus dem DHCP-Pool bekommen bzw. ist dort eingetragen.']],
+        [['pool'], ['Frei + Pool: noch nicht vergebene Adresse im Pool – der DHCP-Server kann sie jederzeit vergeben. ', b('Nicht statisch verwenden!')]],
+        [['a-used res'], ['Belegt + Reservierung außerhalb des Pools: so soll es sein – das Gerät bekommt immer diese IP.']],
+        [['a-used pool res'], ['Belegt + Reservierung im Pool: funktioniert, besser die Reservierung aus dem Pool nehmen.']],
+        [['a-used'], ['Belegt ohne DHCP-Markierung: typischerweise eine statische IP am Gerät.']]
+      ]),
+      S('„Belegt“ heißt nicht „online“',
+        'Der Status ist Dokumentation. Ob ein Gerät wirklich aktiv ist, zeigen Ping und „Zuletzt gesehen“ (Prüfen, Netz scannen, regelmäßige Prüfung).',
+        'Eine belegte Adresse mit Reservierung kann daher inaktiv sein – Gerät aus, ausgetauscht oder Reservierung veraltet.'),
+      S('Reservierung ist eine Zusage, kein Schutz',
+        'Der DHCP-Server gibt die reservierte IP nur an diese MAC – trotzdem kann jedes Gerät die IP statisch eintragen.',
+        'Kommt danach das reservierte Gerät, bekommt es die IP trotzdem: Reservierungen werden in der Regel nicht vorher geprüft. Folge: IP-Konflikt, sporadische Aussetzer bei beiden Geräten.',
+        'Kea (OPNsense) prüft standardmäßig nicht per Ping, ob eine Adresse belegt ist; ein Ping-Check ist nur als optionales Modul in neueren Versionen verfügbar und gilt als unzuverlässig (viele Geräte antworten nicht auf Ping).',
+        'Erkennen kann den Konflikt oft nur der Client selbst (ARP-Prüfung, DHCPDECLINE) – bei einer Reservierung hilft das wenig, weil es für diese MAC nur diese eine Adresse gibt.'),
+      S('Empfehlungen',
+        [b('Statische IPs'), ' aus einem eigenen Bereich – nicht im Pool und nicht reserviert.'],
+        [b('Reservierungen'), ' bevorzugt außerhalb des Pools anlegen und regelmäßig prüfen (lange nicht gesehen = vermutlich veraltet).'],
+        [b('Echter Schutz'), ' nur im Netz: DHCP Snooping mit IP Source Guard / Dynamic ARP Inspection auf dem Switch, oder IP-MAC-Bindung auf der Firewall für kritische Geräte.'])
+    ] : [
+      T('Fill = status (documentation)', [
+        ['a-used', [b('Used'), ' – the address is assigned (e.g. server, printer, device with a static IP).']],
+        ['a-dhcp', [b('DHCP'), ' – handed out via DHCP (lease).']],
+        ['a-reserved', [b('Reserved'), ' – kept free, not in use yet.']],
+        ['', [b('Free'), ' – nothing registered.']]
+      ]),
+      T('Outline & pattern = additional', [
+        ['pool', [b(`DHCP pool (${poolTxt})`), ' – range the DHCP server hands out dynamically.']],
+        ['res', [b(`DHCP reservation (${resTxt})`), ' – fixed mapping MAC → IP in the DHCP server.']],
+        ['gw', [b('Gateway (blue outline)'), ' – default gateway of the network.']],
+        ['edge', [b('Dark'), ' – network or broadcast address of the network, not usable.']],
+        [['blk-net', 'blk-bc'], [b('Corners'), ' – network (green, top left) or broadcast address (red, bottom right) of a /28 block; these would be lost when splitting further.']]
+      ]),
+      T('Examples', [
+        [['a-used pool'], ['Used + pool: the device got an address from the DHCP pool or is registered there.']],
+        [['pool'], ['Free + pool: not yet assigned address in the pool – the DHCP server may hand it out at any time. ', b('Do not use it statically!')]],
+        [['a-used res'], ['Used + reservation outside the pool: as intended – the device always gets this IP.']],
+        [['a-used pool res'], ['Used + reservation inside the pool: works, but better move the reservation out of the pool.']],
+        [['a-used'], ['Used without DHCP marker: typically a static IP configured on the device.']]
+      ]),
+      S('“Used” does not mean “online”',
+        'The status is documentation. Whether a device is really active is shown by ping and “last seen” (Check, Scan network, scheduled checks).',
+        'A used address with a reservation can therefore be inactive – device off, replaced, or the reservation is outdated.'),
+      S('A reservation is a promise, not protection',
+        'The DHCP server only gives the reserved IP to that MAC – but any device can still configure the IP statically.',
+        'If the reserved device shows up afterwards, it still gets the IP: reservations are usually not checked beforehand. Result: IP conflict, intermittent drop-outs on both devices.',
+        'Kea (OPNsense) does not ping-check addresses by default; a ping check is only available as an optional module in newer versions and is considered unreliable (many devices do not answer pings).',
+        'Often only the client itself can detect the conflict (ARP check, DHCPDECLINE) – with a reservation that helps little, since there is only this one address for that MAC.'),
+      S('Recommendations',
+        [b('Static IPs'), ' from a separate range – not in the pool and not reserved.'],
+        [b('Reservations'), ' preferably outside the pool, and review them regularly (not seen for a long time = probably outdated).'],
+        [b('Real protection'), ' only in the network: DHCP snooping with IP Source Guard / Dynamic ARP Inspection on the switch, or IP-MAC binding on the firewall for critical devices.'])
+    ];
+    const m = openModal({ title: de ? 'DHCP – kurz erklärt' : 'DHCP – in brief', wide: true, body: h('div', { class: `dhcp-help${band ? ' map-band' : ''}` }, body) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, h('span', { class: 'tb-space' }), h('button', { class: 'btn primary', onclick: () => m.close() }, de ? 'Verstanden' : 'Got it')));
+  }
+
   // Legende der Markierungen im Raster – nur, was in diesem Netz auch vorkommt
   function mapLegend(node) {
     const mapOn = node.fam.v === 4 && node.size <= 1024n && showMap;
