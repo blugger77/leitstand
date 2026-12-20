@@ -2230,6 +2230,22 @@ function createView(host, opts) {
     writeJson(MANUALW_KEY, all);
   }
   let resizing = false;
+  // Rechteste Spalte auf den freien Platz verbreitern (ihre eigentliche Breite bleibt in data-natural)
+  // Platz, den die Tabelle ohne waagrechtes Scrollen hat (Rahmen wächst mit der Tabelle mit – daher am Elternelement messen)
+  const tableRoom = wrap => (wrap.parentElement?.clientWidth || wrap.clientWidth) - (wrap.offsetWidth - wrap.clientWidth);
+  function fillRight(root) {
+    const table = root.querySelector('table.ipam-table.manual');
+    const wrap = table?.closest('.ipam-table-wrap');
+    const last = table?.querySelector('colgroup')?.lastElementChild;
+    if (!table || !wrap || !last) return;
+    const natural = parseFloat(last.style.width) || 0;
+    last.dataset.natural = String(natural);
+    const free = tableRoom(wrap) - table.offsetWidth;
+    if (free > 1) {
+      last.style.width = `${natural + free}px`;
+      table.style.width = `${table.offsetWidth + free}px`;
+    }
+  }
   // zuletzt angezeigte Breiten je Tabelle (damit beim Ziehen nichts springt)
   const seenWidths = {};
   // Griff am rechten Rand des Spaltenkopfs: ziehen = Breite, Doppelklick = wieder automatisch
@@ -2260,14 +2276,29 @@ function createView(host, opts) {
         // Breiten der übrigen Spalten merken, damit sie nach dem Loslassen genau so bleiben
         const keep = {};
         heads.forEach((x, i) => { const id = x.dataset.col; if (id) keep[id] = widths[i]; });
+        { const lc = cs[cs.length - 1]; const id = heads[heads.length - 1]?.dataset.col; if (id && lc?.dataset.natural) keep[id] = Number(lc.dataset.natural) || keep[id]; }
         const baseTable = table.offsetWidth;
+        const wrapEl = table.closest('.ipam-table-wrap');
+        const lastCol = cs[cs.length - 1];
+        const isLast = colEl === lastCol;
+        const lastStart = lastCol ? widths[cs.length - 1] : 0;
+        const lastNatural = lastCol ? Math.min(lastStart, Number(lastCol.dataset.natural) || lastStart) : 0;
         resizing = true;
         document.body.classList.add('col-resizing');
         let w = startW;
         const move = ev => {
           w = Math.max(36, startW + (ev.clientX - startX) / ratio);
           if (colEl) colEl.style.width = `${w}px`;
-          table.style.width = `${baseTable + w - startW}px`;
+          let tw = baseTable + w - startW;
+          // rechteste Spalte gleicht aus: wird links etwas schmaler, wird sie breiter – und umgekehrt bis zu ihrer eigentlichen Breite
+          if (lastCol && !isLast && wrapEl) {
+            const avail = tableRoom(wrapEl);
+            let lw = lastStart;
+            if (tw < avail) { lw = lastStart + (avail - tw); tw = avail; }
+            else if (tw > avail && lastStart > lastNatural) { const cut = Math.min(tw - avail, lastStart - lastNatural); lw = lastStart - cut; tw -= cut; }
+            lastCol.style.width = `${lw}px`;
+          }
+          table.style.width = `${tw}px`;
         };
         const up = () => {
           document.removeEventListener('pointermove', move);
@@ -2651,6 +2682,8 @@ function createView(host, opts) {
           h('button', { class: 'icon-btn', title: t('Ganz nach oben'), onclick: e => e.currentTarget.closest('.ipam-detail')?.scrollTo({ top: 0, behavior: 'smooth' }) }, '↑'),
           h('button', { class: 'icon-btn', title: t('Ganz nach unten'), onclick: e => { const d = e.currentTarget.closest('.ipam-detail'); d?.scrollTo({ top: d.scrollHeight, behavior: 'smooth' }); } }, '↓')) : null
       ].filter(Boolean));
+      // Feste Breiten (von Hand gezogen): bleibt rechts Platz, füllt ihn die rechteste Spalte
+      if (fixW) { if (body.isConnected) fillRight(body); else requestAnimationFrame(() => fillRight(body)); }
       // Höhe des Tabellenkopfs: die Bearbeitungszeile (mehrere Zeilen) klebt direkt darunter
       const headH = () => { const th = body.querySelector('table.ipam-table > thead'); if (th?.offsetHeight) th.closest('table').style.setProperty('--thead-h', `${th.offsetHeight}px`); };
       if (body.isConnected) headH(); else requestAnimationFrame(headH);
