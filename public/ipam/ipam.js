@@ -3846,8 +3846,21 @@ function createView(host, opts) {
   // XML (z. B. Export aus EasyIP) in eine Tabelle umwandeln: wiederkehrende Einträge finden, Attribute und
   // einfache Unterelemente werden Spalten. Läuft im Browser; danach dieselbe Erkennung wie bei CSV.
   function xmlSets(text) {
-    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    const doc = new DOMParser().parseFromString(text.trim(), 'application/xml');
     if (doc.querySelector('parsererror')) throw new Error(t('Keine gültige XML-Datei'));
+    // Report-Format (Micetro „Run once“-Report): <columns><fieldDefinition><name> + <rows><row><col> – rein positionsbasiert
+    const defs = [...doc.getElementsByTagName('fieldDefinition')];
+    if (defs.length) {
+      const cols = defs.map((d, i) => d.getElementsByTagName('name')[0]?.textContent.trim() || d.getElementsByTagName('title')[0]?.textContent.trim() || `col${i + 1}`);
+      const rows = [...doc.getElementsByTagName('row')].map(r => {
+        const o = {};
+        [...r.children].filter(c => c.tagName === 'col').forEach((c, i) => { if (i < cols.length) o[cols[i]] = c.textContent; });
+        return o;
+      });
+      const isNet = cols.some(c => /^(name|range|from|to)$/i.test(c)) && !cols.some(c => /^ipaddress$/i.test(c));
+      const tag = isNet ? 'Networks' : 'Hosts';
+      return [{ tag, count: rows.length, cols, rows, hasIp: true, isNet }];
+    }
     const groups = new Map();
     // einfaches Feld = Element ohne Unterelemente und ohne Attribute (sonst ist es selbst ein Eintrag)
     const leafText = el => (el.children.length || el.attributes.length ? null : el.textContent.trim());
@@ -3968,6 +3981,14 @@ function createView(host, opts) {
     let timer = null;
 
     const fromArea = () => { parts = area.value.trim() ? [{ label: '', text: area.value, mapping: null }] : []; schedule(); };
+    // große Dateien (z. B. 45.000 Hosts) nur auszugsweise anzeigen – importiert wird der ganze Inhalt
+    const BIG = 1_000_000;
+    const showText = list => {
+      const full = list.map(x => x.text).join('\n\n');
+      if (full.length <= BIG) { area.value = full; area.readOnly = list.length > 1; return; }
+      area.value = `${full.slice(0, 20000)}\n…\n${t('(Auszug – {0} MB werden vollständig importiert)', (full.length / 1048576).toFixed(1))}`;
+      area.readOnly = true;
+    };
     area.addEventListener('input', () => { xml = null; xmlBox.replaceChildren(); fromArea(); });
 
     function setXml(text) {
@@ -3985,8 +4006,7 @@ function createView(host, opts) {
         parts = v === 'all'
           ? [{ label: `<${nets[0].tag}>`, text: toCsv(nets[0]), mapping: null }, { label: `<${addrs[0].tag}>`, text: toCsv(addrs[0]), mapping: null }]
           : [{ label: `<${sets[Number(v)].tag}>`, text: toCsv(sets[Number(v)]), mapping: null }];
-        area.value = parts.map(p => p.text).join('\n\n');
-        area.readOnly = parts.length > 1;
+        showText(parts);
         schedule();
       };
       pick.addEventListener('change', apply);
@@ -4004,8 +4024,7 @@ function createView(host, opts) {
       const apply = () => {
         const list = pick.value === 'all' ? sheets : [sheets[Number(pick.value)]];
         parts = list.map(x => ({ label: x.name, text: rowsToCsv(x.rows), mapping: null }));
-        area.value = parts.map(x => x.text).join('\n\n');
-        area.readOnly = parts.length > 1;
+        showText(parts);
         schedule();
       };
       pick.addEventListener('change', apply);
@@ -4125,7 +4144,9 @@ function createView(host, opts) {
           h('span', { class: 'muted small' }, t('{0} Zeilen', res.rows)),
           h('span', { class: `chip tiny${res.errors.length ? ' warn' : ''}` }, summary),
           res.skipped ? h('span', { class: 'chip tiny' }, t('{0} ausgelassen', res.skipped)) : null,
-          res.freeSkipped ? h('span', { class: 'chip tiny', title: t('Freie Adressen ohne Hostname, MAC oder Beschreibung werden nicht angelegt') }, t('{0} leere freie Adressen übersprungen', res.freeSkipped)) : null,
+          res.rootSkipped ? h('span', { class: 'chip tiny', title: t('0.0.0.0/0 und ::/0 sind Wurzel-Container des Fremdsystems – der Netzplan braucht sie nicht') }, t('{0} Wurzel-Container übersprungen', res.rootSkipped)) : null,
+                    res.mergedRows ? h('span', { class: 'chip tiny', title: t('Mehrere Zeilen mit derselben IP (z. B. je DNS-Name) – Hostnamen werden gesammelt') }, t('{0} Zeilen zusammengeführt', res.mergedRows)) : null,
+                    res.freeSkipped ? h('span', { class: 'chip tiny', title: t('Freie Adressen ohne Hostname, MAC oder Beschreibung werden nicht angelegt') }, t('{0} leere freie Adressen übersprungen', res.freeSkipped)) : null,
           res.rangesSkipped ? h('span', { class: 'chip tiny warn', title: t('Bereiche von–bis, die kein CIDR-Netz sind') }, t('{0} Bereiche ohne CIDR übersprungen', res.rangesSkipped)) : null,
           res.newFields.length ? h('span', { class: 'chip tiny' }, t('neue Felder: {0}', res.newFields.join(', '))) : null,
           h('span', { class: 'tb-space' }),
@@ -4158,7 +4179,7 @@ function createView(host, opts) {
         }
         const text = await f.text();
         if (/^\s*(<\?xml|<[A-Za-z])/.test(text)) setXml(text);
-        else { xml = null; area.value = text; fromArea(); }
+        else { xml = null; parts = [{ label: f.name, text, mapping: null }]; showText(parts); schedule(); }
         file.value = '';
       }
     });

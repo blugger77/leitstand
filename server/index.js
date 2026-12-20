@@ -66,7 +66,10 @@ const MONITORS = ['none', 'http', 'ping'];
 
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '5mb' }));
+// Netzplan-Import (große DDI-Exporte, z. B. 45.000 Hosts) darf größer sein, sonst 5 MB
+const jsonSmall = express.json({ limit: '5mb' });
+const jsonImport = express.json({ limit: '80mb' });
+app.use((req, res, next) => (/^\/api\/ipam\/import(\/|$)/.test(req.path) ? jsonImport : jsonSmall)(req, res, next));
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 app.use(iam.identify);
 app.use('/api', iam.router);

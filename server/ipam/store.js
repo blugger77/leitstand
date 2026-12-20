@@ -43,6 +43,7 @@ function statusOf(v, list, fallback) {
 function importStatus(v) {
   const s = String(v ?? '').toLowerCase().trim();
   if (!s) return null;
+  if (/not ?assigned|unassigned|nicht ?zugewiesen/.test(s)) return 'free';
   if (/assign|used|belegt|zugewiesen|in betrieb|aktiv/.test(s)) return 'assigned';
   if (/reserv/.test(s)) return 'reserved';
   if (/plan/.test(s)) return 'planned';
@@ -568,28 +569,36 @@ export function createStore(db, hooks = {}) {
 
   // ---------- Import / Export ----------
 
+  // Tabelle lesen (RFC 4180): Trenner ; Tab oder , (aus der ersten Zeile), Felder in "…" dürfen Trenner,
+  // verdoppelte "" und Zeilenumbrüche enthalten (Micetro-Report: mehrzeilige Description).
   function parseTable(input) {
-    const lines = input.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
-    if (!lines.length) return [];
-    const first = lines[0];
-    const delim = [';', '\t', ','].map(d => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
-    return lines.map(line => {
-      const out = [];
-      let cur = '';
-      let quoted = false;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (quoted) {
-          if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-          else if (ch === '"') quoted = false;
-          else cur += ch;
-        } else if (ch === '"') quoted = true;
-        else if (ch === delim) { out.push(cur.trim()); cur = ''; }
-        else cur += ch;
-      }
-      out.push(cur.trim());
-      return out;
-    });
+    const textIn = input.replace(/^\uFEFF/, '').replace(/^\s*\n/, '');
+    if (!textIn.trim()) return [];
+    const firstLine = textIn.slice(0, textIn.search(/\r?\n|$/));
+    const delim = [';', '\t', ','].map(d => [d, firstLine.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const rows = [];
+    let row = [];
+    let cur = '';
+    let quoted = false;
+    for (let i = 0; i < textIn.length; i++) {
+      const ch = textIn[i];
+      if (quoted) {
+        if (ch === '"') {
+          if (textIn[i + 1] === '"') { cur += '"'; i++; } else quoted = false;
+        } else cur += ch;
+      } else if (ch === '"' && cur.trim() === '') { quoted = true; cur = ''; }
+      else if (ch === delim) { row.push(cur.trim()); cur = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && textIn[i + 1] === '\n') i++;
+        row.push(cur.trim()); cur = '';
+        if (row.some(v => v !== '')) rows.push(row);
+        row = [];
+      } else cur += ch;
+    }
+    row.push(cur.trim());
+    if (row.some(v => v !== '')) rows.push(row);
+    // Zeilenumbrüche innerhalb eines Feldes als „ / “ (Netzplan-Felder sind einzeilig, Beschreibung bleibt lesbar)
+    return rows.map(r => r.map(v => v.replace(/\s*\r?\n\s*/g, ' / ')));
   }
 
   // Spaltennamen (klein, „_“/„-“ und CamelCase als Leerzeichen) → Felder; deckt auch CSV/XML aus EasyIP ab
@@ -598,19 +607,23 @@ export function createStore(db, hooks = {}) {
     mask: /^(mask|maske|netmask|net ?mask|netzmaske|subnet ?mask|network ?mask|prefix|präfix|cidr ?länge|mask ?bits|bits|prefix ?length|subnet ?bits|cidr ?bits)$/,
     name: /^(name|bezeichnung|netzname|title|subnet ?name|network ?name)$/,
     description: /^(description|beschreibung|comment|comments|kommentar|notiz|notes?|remarks?)$/,
-    status: /^(status|type|typ|subnet ?type|ip ?status|address ?status|state)$/,
+    status: /^(status|type|typ|subnet ?type|ip ?status|address ?status|state|ipam ?status)$/,
     vlan_id: /^(vlan|vlan ?id|vlan ?number|vlan ?no)$/,
-    vlan_name: /^(vlan ?name)$/,
+    vlan_name: /^(vlan ?name|vlan ?name ?or ?purpose|vlan ?purpose)$/,
     location: /^(location|standort|interface|ort|site)$/,
     gateway: /^(gateway|gw|router|default ?gateway)$/,
     address: /^(ip|ip ?address|ipaddress|ipv4 ?address|ip ?adresse|adresse|address|host ?ip)$/,
     hostname: /^(hostname|host ?name|host|dns ?names?|dns ?hosts?|dns ?host ?names?|fqdn|device ?name)$/,
-    mac: /^(mac|mac ?address|mac ?adresse|hw ?address|hardware ?address|last ?known ?mac( ?address)?)$/,
+    mac: /^(mac|mac ?address|mac ?adresse|hw ?address|hardware ?address|last ?known ?mac( ?address)?|client ?identifier)$/,
     zone: /^(zone|sec ?zone|security ?zone|sicherheitszone|zone ?name)$/,
     vrf: /^(vrf|vr|vrf ?name|routing ?instance|virtual ?router)$/
   };
   // Verwaltungs-Spalten aus DDI-Exporten (Micetro u. a.): nie automatisch als Name/Hostname nehmen
-  const IGNORE_HEAD = /^(utili[sz]ation|ptr ?status|locked|container\??|is ?container|subnet\??|last ?seen|first ?seen|last ?discovered|discovery.*|pool|lease.*|folder|dhcp ?scope|allow ?auto ?assign.*)$/;
+  const IGNORE_HEAD = /^(utili[sz]ation|ptr ?status|locked|container\??|is ?container|last ?seen.*|first ?seen|last ?discover.*|first ?discovery|most ?recent ?discovery|discovery.*|pool|lease.*|folder|dhcp ?scope|allow ?auto ?assign.*|from|to|from ?ip ?address|to ?ip ?address|has ?.*|is ?.*|free|used|usage|claimed|dynamic|rfc ?1918|nat ?ip|public ?ip ?address.*|private ?dns ?name.*|platform|device ?id|interface ?(id|name)|range ?type|cmdb ?status)$/;
+  // Bevorzugte Spalten, wenn mehrere passen (Micetro: „IPAM Status“ statt „type“/„state“)
+  const PREFER = { status: /^ipam ?status$/, hostname: /^dns ?host ?names?$/ };
+  // Platzhalter für „nicht gesetzt“ (Micetro: None, -)
+  const PLACEHOLDER = /^(none|-|n\/a|na|null|undefined)$/i;
   // Bereich von–bis (Micetro „from-to“), z. B. 10.1.1.0-10.1.1.255
   const RE_RANGE = /^\d{1,3}(\.\d{1,3}){3}\s*[-–]\s*\d{1,3}(\.\d{1,3}){3}$/;
   const normHead = h => String(h).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -618,7 +631,7 @@ export function createStore(db, hooks = {}) {
   const addrStatus = v => {
     const x = String(v ?? '').toLowerCase().trim();
     if (!x) return null;
-    if (/free|frei|available|unused|verfügbar/.test(x)) return 'free';
+    if (/not ?assigned|unassigned|nicht ?zugewiesen|free|frei|available|unused|verfügbar/.test(x)) return 'free';
     if (/reserv|claim/.test(x)) return 'reserved';
     if (/dhcp|dynam|lease/.test(x)) return 'dhcp';
     if (/used|assign|belegt|static|statisch|in use|aktiv|active|online/.test(x)) return 'used';
@@ -650,11 +663,32 @@ export function createStore(db, hooks = {}) {
     const head = rows[0].map(normHead);
     const col = {};
     const by = {};
+    // Spalten ohne jeden Wert (Micetro: deviceName, clientIdentifier …) verlieren gegen gleichnamige mit Inhalt
+    const filled = i => rows.slice(1, 400).some(r => { const v = String(r[i] ?? '').trim(); return v && !PLACEHOLDER.test(v); });
+    for (const [key, re] of Object.entries(PREFER)) { const i = head.findIndex((x, k) => re.test(x) && filled(k)); if (i >= 0) { col[key] = i; by[i] = 'name'; } }
     head.forEach((hname, i) => {
-      for (const [key, re] of Object.entries(COLUMNS)) if (col[key] === undefined && re.test(hname)) { col[key] = i; by[i] = 'name'; break; }
+      if (Object.values(col).includes(i) || IGNORE_HEAD.test(hname)) return;
+      for (const [key, re] of Object.entries(COLUMNS)) {
+        if (!re.test(hname)) continue;
+        if (col[key] === undefined) { col[key] = i; by[i] = 'name'; break; }
+        if (!filled(col[key]) && filled(i)) { delete by[col[key]]; col[key] = i; by[i] = 'name'; break; }
+      }
     });
     let hasHeader = Object.keys(col).length > 0 || !rows[0].some(v => RE_V4.test(v) || RE_CIDR.test(v));
     const data = hasHeader ? rows.slice(1) : rows;
+    // über den Namen erkannte Spalten am Inhalt prüfen (Micetro „subnet“ ist z. B. 0/1, kein Netz)
+    {
+      const smp = i => data.slice(0, 200).map(r => String(r[i] ?? '').trim()).filter(x => x && !PLACEHOLDER.test(x));
+      const ok = (i, test) => { const v = smp(i); return !v.length || v.filter(test).length / v.length >= 0.5; };
+      const RE_ANYIP = x => RE_V4.test(x) || /^[0-9a-f:]+:[0-9a-f:]*$/i.test(x);
+      const checks = {
+        net: x => RE_CIDR.test(x) || RE_RANGE.test(x) || RE_V4.test(x) || /:/.test(x), address: RE_ANYIP, gateway: RE_ANYIP,
+        mac: x => RE_MAC.test(x), mask: x => RE_MASK.test(x), vlan_id: x => /^\d+$/.test(x)
+      };
+      for (const [key, test] of Object.entries(checks)) {
+        if (col[key] !== undefined && by[col[key]] === 'name' && !ok(col[key], test)) { delete by[col[key]]; delete col[key]; }
+      }
+    }
     // Inhalt: Anteil passender Werte in den ersten 200 Zeilen
     const sample = i => data.slice(0, 200).map(r => String(r[i] ?? '').trim()).filter(Boolean);
     const share = (i, re) => { const v = sample(i); return v.length ? v.filter(x => re.test(x)).length / v.length : 0; };
@@ -666,7 +700,12 @@ export function createStore(db, hooks = {}) {
     // Micetro u. a.: Spalte „Name“ enthält das Netz (CIDR oder von–bis) → Netz statt Name
     if (col.net === undefined && col.name !== undefined) {
       const v = sample(col.name);
-      if (v.length && v.filter(netLike).length / v.length > 0.8) { col.net = col.name; delete col.name; by[col.net] = 'content'; }
+      if (v.length && v.filter(netLike).length / v.length > 0.8) {
+        col.net = col.name; delete col.name; by[col.net] = 'content';
+        // anderen Namen suchen (Micetro: „Title“)
+        const alt = head.findIndex((x, i) => i !== col.net && COLUMNS.name.test(x) && !Object.values(col).includes(i));
+        if (alt >= 0) { col.name = alt; by[alt] = 'name'; }
+      }
     }
     for (let i = 0; i < width; i++) { const v = sample(i); if (v.length && v.filter(netLike).length / v.length > 0.8) take('net', i); }
     for (let i = 0; i < width; i++) if (share(i, RE_MAC) > 0.8) take('mac', i);
@@ -732,6 +771,8 @@ export function createStore(db, hooks = {}) {
     let assign = Array.from({ length: width2 }, (_, i) => Object.entries(col).find(([, c]) => c === i)?.[0] || '');
     // weitere Text-Spalten wie „Notes“ ergänzen die Beschreibung (mehrere Spalten werden verbunden)
     if (hasHeader) head.forEach((hn, i) => { if (!assign[i] && COLUMNS.description.test(hn)) { assign[i] = 'description'; by[i] = 'name'; } });
+    // weitere Hostname-Spalte (Micetro: DNS-Name + eigenes Feld „Hostname“) ergänzt die Beschreibung
+    if (hasHeader && col.hostname !== undefined) head.forEach((hn, i) => { if (!assign[i] && COLUMNS.hostname.test(hn) && !IGNORE_HEAD.test(hn) && filled(i)) { assign[i] = 'description'; by[i] = 'name'; } });
     if (mapping?.cols) {
       assign = Array.from({ length: width2 }, (_, i) => String(mapping.cols[i] ?? ''));
       for (let i = 0; i < width2; i++) if (assign[i]) by[i] = by[i] && fieldOfAuto(i) === assign[i] ? by[i] : 'manual';
@@ -762,7 +803,7 @@ export function createStore(db, hooks = {}) {
   //   Name und Beschreibung dürfen aus mehreren Spalten kommen (werden mit „ · “ verbunden).
   function importCsv(spaceId, input, { dryRun = false, mapping = null } = {}) {
     const space = requireSpace(spaceId);
-    const rows = parseTable(String(input || '').slice(0, 5 * 1024 * 1024));
+    const rows = parseTable(String(input || '').slice(0, 60 * 1024 * 1024));
     if (!rows.length) fail(T('Keine Daten'));
     const { assign, data, addressMode, columns, hasHeader } = detectColumns(rows, mapping);
     const kindTbl = addressMode ? 'addresses' : 'nets';
@@ -794,14 +835,41 @@ export function createStore(db, hooks = {}) {
       const m = i >= 0 ? (mapping?.values || {})[i]?.[raw] : undefined;
       if (typeof m === 'string' && m.startsWith('=')) return m.slice(1).trim();
       if (m === '__empty') return '';
-      return raw;
+      return PLACEHOLDER.test(raw) ? '' : raw;
     };
     const joined = (r, f) => all(f).map(i => cell(r, i)).filter(Boolean).join(' · ');
     const valMap = mapping?.values || {};
     const statusIdx = idx('status');
+    const heads = columns.map(c => normHead(c.header || ''));
+    const headIdx = name => heads.indexOf(name);
+    // Adresslisten mit einer Zeile je DNS-Name (Micetro: mehrere A-Records je IP): Zeilen je IP zusammenführen –
+    // Hostnamen werden gesammelt (erster = Hostname, weitere in die Beschreibung), sonst gilt der erste gefüllte Wert
+    if (addressMode) {
+      const ai = idx('address');
+      const hostCols = all('hostname');
+      const byIp = new Map();
+      const merged = [];
+      for (const r of data) {
+        const key = rawCell(r, ai).toLowerCase();
+        const prev = key ? byIp.get(key) : null;
+        if (!prev) { const copy = [...r]; if (key) byIp.set(key, copy); merged.push(copy); continue; }
+        result.mergedRows = (result.mergedRows || 0) + 1;
+        r.forEach((v, k) => {
+          if (!v) return;
+          if (hostCols.includes(k)) { if (prev[k] && !prev[k].split(/,\s*/).includes(v)) prev[k] = `${prev[k]}, ${v}`; else if (!prev[k]) prev[k] = v; }
+          else if (!prev[k] || PLACEHOLDER.test(prev[k])) prev[k] = v;
+        });
+      }
+      data.splice(0, data.length, ...merged);
+    }
 
     // Sicherheitszonen und VRFs über den Namen (fehlende auf Wunsch anlegen)
-    const findByName = (tbl, name) => db.prepare(`SELECT id FROM ${tbl} WHERE lower(name) = lower(?)`).get(name)?.id ?? null;
+    // nur Einträge, die in diesem Bereich erlaubt sind (global oder vom selben Mandanten); sonst wie „fehlt“
+    const findByName = (tbl, name) => {
+      const list = db.prepare(`SELECT id, tenant_id FROM ${tbl} WHERE lower(name) = lower(?)`).all(name);
+      const ok = list.filter(x => holder === undefined || tenancy.compatible(holder, x.tenant_id ?? null));
+      return (ok.find(x => (x.tenant_id ?? null) === (holder ?? null)) || ok[0])?.id ?? null;
+    };
     const refId = (tbl, name, kind) => {
       if (!name || /^(none|kein|keine|-)$/i.test(name)) return null;
       const id = findByName(tbl, name);
@@ -809,9 +877,7 @@ export function createStore(db, hooks = {}) {
       if (!result.missing[kind].includes(name)) result.missing[kind].push(name);
       if (dryRun || !mapping?.createRefs) return undefined;
       const now2 = now();
-      return Number(tbl === 'zones'
-        ? db.prepare('INSERT INTO zones (name, updated_at) VALUES (?, ?)').run(name, now2).lastInsertRowid
-        : db.prepare('INSERT INTO vrfs (name, updated_at) VALUES (?, ?)').run(name, now2).lastInsertRowid);
+      return Number(db.prepare(`INSERT INTO ${tbl === 'zones' ? 'zones' : 'vrfs'} (name, tenant_id, updated_at) VALUES (?, ?, ?)`).run(name, holder ?? null, now2).lastInsertRowid);
     };
     // Spalten als neue eigene Felder (Text)
     const newCols = all('new');
@@ -852,6 +918,7 @@ export function createStore(db, hooks = {}) {
             if (m?.[rawCell(r, Number(ci))] === '__skip') { result.skipped++; return; }
           }
           const rawStatus = statusIdx >= 0 ? rawCell(r, statusIdx) : '';
+          const flag = name => { const k = headIdx(name); return k >= 0 && /^(1|true|yes|ja)$/i.test(rawCell(r, k)); };
           const statusChoice = statusIdx >= 0 ? valMap[statusIdx]?.[rawStatus] : undefined;
           if (statusChoice === '__skip') { result.skipped++; return; }
 
@@ -863,7 +930,8 @@ export function createStore(db, hooks = {}) {
             const more = names.length > 1 ? `${T('weitere DNS-Namen')}: ${names.slice(1).join(', ')}` : '';
             const body = { hostname: names[0] || '', mac: cell(r, idx('mac')), description: [joined(r, 'description'), more].filter(Boolean).join(' · ') };
             for (const k of Object.keys(body)) if (body[k] === '') delete body[k];
-            const st = statusChoice || addrStatus(rawStatus);
+            // ohne eigenen Status: Micetro-Merkmale „claimed“ (reserviert) und „dynamic“/„hasLease“ (DHCP)
+            const st = statusChoice || addrStatus(rawStatus) || (flag('claimed') ? 'reserved' : flag('dynamic') || flag('has lease') ? 'dhcp' : null);
             if (st && ADDR_STATUS.includes(st)) body.status = st;
             const extra = extrasOf(r, rowNo);
             // freie Adressen ohne jeden Inhalt (DDI-Exporte listen oft das ganze Netz) nicht anlegen
@@ -889,6 +957,8 @@ export function createStore(db, hooks = {}) {
           if (!raw.includes('/') && mask) raw = `${raw}/${mask}`;
           const n = parseNetwork(raw);
           if (!n || n.error || !n.given) return err(rowNo, `„${raw}“ ist kein Netz mit Präfix`);
+          // Wurzel-Container (Micetro: 0.0.0.0/0 und ::/0) nicht übernehmen – der Netzplan hat eigene Bereiche
+          if (n.prefix === 0) { result.rootSkipped = (result.rootSkipped || 0) + 1; return; }
           const network = n.addr & maskOf(n.fam, n.prefix);
           const body = {};
           for (const key of ['name', 'description']) { const v = joined(r, key); if (v) body[key] = v; }

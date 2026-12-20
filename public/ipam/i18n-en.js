@@ -1828,5 +1828,10 @@ export default {
   'Bereiche von–bis, die kein CIDR-Netz sind': 'From–to ranges that are not a CIDR network',
   '{0} Bereiche ohne CIDR übersprungen': '{0} non-CIDR ranges skipped',
   'Bereich „{0}“ ist kein CIDR-Netz – nicht übernommen': 'Range “{0}” is not a CIDR network – not imported',
-  'weitere DNS-Namen': 'more DNS names'
+  'weitere DNS-Namen': 'more DNS names',
+  '0.0.0.0/0 und ::/0 sind Wurzel-Container des Fremdsystems – der Netzplan braucht sie nicht': '0.0.0.0/0 and ::/0 are root containers of the source system – the network plan does not need them',
+  '{0} Wurzel-Container übersprungen': '{0} root containers skipped',
+  'Mehrere Zeilen mit derselben IP (z. B. je DNS-Name) – Hostnamen werden gesammelt': 'Several rows with the same IP (e.g. one per DNS name) – host names are collected',
+  '{0} Zeilen zusammengeführt': '{0} rows merged',
+  '(Auszug – {0} MB werden vollständig importiert)': '(excerpt – all {0} MB will be imported)'
 };
