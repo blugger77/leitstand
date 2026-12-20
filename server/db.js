@@ -26,8 +26,11 @@ export const DEFAULT_SETTINGS = {
   gap: 20,
   // Kacheln
   tileStyle: 'list',         // list | cards | icons
+  tileAlign: 'free',         // free | rows (Zeilen gruppenübergreifend angleichen) | uniform (alle gleich hoch)
+  equalGroups: false,        // Gruppen in einer Zeile gleich hoch
   radius: 16,
   tileScale: 100,
+  iconScale: 100,            // Größe der Icons in den Kacheln (unabhängig von der Kachelgröße)
   showDescriptions: true,
   hoverFx: 'lift',           // none | lift | glow | zoom
   // Schrift & Uhr

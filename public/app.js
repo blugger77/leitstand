@@ -99,6 +99,7 @@ function applyTheme() {
   root.setProperty('--radius', `${s.radius}px`);
   root.setProperty('--radius-sm', `${Math.round(s.radius * 0.7)}px`);
   root.setProperty('--tile-scale', String(s.tileScale / 100));
+  root.setProperty('--icon-scale', String((s.iconScale || 100) / 100));
   root.setProperty('--ui-scale', String(s.uiScale / 100));
   root.setProperty('--clock-scale', String(s.clockScale / 100));
   // mehr Vorhersage-Tage: beide Seiten gleich breiter, damit die Suche mittig bleibt
@@ -107,6 +108,8 @@ function applyTheme() {
   ['list', 'cards', 'icons'].forEach(v => body.toggle(`tiles-${v}`, s.tileStyle === v));
   ['none', 'lift', 'glow', 'zoom'].forEach(v => body.toggle(`fx-${v}`, s.hoverFx === v));
   body.toggle('no-desc', !s.showDescriptions);
+  ['free', 'rows', 'uniform'].forEach(v => body.toggle(`align-${v}`, (s.tileAlign || 'free') === v));
+  body.toggle('equal-groups', !!s.equalGroups);
   body.toggle('outline-1', s.textOutline === 1);
   body.toggle('outline-2', s.textOutline === 2);
 }
@@ -623,6 +626,7 @@ function renderGrid() {
   grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
 
   for (const group of tab?.groups || []) grid.append(groupEl(group, cols));
+  scheduleAlign();
 
   if (state.edit) {
     grid.append(h('button', { class: 'add-group', onclick: () => openGroupForm(null) }, svgIcon('plus'), 'Gruppe hinzufügen'));
@@ -841,6 +845,7 @@ function tileLinksEl(t, newTab) {
 
 // Status-Punkte und Integrationswerte aktualisieren, ohne neu aufzubauen
 function paintLive() {
+  scheduleAlign();
   for (const el of document.querySelectorAll('#grid .tile')) {
     const id = el.dataset.id;
     const paintDot = (dot, st) => {
@@ -865,7 +870,44 @@ function paintLive() {
   }
 }
 
+// Kacheln gruppenübergreifend ausrichten: „rows“ = die n-te Kachel aller Gruppen derselben Bildschirmzeile
+// gleich hoch (Namen und Werte liegen auf einer Linie), „uniform“ = alle Kacheln des Tabs gleich hoch
+function alignTiles() {
+  const grid = document.getElementById('grid');
+  const mode = state.settings.tileAlign || 'free';
+  const lists = [...grid.querySelectorAll('.group > .tile-list:not(.row)')];
+  const tilesOf = l => [...l.children].filter(el => el.classList.contains('tile'));
+  lists.forEach(l => tilesOf(l).forEach(t => { t.style.minHeight = ''; }));
+  if (mode === 'free' || state.settings.tileStyle === 'icons' || window.innerWidth < 700) return;
+  const set = (tiles, hgt) => tiles.forEach(t => { t.style.minHeight = `${hgt}px`; });
+  if (mode === 'uniform') {
+    for (const kind of ['bookmark', 'other']) {
+      const all = lists.flatMap(tilesOf).filter(t => (kind === 'bookmark') === t.classList.contains('bookmark'));
+      if (all.length) set(all, Math.max(...all.map(t => t.offsetHeight)));
+    }
+    return;
+  }
+  // Gruppen nach Bildschirmzeile sammeln (gleiche Oberkante)
+  const rows = new Map();
+  for (const l of lists) {
+    const top = Math.round(l.closest('.group').getBoundingClientRect().top);
+    if (!rows.has(top)) rows.set(top, []);
+    rows.get(top).push(tilesOf(l));
+  }
+  for (const groups of rows.values()) {
+    if (groups.length < 2) continue;
+    const n = Math.max(...groups.map(g => g.length));
+    for (let i = 0; i < n; i++) {
+      const row = groups.map(g => g[i]).filter(Boolean);
+      set(row, Math.max(...row.map(t => t.offsetHeight)));
+    }
+  }
+}
+let alignTimer = null;
+const scheduleAlign = () => { cancelAnimationFrame(alignTimer); alignTimer = requestAnimationFrame(alignTiles); };
+
 window.addEventListener('resize', () => {
+  scheduleAlign();
   const grid = document.getElementById('grid');
   if (state.tabs.length) grid.style.gridTemplateColumns = `repeat(${effectiveColumns(currentTab())}, minmax(0, 1fr))`;
 });
@@ -1850,7 +1892,7 @@ function conversionRows(c) {
 }
 
 // Design-Einstellungen mit Live-Vorschau, in Bereiche gegliedert (wie die TV-App)
-const DESIGN_KEYS = ['accent', 'tint', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
+const DESIGN_KEYS = ['accent', 'tint', 'tileAlign', 'equalGroups', 'iconScale', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
   'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
   'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'showIp', 'bgSaturation', 'bgRotate',
   'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration', 'tabHoverFx'];
@@ -1991,6 +2033,9 @@ async function openSettings() {
     ['Layout', [
       choice('pageWidth', 'Breite der Seite', [['normal', 'Begrenzt'], ['wide', 'Breit'], ['full', 'Ganze Bildschirmbreite']]),
       choice('columnsMode', 'Spalten', [['tab', 'Wie beim Tab eingestellt'], ['auto', 'Automatisch – Breite füllen']]),
+      choice('tileAlign', 'Kacheln ausrichten', [['free', 'Frei (kompakt)'], ['rows', 'Zeilen angleichen'], ['uniform', 'Alle gleich hoch']]),
+      h('p', { class: 'help' }, '„Zeilen angleichen“: die n-te Kachel jeder Gruppe nebeneinander bekommt dieselbe Höhe – Namen und Werte liegen auf einer Linie. „Alle gleich hoch“: jede Kachel so hoch wie die höchste.'),
+      toggle('equalGroups', 'Gruppen in einer Zeile gleich hoch (unten bündig)'),
       h('div', { class: 'two-col' },
         slider('minColumn', 'Mindestbreite einer Spalte', 200, 520, ' px', 10),
         slider('gap', 'Abstand', 0, 48, ' px')),
@@ -2003,6 +2048,7 @@ async function openSettings() {
       choice('radius', 'Ecken', [[0, 'Eckig'], [6, 'Leicht gerundet'], [12, 'Gerundet'], [16, 'Rund'], [24, 'Sehr rund']]),
       choice('hoverFx', 'Effekt beim Darüberfahren', [['none', 'Keiner'], ['lift', 'Anheben'], ['glow', 'Leuchten'], ['zoom', 'Vergrößern']]),
       slider('tileScale', 'Größe der Kacheln', 70, 150, ' %', 5),
+      slider('iconScale', 'Größe der Icons', 60, 200, ' %', 5),
       toggle('showDescriptions', 'Beschreibung unter dem Namen anzeigen')]],
     ['Schrift & Uhr', [
       slider('uiScale', 'Größe der ganzen Oberfläche', 70, 150, ' %', 5),

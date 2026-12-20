@@ -460,11 +460,12 @@ app.post('/api/ha/family/ws', requireView, async (req, res) => {
 // ---------- Bearbeiten (nur angemeldet) ----------
 
 // Wertebereiche und erlaubte Werte der Design-Einstellungen (sonst 0–100 bzw. freier Text)
-const RANGES = { tint: [0, 40], tabBgDuration: [0, 4000], tabTileDuration: [0, 1500], weatherDays: [3, 5], minColumn: [200, 520], gap: [0, 48], radius: [0, 32], tileScale: [70, 150], uiScale: [70, 150], textOutline: [0, 2], clockScale: [60, 200], bgSaturation: [0, 200], bgRotate: [0, 1440] };
+const RANGES = { iconScale: [60, 200], tint: [0, 40], tabBgDuration: [0, 4000], tabTileDuration: [0, 1500], weatherDays: [3, 5], minColumn: [200, 520], gap: [0, 48], radius: [0, 32], tileScale: [70, 150], uiScale: [70, 150], textOutline: [0, 2], clockScale: [60, 200], bgSaturation: [0, 200], bgRotate: [0, 1440] };
 const ENUMS = {
   pageWidth: ['normal', 'wide', 'full'],
   columnsMode: ['tab', 'auto'],
   tileStyle: ['list', 'cards', 'icons'],
+  tileAlign: ['free', 'rows', 'uniform'],
   hoverFx: ['none', 'lift', 'glow', 'zoom'],
   clockStyle: ['simple', 'flip', 'analog', 'both'],
   tabBgFx: ['none', 'fade', 'zoom'],
@@ -472,7 +473,7 @@ const ENUMS = {
   tabHoverFx: ['none', 'soft', 'color', 'underline', 'lift', 'glow'],
   accent: ['slate', 'sage', 'sand', 'rose', 'steel', 'lavender']
 };
-const DESIGN_KEYS = ['accent', 'tint', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
+const DESIGN_KEYS = ['accent', 'tint', 'tileAlign', 'equalGroups', 'iconScale', 'background', 'backgroundDim', 'backgroundBlur', 'glassBlur', 'cardOpacity', 'shadow', 'showClock',
   'pageWidth', 'columnsMode', 'minColumn', 'gap', 'tileStyle', 'radius', 'tileScale', 'showDescriptions', 'hoverFx',
   'uiScale', 'textOutline', 'clockStyle', 'clockSeconds', 'clockScale', 'showIp', 'bgSaturation', 'bgRotate',
   'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration', 'tabHoverFx'];

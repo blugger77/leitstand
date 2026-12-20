@@ -287,7 +287,7 @@ body.tiles-icons .tile-list,
 body.tiles-icons .tile-list.row { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(92px * var(--tile-scale)), 1fr)) !important; gap: 6px; }
 body.tiles-icons .tile { padding: 12px 6px 10px; text-align: center; }
 body.tiles-icons .tile-main { flex-direction: column; gap: 8px; }
-body.tiles-icons .tile .ticon.md, body.tiles-icons .tile .ticon.sm { width: calc(48px * var(--tile-scale)); height: calc(48px * var(--tile-scale)); border-radius: var(--radius-sm); }
+body.tiles-icons .tile .ticon.md, body.tiles-icons .tile .ticon.sm { width: calc(48px * var(--tile-scale) * var(--icon-scale, 1)); height: calc(48px * var(--tile-scale) * var(--icon-scale, 1)); border-radius: var(--radius-sm); }
 body.tiles-icons .tile-text { width: 100%; }
 body.tiles-icons .tile-name { font-size: calc(12px * var(--tile-scale)); }
 body.tiles-icons .tile-desc, body.tiles-icons .stats, body.tiles-icons .badge { display: none; }
@@ -315,6 +315,11 @@ body.outline-2 .shell { text-shadow: 0 0 2px rgba(0, 0, 0, 0.9), 0 1px 4px rgba(
 }
 .ticon.md { width: calc(38px * var(--tile-scale)); height: calc(38px * var(--tile-scale)); }
 .ticon.sm { width: calc(26px * var(--tile-scale)); height: calc(26px * var(--tile-scale)); border-radius: 7px; }
+/* Icons in Kacheln: zusätzlich eigene Größe (Design → Kacheln → Größe der Icons) */
+.tile .ticon.md { width: calc(38px * var(--tile-scale) * var(--icon-scale, 1)); height: calc(38px * var(--tile-scale) * var(--icon-scale, 1)); border-radius: calc(10px * var(--icon-scale, 1)); }
+.tile .ticon.sm { width: calc(26px * var(--tile-scale) * var(--icon-scale, 1)); height: calc(26px * var(--tile-scale) * var(--icon-scale, 1)); }
+.tile-links { padding-left: calc(38px * var(--tile-scale) * var(--icon-scale, 1) + 12px); }
+.tile.bookmark .tile-links { padding-left: calc(26px * var(--tile-scale) * var(--icon-scale, 1) + 12px); }
 .ticon img { width: 68%; height: 68%; object-fit: contain; }
 .ticon .mask-icon {
   width: 60%; height: 60%;
@@ -879,8 +884,7 @@ input.invalid { border-color: color-mix(in srgb, var(--down) 70%, transparent); 
 @media (max-width: 760px) { .totp-setup { grid-template-columns: 1fr; } .totp-qr { max-width: 220px; } }
 
 /* Zusatzlinks in der Kachel */
-.tile-links { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; padding-left: calc(50px * var(--tile-scale)); }
-.tile.bookmark .tile-links { padding-left: calc(38px * var(--tile-scale)); }
+.tile-links { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .tile-link {
   display: inline-flex; align-items: center; gap: 6px;
   font-size: 11.5px; color: var(--muted);
@@ -1011,3 +1015,8 @@ body.tiles-icons .tile-link .ticon { display: none; }
 .setup-box summary { cursor: pointer; color: var(--text); font-size: 13px; }
 .setup-box .btn { margin-top: 6px; }
 .show-list { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+
+/* Kacheln ausrichten: Inhalt oben, Werte unten – so liegen Namen und Wertezeilen gruppenübergreifend auf einer Linie */
+body.align-rows .tile-list:not(.row) > .tile, body.align-uniform .tile-list:not(.row) > .tile { display: flex; flex-direction: column; }
+body.align-rows .tile-list:not(.row) > .tile > .stats, body.align-uniform .tile-list:not(.row) > .tile > .stats { margin-top: auto; padding-top: 8px; }
+body.equal-groups #grid { align-items: stretch; }
