@@ -1747,7 +1747,7 @@ function createView(host, opts) {
       { label: t('Export alle Adressen'), icon: 'mdi-file-delimited-outline', run: () => dl('addresses') },
       { sep: true },
       { label: t('Attribute (eigene Felder) …'), icon: 'mdi-form-textbox', run: () => setMode('fields') },
-      (() => { const n = orphanAddrs().length; return n ? { label: t('Adressen ohne Netz ({0}) …', n), icon: 'mdi-map-marker-question-outline', run: () => orphanDialog() } : null; })(),
+      { label: t('Adressen ohne Netz ({0}) …', orphanAddrs().length), icon: 'mdi-map-marker-question-outline', run: () => orphanDialog() },
       { label: t('Globale Einträge zuordnen …'), icon: 'mdi-domain-switch', on: model.tenants.length > 0 && (acc().superuser || acc().global === 'rw' || Object.values(acc().tenants).includes('admin')), run: () => assignGlobalsDialog(viewTenantId()) },
       { label: t('Einstellungen: Farbthema, Dichte, Seitengröße'), icon: 'mdi-palette-outline', run: () => settingsDialog() },
       { label: t('Integrationen und Zeitpläne …'), icon: 'mdi-sync', run: () => setMode('sync') },
