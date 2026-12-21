@@ -1650,7 +1650,6 @@ export default {
   'Pools bearbeiten …': 'Edit pools …',
   'seit {0}': 'since {0}',
   'Letzte 365 Tage – höchste Belegung je Tag': 'Last 365 days – highest utilization per day',
-  'Klick auf einen Tag zeigt ihn oben stündlich': 'Click a day to show it hourly above',
   'Pinge …': 'Pinging …',
   'Jetzt pingen': 'Ping now',
   'Pinge vom Leitstand-Server …': 'Pinging from the Leitstand server …',
@@ -3152,5 +3151,6 @@ export default {
   '{0} Adressen heißen „{1}“:': '{0} addresses are named “{1}”:',
   '{0} Adressen mit derselben MAC:': '{0} addresses with the same MAC:',
   'Konfiguration': 'Configuration',
-  'Klick auf einen Wert ändert ihn': 'Click a value to change it'
+  'Klick auf einen Wert ändert ihn': 'Click a value to change it',
+  'Klick auf einen Tag zeigt ihn darunter stündlich': 'Click a day to show it hourly below'
 };
