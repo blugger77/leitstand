@@ -152,7 +152,7 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
         let cursor = st.qcursor || '';
         for (let round = 0; round < 10; round++) {
           let r;
-          try { r = await agent(row, 'GET', `/api/querylog?cursor=${encodeURIComponent(cursor)}&limit=20000`, undefined, { timeout: 60000 }); } catch { break; }
+          try { r = await agent(row, 'GET', `/api/querylog?cursor=${encodeURIComponent(cursor)}&limit=20000`, undefined, { timeout: 60000 }); } catch (err) { setState(row.id, { qError: err.msg ?? err.message, qErrorAt: new Date().toISOString() }); break; }
           qdb.exec('BEGIN');
           try {
             for (const e of r.entries || []) {
@@ -167,7 +167,7 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
             qdb.exec('COMMIT');
           } catch (err) { qdb.exec('ROLLBACK'); throw err; }
           cursor = r.cursor;
-          setState(row.id, { qcursor: cursor, qAt: new Date().toISOString() });
+          setState(row.id, { qcursor: cursor, qAt: new Date().toISOString(), qError: null });
           if (!r.more) break;
         }
       }
@@ -242,7 +242,13 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
       domains: top('name'),
       blockedDomains: top('name', ' AND blocked = 1'),
       types, series, blockedClients, blockedTop: top5, blockedSeries: [...bseries.values()],
-      since: one('SELECT MIN(at) AS at FROM queries')?.at || null
+      since: one('SELECT MIN(at) AS at FROM queries')?.at || null,
+      // je DNS-Server: wie viele Abfragen dort ankamen und wann zuletzt abgeholt wurde
+      servers: servers().map(row => {
+        const stt = stateOf(row);
+        const n = one(`SELECT COUNT(*) AS n FROM queries ${sql} AND server_id = ?`, ...args, row.id)?.n || 0;
+        return { id: row.id, name: row.name, role: row.role, n, at: stt.qAt || null, error: stt.qError || null };
+      })
     };
   }
 

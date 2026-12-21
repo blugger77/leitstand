@@ -1762,6 +1762,12 @@ export function createDnsUI(ctx) {
   }
 
   // Top-DNS: Kennzahlen, Verlauf, Anteile (Ringe), Ranglisten
+  // Welcher Server wie viele Anfragen bekommen hat – die Clients entscheiden selbst, welchen sie fragen
+  const serverLine = st => (st.servers?.length ? h('div', { class: 'dns-q-servers muted small',
+    title: t('Jeder Client fragt den DNS-Server, den er per DHCP (oder fest eingestellt) bekommt – meist den ersten der Liste. Der zweite wird nur gefragt, wenn der erste nicht antwortet oder der Client abwechselt. Bekommt ein Server keine Anfragen, steht er bei den Clients vermutlich nicht an erster Stelle.') },
+    t('Anfragen je Server:'), ' ', ...st.servers.flatMap((x, i) => [i ? ' · ' : '',
+      h('span', { class: x.error ? 'danger-text' : '' }, `${x.name} (${x.role === 'secondary' ? 'S' : 'P'}) `, h('strong', {}, numText(x.n)),
+        x.error ? ` – ${t('Abholen fehlgeschlagen: {0}', x.error)}` : x.at ? ` – ${t('abgeholt {0}', ago(x.at))}` : ` – ${t('noch nie abgeholt')}`)])) : null);
   function drawTop(body, cfg, st, reload) {
     const c = cfg.config;
     const tot = st.totals;
@@ -1798,6 +1804,7 @@ export function createDnsUI(ctx) {
         kpi(t('Geblockt'), numText(tot.blocked), c.blocking.enabled ? pctOf(tot.blocked) : t('Filter ist aus'), tot.blocked ? ' warn' : ''),
         kpi(t('Clients'), numText(tot.clients), t('verschiedene Geräte')),
         kpi(t('Namen'), numText(tot.domains), t('verschiedene Namen'))),
+      serverLine(st),
       stackChart({ hours: st.hours, bucketMs: st.bucketMs, title: 'Anfragen je {0}', kinds: [['ok', t('erlaubt')], ['fail', t('geblockt')]], series }),
       h('div', { class: 'dns-donuts' },
         donut({ title: t('Antworten'), items: [{ label: t('erlaubt'), value: tot.queries - tot.blocked, color: '#8fa7a0' }, { label: t('geblockt'), value: tot.blocked, color: '#c48f86' }],

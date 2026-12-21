@@ -3096,5 +3096,10 @@ export default {
   'Konto': 'Account',
   'Das UniFi-Konto der Integration braucht Schreibrechte (Site-Admin bzw. „Full Management“), ein reines Ansichtskonto reicht nicht.': 'The integration\'s UniFi account needs write permission (site admin or “Full Management”); a view-only account is not enough.',
   'Klick': 'Click',
-  'öffnet die Einstellungen': 'opens the settings'
+  'öffnet die Einstellungen': 'opens the settings',
+  'Jeder Client fragt den DNS-Server, den er per DHCP (oder fest eingestellt) bekommt – meist den ersten der Liste. Der zweite wird nur gefragt, wenn der erste nicht antwortet oder der Client abwechselt. Bekommt ein Server keine Anfragen, steht er bei den Clients vermutlich nicht an erster Stelle.': 'Each client asks the DNS server it gets via DHCP (or has configured) – usually the first in the list. The second is only asked if the first does not answer or the client alternates. If a server gets no queries, it is probably not first in the clients\' list.',
+  'Anfragen je Server:': 'Queries per server:',
+  'Abholen fehlgeschlagen: {0}': 'Fetching failed: {0}',
+  'abgeholt {0}': 'fetched {0}',
+  'noch nie abgeholt': 'never fetched'
 };
