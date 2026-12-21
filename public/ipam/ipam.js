@@ -1313,6 +1313,8 @@ function createView(host, opts) {
     // Zustand aus dem letzten Abgleich: steht der Name schon auf dem DNS-Server?
     const ds = model.dnsState;
     const [st, partStr] = (!ds?.servers ? 'plan' : ds.states?.[a.id] || 'unknown').split('|');
+    // Steht noch im DNS, wird aber nicht mehr gebraucht (z. B. dynamisches Gerät, jetzt unter einer anderen Adresse)
+    if (st === 'stale') return dnsStaleCell(a, h('span', { class: 'dns-name-txt muted' }, r.fqdn), t('Steht noch im DNS, gehört aber nicht mehr in den Plan – z. B. ein Gerät mit „DNS folgt der aktuellen IP“, das jetzt unter einer anderen Adresse gesehen wird. Beim Übertragen wird der Eintrag entfernt.'));
     const PART = { ok: t('steht im DNS'), ttl: t('TTL weicht ab'), pending: t('noch nicht übertragen'), error: t('Fehler'), unknown: t('Zone fehlt auf dem Server'), nozone: t('keine Zone') };
     const partText = partStr ? partStr.split(';').map(x => { const [k, v] = x.split('='); return `${k}: ${PART[v] || v}`; }).join(', ') : '';
     const ST = {
@@ -1323,7 +1325,7 @@ function createView(host, opts) {
       error: ['!', t('wird nicht übertragen: Fehler – siehe Netzplan › DNS › Prüfung')],
       nozone: ['–', t('keine passende Zone – Netzplan › DNS › Zonen')],
       unknown: ['?', t('noch nicht mit dem DNS-Server verglichen')]
-    }[st];
+    }[st] || ['?', t('noch nicht mit dem DNS-Server verglichen')];
     // Vorwärtsprüfung (beim „Prüfen“): zeigt der Name auf diese IP?
     let fwd = null;
     if (a.dns_fwd && a.dns_fqdn === r.fqdn) { try { fwd = JSON.parse(a.dns_fwd); } catch { /* egal */ } }
