@@ -2287,16 +2287,47 @@ function createView(host, opts) {
     return { bar, row, more };
   }
 
+  // Netze löschen – mit dem, was dazugehört: DHCP-Scopes (im Plan, mit ↶ zurückholbar) und Reverse-Zonen,
+  // die kein anderes Netz mehr braucht (sofort auf dem DNS-Server, nicht rückgängig zu machen)
+  async function deleteNets(nets, mode, message, next) {
+    let rel = [];
+    try { rel = await Promise.all(nets.slice(0, 50).map(n => api('GET', `${API}/nets/related?net_id=${n.id}&mode=${mode}`).catch(() => null))); } catch { rel = []; }
+    rel = rel.filter(Boolean);
+    const scopes = rel.flatMap(r => r.scopes);
+    const zones = [...new Map(rel.map(r => r.reverse).filter(z => z?.exists && z.can && !z.others).map(z => [z.zone_id, z])).values()];
+    const addrs = mode === 'all' ? nets.reduce((n, x) => n + addrsIn(x).length, 0) : 0;
+    const scopeChk = h('input', { type: 'checkbox', checked: true });
+    const zoneChks = zones.map(z => ({ z, el: h('input', { type: 'checkbox' }) }));
+    const body = h('div', {},
+      h('p', { class: 'confirm-text' }, message),
+      scopes.length || zones.length || addrs ? h('div', { class: 'rel-box' },
+        h('div', { class: 'section-title' }, t('Was dazugehört')),
+        scopes.length ? h('label', { class: 'check-row' }, scopeChk, h('span', {},
+          scopes.length === 1 ? t('DHCP-Scope {0} mitlöschen', `${scopes[0].network.network}/${scopes[0].network.prefix}`) : t('{0} DHCP-Scopes mitlöschen', scopes.length),
+          h('span', { class: 'muted small block' }, t('Im Plan sofort, rückgängig mit ↶. Auf dem DHCP-Server beim nächsten Übertragen (bei „sofort übertragen“ gleich).')))) : null,
+        ...zoneChks.map(({ z, el }) => h('label', { class: 'check-row' }, el, h('span', {},
+          t('Reverse-Zone {0} auf {1} löschen', z.name, z.server),
+          h('span', { class: 'muted small block danger-text' }, t('Kein anderes Netz braucht sie mehr. Wird sofort auf dem DNS-Server gelöscht, samt eigener Einträge darin – nicht rückgängig zu machen.'))))),
+        addrs ? h('div', { class: 'muted small' }, t('DNS: Die A-/PTR-Einträge der {0} Adressen verschwinden beim nächsten Übertragen (bzw. sofort bei „automatisch“).', addrs)) : null) : null);
+    if (!await confirmDialog({ message: body, confirmText: mode === 'all' ? t('Löschen') : t('Entfernen') })) return;
+    picked.clear();
+    const withScopes = scopes.length && scopeChk.checked;
+    const r = await act(() => (nets.length === 1
+      ? api('DELETE', `${API}/nets/${nets[0].id}?${new URLSearchParams({ ...(mode === 'all' ? { mode: 'all' } : {}), ...(withScopes ? { scopes: '1' } : {}) })}`)
+      : api('POST', `${API}/nets/bulk-delete`, { ids: nets.map(n => n.id), mode, scopes: !!withScopes })),
+    x => [nets.length === 1 ? (mode === 'all' ? t('Netz gelöscht') : t('Netz entfernt')) : t('{0} gelöscht', plural('nets', x.deleted ?? nets.length)), x.scopes ? t('{0} DHCP-Scopes entfernt', x.scopes) : ''].filter(Boolean).join(' · '), next);
+    if (!r) return;
+    for (const { z, el } of zoneChks) {
+      if (!el.checked) continue;
+      await act(() => api('DELETE', `${API}/dns/zones/${z.zone_id}`), t('Reverse-Zone {0} gelöscht', z.name));
+    }
+  }
+
   function bulkDeleteNets(nets, anchor) {
     const withKids = nets.some(n => n.children.length || addrsIn(n).length);
-    const run = mode => async () => {
-      const msg = mode === 'all'
-        ? t('{0} Netze samt allen Unternetzen und Adressen endgültig löschen?', nets.length)
-        : t('{0} Netze entfernen?{1}', nets.length, withKids ? t(' Ihre Unternetze und Adressen bleiben erhalten.') : '');
-      if (!await confirmDialog({ message: msg, confirmText: mode === 'all' ? t('Löschen') : t('Entfernen') })) return;
-      picked.clear();
-      act(() => api('POST', `${API}/nets/bulk-delete`, { ids: nets.map(n => n.id), mode }), r => t('{0} gelöscht', plural('nets', r.deleted)));
-    };
+    const run = mode => () => deleteNets(nets, mode, mode === 'all'
+      ? t('{0} Netze samt allen Unternetzen und Adressen endgültig löschen?', nets.length)
+      : t('{0} Netze entfernen?{1}', nets.length, withKids ? t(' Ihre Unternetze und Adressen bleiben erhalten.') : ''));
     menuAt(anchor, withKids
       ? [{ label: t('Nur die Netze entfernen (Inhalt bleibt)'), icon: 'mdi-arrow-collapse-up', run: run('net') },
         { label: t('Netze samt Unternetzen und Adressen löschen'), icon: 'mdi-trash-can-outline', danger: true, run: run('all') }]
@@ -4445,10 +4476,12 @@ function createView(host, opts) {
   // ---------- Netz anlegen / bearbeiten ----------
 
   function netDialog({ node = null, context = null, cidr = '' }) {
-    const space = node?.space || (context?.kind === 'space' ? context : context?.space) || model.spaces[0];
+    // nur Bereiche der gewählten Mandanten-Ansicht, in die man schreiben darf
+    const dlgSpaces = model.spaces.filter(sp => sp === node?.space || (spaceVisible(sp) && writable(sp)));
+    const space = node?.space || (context?.kind === 'space' ? context : context?.space) || dlgSpaces[0];
     if (!space) return spaceDialog();
     const firstGap = context?.kind === 'net' && !cidr ? gapsOf(context)[0] : null;
-    const spaceSel = selectEl(model.spaces.map(s => [String(s.id), s.tenant ? `${s.tenant.name} / ${s.name}` : s.name]), String(space.id));
+    const spaceSel = selectEl((dlgSpaces.includes(space) ? dlgSpaces : [space, ...dlgSpaces]).map(s => [String(s.id), s.tenant ? `${s.tenant.name} / ${s.name}` : s.name]), String(space.id));
     const cidrIn = input(cidr || (firstGap ? cidrText(context.fam, firstGap.network, firstGap.prefix) : ''), { class: 'mono', placeholder: '192.168.10.0/24' });
     const cidrInfo = h('div', { class: 'help' });
     const name = input(node?.name, { placeholder: t('z. B. Home-1') });
@@ -4467,7 +4500,12 @@ function createView(host, opts) {
     const vrf = refSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space }, 'vrf_id');
     let locPick = {};
     const locSel = locSelect(node || { kind: 'net', parent: context?.kind === 'net' ? context : null, space, loc_mode: '', location_id: null }, b => { locPick = b; });
-    const cfs = cfInputs(node, 'nets', holderOf(node || space));
+    // eigene Felder: die des Mandanten des gewählten Bereichs (beim Wechsel des Bereichs neu)
+    let cfs = cfInputs(node, 'nets', holderOf(node || space));
+    const cfBox = h('div', {});
+    const paintCfs = () => cfBox.replaceChildren(...(cfs.length ? [h('div', { class: 'cf-block' }, h('div', { class: 'section-title' }, t('Eigene Felder')), cfs.map(({ f, el }) => field(f.name, el)))] : []));
+    paintCfs();
+    if (!node) spaceSel.addEventListener('change', () => { cfs = cfInputs(null, 'nets', holderOf(model.spaceById.get(Number(spaceSel.value)) || space)); paintCfs(); });
     const zone = zoneSelect(node, holderOf(node || space));
     const edges = h('input', { type: 'checkbox', checked: !!node?.edges_usable });
     const inhDom = node ? dnsDomainOf(node, { self: false }) : context?.kind === 'net' ? dnsDomainOf(context) : { domain: space.dns_domain || '', from: space.dns_domain ? 'space' : '' };
@@ -4513,18 +4551,71 @@ function createView(host, opts) {
       vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null, vrf_id: vrf.value || null,
       ...locPick, ...cfValues(cfs), edges_usable: edges.checked ? 1 : 0, zone_id: zone.value ? Number(zone.value) : null, dns_domain: dnsDom.value.trim()
     });
-    const save = () => act(
-      () => (node
-        ? api('PUT', `${API}/nets/${node.id}`, values())
-        : api('POST', `${API}/nets`, { ...values(), space_id: Number(spaceSel.value), cidr: cidrIn.value })),
-      node ? t('Netz gespeichert') : t('Netz angelegt'),
-      r => { modal.close(); return { type: 'net', id: r.id }; });
+    // Beim Anlegen: Reverse-Zone und DHCP-Scope gleich mit anlegen (wenn gewünscht)
+    const relBox = h('div', { class: 'rel-box', hidden: true });
+    const revChk = h('input', { type: 'checkbox', checked: true });
+    const dhcpChk = h('input', { type: 'checkbox' });
+    let dhcpSrv = null;
+    let rel = null;
+    let relSeq = 0;
+    const loadRel = async () => {
+      if (node) return;
+      const seq = ++relSeq;
+      const c = parseCidr(cidrIn.value);
+      if (!cidrIn.value.trim() || c.error) { relBox.hidden = true; rel = null; return; }
+      let r = null;
+      try { r = await api('GET', `${API}/nets/related?${new URLSearchParams({ cidr: cidrIn.value.trim(), space_id: spaceSel.value })}`); } catch { r = null; }
+      if (seq !== relSeq) return;
+      rel = r;
+      const rows = [];
+      const rv = r?.reverse;
+      if (rv && !isTemplate(model.spaceById.get(Number(spaceSel.value)))) {
+        if (rv.exists) rows.push(h('div', { class: 'muted small' }, '✓ ', t('Reverse-Zone {0} gibt es schon – die PTR-Einträge kommen dorthin.', rv.name)));
+        else if (rv.covered_by) rows.push(h('div', { class: 'muted small' }, '✓ ', t('PTR-Einträge kommen in die Zone {0}.', rv.covered_by)));
+        else if (rv.can) rows.push(h('label', { class: 'check-row' }, revChk, h('span', {}, t('Reverse-Zone {0} auf {1} anlegen', rv.name, rv.server),
+          h('span', { class: 'muted small block' }, t('Damit bekommen die Adressen dieses Netzes PTR-Einträge. Wird sofort auf dem DNS-Server angelegt.')))));
+        else if (rv.primary_id === null) { /* kein eigener DNS-Server – nichts anzubieten */ }
+        else rows.push(h('div', { class: 'muted small' }, t('Für PTR-Einträge fehlt die Reverse-Zone {0} – anlegen darf sie, wer global schreiben darf.', rv.name)));
+      }
+      if (r?.dhcpServers?.length && c.fam.v === 4 && c.prefix <= 30) {
+        dhcpSrv = selectEl(r.dhcpServers.map(sv => [String(sv.id), sv.name]), String(r.dhcpServers[0].id));
+        rows.push(h('label', { class: 'check-row' }, dhcpChk, h('span', {}, t('DHCP-Scope anlegen'),
+          h('span', { class: 'muted small block' }, t('Pool: größter freier Block des Netzes (danach unter DHCP anpassbar). Auf den DHCP-Server kommt er beim Übertragen.')))),
+        r.dhcpServers.length > 1 ? field(t('DHCP-Server'), dhcpSrv) : null);
+      }
+      relBox.replaceChildren(...(rows.length ? [h('div', { class: 'section-title' }, t('DNS und DHCP')), ...rows] : []));
+      relBox.hidden = !rows.length;
+    };
+    let relTimer = null;
+    if (!node) {
+      cidrIn.addEventListener('input', () => { clearTimeout(relTimer); relTimer = setTimeout(loadRel, 350); });
+      spaceSel.addEventListener('change', loadRel);
+      loadRel();
+    }
+    const save = async () => {
+      const wantRev = !node && rel?.reverse && !rel.reverse.exists && !rel.reverse.covered_by && rel.reverse.can && revChk.checked && !relBox.hidden;
+      const wantDhcp = !node && rel?.dhcpServers?.length && dhcpChk.checked && !relBox.hidden;
+      const net = await act(
+        () => (node
+          ? api('PUT', `${API}/nets/${node.id}`, values())
+          : api('POST', `${API}/nets`, { ...values(), space_id: Number(spaceSel.value), cidr: cidrIn.value })),
+        node ? t('Netz gespeichert') : t('Netz angelegt'),
+        r => { modal.close(); return { type: 'net', id: r.id }; });
+      if (!net || node) return;
+      if (wantRev) await act(() => api('POST', `${API}/dns/servers/${rel.reverse.primary_id}/zones`, { name: rel.reverse.name }), t('Reverse-Zone {0} angelegt', rel.reverse.name));
+      if (wantDhcp) {
+        await act(async () => {
+          const sug = await api('GET', `${API}/dhcp/suggest/${net.id}`);
+          return api('POST', `${API}/dhcp/scopes`, { net_id: net.id, server_id: Number(dhcpSrv?.value || rel.dhcpServers[0].id), name: sug.name, gateway: sug.gateway, pools: sug.pools });
+        }, t('DHCP-Scope angelegt'));
+      }
+    };
 
     const left = h('div', { class: 'form-col' },
       node ? field(t('Netz'), h('div', { class: 'static mono' }, `${node.network}/${node.prefix}`))
         : h('div', {}, kindSel ? field(t('Art'), kindSel, t('Mehrere Unternetze von {0}/{1} auf einmal anlegen – wie „Aufteilen“.', parentNet.network, parentNet.prefix)) : null,
           model.spaces.length > 1 ? field(t('Bereich'), spaceSel) : null, field(t('Netz'), cidrIn), cidrInfo),
-      field(t('Name'), name), field(t('Beschreibung'), desc));
+      field(t('Name'), name), field(t('Beschreibung'), desc), relBox);
     const right = h('div', { class: 'form-col' },
       field(t('Status'), status.el),
       h('div', { class: 'ipam-two' }, field(t('VLAN-ID'), vlanId), field(t('VLAN-Name'), vlanName)),
@@ -4538,7 +4629,7 @@ function createView(host, opts) {
       field(t('Gateway'), gateway),
       field(t('DNS-Domain'), dnsDom, inhDom.domain ? t('Leer = {0} ({1}). Eigene Domain gilt für dieses Netz und alle Unternetze; „-“ = keine DNS-Einträge.', inhDom.domain, domainFromText(inhDom)) : t('Leer = keine Domain. Eigene Domain gilt für dieses Netz und alle Unternetze; „-“ = keine DNS-Einträge.')),
       edgesRow,
-      cfs.length ? h('div', { class: 'cf-block' }, h('div', { class: 'section-title' }, t('Eigene Felder')), cfs.map(({ f, el }) => field(f.name, el))) : null);
+      cfBox);
     const modal = openModal({ title: node ? t('Netz bearbeiten') : t('Netz anlegen'), wide: true, body: h('div', { class: 'form-grid' }, left, right) });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Speichern'), save)));
     for (const el of [cidrIn, name, vlanId, vlanName, location, gateway]) el.addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
@@ -5119,11 +5210,8 @@ function createView(host, opts) {
     if (node.children.length) {
       items.push({
         label: t('Nur dieses Netz entfernen (Unternetze bleiben)'), icon: 'mdi-arrow-collapse-up',
-        run: async () => {
-          if (await confirmDialog({ message: t('{0} entfernen? Die {1} Unternetze rücken eine Ebene nach oben.', cidr, node.children.length), confirmText: t('Entfernen') })) {
-            act(() => api('DELETE', `${API}/nets/${node.id}`), t('Netz entfernt'), () => (node.parent ? { type: 'net', id: node.parent.id } : { type: 'fam', id: node.space.id, v: node.family }));
-          }
-        }
+        run: () => deleteNets([node], 'net', t('{0} entfernen? Die {1} Unternetze rücken eine Ebene nach oben.', cidr, node.children.length),
+          () => (node.parent ? { type: 'net', id: node.parent.id } : { type: 'fam', id: node.space.id, v: node.family }))
       }, {
         label: t('Nur Unternetze löschen …'), icon: 'mdi-delete-sweep-outline',
         run: () => removeChildrenDialog(node)
@@ -5131,11 +5219,10 @@ function createView(host, opts) {
     }
     items.push({
       label: node.children.length || addrCount ? t('Netz mit allen Unternetzen und Adressen löschen') : t('Netz löschen'), icon: 'mdi-trash-can-outline', danger: true,
-      run: async () => {
+      run: () => {
         const what = [node.children.length ? t('{0} Unternetze', node.children.length) : '', addrCount ? t('{0} Adressen', addrCount) : ''].filter(Boolean).join(t(' und '));
-        if (await confirmDialog({ message: t('{0}{1}{2} endgültig löschen?', cidr, node.name ? ` (${node.name})` : '', what ? t(' samt {0}', what) : '') })) {
-          act(() => api('DELETE', `${API}/nets/${node.id}?mode=all`), t('Netz gelöscht'), () => (node.parent ? { type: 'net', id: node.parent.id } : { type: 'fam', id: node.space.id, v: node.family }));
-        }
+        deleteNets([node], 'all', t('{0}{1}{2} endgültig löschen?', cidr, node.name ? ` (${node.name})` : '', what ? t(' samt {0}', what) : ''),
+          () => (node.parent ? { type: 'net', id: node.parent.id } : { type: 'fam', id: node.space.id, v: node.family }));
       }
     });
     return menuAt(anchor, items);

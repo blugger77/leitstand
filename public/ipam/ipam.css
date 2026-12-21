@@ -1599,3 +1599,10 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .ping-chart .pg-line { fill: none; stroke: #8fb39a; stroke-width: 1.8; }
 .ping-chart .pg-dot { fill: #8fb39a; }
 .ping-chart .pg-loss { fill: rgba(201, 119, 111, 0.45); }
+
+/* Netz anlegen/löschen: was dazugehört (DNS-Zone, DHCP-Scope) */
+.rel-box { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 8px; }
+.rel-box .section-title { margin: 0; }
+.rel-box .check-row { align-items: flex-start; }
+.rel-box .check-row input { margin-top: 3px; }
+.rel-box .block { display: block; margin-top: 2px; }

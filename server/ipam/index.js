@@ -16,6 +16,8 @@ import { createDns, DNS_SCHEMA, DNS_COLUMNS } from './dns/index.js';
 import { createDevices, DEVICE_SCHEMA, DEVICE_COLUMNS } from './devices.js';
 import { translate, langOf, T } from './i18n.js';
 import { createAccess, AccessError, FULL_ACCESS } from './access.js';
+import { parseCidr, parseAddr } from '../../public/ipcore.js';
+import { reverseZoneOfNet, zoneFor } from '../../public/ipam/dnsname.js';
 
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
@@ -569,11 +571,68 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.put('/spaces/:id', route(req => store.updateSpace(req.params.id, body(req))));
   router.get('/spaces/:id/tenant-check', read(req => { needRead(req, acl.scopeOfSpace(req.params.id)); return store.tenantCheck(req.params.id, req.query.tenant_id); }));
   router.delete('/spaces/:id', route(req => store.removeSpace(req.params.id)));
+  // Was gehört zu einem Netz (DHCP-Scope, Reverse-Zone)? Für die Dialoge beim Anlegen (cidr + space_id) und Löschen (net_id)
+  router.get('/nets/related', read(req => {
+    const acc = accOf(req);
+    let fam, value, prefix, spaceId, subtree = new Set();
+    if (req.query.net_id) {
+      const net = db.prepare('SELECT * FROM nets WHERE id = ?').get(Number(req.query.net_id)) || (() => { throw new AccessError(T('Netz nicht gefunden')); })();
+      needRead(req, acl.scopeOfNet(net.id));
+      fam = net.family; value = parseAddr(net.network).value; prefix = net.prefix; spaceId = net.space_id;
+      const all = req.query.mode === 'all';
+      for (const n of db.prepare('SELECT id FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND ekey <= ? AND (id = ? OR ?)').all(net.space_id, net.family, net.skey, net.ekey, net.id, all ? 1 : 0)) subtree.add(n.id);
+    } else {
+      const c = parseCidr(String(req.query.cidr || ''));
+      if (c.error) return { reverse: null, scopes: [], dhcpServers: [] };
+      fam = c.fam.v; value = c.network; prefix = c.prefix; spaceId = Number(req.query.space_id) || null;
+      if (spaceId) needRead(req, acl.scopeOfSpace(spaceId));
+    }
+    const canDns = acc.superuser || acl.canWrite(acc, 'g');
+    // Reverse-Zone: zu kleine Netze teilen sich die /24 (bzw. /64-Nibble) mit anderen
+    const name = reverseZoneOfNet(fam, value, prefix);
+    const zones = db.prepare('SELECT z.*, s.name AS server_name, s.role FROM dns_zones z JOIN dns_servers s ON s.id = z.server_id WHERE z.present = 1').all();
+    const exact = zones.find(z => z.name === name && z.role === 'primary') || null;
+    const covering = zoneFor(name, zones.filter(z => z.role === 'primary'));
+    // braucht noch ein anderes Netz diese Zone?
+    let others = 0;
+    for (const n of db.prepare('SELECT id, family, network, prefix FROM nets WHERE family = ?').all(fam)) {
+      if (subtree.has(n.id)) continue;
+      const a = parseAddr(n.network);
+      if (a && reverseZoneOfNet(fam, a.value, n.prefix) === name) others++;
+    }
+    const primary = db.prepare("SELECT id, name FROM dns_servers WHERE role = 'primary' ORDER BY id").get() || null;
+    const scopes = [...subtree].map(id => db.prepare('SELECT id, net_id, server_id, pools FROM dhcp_scopes WHERE net_id = ?').get(id)).filter(Boolean)
+      .map(s => ({ ...s, network: db.prepare('SELECT network, prefix FROM nets WHERE id = ?').get(s.net_id) }));
+    const dhcpServers = dhcp.servers().filter(sv => sv.space_id === spaceId).map(sv => ({ id: sv.id, name: sv.name, space_id: sv.space_id, auto: sv.auto }));
+    return {
+      reverse: { name, exists: !!exact, zone_id: exact?.id ?? null, server: exact?.server_name || primary?.name || '', covered_by: !exact && covering ? covering.name : '', others, primary_id: primary?.id ?? null, can: canDns && !!primary },
+      scopes, dhcpServers
+    };
+  }));
   router.post('/nets', route(req => store.createNet(body(req))));
   router.post('/nets/bulk', route(req => store.updateMany(body(req).items)));
-  router.post('/nets/bulk-delete', route(req => store.removeMany(body(req).ids, body(req).mode === 'all' ? 'all' : 'net')));
+  // Netze löschen; scopes=1: DHCP-Scopes der gelöschten Netze mit aus dem Plan nehmen (im selben Schritt, also mit ↶ zurückholbar)
+  const scopesOfNets = (ids, mode) => {
+    const out = [];
+    for (const id of ids) {
+      const net = db.prepare('SELECT * FROM nets WHERE id = ?').get(Number(id));
+      if (!net) continue;
+      const q = mode === 'all'
+        ? db.prepare('SELECT s.id FROM dhcp_scopes s JOIN nets n ON n.id = s.net_id WHERE n.space_id = ? AND n.family = ? AND n.skey >= ? AND n.ekey <= ?').all(net.space_id, net.family, net.skey, net.ekey)
+        : db.prepare('SELECT id FROM dhcp_scopes WHERE net_id = ?').all(net.id);
+      for (const r of q) out.push(r.id);
+    }
+    return [...new Set(out)];
+  };
+  const removeNets = (ids, mode, withScopes) => {
+    const scopes = withScopes ? scopesOfNets(ids, mode) : [];
+    for (const id of scopes) dhcp.remove(id);
+    const r = ids.length === 1 && !Array.isArray(ids[0]) ? store.removeNet(ids[0], mode) : store.removeMany(ids, mode);
+    return { ...(r || {}), scopes: scopes.length };
+  };
+  router.post('/nets/bulk-delete', route(req => removeNets(body(req).ids, body(req).mode === 'all' ? 'all' : 'net', !!body(req).scopes)));
   router.put('/nets/:id', route(req => store.updateNet(req.params.id, body(req))));
-  router.delete('/nets/:id', route(req => store.removeNet(req.params.id, req.query.mode === 'all' ? 'all' : 'net')));
+  router.delete('/nets/:id', route(req => removeNets([req.params.id], req.query.mode === 'all' ? 'all' : 'net', req.query.scopes === '1')));
   router.delete('/nets/:id/children', route(req => store.removeChildren(req.params.id, req.query.mode === 'all' ? 'all' : 'keep')));
   router.post('/nets/:id/split', route(req => store.split(req.params.id, body(req))));
   router.post('/nets/:id/merge', route(req => store.merge(req.params.id, body(req))));

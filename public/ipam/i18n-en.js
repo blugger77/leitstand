@@ -3101,5 +3101,22 @@ export default {
   'Anfragen je Server:': 'Queries per server:',
   'Abholen fehlgeschlagen: {0}': 'Fetching failed: {0}',
   'abgeholt {0}': 'fetched {0}',
-  'noch nie abgeholt': 'never fetched'
+  'noch nie abgeholt': 'never fetched',
+  'Was dazugehört': 'What belongs to it',
+  'DHCP-Scope {0} mitlöschen': 'Also delete DHCP scope {0}',
+  '{0} DHCP-Scopes mitlöschen': 'Also delete {0} DHCP scopes',
+  'Im Plan sofort, rückgängig mit ↶. Auf dem DHCP-Server beim nächsten Übertragen (bei „sofort übertragen“ gleich).': 'In the plan right away, undo with ↶. On the DHCP server with the next push (right away with “push immediately”).',
+  'Reverse-Zone {0} auf {1} löschen': 'Delete reverse zone {0} on {1}',
+  'Kein anderes Netz braucht sie mehr. Wird sofort auf dem DNS-Server gelöscht, samt eigener Einträge darin – nicht rückgängig zu machen.': 'No other network needs it any more. Deleted on the DNS server right away, including its own records – cannot be undone.',
+  'DNS: Die A-/PTR-Einträge der {0} Adressen verschwinden beim nächsten Übertragen (bzw. sofort bei „automatisch“).': 'DNS: the A/PTR records of the {0} addresses disappear with the next push (or right away with “automatic”).',
+  '{0} DHCP-Scopes entfernt': '{0} DHCP scopes removed',
+  'Reverse-Zone {0} gelöscht': 'Reverse zone {0} deleted',
+  'Reverse-Zone {0} gibt es schon – die PTR-Einträge kommen dorthin.': 'Reverse zone {0} already exists – the PTR records go there.',
+  'PTR-Einträge kommen in die Zone {0}.': 'PTR records go into the zone {0}.',
+  'Reverse-Zone {0} auf {1} anlegen': 'Create reverse zone {0} on {1}',
+  'Damit bekommen die Adressen dieses Netzes PTR-Einträge. Wird sofort auf dem DNS-Server angelegt.': 'This gives the addresses of this network PTR records. Created on the DNS server right away.',
+  'Für PTR-Einträge fehlt die Reverse-Zone {0} – anlegen darf sie, wer global schreiben darf.': 'The reverse zone {0} for PTR records is missing – only users with global write access may create it.',
+  'Pool: größter freier Block des Netzes (danach unter DHCP anpassbar). Auf den DHCP-Server kommt er beim Übertragen.': 'Pool: largest free block of the network (adjustable under DHCP afterwards). It reaches the DHCP server with the next push.',
+  'DNS und DHCP': 'DNS and DHCP',
+  'Reverse-Zone {0} angelegt': 'Reverse zone {0} created'
 };

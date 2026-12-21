@@ -854,7 +854,8 @@ export function createStore(db, hooks = {}) {
       nets: 0, updated: 0, addresses: 0, addrNew: 0, addrUpdated: 0, skipped: 0, errors: [], columns, kind: kindTbl, rows: data.length,
       customFields: cfs.map(f => ({ key: f.key, name: f.name })),
       // autarker Mandant: neue eigene Felder müssen beim Mandanten liegen, globale sieht er nicht
-      fieldTenant: holder && tenancy.isAutark(holder) ? holder : null, missing: { zone: [], vrf: [], location: [] }, newFields: []
+      // neue eigene Felder gehören dem Mandanten des Zielbereichs (sonst sähen sie alle anderen Mandanten)
+      fieldTenant: holder ?? null, missing: { zone: [], vrf: [], location: [] }, newFields: []
     };
     const err = (row, msg) => { if (result.errors.length < 25) result.errors.push(`Zeile ${row}: ${msg}`); };
     result.warnings = [];
@@ -960,7 +961,7 @@ export function createStore(db, hooks = {}) {
       newKeys[i] = key;
       result.newFields.push(label);
       if (!dryRun && !db.prepare('SELECT 1 FROM custom_fields WHERE key = ?').get(key)) {
-        db.prepare('INSERT INTO custom_fields (key, name, target, type, sort) VALUES (?, ?, ?, ?, ?)').run(key, label, kindTbl, 'text', 100 + i);
+        db.prepare('INSERT INTO custom_fields (key, name, target, type, sort, tenant_id) VALUES (?, ?, ?, ?, ?, ?)').run(key, label, kindTbl, 'text', 100 + i, holder ?? null);
       }
     }
     // eigene Felder + Zone/VRF einer Zeile

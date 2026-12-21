@@ -102,7 +102,8 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 - **Merge** – combine adjacent subnets into a larger network. Choose start network and size; what lies inside is kept as subnets. Also works starting from a single network (e.g. `10.0.4.0` → with `10.0.5.0` into a /23).
 - **Remove parent network** – the network disappears, its subnets move up one level.
 - **Delete subnets …** (right-click a network with subnets) – deletes all subnets. Their addresses are either **moved into the network** (kept with all their values) or **deleted too**.
-- **Delete** – asks: only the network (content stays), only the subnets or everything including addresses. Selected networks can also be deleted in the network table.
+- **Delete** – asks: only the network (content stays), only the subnets or everything including addresses. Selected networks can also be deleted in the network table. The confirmation shows what belongs to it: the **DHCP scope** (deleted too by default, undoable in the plan, on the DHCP server with the next push) and a **reverse zone** no other network needs any more (only if ticked – deleted on the DNS server right away, cannot be undone). A/PTR records of deleted addresses disappear with the next DNS push.
+- **When creating**, the window offers under **DNS and DHCP** to create the missing **reverse zone** as well (otherwise the addresses get no PTR records) and – if a DHCP server is managed for the space – a **DHCP scope** with the largest free block as pool. The fields under **Custom fields** follow the tenant of the selected space; only spaces of the current tenant view are offered.
 
 ## Addresses
 
@@ -216,7 +217,7 @@ Networks do not have to belong to a location. For each network (and each address
 The **Attributes** view (also **Data → Attributes …**) manages additional fields, e.g. owner, ticket, cost centre. The table shows each field's type, scope, API key and **how often it has a value**.
 
 - Type: text, number, date, **date + time** (YYYY-MM-DD HH:MM:SS) or choice (fixed values).
-- Applies to networks, addresses or both.
+- Applies to networks, addresses or both – and globally or to one tenant (column **Tenant**). Fields created by an import belong to the tenant of the target space.
 - **Inherit:** subnets and addresses take over the value as long as they have none of their own (faded with ↑).
 - **Column visible / on demand:** visible fields appear as a table column by default, on-demand fields only via “Choose columns” (e.g. rarely used Micetro attributes).
 - Custom fields appear as columns (can be shown/hidden), in the dialogs, in the edit row, when copying/pasting and in the search.

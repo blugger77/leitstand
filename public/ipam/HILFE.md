@@ -102,7 +102,8 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - **Zusammenführen** – benachbarte Unternetze zu einem größeren Netz zusammenfassen. Startnetz und Größe wählen; was darin liegt, bleibt als Unternetz erhalten. Geht auch von einem einzelnen Netz aus (z. B. `10.0.4.0` → mit `10.0.5.0` zu /23).
 - **Übergeordnetes Netz entfernen** – das Netz verschwindet, seine Unternetze rücken eine Ebene nach oben.
 - **Unternetze löschen …** (Rechtsklick auf ein Netz mit Unternetzen) – löscht alle Unternetze. Die Adressen darin werden entweder **ins Netz übernommen** (sie bleiben mit allen Angaben erhalten) oder **mitgelöscht**.
-- **Löschen** – fragt nach: nur das Netz (Inhalt bleibt), nur die Unternetze oder alles samt Adressen. Auch in der Netz-Tabelle lassen sich ausgewählte Netze löschen.
+- **Löschen** – fragt nach: nur das Netz (Inhalt bleibt), nur die Unternetze oder alles samt Adressen. Auch in der Netz-Tabelle lassen sich ausgewählte Netze löschen. Die Rückfrage zeigt, was dazugehört: den **DHCP-Scope** (standardmäßig mit gelöscht, im Plan rückgängig machbar, auf dem DHCP-Server beim nächsten Übertragen) und eine **Reverse-Zone**, die kein anderes Netz mehr braucht (nur auf Wunsch – wird sofort auf dem DNS-Server gelöscht und ist nicht rückgängig zu machen). A-/PTR-Einträge der gelöschten Adressen verschwinden beim nächsten DNS-Übertragen.
+- **Beim Anlegen** bietet das Fenster unter **DNS und DHCP** an, die fehlende **Reverse-Zone** gleich mit anzulegen (sonst bekommen die Adressen keine PTR-Einträge) und – wenn für den Bereich ein DHCP-Server verwaltet wird – einen **DHCP-Scope** mit dem größten freien Block als Pool. Die Felder unter **Eigene Felder** richten sich nach dem Mandanten des gewählten Bereichs; zur Auswahl stehen nur Bereiche der aktuellen Mandanten-Ansicht.
 
 ## Adressen
 
@@ -214,7 +215,7 @@ Netze müssen keinem Standort gehören. Für jedes Netz (und jede Adresse) wähl
 In der Ansicht **Attribute** (auch über **Daten → Attribute …**) werden zusätzliche Felder verwaltet, z. B. Verantwortlich, Ticket, Kostenstelle. Die Tabelle zeigt je Feld Typ, Geltung, API-Schlüssel und **wie oft es befüllt ist**.
 
 - Typ: Text, Zahl, Datum, **Datum + Uhrzeit** (JJJJ-MM-TT HH:MM:SS) oder Auswahl (feste Werte).
-- Gilt für Netze, Adressen oder beides.
+- Gilt für Netze, Adressen oder beides – und global oder für einen Mandanten (Spalte **Mandant**). Beim Import neu angelegte Felder gehören dem Mandanten des Zielbereichs.
 - **Vererben:** Unternetze und Adressen übernehmen den Wert, solange sie keinen eigenen haben (blass mit ↑).
 - **Spalte sichtbar / einblendbar:** sichtbare Felder erscheinen standardmäßig als Tabellenspalte, einblendbare erst über „Spalten wählen“ (z. B. selten gebrauchte Micetro-Attribute).
 - Eigene Felder erscheinen als Spalten (ein-/ausblendbar), in den Dialogen, in der Bearbeitungszeile, beim Kopieren/Einfügen und in der Suche.
