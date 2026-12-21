@@ -7,6 +7,7 @@
 // Sicherheit beim Abgleich: gelöscht wird auf dem Server nur, was der Leitstand selbst angelegt hat (dns_owned)
 // oder was ein Name/Typ ersetzt, den der Plan führt. Alles andere steht unter „Nur auf dem Server“ zur Entscheidung.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseAddr, fmt, keyOf } from '../../../public/ipcore.js';
@@ -252,7 +253,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     } catch (err) {
       setState(row.id, { error: err.message, statusAt: nowIso() });
       onChange();
-      throw err;
+      fail(T(err.message));
     }
     setState(row.id, { status, settings, hostname: status.hostname, agent: status.agent, statusAt: nowIso(), error: '' });
     if (status.role !== row.role) db.prepare('UPDATE dns_servers SET role = ? WHERE id = ?').run(status.role, row.id);
@@ -1257,7 +1258,74 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   }
 
   // Dateien für Proxmox (Installation/Update) zum Herunterladen
-  const DEPLOY_FILES = ['ns-install.sh', 'ns-setup.sh', 'ns-agent.py', 'ns-update.sh', 'README.md'];
+  const DEPLOY_FILES = ['ns-install.sh', 'ns-setup.sh', 'ns-agent.py', 'ns-update.sh', 'README.md', 'ANLEITUNG.md', 'GUIDE.en.md'];
+  const INSTALL_FILES = ['ns-install.sh', 'ns-setup.sh', 'ns-agent.py', 'ns-update.sh', 'ANLEITUNG.md'];
+
+  // Installation direkt aus dem Leitstand: zeitlich begrenzter Link, über den der Proxmox-Host die Dateien lädt
+  // (ohne Anmeldung, nur mit dem Code) und sich nach der Installation selbst einträgt.
+  const LINK_TTL = 60 * 60 * 1000;
+  const links = new Map();
+  function createInstallLink() {
+    for (const [c, l] of links) if (l.exp < Date.now()) links.delete(c);
+    const code = crypto.randomBytes(18).toString('base64url');
+    links.set(code, { exp: Date.now() + LINK_TTL, registered: [] });
+    return { code, expires: new Date(Date.now() + LINK_TTL).toISOString() };
+  }
+  const linkOf = code => { const l = links.get(String(code || '')); return l && l.exp > Date.now() ? l : null; };
+  const sha256 = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+  function installScript(code, base) {
+    if (!linkOf(code)) return null;
+    const url = `${base}/dns-install/${code}`;
+    const sums = INSTALL_FILES.map(f => `${sha256(path.join(DEPLOY_DIR, f))} ${f}`).join('\n');
+    return `#!/usr/bin/env bash
+# Leitstand DNS – Installationsdateien vom Leitstand laden und Installation starten (auf dem Proxmox-Host).
+#   bash <(curl -fsSLk '${url}/get.sh') --role primary …
+# Der Link gilt eine Stunde. Alle Dateien werden per SHA-256 geprüft.
+set -euo pipefail
+BASE='${url}'
+DIR="\${LS_DIR:-/root/leitstand-dns}"
+[[ $EUID -eq 0 ]] || { echo "Bitte als root auf dem Proxmox-Host ausführen" >&2; exit 1; }
+command -v pct >/dev/null || { echo "pct nicht gefunden – bitte auf dem Proxmox-Host ausführen (Weboberfläche › Knoten › Shell)" >&2; exit 1; }
+command -v curl >/dev/null || { echo "curl fehlt: apt install curl" >&2; exit 1; }
+mkdir -p "$DIR"
+cd "$DIR"
+echo "▸ Dateien vom Leitstand laden nach $DIR …"
+while read -r sum f; do
+  curl -fsSk "$BASE/$f" -o "$f.neu" || { echo "Download von $f fehlgeschlagen – Link abgelaufen? Im Leitstand neu erzeugen." >&2; exit 1; }
+  echo "$sum  $f.neu" | sha256sum -c --quiet - || { rm -f "$f.neu"; echo "Prüfsumme von $f stimmt nicht – abgebrochen" >&2; exit 1; }
+  mv "$f.neu" "$f"
+done <<'SUMS'
+${sums}
+SUMS
+chmod +x ns-install.sh ns-setup.sh ns-update.sh
+echo "▸ Dateien geprüft: $(ls -1 | tr '\n' ' ')"
+if [[ $# -eq 0 ]]; then
+  echo "Weiter mit: cd $DIR && bash ns-install.sh --role primary"
+  exit 0
+fi
+if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "$@" </dev/tty; fi
+`;
+  }
+  function installFile(code, name) {
+    if (!linkOf(code) || !INSTALL_FILES.includes(name)) return null;
+    return path.join(DEPLOY_DIR, name);
+  }
+  // Vom Installationsskript: Agent eintragen (oder bei Neuinstallation Token/Zertifikat aktualisieren)
+  async function installRegister(code, body) {
+    const l = linkOf(code);
+    if (!l) fail(T('Link abgelaufen – im Leitstand neu erzeugen'));
+    if (l.registered.length >= 4) fail(T('Über diesen Link wurden schon genug Server eingetragen'));
+    const url = String(body.agent_url || '').trim().replace(/\/+$/, '');
+    const conn = { url, token: String(body.agent_token || ''), fingerprint: String(body.agent_cert_sha256 || '') };
+    if (!conn.token || !conn.fingerprint) fail(T('Zugangsdaten unvollständig'));
+    const ex = db.prepare('SELECT * FROM dns_servers WHERE url = ?').get(url);
+    let sv;
+    if (ex) sv = await update(ex.id, conn);
+    else sv = await create({ ...conn, name: String(body.hostname || '') });
+    l.registered.push(sv.id);
+    note('DNS-Server über die Installation eingetragen', `${sv.name} (${sv.role})`);
+    return { ok: true, id: sv.id, message: ex ? `${sv.name}: Token und Zertifikat im Leitstand aktualisiert` : `${sv.name} (${sv.role}) im Leitstand eingetragen` };
+  }
   function deployFile(name) {
     if (!DEPLOY_FILES.includes(name)) fail(T('Datei nicht gefunden'));
     const p = path.join(DEPLOY_DIR, name);
@@ -1339,7 +1407,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     list, dump, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
     createZone, createZones, updateZone, zoneUsage, removeZone, createRecord, updateRecord, removeRecords,
     planView, diff, push, ignore, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
-    updateAgent, deployFile, afterWrite, start, sampleStats,
+    updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats,
     serverOf: id => rowOf(id), zoneOf: id => zoneRow(id), recordOf: id => recRow(id)
   };
 }

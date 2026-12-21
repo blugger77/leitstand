@@ -410,7 +410,7 @@ Two DNS servers of your own (BIND9, each in an LXC container on Proxmox), fully 
 
 ### Setup
 
-**DNS › Setup** guides you step by step: download the installation files and run `bash ns-install.sh --role primary` or `--role secondary` on the Proxmox host → connect ns1 and ns2 with agent URL, token and fingerprint → set the name servers (e.g. ns1.my.home 192.168.5.53, ns2.my.home 192.168.5.54) → forwarders (e.g. Pi-hole) → domains → create zones → optionally import existing zone files → check and push. Completed steps are ticked.
+**DNS › Setup** guides you step by step: install – **way A** directly from Leitstand (enter values, “Create commands”, paste one command each into the Proxmox shell; the servers then register themselves) or **way B** manually (download the files, copy them to the host, `bash ns-install.sh --role primary` or `--role secondary`) → connect ns1 and ns2 with agent URL, token and fingerprint → set the name servers (e.g. ns1.my.home 192.168.5.53, ns2.my.home 192.168.5.54) → forwarders (e.g. Pi-hole) → domains → create zones → optionally import existing zone files → check and push. Completed steps are ticked. **DNS › Guide** describes everything in detail: both ways to install, showing credentials, lost token, new certificate, the ns-xfer key, updating the agent, backup, reinstallation, moving and troubleshooting.
 
 ### Domains and names
 

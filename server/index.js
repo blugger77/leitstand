@@ -947,6 +947,8 @@ app.post('/api/tools/oui/update', requireAdmin, async (req, res) => {
 // ---------- Netzplan (IPAM): eigenständiges Modul, nur angemeldet (auch lesend) ----------
 
 app.use('/api/ipam', iam.requireIpam, ipam.router);
+// DNS-Installation vom Proxmox-Host: Dateien und Eintragen nur mit zeitlich begrenztem Code aus dem Netzplan
+app.use('/dns-install', ipam.install);
 
 // ---------- Oberfläche ----------
 

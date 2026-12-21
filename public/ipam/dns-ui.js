@@ -1,5 +1,6 @@
-import { t, locale } from './i18n.js';
-import { RECORD_TYPES, ttlText, parseTtl, checkData, isReverse } from './dnsname.js';
+import { t, locale, lang } from './i18n.js';
+import { RECORD_TYPES, ttlText, parseTtl, checkData } from './dnsname.js';
+import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
 
 // DNS im Netzplan: Einrichtung (Schritt für Schritt), Übersicht, Prüfung, Abgleich, Zonen mit Einträgen,
 // Server (Status, Einstellungen, Statistik, Sicherung, Verbindung) und Übernahme bestehender Zonendateien.
@@ -7,6 +8,13 @@ import { RECORD_TYPES, ttlText, parseTtl, checkData, isReverse } from './dnsname
 
 const SECTION_KEY = 'leitstand.ipam.dns';
 const SRV_TAB_KEY = 'leitstand.ipam.dns.srvtab';
+const INSTALL_KEY = 'leitstand.ipam.dns.install';
+const INSTALL_DEF = {
+  ns1: { ctid: '', hostname: 'ns1', ip: '192.168.5.53/24' }, ns2: { ctid: '', hostname: 'ns2', ip: '192.168.5.54/24' },
+  gw: '192.168.5.1', bridge: 'vmbr0', vlan: '5', storage: 'local-lvm', debian: '13', forwarders: '192.168.11.91', allowed: '', port: '9053',
+  cores: '1', memory: '512', disk: '4', sameHost: true, register: true
+};
+const shq = v => `'${String(v).replace(/'/g, "'\\''")}'`;
 const S = (tag, attrs = {}, ...kids) => {
   const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) n.setAttribute(k, v);
@@ -185,13 +193,18 @@ export function createDnsUI(ctx) {
     const dl = f => h('a', { class: 'btn small-btn', href: `${API}/dns/deploy/${f}`, download: f }, f);
     switch (id) {
       case 'install': return [
-        h('p', {}, t('Die Installationsdateien liegen im Leitstand. Alle in einen Ordner auf den Proxmox-Host laden (z. B. /root/leitstand-dns) und dort das Installationsskript starten. Es legt den Debian-Container an, installiert BIND9 und den Leitstand DNS-Agenten und erzeugt Schlüssel, Token und Zertifikat.')),
-        h('div', { class: 'dns-dl' }, dl('ns-install.sh'), dl('ns-setup.sh'), dl('ns-agent.py'), dl('ns-update.sh'), dl('README.md')),
-        h('div', { class: 'section-title' }, t('ns1 (Primary)')),
-        code('cd /root/leitstand-dns\nbash ns-install.sh --role primary'),
-        h('div', { class: 'section-title' }, t('ns2 (Secondary) – Schlüssel „ns-xfer“ von ns1 eingeben')),
-        code('bash ns-install.sh --role secondary'),
-        h('p', { class: 'muted small' }, t('Am Ende zeigt das Skript Agent-URL, Token und Fingerabdruck – die brauchst du im nächsten Schritt. Später nochmals anzeigen: pct exec <CTID> -- cat /etc/leitstand-dns/zugangsdaten.json'))
+        h('p', {}, t('Das Installationsskript legt auf Proxmox je einen Debian-Container an, installiert BIND9 und den Leitstand DNS-Agenten und erzeugt Schlüssel, Token und Zertifikat. Zwei Wege:')),
+        h('div', { class: 'section-title' }, t('Weg A: direkt aus dem Leitstand (empfohlen)')),
+        installForm(),
+        h('details', { class: 'dns-wayb' }, h('summary', {}, t('Weg B: manuell – Dateien herunterladen und auf den Proxmox-Host kopieren')),
+          h('p', {}, t('Die Dateien in einen Ordner auf den Proxmox-Host kopieren (z. B. mit WinSCP oder scp) und dort das Installationsskript starten. Es fragt alle Werte ab; Enter übernimmt den Vorschlag.')),
+          h('div', { class: 'dns-dl' }, dl('ns-install.sh'), dl('ns-setup.sh'), dl('ns-agent.py'), dl('ns-update.sh')),
+          code('ssh root@proxmox mkdir -p /root/leitstand-dns\nscp ns-install.sh ns-setup.sh ns-agent.py ns-update.sh root@proxmox:/root/leitstand-dns/'),
+          h('div', { class: 'small' }, t('ns1 (Primary)')), code('cd /root/leitstand-dns\nbash ns-install.sh --role primary'),
+          h('div', { class: 'small' }, t('ns2 (Secondary) – liegt ns1 auf demselben Host, holt das Skript den Schlüssel „ns-xfer“ selbst')), code('bash ns-install.sh --role secondary'),
+          h('p', { class: 'muted small' }, t('Am Ende zeigt das Skript Agent-URL, Token und Fingerabdruck – damit in den nächsten Schritten ns1 und ns2 verbinden.'))),
+        h('p', { class: 'muted small' }, t('Alles Schritt für Schritt, auch Token verloren, neues Zertifikat, Neuinstallation und Fehlersuche:'), ' ',
+          h('button', { class: 'link-btn', onclick: () => setSection('guide') }, t('Anleitung öffnen')))
       ];
       case 'primary': return p ? [h('p', {}, t('{0} ist verbunden ({1}).', p.name, p.url)), h('button', { class: 'btn small-btn', onclick: () => setSection(`srv:${p.id}`) }, t('Server öffnen'))] : [connectForm('primary')];
       case 'secondary': {
@@ -226,6 +239,142 @@ export function createDnsUI(ctx) {
       ] : [h('p', { class: 'muted' }, t('Zuerst ns1 verbinden.'))];
       default: return [];
     }
+  }
+
+  // Weg A: Werte eintragen → Leitstand erzeugt einen Link (1 h) und je Server einen Befehl für die Proxmox-Shell
+  let installCmds = null;
+  function installForm() {
+    const v = (() => { try { return { ...INSTALL_DEF, ...JSON.parse(localStorage.getItem(INSTALL_KEY) || '{}') }; } catch { return { ...INSTALL_DEF }; } })();
+    v.ns1 = { ...INSTALL_DEF.ns1, ...v.ns1 };
+    v.ns2 = { ...INSTALL_DEF.ns2, ...v.ns2 };
+    const inp = (val, ph = '', cls = 'mono') => input(val ?? '', { class: cls, placeholder: ph });
+    const srv = k => ({ ctid: inp(v[k].ctid, t('automatisch')), hostname: inp(v[k].hostname), ip: inp(v[k].ip, '192.168.5.53/24') });
+    const f = { ns1: srv('ns1'), ns2: srv('ns2') };
+    const g = Object.fromEntries(['gw', 'bridge', 'vlan', 'storage', 'forwarders', 'allowed', 'port', 'cores', 'memory', 'disk'].map(k => [k, inp(v[k])]));
+    g.allowed.placeholder = t('leer = alle mit Token');
+    g.vlan.placeholder = t('leer = ohne');
+    const debian = selectEl([['13', 'Debian 13'], ['12', 'Debian 12']], v.debian);
+    const same = h('input', { type: 'checkbox', checked: v.sameHost });
+    const reg = h('input', { type: 'checkbox', checked: v.register });
+    const out = h('div', { class: 'dns-install-out' });
+    const values = () => ({
+      ns1: Object.fromEntries(Object.entries(f.ns1).map(([k, el]) => [k, el.value.trim()])), ns2: Object.fromEntries(Object.entries(f.ns2).map(([k, el]) => [k, el.value.trim()])),
+      ...Object.fromEntries(Object.entries(g).map(([k, el]) => [k, el.value.trim()])), debian: debian.value, sameHost: same.checked, register: reg.checked
+    });
+    const cmdFor = (role, x, base) => {
+      const s1 = x.ns1;
+      const me = role === 'primary' ? x.ns1 : x.ns2;
+      const a = [`--role ${role}`, '--yes'];
+      if (me.ctid) a.push(`--ctid ${me.ctid}`);
+      a.push(`--hostname ${shq(me.hostname)}`, `--ip ${me.ip}`);
+      if (x.gw) a.push(`--gw ${x.gw}`);
+      a.push(`--bridge ${shq(x.bridge || 'vmbr0')}`);
+      a.push(`--vlan ${x.vlan || '-'}`);
+      a.push(`--storage ${shq(x.storage || 'local-lvm')}`, `--debian ${x.debian}`, `--cores ${x.cores || 1}`, `--memory ${x.memory || 512}`, `--disk ${x.disk || 4}`);
+      a.push(`--forwarders ${x.forwarders ? shq(x.forwarders.replace(/\s+/g, '')) : '-'}`);
+      a.push(`--allowed-clients ${x.allowed ? shq(x.allowed.replace(/\s+/g, '')) : '-'}`);
+      if (x.port && x.port !== '9053') a.push(`--agent-port ${x.port}`);
+      if (role === 'primary') a.push(`--secondaries ${x.ns2.ip.split('/')[0]}`);
+      else {
+        a.push(`--primary-ip ${s1.ip.split('/')[0]}`);
+        if (x.sameHost && s1.ctid) a.push(`--xfer-from ${s1.ctid}`);
+      }
+      if (x.register) a.push(`--register ${shq(`${base}/register`)}`);
+      return `bash <(curl -fsSLk ${shq(`${base}/get.sh`)}) ${a.join(' ')}`;
+    };
+    const showCmds = () => {
+      if (!installCmds) return put(out);
+      const left = Math.max(0, Math.round((new Date(installCmds.expires).getTime() - Date.now()) / 60000));
+      put(out,
+        h('div', { class: `dhcp-msg ${left ? 'ok' : 'err'}` }, left ? t('Link gilt noch {0} Minuten.', left) : t('Link abgelaufen – neu erzeugen.')),
+        h('ol', { class: 'dns-install-steps' },
+          h('li', {}, t('Proxmox-Weboberfläche öffnen › Knoten (z. B. proxmox) › Shell.')),
+          h('li', {}, t('Befehl für ns1 einfügen und mit Enter starten – dauert 2–5 Minuten:'), code(installCmds.ns1)),
+          h('li', {}, t('Danach den Befehl für ns2 einfügen (läuft ns2 auf einem anderen Host: dort ausführen, der Schlüssel „ns-xfer“ wird dann abgefragt):'), code(installCmds.ns2)),
+          h('li', {}, installCmds.register ? t('Beide Server tragen sich danach selbst im Leitstand ein – diese Seite zeigt es automatisch an.') : t('Am Ende zeigt das Skript Agent-URL, Token und Fingerabdruck – damit in den nächsten Schritten ns1 und ns2 verbinden.'))));
+    };
+    const make = async () => {
+      const x = values();
+      for (const k of ['ns1', 'ns2']) if (!/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(x[k].ip)) return toast(t('{0}: IP bitte mit Präfix, z. B. 192.168.5.53/24', k), 'error');
+      for (const k of ['ns1', 'ns2']) if (x[k].ctid && !/^\d{3,9}$/.test(x[k].ctid)) return toast(t('{0}: Container-ID ist eine Zahl ab 100', k), 'error');
+      if (x.ns1.ctid && x.ns1.ctid === x.ns2.ctid) return toast(t('ns1 und ns2 brauchen verschiedene Container-IDs'), 'error');
+      try { localStorage.setItem(INSTALL_KEY, JSON.stringify(x)); } catch { /* egal */ }
+      try {
+        const r = await api('POST', `${API}/dns/install-link`);
+        const base = `${location.origin}/dns-install/${r.code}`;
+        installCmds = { ns1: cmdFor('primary', x, base), ns2: cmdFor('secondary', x, base), expires: r.expires, register: x.register };
+        showCmds();
+        watchRegister();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+    const row3 = k => h('div', { class: 'dns-inst-row' }, h('strong', { class: 'dns-inst-label' }, k === 'ns1' ? t('ns1 (Primary)') : t('ns2 (Secondary)')),
+      field(t('Container-ID'), f[k].ctid), field(t('Hostname'), f[k].hostname), field(t('IP mit Präfix'), f[k].ip));
+    showCmds();
+    return h('div', { class: 'dns-form dns-install' },
+      row3('ns1'), row3('ns2'),
+      h('div', { class: 'dns-inst-grid' },
+        field(t('Gateway'), g.gw), field(t('Bridge'), g.bridge), field(t('VLAN-Tag'), g.vlan), field(t('Storage'), g.storage), field(t('Debian'), debian),
+        field(t('Forwarder'), g.forwarders, t('wohin Internet-Namen gehen, z. B. Pi-hole')), field(t('Agent nur für'), g.allowed, t('z. B. die IP des Leitstands')), field(t('Agent-Port'), g.port)),
+      h('details', { class: 'more-fields' }, h('summary', {}, t('Größe der Container')),
+        h('div', { class: 'dns-inst-grid' }, field(t('CPU-Kerne'), g.cores), field(t('Arbeitsspeicher (MB)'), g.memory), field(t('Platte (GB)'), g.disk))),
+      h('label', { class: 'check-row' }, same, h('span', {}, t('ns1 und ns2 laufen auf demselben Proxmox-Host'), h('span', { class: 'muted small' }, ' – ', t('dann holt sich ns2 den Schlüssel „ns-xfer“ selbst aus ns1')))),
+      h('label', { class: 'check-row' }, reg, h('span', {}, t('Nach der Installation automatisch im Leitstand eintragen'), h('span', { class: 'muted small' }, ' – ', t('der Proxmox-Host muss den Leitstand unter {0} erreichen', location.origin)))),
+      h('div', { class: 'dns-row' }, busyBtn(t('Befehle erzeugen'), make, 'btn small-btn primary')),
+      out);
+  }
+  // Während die Befehle laufen: neue Server sofort anzeigen
+  let watchTimer = null;
+  function watchRegister() {
+    clearInterval(watchTimer);
+    const before = data.servers.length;
+    const until = Date.now() + 60 * 60000;
+    watchTimer = setInterval(async () => {
+      if (!container?.isConnected || Date.now() > until || section !== 'setup') return clearInterval(watchTimer);
+      try {
+        const d = await api('GET', `${API}/dns`);
+        if (d.servers.length !== data.servers.length) {
+          const added = d.servers.filter(s => !data.servers.some(x => x.id === s.id));
+          data = d;
+          added.forEach(s => toast(t('{0} ({1}) ist jetzt verbunden', s.name, roleText(s.role))));
+          if (!primaries().some(s => s.id === prim)) prim = primaries()[0]?.id ?? null;
+          invalidate();
+          ctx.reload();
+          paint();
+          if (data.servers.length >= before + 2) clearInterval(watchTimer);
+        }
+      } catch { /* später nochmals */ }
+    }, 5000);
+  }
+
+  // ---------- Anleitung (Installation, Betrieb, Wiederherstellung) ----------
+
+  let guideCache = null;
+  let guideChapter = '';
+  function guideView() {
+    const nav = h('nav', { class: 'help-nav' });
+    const content = h('div', { class: 'help-content dns-guide' }, h('div', { class: 'muted' }, t('Lade Anleitung …')));
+    const wrap = h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-book-open-variant', '', 'sm'), h('span', { class: 'dt-net' }, t('Anleitung')), h('span', { class: 'dt-name' }, t('Installation, Betrieb, Wiederherstellung'))),
+        h('div', { class: 'net-chips' }, h('a', { class: 'btn small-btn', href: `${API}/dns/deploy/${lang() === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md'}`, download: '' }, t('Als Datei')))),
+      h('div', { class: 'help-layout dns-guide-layout' }, nav, content));
+    const l = lang();
+    const show = doc => {
+      const ch = doc.chapters.find(c => c.title === guideChapter) || doc.chapters[0];
+      guideChapter = ch.title;
+      put(nav, doc.chapters.map(c => h('button', { class: `help-link${c === ch ? ' on' : ''}`, onclick: () => { guideChapter = c.title; show(doc); } }, c.title)));
+      put(content, ch === doc.chapters[0] ? h('div', { class: 'help-intro' }, mdBlocks(h, doc.intro)) : null, h('h3', {}, ch.title), ...mdBlocks(h, ch.lines));
+      // Kopieren an jedem Codeblock
+      content.querySelectorAll('pre.help-code').forEach(pre => {
+        const txt = pre.textContent;
+        pre.replaceWith(code(txt));
+      });
+      content.scrollTop = 0;
+    };
+    (guideCache?.lang === l ? Promise.resolve(guideCache.doc) : fetch(`${API}/dns/guide?lang=${l}`, { credentials: 'same-origin' }).then(r => { if (!r.ok) throw new Error(t('Anleitung konnte nicht geladen werden')); return r.text(); })
+      .then(text => { const doc = mdChapters(text); guideCache = { lang: l, doc }; return doc; }))
+      .then(show).catch(err => put(content, h('div', { class: 'kv-error' }, err.message)));
+    return wrap;
   }
 
   // Server verbinden: URL → Fingerabdruck anzeigen → Token → prüfen → eintragen
@@ -1170,7 +1319,8 @@ export function createDnsUI(ctx) {
         ...data.servers.map(s => h('div', { class: `ipam-row k-space${section === `srv:${s.id}` ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(`srv:${s.id}`), title: `${roleText(s.role)} · ${s.url}` },
           h('span', { class: 'caret none' }), dot(s), h('span', { class: 'ipam-label' }, s.name), h('span', { class: 'ipam-sub' }, s.role === 'primary' ? 'P' : 'S'),
           s.agentOld ? h('span', { class: 'mode-badge muted', title: t('Agent-Update verfügbar') }, '↑') : null)),
-        item('import', t('Zonendateien übernehmen'), null, 'mdi-file-import-outline')),
+        item('import', t('Zonendateien übernehmen'), null, 'mdi-file-import-outline'),
+        item('guide', t('Anleitung'), null, 'mdi-book-open-variant')),
       h('div', { class: 'muted small reg-hint' }, p?.auto ? t('Änderungen gehen sofort zu {0}.', p.name) : t('Übertragen wird nur über den Abgleich – immer mit Vorschau.')));
     let main;
     if (section === 'setup') main = setupView();
@@ -1180,6 +1330,7 @@ export function createDnsUI(ctx) {
     else if (section.startsWith('z:')) main = zoneView(data.zones.find(z => `z:${z.id}` === section));
     else if (section.startsWith('srv:')) main = serverView(data.servers.find(s => `srv:${s.id}` === section));
     else if (section === 'import') main = importView();
+    else if (section === 'guide') main = guideView();
     else main = overview();
     if (section !== 'import') busyWith = '';
     put(container, side, main);

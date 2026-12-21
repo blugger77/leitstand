@@ -415,7 +415,7 @@ Zwei eigene DNS-Server (BIND9 in je einem LXC-Container auf Proxmox), die der Ne
 
 ### Einrichten
 
-**DNS › Einrichtung** führt Schritt für Schritt durch: Installationsdateien herunterladen und auf dem Proxmox-Host `bash ns-install.sh --role primary` bzw. `--role secondary` ausführen → ns1 und ns2 mit Agent-URL, Token und Fingerabdruck verbinden → Nameserver festlegen (z. B. ns1.my.home 192.168.5.53, ns2.my.home 192.168.5.54) → Forwarder (z. B. Pi-hole) → Domains → Zonen anlegen → optional bestehende Zonendateien übernehmen → prüfen und übertragen. Erledigte Schritte sind abgehakt.
+**DNS › Einrichtung** führt Schritt für Schritt durch: installieren – **Weg A** direkt aus dem Leitstand (Werte eintragen, „Befehle erzeugen“, je einen Befehl in der Proxmox-Shell einfügen; die Server tragen sich danach selbst ein) oder **Weg B** manuell (Dateien herunterladen, auf den Host kopieren, `bash ns-install.sh --role primary` bzw. `--role secondary`) → ns1 und ns2 mit Agent-URL, Token und Fingerabdruck verbinden → Nameserver festlegen (z. B. ns1.my.home 192.168.5.53, ns2.my.home 192.168.5.54) → Forwarder (z. B. Pi-hole) → Domains → Zonen anlegen → optional bestehende Zonendateien übernehmen → prüfen und übertragen. Erledigte Schritte sind abgehakt. **DNS › Anleitung** beschreibt alles ausführlich: beide Installationswege, Zugangsdaten anzeigen, Token verloren, neues Zertifikat, Schlüssel ns-xfer, Agent aktualisieren, Sicherung, Neuinstallation, Umzug und Fehlersuche.
 
 ### Domains und Namen
 

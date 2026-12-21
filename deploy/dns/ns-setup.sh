@@ -119,10 +119,10 @@ print(f"  Rolle:              {d['role']} ({d['hostname']}, {d['ip']})")
 print(f"  Agent-URL:          {d['agent_url']}")
 print(f"  Agent-Token:        {d['agent_token']}")
 print(f"  Zertifikat SHA-256: {d['agent_cert_sha256']}")
-if d.get('tsig_leitstand'):
-    t = d['tsig_leitstand']
-    print(f"  TSIG für Leitstand: Name {t['name']} · {t['algorithm']} · {t['secret']}")
 if d.get('tsig_ns_xfer'):
     print(f"  Schlüssel ns-xfer:  {d['tsig_ns_xfer']['secret']}   (für die Einrichtung von ns2)")
+print()
+print("  Im Leitstand: Netzplan › DNS › Einrichtung › Server verbinden.")
+print("  Später nochmals:  python3 /opt/leitstand-dns/ns-agent.py info   (Token: ns-agent.py token = neues Token)")
 print()
 PY

@@ -19,6 +19,10 @@ Nur Python-Standardbibliothek. Aufrufe:
   ns-agent.py render                              Konfiguration neu erzeugen und prüfen (ohne Neuladen)
   ns-agent.py serve                               HTTPS-API starten
   ns-agent.py token                               neues API-Token erzeugen (altes wird ungültig)
+  ns-agent.py info [--secrets]                    Zugangsdaten anzeigen (URL, Fingerabdruck; mit --secrets auch ns-xfer)
+  ns-agent.py cert [--ip IP] [--hostname NAME]    neues Zertifikat (z. B. nach IP-Wechsel) – neuer Fingerabdruck
+  ns-agent.py allow --clients NETZE | --clear     Agent nur für bestimmte Adressen (z. B. die Leitstand-IP)
+  ns-agent.py check                               Konfiguration prüfen und Status anzeigen
 """
 
 import argparse
@@ -45,7 +49,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -1109,7 +1113,104 @@ def new_token(cfg):
     token = secrets.token_urlsafe(32)
     cfg['token_sha256'] = hashlib.sha256(token.encode()).hexdigest()
     save_json(AGENT_FILE, cfg)
+    _update_summary(agent_token=token)
     return token
+
+
+SUMMARY_FILE = os.path.join(CONF_DIR, 'zugangsdaten.json')
+
+
+def _update_summary(**kw):
+    if os.path.exists(SUMMARY_FILE):
+        d = load_json(SUMMARY_FILE, {})
+        d.update(kw)
+        save_json(SUMMARY_FILE, d)
+
+
+def cert_fingerprint(cfg):
+    _, fp = run(['openssl', 'x509', '-in', cfg['cert'], '-noout', '-fingerprint', '-sha256'], check=True)
+    return fp.split('=', 1)[-1].strip()
+
+
+def _restart_agent(cfg):
+    """Laufenden Agenten neu starten (neues Zertifikat/Freigaben wirken erst dann)."""
+    code, out = run(list(cfg['agent_restart']), check=False, timeout=30)
+    return code == 0
+
+
+def _xfer_secret(cfg):
+    try:
+        txt = open(os.path.join(cfg['etc_dir'], 'leitstand', 'keys.conf'), encoding='utf-8').read()
+    except OSError:
+        return None
+    m = re.search(r'key\s+"ns-xfer"\s*\{\s*algorithm\s+[\w-]+;\s*secret\s+"([^"]+)";', txt)
+    return m.group(1) if m else None
+
+
+def cmd_info(args):
+    cfg = agent_cfg()
+    st = settings()
+    summ = load_json(SUMMARY_FILE, {}) if os.path.exists(SUMMARY_FILE) else {}
+    ip = summ.get('ip') or ''
+    print(f'Leitstand DNS-Agent {VERSION}')
+    print(f'  Rolle:              {st["role"]} ({st["hostname"]}{", " + ip if ip else ""})')
+    print(f'  Agent-URL:          https://{ip or socket.gethostname()}:{cfg["port"]}')
+    print(f'  Zertifikat SHA-256: {cert_fingerprint(cfg)}')
+    print(f'  Erlaubte Clients:   {", ".join(cfg["allowed_clients"]) or "alle"}')
+    if st['role'] == 'secondary' and st.get('primary'):
+        print(f'  Primary:            {st["primary"]["ip"]}:{st["primary"].get("port", 53)}')
+    if st['role'] == 'primary':
+        print(f'  Secondaries:        {", ".join(x["ip"] for x in st["secondaries"]) or "–"}')
+    print('  Token:              nicht abrufbar (nur als Prüfsumme gespeichert) – neues mit „ns-agent.py token“')
+    if args.secrets:
+        x = _xfer_secret(cfg)
+        print(f'  Schlüssel ns-xfer:  {x or "–"}   (für die Einrichtung eines Secondary)')
+
+
+def cmd_cert(args):
+    cfg = agent_cfg()
+    st = settings()
+    summ = load_json(SUMMARY_FILE, {}) if os.path.exists(SUMMARY_FILE) else {}
+    ip = args.ip or summ.get('ip')
+    if ip:
+        ip_ok(ip)
+    host = args.hostname or st['hostname']
+    fp = make_cert(cfg, host, [ip])
+    url = f'https://{ip or host}:{cfg["port"]}'
+    _update_summary(agent_cert_sha256=fp, agent_url=url, **({'ip': ip} if ip else {}))
+    restarted = _restart_agent(cfg)
+    print(f'Neues Zertifikat für {host}{" / " + ip if ip else ""}')
+    print(f'  Zertifikat SHA-256: {fp}')
+    print(f'  Agent-URL:          {url}')
+    print('  Agent neu gestartet.' if restarted else '  Agent bitte neu starten: systemctl restart leitstand-dns-agent')
+    print('  Im Leitstand: DNS › Server › Verbindung – Fingerabdruck leeren, „Prüfen“, vergleichen, speichern.')
+
+
+def cmd_allow(args):
+    cfg = agent_cfg()
+    if args.clear:
+        cfg['allowed_clients'] = []
+    elif args.clients:
+        cfg['allowed_clients'] = [str(ipaddress.ip_network(x.strip(), strict=False)) for x in args.clients.split(',') if x.strip()]
+    else:
+        raise AgentError('--clients NETZE oder --clear angeben')
+    save_json(AGENT_FILE, cfg)
+    restarted = _restart_agent(cfg)
+    print(f'Erlaubte Clients: {", ".join(cfg["allowed_clients"]) or "alle"}' + ('' if restarted else ' – bitte Agent neu starten'))
+
+
+def cmd_check():
+    cfg = agent_cfg()
+    st = settings()
+    code, out = checkconf(cfg, zones=True)
+    print('named-checkconf -z:', 'OK' if code == 0 else 'FEHLER')
+    if code != 0 and out:
+        print(out)
+    s = status(cfg, st)
+    print(f'BIND läuft: {"ja" if s["running"] else "nein"} · {s["bind"]}')
+    for z in s['zones']:
+        print(f'  {z["name"]:40} Seriennummer {z["serial"]}')
+    return code
 
 
 def make_cert(cfg, hostname, ips):
@@ -1234,6 +1335,15 @@ def main():
     sub.add_parser('render', help='Konfiguration neu erzeugen und prüfen')
     sub.add_parser('serve', help='HTTPS-API starten')
     sub.add_parser('token', help='neues API-Token erzeugen')
+    inf = sub.add_parser('info', help='Zugangsdaten anzeigen (ohne Token)')
+    inf.add_argument('--secrets', action='store_true', help='auch den Schlüssel ns-xfer anzeigen')
+    c = sub.add_parser('cert', help='neues Zertifikat erzeugen')
+    c.add_argument('--ip')
+    c.add_argument('--hostname')
+    al = sub.add_parser('allow', help='erlaubte Clients des Agenten setzen')
+    al.add_argument('--clients', help='Komma-getrennt, z. B. 192.168.11.5')
+    al.add_argument('--clear', action='store_true', help='wieder alle erlauben')
+    sub.add_parser('check', help='Konfiguration prüfen und Status anzeigen')
     a = ap.parse_args()
     try:
         if a.cmd == 'init':
@@ -1243,7 +1353,17 @@ def main():
         elif a.cmd == 'serve':
             serve()
         elif a.cmd == 'token':
-            print(new_token(agent_cfg()))
+            token = new_token(agent_cfg())
+            print(token)
+            print('Altes Token ist ab sofort ungültig. Im Leitstand: DNS › Server › Verbindung – Token eintragen, speichern.', file=sys.stderr)
+        elif a.cmd == 'info':
+            cmd_info(a)
+        elif a.cmd == 'cert':
+            cmd_cert(a)
+        elif a.cmd == 'allow':
+            cmd_allow(a)
+        elif a.cmd == 'check':
+            sys.exit(cmd_check())
     except AgentError as e:
         print(f'Fehler: {e}', file=sys.stderr)
         sys.exit(1)

@@ -1462,3 +1462,17 @@ input.dns-num { width: 80px; flex: none; }
 .dns-imp-table td:last-child { min-width: 240px; }
 .dns-imp-table td.dns-data { max-width: 260px; }
 .dns-prev { white-space: pre-line; }
+/* DNS: Installation und Anleitung */
+.dns-install { max-width: 1100px; }
+.dns-inst-row { display: grid; grid-template-columns: 130px 140px 1fr 1fr; gap: 10px; align-items: end; }
+.dns-inst-label { padding-bottom: 12px; }
+.dns-inst-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0 10px; }
+.dns-install-steps { margin: 8px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
+.dns-install-steps .dns-code { white-space: pre-wrap; word-break: break-all; }
+.dns-wayb { margin-top: 14px; }
+.dns-wayb > summary { cursor: pointer; font-weight: 500; margin-bottom: 8px; }
+.dns-wayb > p { margin: 4px 0 8px; }
+.dns-guide-layout { height: calc(100vh - 290px); min-height: 420px; }
+.dns-guide .dns-code-wrap { margin: 6px 0 10px; }
+.dns-guide table { margin: 8px 0 12px; }
+.help-code { margin: 6px 0 10px; padding: 10px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.32); border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; overflow-x: auto; }

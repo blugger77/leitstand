@@ -18,7 +18,11 @@ Der Netzplan ist die **einzige Wahrheit**: Änderungen direkt in BIND werden im 
 | `ns-agent.py` | im Container | Verwaltungs-Agent (HTTPS-API): Status, Zonen, Einträge, Forwarder, Statistik, Sicherung/Wiederherstellung |
 | `ns-update.sh` | Proxmox-Host | neuen Agenten in bestehende Container einspielen (nur nötig von Agent 1.0 auf 1.1, danach im Leitstand) |
 
-Alle Dateien in einen Ordner auf den Proxmox-Host kopieren, z. B. `/root/leitstand-dns/`. Im Leitstand gibt es sie unter **Netzplan › DNS › Einrichtung** zum Herunterladen.
+Die ausführliche Schritt-für-Schritt-Anleitung (beide Installationswege, Token/Zertifikat wiederherstellen, Fehlersuche) steht in **ANLEITUNG.md** und im Leitstand unter **Netzplan › DNS › Anleitung**.
+
+**Weg A (empfohlen):** Im Leitstand unter **Netzplan › DNS › Einrichtung** die Werte eintragen und „Befehle erzeugen“ – je einen Befehl in der Proxmox-Shell einfügen. Die Dateien kommen direkt vom Leitstand (Link gilt 1 Stunde, SHA-256 geprüft), die Server tragen sich danach selbst ein.
+
+**Weg B (manuell):** Alle Dateien in einen Ordner auf den Proxmox-Host kopieren, z. B. `/root/leitstand-dns/`. Im Leitstand gibt es sie unter **Netzplan › DNS › Einrichtung** zum Herunterladen.
 
 ## Installation
 

@@ -12,7 +12,10 @@
 #   --storage local-lvm --tpl-storage local --disk 4 --cores 1 --memory 512 --debian 13
 #   --forwarders 192.168.11.91 --allowed-clients 192.168.21.5 --agent-port 9053
 #   --secondaries 192.168.5.54 (Primary)   --primary-ip 192.168.5.53 (Secondary)
-#   --yes        keine Rückfragen (Vorschläge übernehmen)
+#   --xfer-from 101   Secondary: Schlüssel ns-xfer aus dem Primary-Container auf diesem Host holen
+#                     (ohne Angabe wird ein passender Primary-Container auf diesem Host gesucht)
+#   --register URL    nach der Installation automatisch im Leitstand eintragen (Link aus dem Leitstand)
+#   --yes        keine Rückfragen (Vorschläge übernehmen; „-“ als Wert = Feld leer, z. B. --vlan -)
 #   --dry-run    nur anzeigen, was passieren würde
 #
 # Benötigt neben diesem Skript: ns-setup.sh und ns-agent.py
@@ -20,7 +23,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROLE="" CTID="" HOSTNAME_ARG="" IP="" GW="" BRIDGE="" VLAN="" STORAGE="" TPL_STORAGE="" DISK="" CORES="" MEMORY=""
-DEBIAN="" FORWARDERS="" ALLOWED="" AGENT_PORT="" SECONDARIES="" PRIMARY_IP="" YES=0 DRY=0 NAMESERVER=""
+DEBIAN="" FORWARDERS="" ALLOWED="" AGENT_PORT="" SECONDARIES="" PRIMARY_IP="" YES=0 DRY=0 NAMESERVER="" XFER_FROM="" REGISTER=""
 
 die() { echo -e "\e[31mFehler:\e[0m $*" >&2; exit 1; }
 info() { echo -e "\e[36m▸\e[0m $*"; }
@@ -47,9 +50,11 @@ while [[ $# -gt 0 ]]; do
     --agent-port) AGENT_PORT="$2"; shift 2 ;;
     --secondaries) SECONDARIES="$2"; shift 2 ;;
     --primary-ip) PRIMARY_IP="$2"; shift 2 ;;
+    --xfer-from) XFER_FROM="$2"; shift 2 ;;
+    --register) REGISTER="$2"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) die "Unbekannte Option: $1" ;;
   esac
 done
@@ -57,6 +62,7 @@ done
 # Abfrage mit Vorschlag; bei --yes wird der Vorschlag ohne Rückfrage genommen
 ask() {
   local var="$1" prompt="$2" def="$3" val
+  if [[ "${!var}" == "-" ]]; then printf -v "$var" '%s' ""; return; fi   # Option „-“ = bewusst leer
   if [[ -n "${!var}" ]]; then return; fi
   if [[ $YES -eq 1 ]]; then printf -v "$var" '%s' "$def"; return; fi
   read -r -p "$prompt [${def}]: " val
@@ -77,7 +83,7 @@ echo "────────────────────────�
 ask ROLE "Rolle (primary = ns1, secondary = ns2)" "primary"
 [[ "$ROLE" == "primary" || "$ROLE" == "secondary" ]] || die "Rolle: primary oder secondary"
 if [[ "$ROLE" == "primary" ]]; then DEF_HOST="ns1" DEF_IP="192.168.5.53/24"; else DEF_HOST="ns2" DEF_IP="192.168.5.54/24"; fi
-NEXTID="$( [[ $DRY -eq 1 ]] && echo 153 || pvesh get /cluster/nextid )"
+if [[ $DRY -eq 1 ]]; then NEXTID=153; else NEXTID="$(pvesh get /cluster/nextid)"; fi
 ask CTID "Container-ID" "$NEXTID"
 ask HOSTNAME_ARG "Hostname" "$DEF_HOST"
 ask IP "IP-Adresse mit Präfix" "$DEF_IP"
@@ -100,8 +106,26 @@ if [[ "$ROLE" == "primary" ]]; then
   ask SECONDARIES "IP des Secondary ns2 (leer = später im Netzplan)" "192.168.5.54"
 else
   ask PRIMARY_IP "IP des Primary ns1" "192.168.5.53"
+  # Schlüssel ns-xfer aus dem Primary-Container holen, wenn er auf diesem Host läuft
+  if [[ -z "${LS_XFER_SECRET:-}" && $DRY -eq 0 ]]; then
+    cands="$XFER_FROM"
+    [[ -z "$cands" ]] && cands="$(pct list 2>/dev/null | awk 'NR>1 && $2=="running" {print $1}')"
+    for ct in $cands; do
+      j="$(pct exec "$ct" -- cat /etc/leitstand-dns/zugangsdaten.json 2>/dev/null || true)"
+      [[ -n "$j" ]] || continue
+      sec="$(printf '%s' "$j" | python3 -c "import json,sys
+d=json.load(sys.stdin)
+ok=d.get('role')=='primary' and (sys.argv[1]=='' or d.get('ip')==sys.argv[1] or sys.argv[2]!='')
+print((d.get('tsig_ns_xfer') or {}).get('secret','') if ok else '')" "$PRIMARY_IP" "$XFER_FROM" 2>/dev/null || true)"
+      if [[ -n "$sec" ]]; then LS_XFER_SECRET="$sec"; info "Schlüssel ns-xfer aus Container ${ct} übernommen"; break; fi
+    done
+    if [[ -n "$XFER_FROM" && -z "${LS_XFER_SECRET:-}" ]]; then die "Container ${XFER_FROM}: kein Primary mit Schlüssel ns-xfer gefunden"; fi
+  fi
   if [[ -z "${LS_XFER_SECRET:-}" ]]; then
-    if [[ $YES -eq 1 ]]; then die "Secondary mit --yes: Schlüssel ns-xfer über die Umgebungsvariable LS_XFER_SECRET übergeben"; fi
+    if [[ $YES -eq 1 && $DRY -eq 0 ]]; then die "Schlüssel ns-xfer nicht gefunden – liegt ns1 auf einem anderen Host, dort anzeigen: pct exec <CTID> -- python3 /opt/leitstand-dns/ns-agent.py info --secrets, dann LS_XFER_SECRET='…' bash ns-install.sh …"; fi
+    if [[ $DRY -eq 1 ]]; then LS_XFER_SECRET="dry-run"; fi
+  fi
+  if [[ -z "${LS_XFER_SECRET:-}" ]]; then
     read -r -s -p "Schlüssel ns-xfer vom Primary (wird nicht angezeigt): " LS_XFER_SECRET; echo
     [[ -n "$LS_XFER_SECRET" ]] || die "ohne Schlüssel ns-xfer kann der Secondary keine Zonen übernehmen"
   fi
@@ -176,11 +200,33 @@ else
 fi
 unset LS_XFER_SECRET
 
+# --- im Leitstand eintragen (Link aus Netzplan › DNS › Einrichtung)
+REGISTERED=0
+if [[ -n "$REGISTER" && $DRY -eq 0 ]]; then
+  info "Im Leitstand eintragen …"
+  if pct exec "$CTID" -- cat /etc/leitstand-dns/zugangsdaten.json | python3 -c "
+import json, ssl, sys, urllib.request
+d = json.load(sys.stdin)
+body = json.dumps({k: d.get(k) for k in ('role', 'hostname', 'ip', 'agent_url', 'agent_token', 'agent_cert_sha256')}).encode()
+req = urllib.request.Request(sys.argv[1], data=body, method='POST', headers={'Content-Type': 'application/json'})
+try:
+    with urllib.request.urlopen(req, timeout=60, context=ssl._create_unverified_context()) as r:
+        print('  ' + json.loads(r.read()).get('message', 'eingetragen'))
+except urllib.error.HTTPError as e:
+    print('  Leitstand meldet: ' + json.loads(e.read() or b'{}').get('error', str(e.code)), file=sys.stderr); sys.exit(1)
+except Exception as e:
+    print(f'  Leitstand nicht erreichbar: {e}', file=sys.stderr); sys.exit(1)
+" "$REGISTER"; then REGISTERED=1; else echo "  → bitte die Werte oben im Leitstand von Hand eintragen."; fi
+fi
+
 echo
 info "Container ${CTID} (${HOSTNAME_ARG}, ${SELF_IP}) ist eingerichtet."
-if [[ "$ROLE" == "primary" ]]; then
-  echo "  Nächster Schritt: ns2 anlegen – mit derselben Datei: bash ns-install.sh --role secondary"
-  echo "  Den Schlüssel ns-xfer (siehe oben) dabei eingeben."
+if [[ $REGISTERED -eq 1 ]]; then
+  echo "  Im Leitstand eingetragen – weiter unter Netzplan › DNS › Einrichtung."
+else
+  echo "  Die Werte oben im Leitstand eintragen: Netzplan › DNS › Einrichtung › Server verbinden."
 fi
-echo "  Die Werte oben im Leitstand eintragen (Netzplan → Abgleich → DNS (BIND9) anbinden …)."
-echo "  Später nochmals anzeigen: pct exec ${CTID} -- cat /etc/leitstand-dns/zugangsdaten.json"
+if [[ "$ROLE" == "primary" ]]; then
+  echo "  Nächster Schritt: ns2 anlegen (bash ns-install.sh --role secondary) – den Schlüssel ns-xfer holt das Skript selbst, wenn ns1 auf diesem Host läuft."
+fi
+echo "  Später nochmals anzeigen: pct exec ${CTID} -- python3 /opt/leitstand-dns/ns-agent.py info"

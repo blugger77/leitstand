@@ -403,6 +403,10 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     return Buffer.isBuffer(req.body) && req.body.length ? dns.restore(req.params.id, { data: req.body }) : dns.restore(req.params.id, { file: req.query.file });
   }));
   router.post('/dns/servers/:id/agent-update', slow(req => { dnsWrite(req); return dns.updateAgent(req.params.id); }));
+  router.post('/dns/install-link', read(req => { dnsWrite(req); return dns.createInstallLink(); }));
+  router.get('/dns/guide', (req, res) => {
+    try { dnsRead(req); res.type('text/markdown; charset=utf-8').sendFile(dns.deployFile(req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md')); } catch (err) { res.status(err instanceof AccessError ? 403 : 404).json({ error: translate(err.msg ?? err.message, langOf(req)) }); }
+  });
   router.get('/dns/deploy/:file', (req, res) => {
     try { dnsRead(req); res.download(dns.deployFile(req.params.file)); } catch (err) { res.status(err instanceof AccessError ? 403 : 404).json({ error: translate(err.msg ?? err.message, langOf(req)) }); }
   });
@@ -554,5 +558,24 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // Mandanten für die Benutzerverwaltung des Gastgebers
   const tenants = () => db.prepare('SELECT id, name, autark FROM tenants ORDER BY sort, id').all().map(x => ({ ...x, autark: !!x.autark }));
 
-  return { router, store, tenants };
+  // Installation vom Proxmox-Host aus (ohne Anmeldung, nur mit dem zeitlich begrenzten Code)
+  const install = express.Router();
+  const baseOf = req => `${String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0]}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+  install.get('/:code/get.sh', (req, res) => {
+    const s = dns.installScript(req.params.code, baseOf(req));
+    if (!s) return res.status(404).type('text/plain').send('echo "Link abgelaufen oder ungültig – im Leitstand (Netzplan › DNS › Einrichtung) neu erzeugen" >&2; exit 1\n');
+    res.type('text/x-shellscript; charset=utf-8').set('Cache-Control', 'no-store').send(s);
+  });
+  install.get('/:code/:file', (req, res) => {
+    const p = dns.installFile(req.params.code, req.params.file);
+    if (!p) return res.status(404).type('text/plain').send('Link abgelaufen oder Datei unbekannt\n');
+    res.set('Cache-Control', 'no-store').type('application/octet-stream').sendFile(p);
+  });
+  install.post('/:code/register', express.json({ limit: '20kb' }), async (req, res) => {
+    try { res.json(await dns.installRegister(req.params.code, req.body || {})); } catch (err) {
+      res.status(400).json({ error: translate(err.msg ?? err.message, 'de') });
+    }
+  });
+
+  return { router, store, tenants, install };
 }

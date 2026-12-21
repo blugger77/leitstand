@@ -26,13 +26,21 @@ function inline(h, text) {
 
 const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
 
-// Markdown eines Kapitels in Elemente umsetzen
-function blocks(h, lines) {
+// Markdown eines Kapitels in Elemente umsetzen (auch Codeblöcke mit ```)
+export function blocks(h, lines) {
   const out = [];
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
+    if (line.trim().startsWith('```')) {
+      const code = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) code.push(lines[i++]);
+      i++;
+      out.push(h('pre', { class: 'help-code' }, h('code', {}, code.join('\n'))));
+      continue;
+    }
     if (line.startsWith('### ')) { out.push(h('h4', {}, inline(h, line.slice(4)))); i++; continue; }
     if (line.trim().startsWith('|')) {
       const rows = [];
@@ -51,18 +59,18 @@ function blocks(h, lines) {
         while (i < lines.length && /^\s{2,}\S/.test(lines[i])) text += ` ${lines[i++].trim()}`;
         items.push(h('li', {}, inline(h, text)));
       }
-      out.push(h(ordered ? 'ol' : 'ul', {}, items));
+      out.push(h(ordered ? 'ol' : 'ul', ordered ? { start: Number(/^(\d+)/.exec(line)[1]) } : {}, items));
       continue;
     }
     const para = [];
-    while (i < lines.length && lines[i].trim() && !/^(###\s|\||-\s|\d+\.\s)/.test(lines[i].trim())) para.push(lines[i++].trim());
+    while (i < lines.length && lines[i].trim() && !/^(###\s|\||-\s|\d+\.\s|```)/.test(lines[i].trim())) para.push(lines[i++].trim());
     out.push(h('p', {}, inline(h, para.join(' '))));
   }
   return out;
 }
 
 // Kapitel = Abschnitte ab „## “; was davor steht, ist die Einleitung
-function chapters(text) {
+export function chapters(text) {
   const list = [];
   let cur = { title: '', lines: [] };
   for (const line of text.split(/\r?\n/)) {
