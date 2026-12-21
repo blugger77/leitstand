@@ -1777,7 +1777,10 @@ export function createDnsUI(ctx) {
   const serverLine = st => (st.servers?.length ? h('div', { class: 'dns-q-servers muted small',
     title: t('Jeder Client fragt den DNS-Server, den er per DHCP (oder fest eingestellt) bekommt – meist den ersten der Liste. Der zweite wird nur gefragt, wenn der erste nicht antwortet oder der Client abwechselt. Bekommt ein Server keine Anfragen, steht er bei den Clients vermutlich nicht an erster Stelle.') },
     t('Anfragen je Server:'), ' ', ...st.servers.flatMap((x, i) => [i ? ' · ' : '',
-      h('span', { class: x.error ? 'danger-text' : '' }, `${x.name} (${x.role === 'secondary' ? 'S' : 'P'}) `, h('strong', {}, numText(x.n)),
+      h('span', { class: x.error ? 'danger-text' : '', title: x.diag ? [t('Seit {0}: {1} Zeilen vom Agent, {2} neu gespeichert, {3} eigene (SOA/AXFR) übersprungen', when(x.diag.since), x.diag.got, x.diag.added, x.diag.skipped),
+        x.diag.last ? t('Letzter Abruf {0}: {1} Zeilen, {2} neu · Stand {3}', when(x.diag.last.at), x.diag.last.got, x.diag.last.added, x.diag.last.cursor || '–') : ''].filter(Boolean).join('\n') : '' },
+        `${x.name} (${x.role === 'secondary' ? 'S' : 'P'}) `, h('strong', {}, numText(x.n)),
+        x.diag ? h('span', { class: 'muted' }, ` (+${numText(x.diag.added)} ${t('in 1 h')})`) : null,
         x.error ? ` – ${t('Abholen fehlgeschlagen: {0}', x.error)}` : x.at ? ` – ${t('abgeholt {0}', ago(x.at))}` : ` – ${t('noch nie abgeholt')}`,
         x.logging === false ? h('span', { class: 'danger-text', title: t('BIND schreibt auf diesem Server keine Abfragen mit („query logging is OFF“). Der Agent schaltet es beim nächsten Statusabruf wieder ein; sonst auf dem Server: rndc querylog on') }, ` – ${t('Mitschreiben aus')}`) : null)])) : null);
   function drawTop(body, cfg, st, reload) {

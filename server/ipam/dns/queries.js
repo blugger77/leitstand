@@ -149,20 +149,28 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
       if (!c.query_log && !c.blocking.enabled) return;
       for (const row of servers()) {
         const st = stateOf(row);
+        // Stand „inode:offset“ – der Doppelpunkt bleibt unkodiert (ältere Agenten dekodieren die Adresse nicht
+        // und hätten sonst jedes Mal am Anfang der Datei angefangen)
         let cursor = st.qcursor || '';
+        // Zur Fehlersuche je Server merken: wie viele Zeilen der Agent geliefert hat und wie viele neu dazukamen
+        let got = 0;
+        let added = 0;
+        let skipped = 0;
+        let failed = false;
         for (let round = 0; round < 10; round++) {
           let r;
-          try { r = await agent(row, 'GET', `/api/querylog?cursor=${encodeURIComponent(cursor)}&limit=20000`, undefined, { timeout: 60000 }); } catch (err) { setState(row.id, { qError: err.msg ?? err.message, qErrorAt: new Date().toISOString() }); break; }
+          try { r = await agent(row, 'GET', `/api/querylog?cursor=${encodeURIComponent(cursor).replace(/%3A/gi, ':')}&limit=20000`, undefined, { timeout: 60000 }); } catch (err) { setState(row.id, { qError: err.msg ?? err.message, qErrorAt: new Date().toISOString() }); failed = true; break; }
           qdb.exec('BEGIN');
           try {
             for (const e of r.entries || []) {
-              if (internal(e)) continue;
+              got++;
+              if (internal(e)) { skipped++; continue; }
               if (e.b) {
                 const t = Date.parse(e.t);
                 const lo = new Date(t - 5000).toISOString();
                 const hi = new Date(t + 2000).toISOString();
-                if (!markBlocked.run(e.via || '', row.id, e.c, e.n, lo, hi).changes) ins.run(e.t, row.id, e.c, e.n, e.q || '', 1, e.via || '');
-              } else ins.run(e.t, row.id, e.c, e.n, e.q || '', 0, '');
+                if (!markBlocked.run(e.via || '', row.id, e.c, e.n, lo, hi).changes) added += ins.run(e.t, row.id, e.c, e.n, e.q || '', 1, e.via || '').changes;
+              } else added += ins.run(e.t, row.id, e.c, e.n, e.q || '', 0, '').changes;
             }
             qdb.exec('COMMIT');
           } catch (err) { qdb.exec('ROLLBACK'); throw err; }
@@ -170,6 +178,11 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
           setState(row.id, { qcursor: cursor, qAt: new Date().toISOString(), qError: null });
           if (!r.more) break;
         }
+        // Summen der letzten Stunde (rollierend) für die Anzeige „Anfragen je Server“
+        if (failed) continue;
+        const prev = stateOf(row).qDiag || {};
+        const fresh = prev.since && Date.now() - Date.parse(prev.since) < 3600000;
+        setState(row.id, { qDiag: { since: fresh ? prev.since : new Date().toISOString(), got: (fresh ? prev.got : 0) + got, added: (fresh ? prev.added : 0) + added, skipped: (fresh ? prev.skipped : 0) + skipped, last: { at: new Date().toISOString(), got, added, cursor } } });
       }
     } catch (err) { logger.warn?.('DNS-Abfragen:', err.message); } finally { collecting = false; }
   }
@@ -248,7 +261,7 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
         const stt = stateOf(row);
         const n = one(`SELECT COUNT(*) AS n FROM queries ${sql} AND server_id = ?`, ...args, row.id)?.n || 0;
         // logging: schreibt BIND wirklich mit? (null = unbekannt, ältere Agenten melden das nicht)
-        return { id: row.id, name: row.name, role: row.role, n, at: stt.qAt || null, error: stt.qError || null, logging: stt.status?.querylog_active ?? null };
+        return { id: row.id, name: row.name, role: row.role, n, at: stt.qAt || null, error: stt.qError || null, logging: stt.status?.querylog_active ?? null, diag: stt.qDiag || null };
       })
     };
   }

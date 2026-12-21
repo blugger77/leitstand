@@ -47,9 +47,10 @@ import tempfile
 import threading
 import time
 import urllib.request
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.3.2'
+VERSION = '1.3.3'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -1462,7 +1463,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method):
         path = self.path.split('?')[0].rstrip('/')
-        query = dict(p.split('=', 1) for p in self.path.split('?', 1)[1].split('&') if '=' in p) if '?' in self.path else {}
+        # Werte URL-dekodieren (der Leitstand schickt z. B. den Log-Stand „inode:offset“ als „inode%3Aoffset“)
+        query = {k: urllib.parse.unquote_plus(v) for k, v in (p.split('=', 1) for p in self.path.split('?', 1)[1].split('&') if '=' in p)} if '?' in self.path else {}
         if method == 'GET' and path == '/api/health':
             st = settings()
             return self._send(200, {'ok': True, 'agent': VERSION, 'role': st['role'], 'hostname': st['hostname']})
@@ -1502,8 +1504,7 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=lambda: _safe(lambda: build_rpz(cfg, settings(), download=True)), daemon=True).start()
             return self._send(202, blocking_status(cfg, st))
         if method == 'GET' and path == '/api/blocking/check':
-            import urllib.parse
-            return self._send(200, blocked_by(cfg, st, urllib.parse.unquote(query.get('name', ''))))
+            return self._send(200, blocked_by(cfg, st, query.get('name', '')))
         if method == 'GET' and path == '/api/check':
             code, out = checkconf(cfg, zones=True)
             return self._send(200, {'ok': code == 0, 'output': out})

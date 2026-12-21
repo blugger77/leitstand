@@ -3155,5 +3155,8 @@ export default {
   'Klick auf einen Wert ändert ihn': 'Click a value to change it',
   'Klick auf einen Tag zeigt ihn darunter stündlich': 'Click a day to show it hourly below',
   'BIND schreibt auf diesem Server keine Abfragen mit („query logging is OFF“). Der Agent schaltet es beim nächsten Statusabruf wieder ein; sonst auf dem Server: rndc querylog on': 'BIND is not logging queries on this server (“query logging is OFF”). The agent switches it back on at the next status check; otherwise on the server: rndc querylog on',
-  'Mitschreiben aus': 'logging off'
+  'Mitschreiben aus': 'logging off',
+  'Seit {0}: {1} Zeilen vom Agent, {2} neu gespeichert, {3} eigene (SOA/AXFR) übersprungen': 'Since {0}: {1} lines from the agent, {2} newly stored, {3} own (SOA/AXFR) skipped',
+  'Letzter Abruf {0}: {1} Zeilen, {2} neu · Stand {3}': 'Last fetch {0}: {1} lines, {2} new · position {3}',
+  'in 1 h': 'in 1 h'
 };
