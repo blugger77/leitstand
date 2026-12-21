@@ -76,6 +76,8 @@ export function createDnsUI(ctx) {
   const setSection = s => { section = s; diffCache = null; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
   const primaries = () => data.servers.filter(s => s.role === 'primary');
   const current = () => primaries().find(s => s.id === prim) || primaries()[0] || null;
+  // Serverpaar: ein Primary mit seinen Secondaries
+  const pairLabel = p => [p.name, ...secondariesOf(p).map(s => s.name)].join(' · ');
   const secondariesOf = p => data.servers.filter(s => s.role === 'secondary' && s.primary_id === p?.id);
   // folgt der Mandantenauswahl oben im Netzplan
   const zonesOf = p => data.zones.filter(z => z.server_id === p?.id && (!ctx.visibleTenant || ctx.visibleTenant(z.tenant_id ?? null)));
@@ -595,42 +597,192 @@ export function createDnsUI(ctx) {
 
   // ---------- Übersicht ----------
 
-  function overview() {
+  // ---------- Dashboard ----------
+  // Startseite: Zustand der Serverpaare (mit CPU, Speicher, Netz, Platte), Abfrage-Leistung, Sicherheit
+  let dashHours = 24;
+  const bpsText = v => (v >= 1e6 ? `${(v / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })} Mbit/s` : `${Math.round((v || 0) / 1e3).toLocaleString(locale())} kbit/s`);
+  const bytesText = b => (b >= 1 << 30 ? `${(b / (1 << 30)).toLocaleString(locale(), { maximumFractionDigits: 1 })} GB` : sizeText(b || 0));
+  const pct = (a, b) => (b ? (a / b) * 100 : null);
+  const pctFmt = v => (v === null || v === undefined ? '–' : `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 ? 1 : 0 })} %`);
+  const msFmt = v => (v === null || v === undefined ? '–' : `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 ? 1 : 0 })} ms`);
+  // kleine Verlaufskurve (ohne Achsen): Werte über die Zeit, max = obere Grenze (z. B. 100 %)
+  function spark(series, key, { max = null, cls = '' } = {}) {
+    const pts = series.map(x => x[key]).filter(v => v !== null && v !== undefined);
+    if (pts.length < 2) return h('span', { class: 'dash-spark empty' });
+    const top = max ?? Math.max(...pts, 1e-9) * 1.15;
+    const W = 120;
+    const H = 26;
+    const step = W / (series.length - 1 || 1);
+    let d = '';
+    series.forEach((x, i) => { const v = x[key]; if (v === null || v === undefined) return; d += `${d ? 'L' : 'M'}${(i * step).toFixed(1)},${(H - (Math.min(top, v) / top) * (H - 2) - 1).toFixed(1)}`; });
+    return S('svg', { class: `dash-spark ${cls}`, viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' }, S('path', { d, class: 'ln' }), S('path', { d: `${d}L${W},${H}L0,${H}Z`, class: 'ar' }));
+  }
+  const lastOf = (series, key) => { for (let i = series.length - 1; i >= 0; i--) if (series[i][key] !== null && series[i][key] !== undefined) return series[i][key]; return null; };
+  const meanOf = (series, key, n = 4) => { const l = series.map(x => x[key]).filter(v => v !== null && v !== undefined).slice(-n); return l.length ? l.reduce((a, b) => a + b, 0) / l.length : null; };
+
+  // Kachel je Server: Zustand und Systemwerte mit Verlauf
+  function serverTile(s, d, sync) {
+    const ser = d?.series || [];
+    const sys = d?.sys;
+    const cpu = meanOf(ser, 'cpu');
+    const mem = sys?.memTotal ? pct(sys.memTotal - sys.memAvail, sys.memTotal) : null;
+    const disk = sys?.diskTotal ? pct(sys.diskTotal - sys.diskFree, sys.diskTotal) : null;
+    const warn = [];
+    if (s.error || d?.running === false) warn.push(s.error ? t(s.error) : t('BIND läuft nicht'));
+    if (cpu !== null && cpu > 80) warn.push(t('CPU dauerhaft hoch'));
+    if (mem !== null && mem > 90) warn.push(t('Arbeitsspeicher fast voll'));
+    if (disk !== null && disk > 90) warn.push(t('Platte fast voll'));
+    if (d?.querylog === false) warn.push(t('Abfragen werden nicht mitgeschrieben'));
+    if (sync?.behind) warn.push(t('{0} Zonen hinterher', sync.behind));
+    const row = (label, value, sub, sp) => h('div', { class: 'dash-m' }, h('span', { class: 'info-key' }, label), h('span', { class: 'dash-mv' }, value, sub ? h('span', { class: 'muted small' }, ` ${sub}`) : null), sp);
+    const sizes = sys?.sizes || {};
+    const up = d?.boot ? Date.now() - Date.parse(d.boot) : null;
+    return h('div', { class: `dash-srv${warn.length ? ' bad' : ''}`, onclick: () => setSection(`srv:${s.id}`) },
+      h('div', { class: 'dash-srv-head' }, dot(s), h('strong', {}, s.name), h('span', { class: 'chip tiny' }, roleText(s.role)), h('span', { class: 'tb-space' }),
+        s.agentOld ? h('span', { class: 'chip tiny warn', title: t('Agent {0} – neu: {1}', s.agent, s.agentLatest) }, t('Update')) : null,
+        h('span', { class: `dash-state ${warn.length ? 'bad' : 'ok'}` }, warn.length ? t('Achtung') : t('läuft'))),
+      h('div', { class: 'muted small dash-srv-meta' }, [hostOf(s.url), s.status?.bind ? s.status.bind.replace(/\(.*$/, '').trim() : '', s.agent ? t('Agent {0}', s.agent) : '',
+        up !== null ? t('läuft seit {0}', durText(up)) : '', t('{0} Zonen', (s.status?.zones || []).length)].filter(Boolean).join(' · ')),
+      s.role === 'secondary' && sync ? h('div', { class: 'small dash-sync' }, sync.behind || sync.missing ? h('span', { class: 'warn-text' }, t('{0} von {1} Zonen aktuell', sync.ok, sync.total)) : t('alle {0} Zonen aktuell', sync.total)) : null,
+      warn.length ? h('div', { class: 'dhcp-msg err small' }, warn.join(' · ')) : null,
+      sys ? h('div', { class: 'dash-ms' },
+        row(t('CPU'), pctFmt(cpu), meanOf(ser, 'named') !== null ? t('BIND {0}', pctFmt(meanOf(ser, 'named'))) : '', spark(ser, 'cpu', { max: 100 })),
+        row(t('Speicher'), pctFmt(mem), sys.namedRss ? t('BIND {0}', bytesText(sys.namedRss)) : '', spark(ser, 'mem', { max: 100 })),
+        row(t('Netz'), `↓ ${bpsText(meanOf(ser, 'rx'))}`, `↑ ${bpsText(meanOf(ser, 'tx'))}`, spark(ser, 'rx')),
+        row(t('Platte'), pctFmt(disk), t('{0} frei', bytesText(sys.diskFree)), spark(ser, 'disk', { max: 100 })),
+        h('div', { class: 'muted small dash-sizes', title: t('Platzbedarf: Abfrage-Logs, Zonen und BIND-Daten, Sicherungen auf dem Server') },
+          [sizes.logs !== undefined ? t('Logs {0}', bytesText(sizes.logs)) : '', sizes.data !== undefined ? t('Daten {0}', bytesText(sizes.data)) : '', sizes.backups !== undefined ? t('Sicherungen {0}', bytesText(sizes.backups)) : '',
+            sys.diskDays ? t('voll in ca. {0} Tagen', Math.round(sys.diskDays)) : ''].filter(Boolean).join(' · ')))
+        : h('div', { class: 'muted small' }, s.agentOld ? t('Systemwerte ab Agent 1.4 – bitte aktualisieren.') : t('Noch keine Werte – sie kommen mit der nächsten Statistik (alle 5 Minuten).')));
+  }
+  const durText = ms => { const m = Math.floor(ms / 60000); const dd = Math.floor(m / 1440); const hh = Math.floor((m % 1440) / 60); return dd ? t('{0} T {1} h', dd, hh) : hh ? t('{0} h {1} min', hh, m % 60) : t('{0} min', m % 60); };
+
+  function dashboardView() {
     const p = current();
-    const wrap = h('div', { class: 'ipam-detail' },
+    const ranges = h('div', { class: 'seg' }, [[24, '24 h'], [72, t('3 Tage')], [168, t('7 Tage')]].map(([v, l]) => h('button', { class: dashHours === v ? 'on' : '', onclick: () => { dashHours = v; paint(); } }, l)));
+    const wrap = h('div', { class: 'ipam-detail dns-dash' },
       h('div', { class: 'ipam-dhead' },
-        h('div', { class: 'ipam-dtitle' }, icon('mdi-dns-outline', '', 'sm'), h('span', { class: 'dt-net' }, 'DNS')),
-        h('div', { class: 'net-chips' }, busyBtn(t('Alle Server abfragen'), async () => { for (const s of data.servers) await api('POST', `${API}/dns/servers/${s.id}/refresh`).catch(() => null); await after(); }))));
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-view-dashboard-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('DNS-Dashboard'))),
+        h('div', { class: 'net-chips' }, ranges, busyBtn(t('Alle Server abfragen'), async () => { for (const sv of data.servers) await api('POST', `${API}/dns/servers/${sv.id}/refresh`).catch(() => null); await after(); }))));
     if (!data.servers.length) {
       wrap.append(h('div', { class: 'ipam-empty' }, h('p', {}, t('Noch kein DNS-Server verbunden.')), h('button', { class: 'btn primary', onclick: () => setSection('setup') }, t('Einrichtung starten'))));
       return wrap;
     }
+    const iss = issueTotals(p);
     const zones = zonesOf(p).filter(z => z.present);
     const kpi = (label, value, sub, onclick, cls = '') => h('button', { class: `dhcp-kpi${cls}`, onclick, disabled: !onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
-    const iss = issueTotals(p);
-    wrap.append(h('div', { class: 'dhcp-kpis' },
-      kpi(t('Zonen'), String(zones.length), t('{0} vorwärts, {1} reverse', zones.filter(z => !z.reverse).length, zones.filter(z => z.reverse).length), () => setSection('zones')),
-      kpi(t('Offen'), p?.open === null || p?.open === undefined ? '–' : String(p.open), p?.checkedAt ? t('verglichen {0}', ago(p.checkedAt)) : t('noch nicht verglichen'), () => setSection('sync'), p?.open ? ' pend' : ''),
-      kpi(t('Fehler'), String(iss.error ?? '–'), t('werden nicht übertragen'), () => { checkFilter = 'error'; setSection('check'); }, iss.error ? ' warn' : ''),
-      kpi(t('Warnungen'), String(iss.warn ?? '–'), t('{0} Hinweise', iss.info ?? 0), () => { checkFilter = 'warn'; setSection('check'); })));
-    wrap.append(h('div', { class: 'dns-cards' }, data.servers.map(serverCard)));
-    wrap.append(resolverBox());
-    // Gleichstand der Zonen ns1 ↔ ns2
-    if (p) {
-      const sync = h('div', {}, h('div', { class: 'muted small dns-loading' }, t('Vergleiche Seriennummern …')));
-      wrap.append(h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Gleichstand der Zonen')), h('span', { class: 'tb-space' })), sync);
-      api('GET', `${API}/dns/servers/${p.id}/overview`).then(o => {
-        if (!o.zones.length) return put(sync, h('div', { class: 'muted small' }, t('Noch keine Zonen.')));
-        const secs = o.servers.filter(s => s.role === 'secondary');
-        put(sync, h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
-          h('thead', {}, h('tr', {}, h('th', {}, t('Zone')), h('th', { class: 'num' }, `${p.name} (${t('Seriennummer')})`), ...secs.map(s => h('th', {}, s.name)))),
-          h('tbody', {}, o.zones.map(z => h('tr', { class: 'row', onclick: () => { const zz = data.zones.find(x => x.server_id === p.id && x.name === z.name); if (zz) setSection(`z:${zz.id}`); } },
-            h('td', { class: 'mono' }, z.name), h('td', { class: 'mono num' }, z.serial ?? '–'),
-            ...z.secondaries.map(s => h('td', {}, h('span', { class: `dns-sync ${s.state}`, title: s.state === 'behind' ? t('ns2 hat noch einen älteren Stand – Übertragung läuft meist in Sekunden') : '' },
-              { ok: t('aktuell'), behind: t('hinterher ({0})', s.serial ?? '–'), missing: t('fehlt noch'), unknown: t('nicht erreichbar') }[s.state])))))))));
-      }).catch(err => put(sync, h('div', { class: 'kv-error' }, err.message)));
-    }
+    const body = h('div', {}, h('div', { class: 'muted dns-loading' }, t('Lade …')));
+    wrap.append(
+      h('div', { class: 'dash-sec' }, t('Plan und Abgleich')),
+      h('div', { class: 'dhcp-kpis' },
+        kpi(t('Zonen'), String(zones.length), t('{0} vorwärts, {1} reverse', zones.filter(z => !z.reverse).length, zones.filter(z => z.reverse).length), () => setSection('zones')),
+        kpi(t('Offen'), p?.open === null || p?.open === undefined ? '–' : String(p.open), p?.checkedAt ? t('verglichen {0}', ago(p.checkedAt)) : t('noch nicht verglichen'), () => setSection('sync'), p?.open ? ' pend' : ''),
+        kpi(t('Fehler'), String(iss.error ?? '–'), t('werden nicht übertragen'), () => { checkFilter = 'error'; setSection('check'); }, iss.error ? ' warn' : ''),
+        kpi(t('Warnungen'), String(iss.warn ?? '–'), t('{0} Hinweise', iss.info ?? 0), () => { checkFilter = 'warn'; setSection('check'); })),
+      body);
+    const hideQs = qView.hide.length ? `&xclients=${encodeURIComponent(qView.hide.map(x => x.ip).join(','))}` : '';
+    Promise.all([api('GET', `${API}/dns/dashboard?hours=${dashHours}${hideQs}`),
+      ...primaries().map(pp => api('GET', `${API}/dns/servers/${pp.id}/overview`).catch(() => null))]).then(([dsh, ...ovs]) => {
+      if (!wrap.isConnected) return;
+      const byId = new Map(dsh.servers.map(x => [x.id, x]));
+      // Gleichstand der Zonen je Secondary (aus dem Vergleich der Seriennummern)
+      const syncOf = new Map();
+      for (const o of ovs.filter(Boolean)) {
+        for (const z of o.zones) for (const sec of z.secondaries) {
+          const e = syncOf.get(sec.id) || syncOf.set(sec.id, { total: 0, ok: 0, behind: 0, missing: 0 }).get(sec.id);
+          e.total++; if (sec.state === 'ok') e.ok++; else if (sec.state === 'behind') e.behind++; else if (sec.state === 'missing') e.missing++;
+        }
+      }
+      // --- Server, nach Paaren ---
+      const pairs = primaries().map(pp => h('div', { class: 'dash-pair' },
+        primaries().length > 1 ? h('div', { class: 'muted small dash-pair-title' }, t('Paar {0}', pairLabel(pp))) : null,
+        h('div', { class: 'dash-srvs' }, [pp, ...secondariesOf(pp)].map(sv => serverTile(sv, byId.get(sv.id), syncOf.get(sv.id))))));
+      const lone = data.servers.filter(sv => sv.role === 'secondary' && !primaries().some(pp => pp.id === sv.primary_id));
+      if (lone.length) pairs.push(h('div', { class: 'dash-pair' }, h('div', { class: 'muted small dash-pair-title' }, t('ohne Primary')), h('div', { class: 'dash-srvs' }, lone.map(sv => serverTile(sv, byId.get(sv.id), syncOf.get(sv.id))))));
+      // --- Leistung (alle Server zusammen) ---
+      const all = dsh.servers;
+      const sumK = k => all.reduce((a, x) => a + (x.totals?.[k] || 0), 0);
+      const req = sumK('requests');
+      const rttAll = {};
+      for (const x of all) for (const [k, v] of Object.entries(x.rtt || {})) rttAll[k] = (rttAll[k] || 0) + v;
+      const rttSum = Object.values(rttAll).reduce((a, b) => a + b, 0);
+      const fast = rttSum ? pct((rttAll['10'] || 0) + (rttAll['100'] || 0), rttSum) : null;
+      const probeAvg = k => { const l = all.map(x => x.probe?.[k]?.avg).filter(v => v !== null && v !== undefined); return l.length ? l.reduce((a, b) => a + b, 0) / l.length : null; };
+      const probeFail = k => all.reduce((a, x) => a + (x.probe?.[k]?.fail || 0), 0);
+      const qpsSeries = (() => {
+        const m = new Map();
+        for (const x of all) for (const pt of x.series) { if (pt.qps === null || pt.qps === undefined) continue; const e = m.get(pt.t) || m.set(pt.t, { t: pt.t, total: 0, v: {} }).get(pt.t); e.v[String(x.id)] = pt.qps * 60; e.total += pt.qps * 60; }
+        return [...m.values()].sort((a, b) => a.t.localeCompare(b.t)).map(e => ({ ...e, total: Math.round(e.total), v: Object.fromEntries(Object.entries(e.v).map(([k, v]) => [k, Math.round(v)])) }));
+      })();
+      const COLORS = ['#8fa7a0', '#86a1c0', '#c9b07e', '#a69cc4', '#9cb48a', '#c4a08a'];
+      const RTT_LABEL = { '10': t('unter 10 ms'), '100': t('10–100 ms'), '500': t('100–500 ms'), '800': t('500–800 ms'), '1600': t('0,8–1,6 s'), '1600+': t('über 1,6 s') };
+      const RTT_COL = { '10': '#8fa7a0', '100': '#9cb48a', '500': '#c9b07e', '800': '#c4a08a', '1600': '#c48f86', '1600+': '#a86f68' };
+      const tile = (label, value, sub, onclick, cls = '') => h(onclick ? 'button' : 'div', { class: `dhcp-kpi${cls}`, onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
+      const perf = [
+        h('div', { class: 'dash-sec' }, t('Abfrage-Leistung')),
+        h('div', { class: 'dhcp-kpis dash-kpis6' },
+          tile(t('Anfragen'), `${Math.round(req / Math.max(1, dashHours * 60)).toLocaleString(locale())} / min`, t('{0} in {1}', numText(req), dashHours === 24 ? '24 h' : dashHours === 72 ? t('3 Tagen') : t('7 Tagen'))),
+          tile(t('Aus dem Cache'), pctFmt(pct(sumK('hits'), sumK('hits') + sumK('misses'))), t('ohne Weiterleitung beantwortet')),
+          tile(t('Weiterleitung schnell'), pctFmt(fast), t('Antwort unter 100 ms (BIND-Messung)')),
+          tile(t('Antwort eigene Zone'), msFmt(probeAvg('auth')), probeFail('auth') ? t('{0} Testabfragen ohne Antwort', probeFail('auth')) : t('Testabfrage vom Leitstand'), null, probeFail('auth') ? ' warn' : ''),
+          tile(t('Antwort Internet'), msFmt(probeAvg('ext')), probeFail('ext') ? t('{0} Testabfragen ohne Antwort', probeFail('ext')) : t('Testabfrage vom Leitstand'), null, probeFail('ext') ? ' warn' : ''),
+          tile(t('Serverfehler'), pctFmt(pct(sumK('servfail'), req)), t('SERVFAIL – Antwort nicht möglich'), null, pct(sumK('servfail'), req) > 1 ? ' warn' : '')),
+        qpsSeries.length ? stackChart({ hours: dashHours, bucketMs: dsh.bucketMs, title: 'Anfragen pro Minute je {0}', kinds: all.map((x, i) => [String(x.id), x.name, COLORS[i % COLORS.length]]), series: qpsSeries }) : null,
+        rttSum ? h('div', { class: 'dns-types' },
+          h('span', { class: 'dns-types-title section-title' }, t('Antwortzeit der Weiterleitung')),
+          h('div', { class: 'dns-types-bar' }, Object.keys(RTT_LABEL).filter(k => rttAll[k]).map(k => h('span', { style: { width: `${(rttAll[k] / rttSum) * 100}%`, background: RTT_COL[k] }, title: `${RTT_LABEL[k]}: ${numText(rttAll[k])} (${pctFmt(pct(rttAll[k], rttSum))})` }))),
+          h('div', { class: 'dns-types-leg small' }, Object.keys(RTT_LABEL).filter(k => rttAll[k]).map(k => h('span', { class: 'dns-leg' }, h('span', { class: 'sw', style: { background: RTT_COL[k] } }), `${RTT_LABEL[k]} `, h('span', { class: 'muted' }, pctFmt(pct(rttAll[k], rttSum)))))),
+          h('span', { class: 'muted small dns-types-help' }, t('Wie schnell die Server im Internet antworten, an die BIND weiterleitet (ohne Antworten aus dem Cache).'))) : null
+      ];
+      // --- Sicherheit ---
+      const q = dsh.queries;
+      const valFail = sumK('valFail');
+      const nx = pct(sumK('nxdomain'), req);
+      const susp = q?.suspicious || [];
+      const WHY = { many: x => t('sehr viele Anfragen ({0}, üblich {1})', numText(x.n), numText(x.median)), names: x => t('sehr viele verschiedene Namen ({0}, üblich {1})', numText(x.n), numText(x.median)), blocked: x => t('viele geblockt ({0}, {1})', numText(x.n), pctFmt(x.share * 100)) };
+      const sec = [
+        h('div', { class: 'dash-sec' }, t('Sicherheit')),
+        h('div', { class: 'dhcp-kpis' },
+          q ? tile(t('Geblockt'), pctFmt(pct(q.totals.blocked, q.totals.queries)), q.config.blocking ? t('{0} Anfragen vom Filter gesperrt', numText(q.totals.blocked)) : t('Filter ist aus'), () => { setQTab('blocked'); setSection('queries'); }, q.totals.blocked ? '' : '') : tile(t('Geblockt'), '–', t('nur für Administratoren')),
+          tile(t('Name unbekannt'), pctFmt(nx), t('NXDOMAIN – Tippfehler, Werbeblocker oder Schadsoftware'), null, nx > 30 ? ' warn' : ''),
+          tile(t('DNSSEC-Fehler'), numText(valFail), valFail ? t('Antworten mit ungültiger Signatur verworfen') : t('keine ungültigen Signaturen'), null, valFail ? ' warn' : ''),
+          q ? tile(t('Auffällige Clients'), String(susp.length), susp.length ? t('siehe Liste unten') : t('nichts Auffälliges'), null, susp.length ? ' warn' : '') : tile(t('Auffällige Clients'), '–', t('nur für Administratoren'))),
+        q && !q.config.query_log ? h('div', { class: 'dhcp-msg warn' }, t('Das Abfrage-Protokoll ist aus – Geblockt und auffällige Clients brauchen es.'), ' ', h('button', { class: 'link-btn', onclick: () => setSection('filter') }, t('Filter öffnen'))) : null,
+        susp.length ? h('div', { class: 'dns-rank dash-susp' },
+          h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Auffällige Clients')), h('span', { class: 'muted small' }, t('einfache Regeln – Klick zeigt seine Abfragen'))),
+          h('div', { class: 'dns-rank-list' }, susp.map(x => h('div', { class: 'dash-susp-row', onclick: () => { qFocus = { client: x.client, label: x.host || x.client }; setQTab('top'); setSection('queries'); } },
+            h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.host || x.client), x.host ? h('span', { class: 'dns-rank-ip mono' }, x.client) : null),
+            h('span', { class: 'small warn-text' }, x.why.map(w => WHY[w.code](w)).join(' · ')),
+            h('span', { class: 'muted small mono' }, t('{0} Anfragen', numText(x.queries))),
+            h('span', { class: 'dns-rank-act', onclick: e => e.stopPropagation() }, hideBtn(x.client, x.host || x.client)))))) : null
+      ];
+      put(body, h('div', { class: 'dash-sec' }, t('Server')), ...pairs, ...perf, ...sec);
+    }).catch(err => put(body, h('div', { class: 'kv-error' }, err.message)));
     return wrap;
+  }
+
+  // Zonen-Gleichstand (Seriennummern Primary ↔ Secondaries) – unter „Alle Zonen“
+  function zoneSyncBox(p) {
+    const box = h('div', {}, h('div', { class: 'muted small dns-loading' }, t('Vergleiche Seriennummern …')));
+    api('GET', `${API}/dns/servers/${p.id}/overview`).then(o => {
+      if (!o.zones.length) return put(box, h('div', { class: 'muted small' }, t('Noch keine Zonen.')));
+      const secs = o.servers.filter(sv => sv.role === 'secondary');
+      put(box, h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, t('Zone')), h('th', { class: 'num' }, `${p.name} (${t('Seriennummer')})`), ...secs.map(sv => h('th', {}, sv.name)))),
+        h('tbody', {}, o.zones.map(z => h('tr', { class: 'row', onclick: () => { const zz = data.zones.find(x => x.server_id === p.id && x.name === z.name); if (zz) setSection(`z:${zz.id}`); } },
+          h('td', { class: 'mono' }, z.name), h('td', { class: 'mono num' }, z.serial ?? '–'),
+          ...z.secondaries.map(sc => h('td', {}, h('span', { class: `dns-sync ${sc.state}`, title: sc.state === 'behind' ? t('ns2 hat noch einen älteren Stand – Übertragung läuft meist in Sekunden') : '' },
+            { ok: t('aktuell'), behind: t('hinterher ({0})', sc.serial ?? '–'), missing: t('fehlt noch'), unknown: t('nicht erreichbar') }[sc.state])))))))));
+    }).catch(err => put(box, h('div', { class: 'kv-error' }, err.message)));
+    return box;
+  }
+
+  // Verwaltung › Namensauflösung: gegen welche Server der Leitstand beim „Prüfen“ auflöst
+  function resolverView() {
+    return h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-magnify-scan', '', 'sm'), h('span', { class: 'dt-net' }, t('Namensauflösung')),
+        h('span', { class: 'dt-name' }, t('gegen welche DNS-Server der Netzplan beim „Prüfen“ auflöst')))),
+      resolverBox());
   }
 
   // Gegen welchen Server „Prüfen“ im Netzplan auflöst (Spalte „DNS-Name“)
@@ -647,19 +799,6 @@ export function createDnsUI(ctx) {
       h('div', { class: 'dns-row' }, mode, ips,
         canWrite() ? busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/resolver`, { mode: mode.value, servers: ips.value }), t('Namensauflösung gespeichert – wirkt beim nächsten Prüfen'), () => ctx.reload())) : null,
         r.effective?.length ? h('span', { class: 'muted small' }, t('gefragt: {0}', r.effective.join(', '))) : null));
-  }
-
-  function serverCard(s) {
-    const st = s.status;
-    return h('div', { class: 'dns-card', onclick: () => setSection(`srv:${s.id}`) },
-      h('div', { class: 'dns-card-head' }, dot(s), h('strong', {}, s.name), h('span', { class: 'chip tiny' }, roleText(s.role)), h('span', { class: 'tb-space' }),
-        s.agentOld ? h('span', { class: 'chip tiny warn', title: t('Agent {0} – neu: {1}', s.agent, s.agentLatest) }, t('Update')) : null),
-      h('div', { class: 'muted small mono' }, hostOf(s.url)),
-      s.error ? h('div', { class: 'dhcp-msg err' }, t(s.error)) : null,
-      st ? h('div', { class: 'small' }, t('{0} Zonen · Agent {1}', (st.zones || []).length, s.agent)) : null,
-      st?.bind ? h('div', { class: 'muted small' }, st.bind.replace(/\(.*$/, '').trim()) : null,
-      h('div', { class: 'muted small' }, s.statusAt ? t('abgefragt {0}', ago(s.statusAt)) : ''),
-      s.lastBackup ? h('div', { class: 'muted small' }, t('Sicherung {0}', ago(s.lastBackup.at))) : h('div', { class: 'muted small' }, t('noch keine Sicherung')));
   }
 
   // ---------- Prüfung ----------
@@ -978,6 +1117,7 @@ export function createDnsUI(ctx) {
       zones.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
         h('thead', {}, h('tr', {}, ...[t('Zone'), t('Art'), ...(tenantList().length ? [t('Mandant')] : []), t('Einträge aus dem Plan'), t('Freie Einträge'), 'TTL', t('Status'), t('Übertragen'), t('Seriennummer')].map(x => h('th', {}, x)))), tbody))
         : h('div', { class: 'ipam-empty muted' }, t('Noch keine Zonen.')),
+      infra() && secondariesOf(p).length ? h('div', { class: 'section-title dns-gap' }, t('Gleichstand der Zonen')) : null, infra() && secondariesOf(p).length ? zoneSyncBox(p) : null,
       canWrite() ? h('div', { class: 'section-title dns-gap' }, t('Vorschläge')) : null, canWrite() ? zoneSuggest(p) : null);
     plan().then(pl => {
       for (const r of pl.records) counts.set(r.zone, (counts.get(r.zone) || 0) + (r.src.kind === 'rec' ? 0 : 1));
@@ -991,6 +1131,8 @@ export function createDnsUI(ctx) {
     const ttl = input(z?.ttl ? ttlText(z.ttl) : '', { class: 'mono', placeholder: t('Standard ({0})', ttlText(p.settings?.default_ttl || 3600)) });
     const managed = h('input', { type: 'checkbox', checked: z ? z.managed : true });
     const note = input(z?.note || '', { placeholder: t('optional') });
+    // mehrere Serverpaare: beim Anlegen wählen, auf welchem Primary die Zone liegt
+    const pairSel = !z && primaries().length > 1 ? selectEl(primaries().map(sv => [String(sv.id), pairLabel(sv)]), String(p.id)) : null;
     managed.disabled = !canWrite();
     // Mandant der Zone: nur die Infrastruktur legt ihn fest; neue Reverse-Zonen bekommen einen Vorschlag aus den Netzen
     const tenant = selectEl([['', t('global (alle mit globalen Rechten)')], ...tenantList().map(x => [String(x.id), x.name])], z?.tenant_id ? String(z.tenant_id) : '');
@@ -1014,6 +1156,7 @@ export function createDnsUI(ctx) {
     });
     modal(z ? t('Zone {0}', z.name) : t('Zone anlegen'), h('div', {},
       field(t('Name'), name, z ? null : t('z. B. my.home oder für 192.168.1.x: 1.168.192.in-addr.arpa')), revHint,
+      pairSel ? field(t('Serverpaar'), pairSel, t('Auf welchem Primary die Zone liegt – seine Secondaries übernehmen sie automatisch.')) : null,
       field(t('TTL der Einträge'), ttl, t('Wie lange Clients einen Eintrag zwischenspeichern: 5m, 1h, 1d … Leer = Standard des Servers. Kurz = Änderungen wirken schnell, lang = weniger Anfragen.')),
       h('label', { class: 'check-row' }, managed, h('span', {}, t('Vom Netzplan verwalten'), h('span', { class: 'muted small' }, ' – ', t('aus: Einträge der Zone werden nur angezeigt, nicht abgeglichen')))),
       tenantList().length ? field(t('Mandant'), tenant, t('Wer die Zone sehen und ihre Einträge pflegen und übertragen darf. Global: alle mit globalen Rechten.')) : null,
@@ -1021,7 +1164,7 @@ export function createDnsUI(ctx) {
       () => {
         const infraPart = canWrite() ? { managed: managed.checked, ...(tenantList().length ? { tenant_id: tenant.value || null } : {}) } : {};
         return z ? api('PUT', `${API}/dns/zones/${z.id}`, { ttl: ttl.value, note: note.value, ...infraPart })
-          : api('POST', `${API}/dns/servers/${p.id}/zones`, { name: name.value, ttl: ttl.value, note: note.value, ...(tenantTouched && tenantList().length ? { tenant_id: tenant.value || null } : {}) });
+          : api('POST', `${API}/dns/servers/${pairSel ? pairSel.value : p.id}/zones`, { name: name.value, ttl: ttl.value, note: note.value, ...(tenantTouched && tenantList().length ? { tenant_id: tenant.value || null } : {}) });
       },
       z ? t('Zone gespeichert') : t('Zone {0} angelegt', name.value), async r => { m.close(); await after(); if (!z && r?.id) setSection(`z:${r.id}`); }));
   }
@@ -1538,7 +1681,7 @@ export function createDnsUI(ctx) {
       h('p', { class: 'muted small' }, t('Entfernt den Server nur aus dem Leitstand – der Container und BIND laufen weiter. Freie Einträge dieses Servers werden gelöscht, Sicherungen bleiben im Datenordner.')),
       h('button', { class: 'btn small-btn danger', onclick: async () => {
         if (!await confirmDialog({ message: t('{0} aus dem Leitstand entfernen?', s.name), danger: true, confirmText: t('Entfernen') })) return;
-        run(() => api('DELETE', `${API}/dns/servers/${s.id}`), t('{0} entfernt', s.name), async () => { setSection('overview'); await after(); });
+        run(() => api('DELETE', `${API}/dns/servers/${s.id}`), t('{0} entfernt', s.name), async () => { setSection('dash'); await after(); });
       } }, t('Server entfernen …')));
     return out;
   }
@@ -2035,11 +2178,11 @@ export function createDnsUI(ctx) {
     const steps = setupSteps();
     const need = steps.filter(s => !s.optional);
     const setupDone = need.every(s => s.done);
-    if (!section) section = setupDone ? 'overview' : 'setup';
+    if (!section || section === 'overview') section = setupDone ? 'dash' : 'setup';
     // Mandanten ohne globale Rechte: nur ihre Zonen und deren Abgleich
     if (!infra() && !['sync', 'zones', 'guide'].includes(section) && !section.startsWith('z:')) section = 'zones';
     if (section.startsWith('z:') && !data.zones.some(z => `z:${z.id}` === section)) section = 'zones';
-    if (section.startsWith('srv:') && !data.servers.some(s => `srv:${s.id}` === section)) section = 'overview';
+    if (section.startsWith('srv:') && !data.servers.some(s => `srv:${s.id}` === section)) section = 'dash';
     const item = (id, label, sub, iconName, badge = null, cls = '') => h('div', {
       class: `ipam-row k-space${section === id ? ' sel' : ''}${cls}`, style: { '--d': 0 }, onclick: () => setSection(id)
     }, h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label),
@@ -2052,22 +2195,33 @@ export function createDnsUI(ctx) {
     const rev = zones.filter(z => z.reverse);
     const primSel = primaries().length > 1 ? selectEl(primaries().map(s => [String(s.id), s.name]), String(p?.id || '')) : null;
     primSel?.addEventListener('change', () => { prim = Number(primSel.value); invalidate(); paint(); });
+    // Seitenleiste: Dashboard · Betrieb · Zonen · Verwaltung (abgesetzt)
+    const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
+    const srvItem = (s, depth) => h('div', { class: `ipam-row k-space${section === `srv:${s.id}` ? ' sel' : ''}`, style: { '--d': depth }, onclick: () => setSection(`srv:${s.id}`), title: `${roleText(s.role)} · ${s.url}` },
+      h('span', { class: 'caret none' }), dot(s), h('span', { class: 'ipam-label' }, s.name), h('span', { class: 'ipam-sub' }, s.role === 'primary' ? 'P' : 'S'),
+      s.agentOld ? h('span', { class: 'mode-badge muted', title: t('Agent-Update verfügbar') }, '↑') : null);
+    const loneSecs = data.servers.filter(s => s.role === 'secondary' && !primaries().some(pp => pp.id === s.primary_id));
+    const revOpen = (() => { try { return localStorage.getItem('leitstand.ipam.dns.revopen') === '1'; } catch { return false; } })();
+    const revToggle = h('div', { class: 'ipam-row k-space dns-rev-toggle', style: { '--d': 1 }, onclick: () => { try { localStorage.setItem('leitstand.ipam.dns.revopen', revOpen ? '0' : '1'); } catch { /* egal */ } paint(); } },
+      h('span', { class: `caret${revOpen ? ' open' : ''}` }), h('span', { class: 'ipam-label' }, t('Reverse')), h('span', { class: 'ipam-sub' }, String(rev.length)));
     const side = h('div', { class: 'ipam-side' },
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, 'DNS'), primSel),
       h('div', { class: 'ipam-tree' },
-        !infra() ? null : item('setup', t('Einrichtung'), null, 'mdi-format-list-checks', setupDone ? null : h('span', { class: 'mode-badge', title: t('{0} von {1} Schritten erledigt', need.filter(s => s.done).length, need.length) }, `${need.filter(s => s.done).length}/${need.length}`)),
-        infra() ? item('overview', t('Übersicht'), null, 'mdi-view-dashboard-outline') : null,
-        !infra() ? null : item('check', t('Prüfung'), null, 'mdi-clipboard-check-outline', iss.error ? h('span', { class: 'mode-badge err', title: t('{0} Fehler', iss.error) }, String(iss.error)) : iss.warn ? h('span', { class: 'mode-badge muted', title: t('{0} Warnungen', iss.warn) }, String(iss.warn)) : null),
-        item('sync', t('Abgleich'), null, 'mdi-sync', openShown(p) ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen', openShown(p)) }, String(openShown(p))) : null),
+        infra() ? item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline') : null,
+        infra() || canWrite() ? group(t('Betrieb')) : null,
         canWrite() ? item('queries', t('Abfrage-Log'), null, 'mdi-format-list-text') : null,
         !canWrite() ? null : item('filter', t('Filter'), null, 'mdi-shield-outline', data.servers.some(sv => sv.status?.blocking?.paused_until && new Date(sv.status.blocking.paused_until) > new Date()) ? h('span', { class: 'mode-badge muted', title: t('Filter pausiert') }, t('Pause')) : null),
-        item('zones', t('Zonen'), zones.length, 'mdi-folder-network-outline'),
-        fwd.length ? h('div', { class: 'dhcp-side-group muted small' }, t('Vorwärts')) : null, ...fwd.map(zItem),
-        rev.length ? h('div', { class: 'dhcp-side-group muted small' }, t('Reverse')) : null, ...rev.map(zItem),
-        data.servers.length && infra() ? h('div', { class: 'dhcp-side-group muted small' }, t('Server')) : null,
-        ...data.servers.filter(infra).map(s => h('div', { class: `ipam-row k-space${section === `srv:${s.id}` ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(`srv:${s.id}`), title: `${roleText(s.role)} · ${s.url}` },
-          h('span', { class: 'caret none' }), dot(s), h('span', { class: 'ipam-label' }, s.name), h('span', { class: 'ipam-sub' }, s.role === 'primary' ? 'P' : 'S'),
-          s.agentOld ? h('span', { class: 'mode-badge muted', title: t('Agent-Update verfügbar') }, '↑') : null)),
+        !infra() ? null : item('check', t('Prüfung'), null, 'mdi-clipboard-check-outline', iss.error ? h('span', { class: 'mode-badge err', title: t('{0} Fehler', iss.error) }, String(iss.error)) : iss.warn ? h('span', { class: 'mode-badge muted', title: t('{0} Warnungen', iss.warn) }, String(iss.warn)) : null),
+        item('sync', t('Abgleich'), null, 'mdi-sync', openShown(p) ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen', openShown(p)) }, String(openShown(p))) : null),
+        group(t('Zonen')),
+        item('zones', t('Alle Zonen'), zones.length, 'mdi-folder-network-outline'),
+        ...fwd.map(zItem),
+        rev.length ? revToggle : null, ...(revOpen ? rev.map(z => { const el = zItem(z); el.style.setProperty('--d', 2); return el; }) : []),
+        infra() ? group(t('Verwaltung')) : null,
+        ...(infra() ? primaries().flatMap(pp => [srvItem(pp, 0), ...secondariesOf(pp).map(sc => srvItem(sc, 1))]) : []),
+        ...(infra() ? loneSecs.map(sc => srvItem(sc, 0)) : []),
+        !infra() ? null : item('setup', t('Einrichtung'), null, 'mdi-format-list-checks', setupDone ? null : h('span', { class: 'mode-badge', title: t('{0} von {1} Schritten erledigt', need.filter(st => st.done).length, need.length) }, `${need.filter(st => st.done).length}/${need.length}`)),
+        infra() ? item('resolver', t('Namensauflösung'), null, 'mdi-magnify-scan') : null,
         canWrite() ? item('import', t('Zonendateien übernehmen'), null, 'mdi-file-import-outline') : null,
         item('guide', t('Anleitung'), null, 'mdi-book-open-variant')),
       h('div', { class: 'muted small reg-hint' }, p?.auto ? t('Änderungen gehen sofort zu {0}.', p.name) : t('Übertragen wird nur über den Abgleich – immer mit Vorschau.')));
@@ -2082,7 +2236,8 @@ export function createDnsUI(ctx) {
     else if (section === 'guide') main = guideView();
     else if (section === 'queries') main = queriesView();
     else if (section === 'filter') main = filterView();
-    else main = overview();
+    else if (section === 'resolver') main = resolverView();
+    else main = infra() ? dashboardView() : zonesView();
     if (section !== 'import') busyWith = '';
     // Gleiche Ansicht neu gezeichnet (z. B. durch die automatische Aktualisierung): die alte bleibt sichtbar,
     // bis die neue ihre Daten nachgeladen hat – kein kurzes Aufblitzen von „Lade …“, Scrollstand bleibt

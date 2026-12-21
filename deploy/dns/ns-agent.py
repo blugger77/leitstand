@@ -50,7 +50,7 @@ import urllib.request
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.3.3'
+VERSION = '1.4.0'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -510,9 +510,119 @@ def bind_stats(st):
         return json.loads(r.read().decode())
 
 
-def stats_summary(raw):
+def _resolver_stats(raw):
+    """Resolver und Cache über alle Views summieren: Antwortzeiten der Weiterleitung, DNSSEC, Cache-Treffer."""
+    rtt, val, cache = {}, {'ok': 0, 'fail': 0}, {'hits': 0, 'misses': 0}
+    for view in (raw.get('views') or {}).values():
+        res = view.get('resolver') or {}
+        rs = res.get('stats') or {}
+        for k, v in rs.items():
+            if k.startswith('QryRTT'):
+                rtt[k[6:]] = rtt.get(k[6:], 0) + int(v)
+        val['ok'] += int(rs.get('ValOk', 0)) + int(rs.get('ValNegOk', 0))
+        val['fail'] += int(rs.get('ValFail', 0))
+        cs = res.get('cachestats') or {}
+        cache['hits'] += int(cs.get('QueryHits', 0))
+        cache['misses'] += int(cs.get('QueryMisses', 0))
+    return rtt, val, cache
+
+
+def _dir_size(path, limit=200000):
+    total = 0
+    n = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            n += 1
+            if n > limit:
+                return total
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def system_stats(cfg):
+    """CPU, Speicher, Netz und Platten des Containers – Zählerstände, die Raten rechnet der Leitstand."""
+    out = {'hz': os.sysconf('SC_CLK_TCK') if hasattr(os, 'sysconf') else 100, 'ncpu': os.cpu_count() or 1}
+    try:
+        with open('/proc/stat') as f:
+            parts = f.readline().split()[1:]
+        ticks = [int(x) for x in parts]
+        out['cpu_total'] = sum(ticks[:8])
+        out['cpu_idle'] = ticks[3] + (ticks[4] if len(ticks) > 4 else 0)
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        with open('/proc/loadavg') as f:
+            out['load'] = [float(x) for x in f.read().split()[:3]]
+    except (OSError, ValueError):
+        pass
+    try:
+        mem = {}
+        with open('/proc/meminfo') as f:
+            for line in f:
+                k, v = line.split(':', 1)
+                mem[k] = int(v.split()[0]) * 1024
+        out['mem_total'] = mem.get('MemTotal')
+        out['mem_avail'] = mem.get('MemAvailable', mem.get('MemFree'))
+    except (OSError, ValueError):
+        pass
+    # BIND selbst: CPU-Ticks und Speicher des named-Prozesses
+    try:
+        for pid in os.listdir('/proc'):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f'/proc/{pid}/comm') as f:
+                    if f.read().strip() != 'named':
+                        continue
+                with open(f'/proc/{pid}/stat') as f:
+                    fields = f.read().rsplit(')', 1)[1].split()
+                out['named_ticks'] = int(fields[11]) + int(fields[12])
+                with open(f'/proc/{pid}/status') as f:
+                    for line in f:
+                        if line.startswith('VmRSS:'):
+                            out['named_rss'] = int(line.split()[1]) * 1024
+                break
+            except (OSError, ValueError, IndexError):
+                continue
+    except OSError:
+        pass
+    try:
+        rx = tx = rxp = txp = 0
+        with open('/proc/net/dev') as f:
+            for line in f.readlines()[2:]:
+                name, data = line.split(':', 1)
+                if name.strip() == 'lo':
+                    continue
+                v = data.split()
+                rx += int(v[0]); rxp += int(v[1]); tx += int(v[8]); txp += int(v[9])
+        out.update({'rx': rx, 'tx': tx, 'rxp': rxp, 'txp': txp})
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        fs = os.statvfs('/')
+        out['disk_total'] = fs.f_blocks * fs.f_frsize
+        out['disk_free'] = fs.f_bavail * fs.f_frsize
+    except OSError:
+        pass
+    # Was Platz braucht: Abfrage-Logs, BIND-Daten, Sicherungen (höchstens alle 10 Minuten neu gezählt)
+    now = time.time()
+    if now - SIZE_CACHE.get('at', 0) > 600:
+        SIZE_CACHE['sizes'] = {k: _dir_size(cfg[d]) for k, d in (('logs', 'log_dir'), ('data', 'lib_dir'), ('backups', 'backup_dir')) if cfg.get(d) and os.path.isdir(cfg[d])}
+        SIZE_CACHE['at'] = now
+    out['sizes'] = SIZE_CACHE.get('sizes', {})
+    return out
+
+
+SIZE_CACHE = {}
+
+
+def stats_summary(raw, cfg=None):
     """Kurzfassung des BIND-Statistikkanals: Anfragen, Antwortcodes, Typen, je Zone."""
     ns = raw.get('nsstats', {})
+    rtt, val, cache = _resolver_stats(raw)
     zones = {}
     for view in (raw.get('views') or {}).values():
         for z in view.get('zones') or []:
@@ -532,6 +642,8 @@ def stats_summary(raw):
         'updates': {k: int(v) for k, v in ns.items() if k.startswith('Update')},
         'xfers': {k: int(v) for k, v in ns.items() if 'Xfr' in k or 'AXFR' in k or 'IXFR' in k},
         'zones': zones,
+        'rtt': rtt, 'dnssec': val, 'cache': cache,
+        'sys': system_stats(cfg) if cfg else None,
     }
 
 
@@ -1491,7 +1603,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, remove_zone(cfg, path[len('/api/zones/'):], purge=query.get('purge') == '1'))
         if method == 'GET' and path == '/api/stats':
             raw = bind_stats(st)
-            return self._send(200, raw if query.get('raw') == '1' else stats_summary(raw))
+            return self._send(200, raw if query.get('raw') == '1' else stats_summary(raw, cfg))
         if method == 'GET' and path == '/api/querylog':
             return self._send(200, read_querylog(cfg, query.get('cursor', ''), query.get('limit', 20000)))
         if method == 'GET' and path == '/api/blocking':

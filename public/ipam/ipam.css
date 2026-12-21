@@ -1645,3 +1645,31 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dns-types-leg .dns-leg { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .dns-types-leg .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 .dns-types-help { grid-column: 2; }
+
+/* DNS-Dashboard */
+.dns-dash .dash-sec { margin: 18px 0 8px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.dns-dash .dash-sec:first-of-type { margin-top: 4px; }
+.dash-pair { margin-bottom: 10px; }
+.dash-pair-title { margin: 0 0 6px; }
+.dash-srvs { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; }
+.dash-srv { border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.16); padding: 12px 14px; cursor: pointer; display: grid; gap: 6px; }
+.dash-srv:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.dash-srv.bad { border-color: color-mix(in srgb, #c48f86 55%, var(--line)); }
+.dash-srv-head { display: flex; align-items: center; gap: 8px; }
+.dash-state { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; }
+.dash-state.ok { color: #a9c7b1; background: color-mix(in srgb, #7fa68a 16%, transparent); }
+.dash-state.bad { color: #e2bdb6; background: color-mix(in srgb, #c48f86 22%, transparent); }
+.dash-ms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; margin-top: 4px; }
+.dash-m { display: grid; grid-template-columns: 70px minmax(0, 1fr) 120px; align-items: center; gap: 8px; font-size: 12.5px; }
+.dash-mv { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.dash-sizes { grid-column: 1 / -1; }
+.dash-spark { width: 120px; height: 26px; display: block; }
+.dash-spark .ln { fill: none; stroke: color-mix(in srgb, var(--accent) 75%, transparent); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.dash-spark .ar { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: none; }
+.dash-kpis6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1300px) { .dash-kpis6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .dash-ms { grid-template-columns: 1fr; } }
+.dash-susp { margin-top: 10px; }
+.dash-susp-row { display: grid; grid-template-columns: minmax(0, 260px) minmax(0, 1fr) 120px 110px; gap: 12px; align-items: center; height: 32px; padding: 0 8px; border-radius: 7px; cursor: pointer; }
+.dash-susp-row:hover { background: rgba(255, 255, 255, 0.045); }
+.dash-susp-row:hover .dns-rank-act { opacity: 1; }
+.warn-text { color: #d9c08f; }

@@ -222,6 +222,28 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     if (q.noptr === '1') w.push("qtype != 'PTR'");
     return { sql: `WHERE ${w.join(' AND ')}`, args, hours };
   }
+  // Auffällige Clients (einfache Regeln, je Zeitraum): sehr viele Anfragen, sehr viele verschiedene Namen
+  // (typisch für Schadsoftware, die zufällige Namen probiert) oder viele geblockte Anfragen
+  function suspicious(q = {}) {
+    const { sql, args, hours } = where(q);
+    const f = hours / 24;
+    const rows = qdb.prepare(`SELECT client AS k, COUNT(*) AS n, COUNT(DISTINCT name) AS d, SUM(blocked) AS b FROM queries ${sql} GROUP BY client`).all(...args);
+    if (!rows.length) return [];
+    const median = l => { const v = [...l].sort((x, y) => x - y); return v[Math.floor(v.length / 2)] || 0; };
+    const mn = median(rows.map(r => r.n));
+    const md = median(rows.map(r => r.d));
+    const names = clientNames();
+    const out = [];
+    for (const r of rows) {
+      const why = [];
+      if (r.n >= Math.max(2000 * f, 10 * mn)) why.push({ code: 'many', n: r.n, median: mn });
+      if (r.d >= Math.max(500 * f, 10 * md) && r.d / r.n > 0.5) why.push({ code: 'names', n: r.d, median: md });
+      if ((r.b || 0) >= Math.max(50 * f, 20) && r.b / r.n > 0.2) why.push({ code: 'blocked', n: r.b, share: r.b / r.n });
+      if (why.length) out.push({ client: r.k, host: names.get(r.k) || '', queries: r.n, names: r.d, blocked: r.b || 0, why });
+    }
+    return out.sort((a, b) => b.why.length - a.why.length || b.queries - a.queries).slice(0, 20);
+  }
+
   function list(q = {}) {
     const { sql, args } = where(q);
     const limit = Math.min(5000, Math.max(1, Number(q.limit) || 500));
@@ -270,5 +292,5 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     };
   }
 
-  return { config, putConfig, status, pause, updateLists, why, quick, collect, list, stats, presets: BLOCKLIST_PRESETS };
+  return { config, putConfig, suspicious, status, pause, updateLists, why, quick, collect, list, stats, presets: BLOCKLIST_PRESETS };
 }

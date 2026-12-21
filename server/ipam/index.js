@@ -474,6 +474,21 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // Abfragen und Filter (Blocklisten)
   router.get('/dns/queries', read(req => { dnsAdmin(req); return dns.queries.list(req.query); }));
   router.get('/dns/queries/stats', read(req => { dnsAdmin(req); return dns.queries.stats(req.query); }));
+  // Dashboard: Server (Zustand, System, Leistung) für alle mit globaler Leseberechtigung; Abfrage-Auswertung
+  // (geblockt, auffällige Clients) nur für Administratoren, weil sie Abfragen aller Mandanten zeigt
+  router.get('/dns/dashboard', read(req => {
+    dnsRead(req);
+    const hours = Number(req.query.hours) || 24;
+    const d = dns.dashboard(hours);
+    let admin = false;
+    try { dnsAdmin(req); admin = true; } catch { admin = false; }
+    if (admin) {
+      const q = { hours, xclients: req.query.xclients || '' };
+      const st = dns.queries.stats({ ...q, top: 5 });
+      d.queries = { totals: st.totals, blockedDomains: st.blockedDomains.slice(0, 5), suspicious: dns.queries.suspicious(q), config: { query_log: dns.queries.config().query_log, blocking: dns.queries.config().blocking.enabled } };
+    }
+    return d;
+  }));
   router.get('/dns/filter', slow(req => { dnsAdmin(req); return dns.queries.status(); }));
   router.put('/dns/filter', slow(req => { dnsWrite(req); return dns.queries.putConfig(body(req)); }));
   router.post('/dns/filter/pause', slow(req => { dnsWrite(req); return dns.queries.pause(body(req).minutes); }));

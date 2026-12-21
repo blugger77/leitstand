@@ -7,6 +7,7 @@
 // Sicherheit beim Abgleich: gelöscht wird auf dem Server nur, was der Leitstand selbst angelegt hat (dns_owned)
 // oder was ein Name/Typ ersetzt, den der Plan führt. Alles andere steht unter „Nur auf dem Server“ zur Entscheidung.
 import fs from 'node:fs';
+import { Resolver } from 'node:dns/promises';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1397,11 +1398,102 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
         const data = {
           boot: s.boot_time, requests: s.requests, success: s.success, nxdomain: s.nxdomain, servfail: s.servfail, refused: s.refused,
           recursion: s.recursion, udp: s.udp, tcp: s.tcp, qtypes: top, rcodes: s.rcodes,
-          zones: Object.fromEntries(Object.entries(s.zones || {}).map(([k, v]) => [k, v.queries || 0]))
+          zones: Object.fromEntries(Object.entries(s.zones || {}).map(([k, v]) => [k, v.queries || 0])),
+          // ab Agent 1.4: Antwortzeiten der Weiterleitung, DNSSEC, Cache, Systemwerte des Containers
+          rtt: s.rtt || null, dnssec: s.dnssec || null, cache: s.cache || null, sys: s.sys || null,
+          probe: await probe(row)
         };
         db.prepare('INSERT OR REPLACE INTO dns_stats (server_id, at, data) VALUES (?, ?, ?)').run(row.id, nowIso(), JSON.stringify(data));
       } catch { /* Server nicht erreichbar – Lücke im Verlauf */ }
     }
+  }
+
+  // Testabfragen vom Leitstand an den Server: eine Zone des Servers (beantwortet er selbst) und ein Name im Internet
+  // (über seine Weiterleitung). Gemessen wird die Zeit bis zur Antwort – so, wie ein Client sie erlebt.
+  async function probe(row) {
+    const ip = (() => { try { return new URL(row.url).hostname.replace(/^\[|\]$/g, ''); } catch { return ''; } })();
+    if (!ip) return null;
+    const r = new Resolver({ timeout: 3000, tries: 1 });
+    r.setServers([ip.includes(':') ? `[${ip}]:53` : `${ip}:53`]);
+    const zone = db.prepare("SELECT name FROM dns_zones WHERE present = 1 AND name NOT LIKE '%.arpa' ORDER BY name LIMIT 1").get()?.name;
+    const time = async fn => { const t0 = process.hrtime.bigint(); try { await fn(); return { ms: Number(process.hrtime.bigint() - t0) / 1e6, ok: true }; } catch (err) { return { ms: Number(process.hrtime.bigint() - t0) / 1e6, ok: false, error: err.code || err.message }; } };
+    const auth = zone ? await time(() => r.resolveSoa(zone)) : null;
+    const ext = await time(() => r.resolve4('example.com'));
+    return { auth, ext, zone: zone || '' };
+  }
+
+  // ---------- Dashboard ----------
+  // Je Server: Systemwerte (CPU, Speicher, Netz, Platte) als Verlauf, Abfrage-Leistung (Cache, Antwortzeiten,
+  // Fehler), Sicherheit (DNSSEC, Name unbekannt); Raten aus aufeinanderfolgenden Zählerständen
+  function dashboard(hours = 24) {
+    const h = Math.min(Math.max(Number(hours) || 24, 1), STATS_KEEP_DAYS * 24);
+    const since = new Date(Date.now() - h * 3600000 - STATS_EVERY).toISOString();
+    const bucketMs = h <= 24 ? 15 * 60000 : h <= 72 ? 3600000 : 6 * 3600000;
+    const RTT_KEYS = ['10', '100', '500', '800', '1600', '1600+'];
+    const out = [];
+    for (const row of db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, id").all()) {
+      const samples = db.prepare('SELECT at, data FROM dns_stats WHERE server_id = ? AND at >= ? ORDER BY at').all(row.id, since).map(x => ({ at: x.at, ...json(x.data, {}) }));
+      const sum = { requests: 0, success: 0, nxdomain: 0, servfail: 0, refused: 0, recursion: 0, tcp: 0, udp: 0, hits: 0, misses: 0, valOk: 0, valFail: 0 };
+      const rtt = Object.fromEntries(RTT_KEYS.map(k => [k, 0]));
+      const buckets = new Map();
+      const add = (t, k, v) => { const b = buckets.get(t) || buckets.set(t, {}).get(t); (b[k] ||= []).push(v); };
+      const d = (a, b, f) => { const x = f(b) - f(a); return Number.isFinite(x) && x >= 0 ? x : null; };
+      for (let i = 1; i < samples.length; i++) {
+        const a = samples[i - 1];
+        const b = samples[i];
+        const dt = (Date.parse(b.at) - Date.parse(a.at)) / 1000;
+        if (!(dt > 0)) continue;
+        const t = Math.floor(Date.parse(b.at) / bucketMs) * bucketMs;
+        const restarted = a.boot !== b.boot || (b.requests ?? 0) < (a.requests ?? 0);
+        if (!restarted) {
+          for (const k of ['requests', 'success', 'nxdomain', 'servfail', 'refused', 'recursion', 'tcp', 'udp']) { const x = d(a, b, o => o[k] || 0); if (x) sum[k] += x; }
+          const hx = d(a, b, o => o.cache?.hits || 0); if (hx) sum.hits += hx;
+          const mx = d(a, b, o => o.cache?.misses || 0); if (mx) sum.misses += mx;
+          const vo = d(a, b, o => o.dnssec?.ok || 0); if (vo) sum.valOk += vo;
+          const vf = d(a, b, o => o.dnssec?.fail || 0); if (vf) sum.valFail += vf;
+          for (const k of RTT_KEYS) { const x = d(a, b, o => o.rtt?.[k] || 0); if (x) rtt[k] += x; }
+          const rq = d(a, b, o => o.requests || 0);
+          if (rq !== null) add(t, 'qps', rq / dt);
+        }
+        const sa = a.sys;
+        const sb = b.sys;
+        if (sa && sb) {
+          const tot = d(sa, sb, o => o.cpu_total);
+          const idle = d(sa, sb, o => o.cpu_idle);
+          if (tot) add(t, 'cpu', Math.max(0, Math.min(100, (1 - idle / tot) * 100)));
+          const nt = d(sa, sb, o => o.named_ticks);
+          if (tot && nt !== null) add(t, 'named', Math.max(0, Math.min(100, (nt / tot) * 100)));
+          const rx = d(sa, sb, o => o.rx); if (rx !== null) add(t, 'rx', (rx * 8) / dt);
+          const tx = d(sa, sb, o => o.tx); if (tx !== null) add(t, 'tx', (tx * 8) / dt);
+        }
+        if (sb?.mem_total) add(t, 'mem', (1 - sb.mem_avail / sb.mem_total) * 100);
+        if (sb?.disk_total) add(t, 'disk', (1 - sb.disk_free / sb.disk_total) * 100);
+        if (b.probe?.auth?.ok) add(t, 'auth', b.probe.auth.ms);
+        if (b.probe?.ext?.ok) add(t, 'ext', b.probe.ext.ms);
+      }
+      const avg = l => (l && l.length ? l.reduce((x, y) => x + y, 0) / l.length : null);
+      const series = [...buckets].sort((x, y) => x[0] - y[0]).map(([t, v]) => ({ t: new Date(t).toISOString(), ...Object.fromEntries(Object.entries(v).map(([k, l]) => [k, avg(l)])) }));
+      const last = samples[samples.length - 1] || null;
+      const sys = last?.sys || null;
+      // Platte: grobe Vorhersage aus dem Verlauf (belegt jetzt vs. vor dem Zeitraum)
+      let diskDays = null;
+      const firstSys = samples.find(x => x.sys?.disk_total)?.sys;
+      if (sys?.disk_total && firstSys && samples.length > 2) {
+        const grow = (firstSys.disk_free - sys.disk_free) / (Math.max(1, Date.parse(last.at) - Date.parse(samples.find(x => x.sys?.disk_total).at)) / 86400000);
+        if (grow > 1e6) diskDays = sys.disk_free / grow;
+      }
+      const probes = samples.map(x => x.probe).filter(Boolean);
+      const pStat = k => { const l = probes.map(p => p[k]).filter(Boolean); const ok = l.filter(p => p.ok); return l.length ? { avg: avg(ok.map(p => p.ms)), last: l[l.length - 1], fail: l.length - ok.length, n: l.length } : null; };
+      const st = stateOf(row);
+      out.push({
+        id: row.id, name: row.name, role: row.role, url: row.url, primary_id: row.primary_id ?? null,
+        running: st.status?.running ?? null, error: st.error || '', statusAt: st.statusAt || null, agent: st.agent || null, bind: st.status?.bind || '',
+        boot: last?.boot || null, zones: (st.status?.zones || []).length, querylog: st.status?.querylog_active ?? null,
+        sys: sys ? { cpus: sys.ncpu, load: sys.load || null, memTotal: sys.mem_total, memAvail: sys.mem_avail, namedRss: sys.named_rss ?? null, diskTotal: sys.disk_total, diskFree: sys.disk_free, sizes: sys.sizes || {}, diskDays } : null,
+        totals: sum, rtt, probe: { auth: pStat('auth'), ext: pStat('ext') }, series, samples: samples.length
+      });
+    }
+    return { hours: h, bucketMs, servers: out };
   }
 
   // Raten aus Zählerständen: je Zeitabschnitt Anfragen, NXDOMAIN …; Neustart (Zähler kleiner) = ab 0
@@ -1741,7 +1833,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
     list, dump, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
     createZone, createZones, updateZone, zoneUsage, removeZone, createRecord, updateRecord, removeRecords,
     planView, diff, push, pushAddresses, ignore, queries, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
-    updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats,
+    updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats, dashboard,
     serverOf: id => rowOf(id), zoneOf: id => zoneRow(id), recordOf: id => recRow(id), guessTenant,
     zoneTenant: name => db.prepare('SELECT tenant_id FROM dns_zones WHERE name = ? ORDER BY tenant_id IS NULL LIMIT 1').get(String(name))?.tenant_id ?? null
   };
