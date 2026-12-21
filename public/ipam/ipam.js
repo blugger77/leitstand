@@ -1955,8 +1955,8 @@ function createView(host, opts) {
   };
 
   // Herkunft eines Werts: von einer Integration übernommen (Marke DHCP/ARP/NDP/Interface) – ohne Marke = manuell
-  const SRC_TAG = { leases: 'DHCP', arp: 'ARP', ndp: 'NDP', interfaces: 'IF', clients: 'UniFi', fixed: 'UniFi', networks: 'UniFi', ptr: 'DNS' };
-  const SRC_NAME = { leases: 'OPNsense DHCP-Lease', arp: 'OPNsense ARP', ndp: 'OPNsense NDP', interfaces: 'OPNsense Interface', clients: 'UniFi (Client)', fixed: 'UniFi (feste IP)', networks: 'UniFi (Netz)', ptr: 'DNS (Reverse-Lookup)' };
+  const SRC_TAG = { leases: 'DHCP', arp: 'ARP', ndp: 'NDP', reservations: 'RES', interfaces: 'IF', clients: 'UniFi', fixed: 'UniFi', networks: 'UniFi', ptr: 'DNS', ping: 'Ping' };
+  const SRC_NAME = { leases: 'OPNsense DHCP-Lease', arp: 'OPNsense ARP', ndp: 'OPNsense NDP', reservations: 'OPNsense DHCP-Reservierung', interfaces: 'OPNsense Interface', clients: 'UniFi (Client)', fixed: 'UniFi (feste IP)', networks: 'UniFi (Netz)', ptr: 'DNS (Reverse-Lookup)', ping: 'Ping (Netz anpingen / Erreichbarkeit prüfen)' };
   function fieldSrc(item, field) {
     if (!item?.field_src) return null;
     try { return (typeof item.field_src === 'string' ? JSON.parse(item.field_src) : item.field_src)?.[field] || null; } catch { return null; }
