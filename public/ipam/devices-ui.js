@@ -121,14 +121,28 @@ export function createDevicesUI(ctx) {
         : h('div', { class: 'ipam-empty muted' }, devices.length ? t('Nichts gefunden.') : t('Noch keine Geräte – unten aus den Vorschlägen anlegen, im IPAM Adressen markieren und „Zu Gerät …“ wählen, oder „Gerät anlegen …“.')));
     put(container, wrap);
     if (focusId) setTimeout(() => wrap.querySelector(`tr[data-dev="${focusId}"]`)?.scrollIntoView({ block: 'center' }), 50);
-    drawSuggestions(sugBox);
-    drawCleanup(cleanBox);
+    cachedDraw('sugs', `${API}/devices/suggestions`, sugBox, drawSuggestions);
+    cachedDraw('clean', `${API}/devices/cleanup`, cleanBox, drawCleanup);
+  }
+
+  // Nachgeladene Kästen: sofort mit dem letzten Stand zeichnen, nur neu zeichnen, wenn sich etwas geändert hat
+  // (sonst springt beim automatischen Aktualisieren alles darunter auf und ab)
+  const lastData = {};
+  async function cachedDraw(key, url, box, draw) {
+    const prev = lastData[key];
+    if (prev) draw(box, prev.data);
+    let data;
+    try { data = await api('GET', url); } catch { return; }
+    const json = JSON.stringify(data);
+    lastData[key] = { json, data };
+    if (prev && prev.json === json) return;
+    if (!box.isConnected) return;
+    put(box);
+    draw(box, data);
   }
 
   // Vorschläge: gleiche Namen/MAC an mehreren Adressen → zusammenfassen; MAC gehört schon zu einem Gerät → zuordnen
-  async function drawSuggestions(box) {
-    let list;
-    try { list = await api('GET', `${API}/devices/suggestions`); } catch { return; }
+  function drawSuggestions(box, list) {
     // nur Bereiche des gewählten Mandanten
     list = list.filter(sg => ctx.spaceVisible(sg.space_id ?? model().deviceById.get(sg.device_id)?.space_id));
     if (!list.length) return;
@@ -149,9 +163,7 @@ export function createDevicesUI(ctx) {
   }
 
   // Bereinigung je Bereich (jeder Mandant hat seine eigene Frist): Frist und was als Nächstes frei wird
-  async function drawCleanup(box) {
-    let plans;
-    try { plans = await api('GET', `${API}/devices/cleanup`); } catch { return; }
+  function drawCleanup(box, plans) {
     const m = model();
     // Bereiche des gewählten Mandanten, in denen es Geräte gibt oder etwas fällig ist
     plans = plans.filter(p => ctx.spaceVisible(p.space_id) && (p.items.length || m.devices.some(d => d.space_id === p.space_id)));

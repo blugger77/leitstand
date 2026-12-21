@@ -525,9 +525,11 @@ function createView(host, opts) {
 
   // ---------- Laden ----------
 
-  async function reload(next) {
+  async function reload(next, { quiet = false } = {}) {
     try {
       const data = await api('GET', API);
+      // automatisches Aktualisieren: hat der Benutzer inzwischen zu bearbeiten oder scrollen begonnen, nichts anfassen
+      if (quiet && busyNow()) return false;
       model = build(data);
       idxVer++;
       model.history = data.history || {};
@@ -5744,7 +5746,13 @@ function createView(host, opts) {
   // Automatisch aktualisieren: Änderungszähler alle 3 s abfragen (nur sichtbar und wenn nicht gerade bearbeitet wird)
   let seenVersion = null;
   let refreshing = false;
+  // zuletzt benutzt (Klick, Taste, Scrollen): solange jemand gerade arbeitet oder scrollt, nicht neu zeichnen
+  let lastUse = 0;
+  const used = () => { lastUse = Date.now(); };
+  for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchmove', 'input']) overlay.addEventListener(ev, used, { capture: true, passive: true });
+  overlay.addEventListener('scroll', used, { capture: true, passive: true });
   const busyNow = () => {
+    if (Date.now() - lastUse < 6000) return true;
     if (document.querySelector('.overlay .modal') || menu) return true;
     const el = document.activeElement;
     if (el && overlay.contains(el) && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return true;
@@ -5802,7 +5810,9 @@ function createView(host, opts) {
     refreshing = true;
     // Scrollstand behalten
     const scrolls = scrollState();
-    try { await reload(); } finally { refreshing = false; }
+    let applied = false;
+    try { applied = (await reload(null, { quiet: true })) !== false; } finally { refreshing = false; }
+    if (!applied) return; // beim nächsten Durchlauf erneut versuchen
     seenVersion = v > seenVersion ? v : seenVersion;
     restoreScroll(scrolls);
   }, 3000);
