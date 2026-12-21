@@ -270,6 +270,25 @@ The ASN view helps with backbone planning: which AS lies behind which, who peers
 
 The network plan can look at an OPNsense firewall to see what is really going on in the network and compare it with the plan. The queries are made **by the Leitstand server**, not by the browser.
 
+### Goal and concept (rework in progress)
+
+The network plan is the **source of truth**. Integrations don't know better – they have three jobs:
+
+| Job | What | Sources | Changes the plan? |
+|---|---|---|---|
+| **Discover** | find new networks and new devices | interfaces, UniFi networks, ARP/NDP, leases, UniFi clients, ping network | only as a suggestion (adopt / leave as is) |
+| **Enrich** | observations: which MAC on which IP, last seen, vendor | ARP/NDP, leases, UniFi clients | automatically – observation fields only, never names or status |
+| **Check (drift)** | does the target system match the plan? | OPNsense DHCP, UniFi names and fixed IPs, interfaces, DNS | shows differences – “write to target system” or “into the plan” with one click |
+
+- **Precedence no longer matters:** names come only from the plan. For observations the **newest** wins (ARP from 2 minutes ago beats yesterday's lease).
+- **Device instead of one row per IP:** a device (e.g. “Benjamin's iPhone”) has a unique name and one or more MACs (e.g. one per Wi-Fi). Addresses belong to a device – per network **fixed** (reservation) or **dynamic** (any IP from the pool).
+- **iPhone/Android:** set “Private Wi-Fi address” to **“Fixed”** for your own Wi-Fis (iOS: Settings › Wi-Fi › (i)). “Rotating” makes a device unrecognisable for any tool.
+- **MAC moves:** if a MAC shows up on a new IP, the old *dynamic* address is freed after a grace period (default 24 hours); DNS follows. A *reservation* is never cleaned up – instead there is a finding “device does not use its reservation”.
+- **Dynamic DNS:** for dynamic devices Leitstand writes A and PTR to the current IP and removes the old record (not OPNsense/Kea – the plan stays the only source of truth).
+- **Check per system:** OPNsense DHCP (reservation ↔ static mapping), **UniFi** (client name and fixed IP ↔ plan – Leitstand may set names and fixed IPs there), interfaces (network missing, CIDR, VLAN, gateway), DNS (A/PTR) and observation (in use but free, different MAC, duplicate name).
+- **Naming:** “Scan network” becomes **“Ping network”** (ping sweep), “Check” becomes **“Check reachability”** – results become findings in the check instead of silently changing the plan.
+- **Mode per source:** *Off*, *Observe* (enrich + findings) or *Automatic* (also safe actions: clean up stale dynamic addresses, dynamic DNS).
+
 ### Setup
 
 1. **Reconcile → Integrations → Connect OPNsense …**
@@ -456,6 +475,14 @@ Upload existing zone files (BIND format). Every record is classified (hostname o
 - **Statistics:** queries, answered, NXDOMAIN, errors/refused, history over 24 h / 3 / 7 days, queries by type and per zone. Leitstand reads the counters every 5 minutes.
 - **Backup:** back up now, automatically (daily, keep 14 …), download, restore (from the list or as a file). The current state is backed up before restoring; if the check fails, the server returns by itself.
 - **Connection:** agent URL, token, fingerprint, spaces and domains, push immediately, remove server. **Update agent** at the push of a button (from agent 1.1; from 1.0 once `bash ns-update.sh 101 102` on the Proxmox host).
+
+### Frequently asked questions
+
+- **nslookup shows “Server: UnKnown”:** Windows nslookup first looks up the DNS server's own name via PTR. Fix: add 192.168.5.53 = ns1 and 192.168.5.54 = ns2 (status “Used”) in IPAM, create the reverse zone (e.g. 5.168.192.in-addr.arpa) and push.
+- **nslookup orf.at returns an internal IP (e.g. the reverse proxy):** Windows nslookup first appends the DNS suffix (asks `orf.at.my.home`), and a wildcard record `*` in my.home answers every unknown name. `ping` and programs ask correctly. `nslookup orf.at.` (trailing dot) shows the real answer. Cleaner than a wildcard: give every service behind the proxy its own name (proxy address › additional names).
+- **Reverse DNS still shows an old name or “no name”:** it is rechecked on “Check”, after pushing and when name resolution changes.
+- **Pi-hole only sees 192.168.5.53 as client:** devices already ask ns1, and ns1 forwards to Pi-hole. Who asks what is now shown in DNS › Query log. Once the filters in Leitstand fit, switch the forwarder (DNS › Setup › forwarding) to the upstream – then Pi-hole can go.
+- **Pi-hole log with a “Reply” column:** BIND only logs the question; response time and upstream are not in the query log.
 
 ## Permissions
 

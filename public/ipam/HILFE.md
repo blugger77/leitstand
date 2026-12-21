@@ -268,6 +268,25 @@ Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt,
 
 Der Netzplan kann bei einer OPNsense-Firewall nachsehen, was im Netz wirklich los ist, und das mit dem Plan vergleichen. Abgefragt wird **vom Leitstand-Server**, nicht vom Browser.
 
+### Ziel und Konzept (Umbau in Arbeit)
+
+Der Netzplan ist **führend**. Integrationen wissen es nicht besser – sie haben drei Aufgaben:
+
+| Aufgabe | Was | Quellen | Ändert den Plan? |
+|---|---|---|---|
+| **Entdecken** | neue Netze und neue Geräte finden | Interfaces, UniFi-Netze, ARP/NDP, Leases, UniFi-Clients, Netz anpingen | nur als Vorschlag (übernehmen / so lassen) |
+| **Anreichern** | Beobachtungen: welche MAC auf welcher IP, zuletzt gesehen, Hersteller | ARP/NDP, Leases, UniFi-Clients | automatisch – nur Beobachtungsfelder, nie Namen oder Status |
+| **Prüfen (Schiefstand)** | stimmt das Zielsystem mit dem Plan überein? | OPNsense-DHCP, UniFi-Namen und feste IPs, Interfaces, DNS | zeigt Abweichungen – „ins Zielsystem schreiben“ oder „in den Plan“ per Klick |
+
+- **Vorrang wird unwichtig:** Namen kommen nur aus dem Plan. Bei Beobachtungen gewinnt die **neueste** (ARP von vor 2 Minuten schlägt einen Lease von gestern).
+- **Gerät statt Zeile je IP:** Ein Gerät (z. B. „iPhone Benjamin“) hat einen eindeutigen Namen und eine oder mehrere MACs (z. B. eine je WLAN). Adressen gehören zu einem Gerät – je Netz **fest** (Reservierung) oder **dynamisch** (irgendeine IP aus dem Pool).
+- **iPhone/Android:** „Private WLAN-Adresse“ für die eigenen WLANs auf **„Fest“** stellen (iOS: Einstellungen › WLAN › (i)). „Rotierend“ macht ein Gerät für jedes Tool unkenntlich.
+- **MAC wandert:** Taucht eine MAC auf einer neuen IP auf, wird die alte *dynamische* Adresse nach einer Frist (Standard 24 Stunden) wieder frei; DNS zieht mit. Eine *Reservierung* wird nie bereinigt – stattdessen ein Befund „Gerät nutzt seine Reservierung nicht“.
+- **Dynamisches DNS:** Für dynamische Geräte schreibt der Leitstand A und PTR auf die jeweils aktuelle IP und entfernt den alten Eintrag (nicht OPNsense/Kea – der Plan bleibt allein führend).
+- **Prüfung je System:** OPNsense-DHCP (Reservierung ↔ Static Mapping), **UniFi** (Client-Name und feste IP ↔ Plan – der Leitstand darf dort Namen und feste IPs setzen), Interfaces (Netz fehlt, CIDR, VLAN, Gateway), DNS (A/PTR) und Beobachtung (in Benutzung aber frei, MAC anders, Name doppelt).
+- **Benennung:** „Netz scannen“ heißt künftig **„Netz anpingen“** (Ping-Sweep), „Prüfen“ **„Erreichbarkeit prüfen“** – Ergebnisse landen als Befunde in der Prüfung statt still im Plan.
+- **Betriebsart je Quelle:** *Aus*, *Beobachten* (anreichern + Befunde) oder *Automatisch* (zusätzlich sichere Aktionen: veraltete dynamische Adressen bereinigen, dynamisches DNS).
+
 ### Einrichten
 
 1. **Abgleich → Integrationen → OPNsense anbinden …**
@@ -461,6 +480,14 @@ Bestehende Zonendateien (BIND-Format) hochladen. Jeder Eintrag wird eingeordnet 
 - **Statistik:** Anfragen, beantwortet, NXDOMAIN, Fehler/abgelehnt, Verlauf über 24 h / 3 / 7 Tage, Anfragen nach Typ und je Zone. Der Leitstand liest die Zähler alle 5 Minuten.
 - **Sicherung:** jetzt sichern, automatisch (täglich, 14 behalten …), herunterladen, einspielen (aus der Liste oder als Datei). Vor dem Einspielen wird der aktuelle Stand gesichert; schlägt die Prüfung fehl, geht der Server von selbst zurück.
 - **Verbindung:** Agent-URL, Token, Fingerabdruck, Bereiche und Domains, sofort übertragen, Server entfernen. **Agent aktualisieren** auf Knopfdruck (ab Agent 1.1; von 1.0 einmalig `bash ns-update.sh 101 102` auf dem Proxmox-Host).
+
+### Häufige Fragen
+
+- **nslookup zeigt „Server: UnKnown“:** Windows-nslookup schlägt zuerst den Namen des DNS-Servers per PTR nach. Abhilfe: im IPAM 192.168.5.53 = ns1 und 192.168.5.54 = ns2 (Status „Belegt“) eintragen, die Reverse-Zone (z. B. 5.168.192.in-addr.arpa) anlegen und übertragen.
+- **nslookup orf.at liefert eine interne IP (z. B. die des Reverse-Proxys):** Windows-nslookup hängt zuerst das DNS-Suffix an (fragt `orf.at.my.home`), und ein Wildcard-Eintrag `*` in my.home beantwortet jeden unbekannten Namen. `ping` und Programme fragen richtig. Mit `nslookup orf.at.` (Punkt am Ende) sieht man die echte Antwort. Sauberer als ein Wildcard: jedem Dienst hinter dem Proxy einen eigenen Namen geben (Adresse des Proxys › Weitere Namen).
+- **Reverse-DNS zeigt noch einen alten Namen oder „kein Name“:** wird beim „Prüfen“, nach dem Übertragen und beim Wechsel der Namensauflösung neu geprüft.
+- **Pi-hole sieht nur noch 192.168.5.53 als Client:** Die Geräte fragen bereits ns1, und ns1 leitet an Pi-hole weiter. Wer was fragt, zeigt jetzt DNS › Abfrage-Log. Wenn die Filter im Leitstand passen, den Forwarder (DNS › Einrichtung › Weiterleitung) auf den Upstream umstellen – danach kann Pi-hole weg.
+- **Pi-hole-Log mit „Reply“-Spalte:** BIND protokolliert nur die Frage; Antwortzeit und Upstream gibt es im Abfrage-Log nicht.
 
 ## Rechte
 
