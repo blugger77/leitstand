@@ -1340,7 +1340,7 @@ function createView(host, opts) {
     const pointing = (ds?.names?.[a.id] || []);
     const planned = al.filter(x => !pointing.some(p => p.name.toLowerCase() === x.toLowerCase() || p.name.toLowerCase().startsWith(`${x.toLowerCase()}.`)));
     const allNames = [...pointing.map(p => `${p.name} (${p.type}, ${FROM[p.from] || p.from}${p.pushed ? '' : `, ${t('noch nicht übertragen')}`})`), ...planned.map(x => `${x} (${t('weiterer Name')})`)];
-    // Rückwärtsauflösung (PTR) beim Prüfen: passt sie zum Namen? (ersetzt die Spalte „Reverse-DNS“)
+    // Rückwärtsauflösung (PTR) beim Prüfen: passt sie zum Namen?
     const ptr = String(a.dns_name || '').replace(/\.$/, '').toLowerCase();
     const ptrBad = !!(a.dns_at && ptr && ptr !== r.fqdn.toLowerCase());
     const ptrText = !a.dns_at ? '' : !ptr ? t('PTR beim Prüfen: kein Name') : ptrBad ? t('PTR beim Prüfen: {0} – passt nicht zum Namen', ptr) : t('PTR beim Prüfen: passt');
@@ -2413,7 +2413,6 @@ function createView(host, opts) {
     if (col === 'size') return item.size;
     if (col === 'use' && kind === 'nets') return usage(item).pct;
     if (col === 'ping') return item.ping_ok === 1 ? item.ping_ms ?? 0 : item.ping_ok === 0 ? 1e9 : 2e9;
-    if (col === 'dns') return item.dns_name || '';
     if (col === 'seen') return seenAt(item);
     if (['status', 'astatus', 'vstatus'].includes(col)) return STATUS_ORDER[item.status] ?? 9;
     if (col === 'vid') return item.vid ?? item.vlan_id ?? null;
@@ -2775,7 +2774,7 @@ function createView(host, opts) {
     paintChips();
     const extraFilters = kind === 'addresses' ? [
       selectEl([['', t('Ping: alle')], ['up', t('Ping: online')], ['down', t('Ping: offline')], ['none', t('Ping: ungeprüft')]], view.ping),
-      selectEl([['', t('DNS: alle')], ['name', t('DNS: mit Name')], ['noname', t('DNS: ohne Name')]], view.dns)
+      selectEl([['', t('PTR: alle')], ['name', t('PTR: mit Name')], ['noname', t('PTR: ohne Name')]], view.dns)
     ] : [];
     if (extraFilters.length) {
       extraFilters[0].addEventListener('change', e => { view.ping = e.target.value; view.page = 0; repaint(); });
@@ -3129,7 +3128,7 @@ function createView(host, opts) {
         field(t('Belegungsraster: DHCP-Darstellung'), mapStyle, t('Wie DHCP-Pool und DHCP-Reservierungen im Raster markiert werden. Die Füllung zeigt immer den Status.')),
         field(t('„Adressen hinzufügen“: Vorauswahl'), addMode, t('Was beim Öffnen des Dialogs ausgewählt ist (geht es bei einem sehr großen Netz nicht, das Nächstpassende).')),
         h('div', { class: 'section-title ipam-set-title' }, t('Namensauflösung (für alle)')),
-        field(t('Spalte „Reverse-DNS“ fragt'), resMode, t('Gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ die Namen der Adressen auflösen (PTR). So siehst du, was ein bestimmter Server wirklich liefert – z. B. den alten DNS-Server oder ns1/ns2.')),
+        field(t('Prüfen fragt'), resMode, t('Gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ die Namen der Adressen auflösen (A und PTR). Das Ergebnis steht in der Spalte „DNS-Name“. So siehst du, was ein bestimmter Server wirklich liefert – z. B. den alten DNS-Server oder ns1/ns2.')),
         field(t('DNS-Server'), resIps, t('Eine oder mehrere IPs, Komma-getrennt; der erste wird zuerst gefragt.')))
     });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), () => {
@@ -3185,7 +3184,7 @@ function createView(host, opts) {
       ['vstatus', t('Status')], ['lnets', t('Netze')], ['ltotal', t('Gilt für')], ['tenant', t('Mandant')]],
     zones: [['name', t('Name')], ['zcolor', t('Farbe')], ['level', t('Stufe')], ['desc', t('Beschreibung')], ['znets', t('Netze')], ['tenant', t('Mandant')]],
     vrfs: [['name', t('Name')], ['rd', 'RD'], ['rti', t('RT Import')], ['rte', t('RT Export')], ['desc', t('Beschreibung')], ['vstatus', t('Status')], ['vnets', t('Netze')], ['conf', t('Überschneidungen')], ['tenant', t('Mandant')]],
-    addresses: [['addr', t('Adresse')], ['host', t('Hostname')], ['mac', 'MAC'], ['desc', t('Beschreibung')], ['astatus', t('Status')], ['ping', t('Ping')], ['dns', t('Reverse-DNS'), true],
+    addresses: [['addr', t('Adresse')], ['host', t('Hostname')], ['mac', 'MAC'], ['desc', t('Beschreibung')], ['astatus', t('Status')], ['ping', t('Ping')],
       ['seen', t('Zuletzt gesehen')], ['aloc', t('Standort'), true], ['dnsname', t('DNS-Name')], ['dnsalias', t('Weitere Namen'), true]]
   };
   const headsOf = kind => [
@@ -3267,13 +3266,6 @@ function createView(host, opts) {
     if (!r || r.mode === 'system' || !r.effective?.length) return t('gefragt: DNS-Server des Leitstand-Containers');
     return t('gefragt: {0}', r.effective.join(', '));
   };
-  function dnsCell(a) {
-    if (!a.dns_at) return h('td', { class: 'faint', title: t('Noch nicht geprüft') }, '–');
-    const differs = a.dns_name && a.hostname && !a.dns_name.toLowerCase().startsWith(a.hostname.toLowerCase());
-    return h('td', { class: `mono${differs ? ' dns-diff' : ''}`, title: `${t('{0} – aufgelöst {1} ({2}){3}', a.dns_name ? t('Reverse-DNS: {0}', a.dns_name) : t('Kein PTR-Eintrag'), ago(a.dns_at), when(a.dns_at), differs ? t(' · weicht vom Hostnamen ab') : '')} · ${resolverText()}` },
-      a.dns_name || h('span', { class: 'faint' }, t('kein Name')));
-  }
-
   // Von einer Integration (z. B. OPNsense) gesehen: Zeitpunkt, Quelle, MAC/Hostname laut Firewall
   function seenCell(a) {
     const s = model.seen.get(`${a.space_id}:${a.family}:${a.address}`);
@@ -3308,7 +3300,7 @@ function createView(host, opts) {
   const probeNotes = () => [
     t('Läuft auf dem Leitstand-Server (Docker-Container), nicht in diesem Browser – Ping und Reverse-DNS aus dessen Netz.'),
     t('„offline“ heißt nur: keine Antwort auf Ping. Viele Geräte (Windows, Handys, manches IoT) antworten grundsätzlich nicht, oder die Firewall blockt ICMP zwischen VLANs. Ob ein Gerät da ist, zeigen DHCP-Leases, ARP und UniFi im Abgleich verlässlicher.'),
-    t('„Reverse-DNS“ zeigt den vollen Reverse-Namen – beim Prüfen vom DNS-Server des Containers, bei der DNS-Integration von deren DNS-Servern. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“ und Vorrang).')
+    t('Die Spalte „DNS-Name“ zeigt, ob Vorwärts- (A) und Rückwärtsauflösung (PTR) zum Namen passen. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“ und Vorrang).')
   ];
 
   // Eingetragene Adressen prüfen (Ping + Reverse-DNS) – nur Anzeige, ändert keine Werte
@@ -3340,7 +3332,7 @@ function createView(host, opts) {
         h('p', {}, t('Prüft nur die eingetragenen Adressen{0} – nicht eingetragene nicht (dafür „Netz scannen“).', ids ? t(' (die markierten)') : '')),
         probeInfo([
           t('Ping: einmal, mit 1 Sekunde Wartezeit → Spalte „Ping“ (online mit Antwortzeit oder offline).'),
-          t('Reverse-DNS → Spalte „Reverse-DNS“.'),
+          t('DNS (A und PTR) → Spalte „DNS-Name“.'),
           t('Ändert keine Werte: Hostname, Status und alles andere bleiben, es wird nichts angelegt.'),
           t('Höchstens 4096 Adressen auf einmal. Regelmäßig: Rechtsklick auf ein Netz → „Regelmäßig prüfen (Ping/DNS) …“.'),
           ...probeNotes()
@@ -3390,7 +3382,7 @@ function createView(host, opts) {
         probeInfo([
           t('Ping und (wenn gewählt) Reverse-DNS für alle {0} Adressen; gefunden ist, was antwortet oder einen DNS-Namen hat.', num(hosts)),
           t('Mit „Gefundene Adressen eintragen“: neue Adressen werden mit Status „Belegt“, dem DNS-Namen als Hostname und der Beschreibung „gefunden beim Netz-Scan“ angelegt – rückgängig machbar.'),
-          t('Bei schon eingetragenen Adressen werden wie bei „Prüfen“ die Spalten „Ping“ und „Reverse-DNS“ aktualisiert; sonst ändert sich nichts.'),
+          t('Bei schon eingetragenen Adressen werden wie bei „Prüfen“ die Spalten „Ping“ und „DNS-Name“ aktualisiert; sonst ändert sich nichts.'),
           t('Höchstens 4096 Adressen (bis /20). Regelmäßig: Abgleich → Zeitpläne („Netze abtasten“).'),
           ...probeNotes()
         ]),
@@ -3441,7 +3433,6 @@ function createView(host, opts) {
         { head: t('Beschreibung'), col: 'desc', cell: a => editCell(a, 'description', 'addresses') },
         { head: t('Status'), col: 'astatus', cell: a => statusCell(a, 'addresses') },
         { head: t('Ping'), col: 'ping', cell: a => pingCell(a) },
-        { head: t('Reverse-DNS'), col: 'dns', cell: a => dnsCell(a), hint: t('Was die Rückwärtsauflösung (PTR) für diese IP liefert – gefragt wird der eingestellte DNS-Server (Netzplan-Einstellungen › Namensauflösung). Aktualisiert beim „Prüfen“, nach dem Übertragen und wenn sich die Namensauflösung ändert. Passt der Name nicht zum Hostnamen, ist er markiert.') },
         { head: t('Zuletzt gesehen'), col: 'seen', cell: a => seenCell(a) },
         { head: t('Standort'), col: 'aloc', cell: a => locCell(a, 'addresses') },
         { head: t('DNS-Name'), col: 'dnsname', cell: a => dnsCellName(a), hint: t('Zeichen vor dem Namen: ✓ steht so im DNS · ○ (braun) noch nicht übertragen – Netzplan › DNS › Abgleich · ✓ (gedämpft) steht im DNS, nur die TTL weicht ab · ! Fehler – siehe DNS › Prüfung · – keine passende Zone · ? noch nicht verglichen · → IP: löst beim Prüfen auf eine andere IP auf · Details: Maus auf den Namen') },
@@ -3935,7 +3926,7 @@ function createView(host, opts) {
         h('button', { class: 'btn small-btn', onclick: () => netDialog({ context: node }) }, t('Netz anlegen'))
       ]
       : [
-        h('button', { class: 'btn small-btn', title: t('Eingetragene Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – füllt die Spalten Ping und DNS, ändert keine Werte'), onclick: () => checkDialog(node) }, t('Prüfen')),
+        h('button', { class: 'btn small-btn', title: t('Eingetragene Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – füllt die Spalten Ping und DNS-Name, ändert keine Werte'), onclick: () => checkDialog(node) }, t('Prüfen')),
         h('button', { class: 'btn small-btn', title: t('Jede Adresse des Netzes anpingen – auch nicht eingetragene – und Gefundene auf Wunsch eintragen (vom Leitstand-Server aus)'), onclick: () => scanDialog(node) }, t('Netz scannen …')),
         h('button', { class: 'btn small-btn', onclick: () => nextFree(node) }, t('Nächste freie Adresse')),
         h('button', { class: 'btn small-btn', onclick: () => addAddressesDialog(node) }, t('Adressen hinzufügen')),

@@ -591,7 +591,7 @@ export function createDnsUI(ctx) {
     return wrap;
   }
 
-  // Gegen welchen Server die Spalte „Reverse-DNS“ im Netzplan prüft
+  // Gegen welchen Server „Prüfen“ im Netzplan auflöst (Spalte „DNS-Name“)
   function resolverBox() {
     const r = model().resolver || { mode: 'system', servers: [] };
     const mode = selectEl([['system', t('DNS-Server des Leitstand-Containers')], ['leitstand', t('Eigene DNS-Server (ns1/ns2 aus Netzplan › DNS)')], ['custom', t('Diese DNS-Server …')]], r.mode);
@@ -601,7 +601,7 @@ export function createDnsUI(ctx) {
     show();
     return h('div', { class: 'dns-resolver' },
       h('div', { class: 'section-title' }, t('Namensauflösung im Netzplan')),
-      h('p', { class: 'muted small' }, t('Die Spalte „Reverse-DNS“ zeigt, was ein DNS-Server zu jeder IP wirklich liefert (PTR) – beim Prüfen und Scannen eines Netzes. Zum Vergleich mit dem alten Server dessen IP eintragen, nach dem Umstieg ns1/ns2.')),
+      h('p', { class: 'muted small' }, t('Die Spalte „DNS-Name“ zeigt, was ein DNS-Server zu jeder IP wirklich liefert (A und PTR) – beim Prüfen und Scannen eines Netzes. Zum Vergleich mit dem alten Server dessen IP eintragen, nach dem Umstieg ns1/ns2.')),
       h('div', { class: 'dns-row' }, mode, ips,
         canWrite() ? busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/resolver`, { mode: mode.value, servers: ips.value }), t('Namensauflösung gespeichert – wirkt beim nächsten Prüfen'), () => ctx.reload())) : null,
         r.effective?.length ? h('span', { class: 'muted small' }, t('gefragt: {0}', r.effective.join(', '))) : null));

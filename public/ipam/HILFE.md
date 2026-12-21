@@ -123,7 +123,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 ### Erreichbarkeit und DNS
 
 - **Prüfen** schickt einen Ping und eine Reverse-DNS-Abfrage – **immer vom Leitstand-Server aus**, nicht vom eigenen PC.
-- Ergebnis in der Spalte **Ping** (online/offline mit Antwortzeit); die Reverse-Prüfung (PTR) steht in der Spalte **DNS-Name** – passt der PTR nicht zum Namen, zeigt sie „PTR ≠“. Die Spalte **Reverse-DNS** ist deshalb ausgeblendet und lässt sich über die Spaltenauswahl wieder einblenden.
+- Ergebnis in der Spalte **Ping** (online/offline mit Antwortzeit); die Reverse-Prüfung (PTR) steht in der Spalte **DNS-Name** – passt der PTR nicht zum Namen, zeigt sie „PTR ≠“. Der Filter **PTR** (mit/ohne Name) grenzt die Liste danach ein.
 - **Netz abtasten** pingt alle Adressen eines Netzes (bis /20) und kann gefundene Geräte gleich eintragen.
 
 ## Mehrere Zeilen auf einmal
@@ -496,7 +496,7 @@ Bestehende Zonendateien (BIND-Format) hochladen. Jeder Eintrag wird eingeordnet 
 
 - **nslookup zeigt „Server: UnKnown“:** Windows-nslookup schlägt zuerst den Namen des DNS-Servers per PTR nach. Abhilfe: im IPAM 192.168.5.53 = ns1 und 192.168.5.54 = ns2 (Status „Belegt“) eintragen, die Reverse-Zone (z. B. 5.168.192.in-addr.arpa) anlegen und übertragen.
 - **nslookup orf.at liefert eine interne IP (z. B. die des Reverse-Proxys):** Windows-nslookup hängt zuerst das DNS-Suffix an (fragt `orf.at.my.home`), und ein Wildcard-Eintrag `*` in my.home beantwortet jeden unbekannten Namen. `ping` und Programme fragen richtig. Mit `nslookup orf.at.` (Punkt am Ende) sieht man die echte Antwort. Sauberer als ein Wildcard: jedem Dienst hinter dem Proxy einen eigenen Namen geben (Adresse des Proxys › Weitere Namen).
-- **Reverse-DNS zeigt noch einen alten Namen oder „kein Name“:** wird beim „Prüfen“, nach dem Übertragen und beim Wechsel der Namensauflösung neu geprüft.
+- **DNS-Name zeigt noch „PTR ≠“ oder „nicht auflösbar“, obwohl es passt:** wird beim „Prüfen“, nach dem Übertragen und beim Wechsel der Namensauflösung neu geprüft.
 - **Pi-hole sieht nur noch 192.168.5.53 als Client:** Die Geräte fragen bereits ns1, und ns1 leitet an Pi-hole weiter. Wer was fragt, zeigt jetzt DNS › Abfrage-Log. Wenn die Filter im Leitstand passen, den Forwarder (DNS › Einrichtung › Weiterleitung) auf den Upstream umstellen – danach kann Pi-hole weg.
 - **Pi-hole-Log mit „Reply“-Spalte:** BIND protokolliert nur die Frage; Antwortzeit und Upstream gibt es im Abfrage-Log nicht.
 

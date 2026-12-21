@@ -123,7 +123,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 ### Reachability and DNS
 
 - **Check** sends a ping and a reverse DNS query – **always from the Leitstand server**, not from your own PC.
-- The result is shown in the column **Ping** (online/offline with response time); the reverse check (PTR) is shown in the **DNS name** column – if the PTR does not match the name it shows “PTR ≠”. The **Reverse DNS** column is therefore hidden and can be shown again via the column picker.
+- The result is shown in the column **Ping** (online/offline with response time); the reverse check (PTR) is shown in the **DNS name** column – if the PTR does not match the name it shows “PTR ≠”. The **PTR** filter (with/without name) narrows the list accordingly.
 - **Scan network** pings all addresses of a network (up to /20) and can add the devices it finds.
 
 ## Several rows at once
@@ -491,7 +491,7 @@ Upload existing zone files (BIND format). Every record is classified (hostname o
 
 - **nslookup shows “Server: UnKnown”:** Windows nslookup first looks up the DNS server's own name via PTR. Fix: add 192.168.5.53 = ns1 and 192.168.5.54 = ns2 (status “Used”) in IPAM, create the reverse zone (e.g. 5.168.192.in-addr.arpa) and push.
 - **nslookup orf.at returns an internal IP (e.g. the reverse proxy):** Windows nslookup first appends the DNS suffix (asks `orf.at.my.home`), and a wildcard record `*` in my.home answers every unknown name. `ping` and programs ask correctly. `nslookup orf.at.` (trailing dot) shows the real answer. Cleaner than a wildcard: give every service behind the proxy its own name (proxy address › additional names).
-- **Reverse DNS still shows an old name or “no name”:** it is rechecked on “Check”, after pushing and when name resolution changes.
+- **DNS name still shows “PTR ≠” or “not resolvable” although it matches:** it is rechecked on “Check”, after pushing and when name resolution changes.
 - **Pi-hole only sees 192.168.5.53 as client:** devices already ask ns1, and ns1 forwards to Pi-hole. Who asks what is now shown in DNS › Query log. Once the filters in Leitstand fit, switch the forwarder (DNS › Setup › forwarding) to the upstream – then Pi-hole can go.
 - **Pi-hole log with a “Reply” column:** BIND only logs the question; response time and upstream are not in the query log.
 
