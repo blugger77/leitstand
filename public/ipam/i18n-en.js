@@ -2959,6 +2959,7 @@ export default {
   'Schreiben verweigert – Benutzer bzw. API-Key braucht Administrator-Rechte': 'Writing denied – user or API key needs administrator rights',
   'MAC fehlt': 'MAC missing',
   'Client konnte nicht angelegt werden': 'Client could not be created',
-  'Steht noch im DNS, gehört aber nicht mehr in den Plan – z. B. ein Gerät mit „DNS folgt der aktuellen IP“, das jetzt unter einer anderen Adresse gesehen wird. Beim Übertragen wird der Eintrag entfernt.': 'In the DHCP pool and reserved – better reserve an address outside the pool',
-  'Im DHCP-Pool und reserviert – besser eine Adresse außerhalb des Pools reservieren': 'In the DHCP pool – the DHCP server hands out this address dynamically'
+  'Steht noch im DNS, gehört aber nicht mehr in den Plan – z. B. ein Gerät mit „DNS folgt der aktuellen IP“, das jetzt unter einer anderen Adresse gesehen wird. Beim Übertragen wird der Eintrag entfernt.': 'Still in DNS but no longer in the plan – e.g. a device with “DNS follows the current IP” that is now seen at another address. The record is removed on push.',
+  'Im DHCP-Pool und reserviert – besser eine Adresse außerhalb des Pools reservieren': 'In the DHCP pool and reserved – better reserve an address outside the pool',
+  'Im DHCP-Pool – der DHCP-Server vergibt diese Adresse dynamisch': 'In the DHCP pool – the DHCP server hands out this address dynamically'
 };
