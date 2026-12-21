@@ -126,6 +126,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 - The result is shown in the column **Ping** (online/offline with response time); the reverse check (PTR) is shown in the **DNS name** column – if the PTR does not match the name it shows “PTR ≠”. The **PTR** filter (with/without name) narrows the list accordingly.
 - **Ping network** pings all addresses of a network (up to /20). Responding addresses that are not in the plan or free there become **findings in reconciliation** (source “Ping”); optionally add them right away.
 - **Ping …** (right-click an address) opens a continuous ping from the Leitstand server: latency over time (the last 120 packets), packet loss, min/avg/max and jitter; interval 1, 2 or 5 seconds, pause and reset. Every result is also shown in the **Ping** column; if the address answers, it counts as “last seen”.
+- **Clean up …** (right-click, also for several selected addresses) makes an address free again without deleting it: status Free; host name, MAC, additional names, web link, device link, DHCP reservation, check results and origin are cleared; optionally also description, location and attributes. **Delete** removes the address from the plan entirely.
 - **Where from and when:** the hints over host name, MAC, description, status, ping and “last seen” show the source (by hand, or integration and source) and when the value came in.
 
 ## Several rows at once

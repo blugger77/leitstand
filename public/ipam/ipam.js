@@ -2309,6 +2309,32 @@ function createView(host, opts) {
     act(() => api('POST', `${API}/addresses/bulk-delete`, { ids: addrs.map(a => a.id) }), r => t('{0} gelöscht', plural('addresses', r.deleted)));
   }
 
+  // Bereinigen: Adresse bleibt im Plan, wird aber wieder frei (statt sie zu löschen)
+  function clearAddressesDialog(addrs) {
+    const res = addrs.filter(a => a.dhcp_res).length;
+    const devs = addrs.filter(a => a.device_id).length;
+    const full = h('input', { type: 'checkbox', checked: true });
+    const label = addrs.length === 1 ? `${addrs[0].address}${addrs[0].hostname ? ` (${addrs[0].hostname})` : ''}` : plural('addresses', addrs.length);
+    const m = openModal({
+      title: t('{0} bereinigen', label),
+      body: h('div', {},
+        h('p', {}, t('Die Adresse bleibt im Netzplan, ist danach aber wieder frei – als wäre sie nie benutzt worden.')),
+        h('ul', { class: 'small' },
+          h('li', {}, t('Status → Frei; Hostname, MAC, weitere Namen und Web-Link werden geleert')),
+          h('li', {}, t('Ping- und DNS-Ergebnisse sowie die Herkunft (Integration) werden entfernt')),
+          devs ? h('li', {}, addrs.length === 1 ? t('Wird vom Gerät gelöst – das Gerät selbst bleibt') : t('{0} von einem Gerät gelöst – das Gerät selbst bleibt', devs)) : null,
+          res ? h('li', {}, res === 1 ? t('Die DHCP-Reservierung wird entfernt – beim nächsten Übertragen auch auf dem DHCP-Server') : t('{0} DHCP-Reservierungen werden entfernt – beim nächsten Übertragen auch auf dem DHCP-Server', res)) : null,
+          h('li', {}, t('DNS: A/PTR verschwinden beim nächsten Übertragen (bzw. sofort bei „automatisch“)'))),
+        h('label', { class: 'check-row' }, full, h('span', {}, t('Auch Beschreibung, Standort und Attribute leeren'))),
+        h('p', { class: 'muted small' }, t('Meldet eine Integration das Gerät weiter an dieser Adresse, kommt es beim nächsten Abruf wieder. Rückgängig: ↶ bzw. Zeitmaschine.'))),
+      footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')), h('button', { class: 'btn primary', onclick: () => {
+        m.close();
+        picked.clear();
+        act(() => api('POST', `${API}/addresses/clear`, { ids: addrs.map(a => a.id), full: full.checked }), r => t('{0} bereinigt', plural('addresses', r.cleared)));
+      } }, t('Bereinigen'))]
+    });
+  }
+
   // ---------- Attribute kopieren / einfügen (Strg+C / Strg+V) ----------
 
   let clip = null;
@@ -3560,6 +3586,7 @@ function createView(host, opts) {
         { label: t('Adressen kopieren ({0})', sel.length), icon: 'mdi-content-copy', run: async () => { await copyText(sel.map(x => x.address).join('\n')); toast(t('{0} Adressen kopiert', sel.length)); } },
         { label: t('Jetzt prüfen (Ping + DNS) – {0} Adressen', sel.length), icon: 'mdi-lan-check', run: () => runCheck(null, sel.map(x => x.id)) },
         { label: t('Web-Link …'), icon: 'mdi-web', on: sel.every(x => writable(x.space)), run: () => webLinkDialog(sel) },
+        { label: t('Bereinigen ({0}) …', sel.length), icon: 'mdi-broom', on: sel.every(x => writable(x.space)), title: t('Adressen bleiben im Plan, werden aber wieder frei (Hostname, MAC, Gerät, Reservierung … leeren)'), run: () => clearAddressesDialog(sel) },
         { label: t('Löschen ({0}) …', sel.length), icon: 'mdi-trash-can-outline', danger: true, run: () => bulkDeleteAddresses(sel) }
       ] : [
         { label: t('Details bearbeiten …'), icon: 'mdi-pencil-outline', run: () => addressDialog(node, a) },
@@ -3567,6 +3594,7 @@ function createView(host, opts) {
         { label: t('Jetzt prüfen (Ping + DNS)'), icon: 'mdi-lan-check', run: () => runCheck(null, [a.id]) },
         { label: t('Ping …'), icon: 'mdi-pulse', run: () => pingDialog(a) },
         ...resMenu(a),
+        { label: t('Bereinigen …'), icon: 'mdi-broom', on: writable(a.space), title: t('Adresse bleibt im Plan, wird aber wieder frei (Hostname, MAC, Gerät, Reservierung … leeren)'), run: () => clearAddressesDialog([a]) },
         { label: t('Löschen …'), icon: 'mdi-trash-can-outline', danger: true, run: () => bulkDeleteAddresses([a]) }
       ],
       cols: [

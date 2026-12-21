@@ -126,6 +126,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - Ergebnis in der Spalte **Ping** (online/offline mit Antwortzeit); die Rückwärtsprüfung (PTR) steht in der Spalte **DNS-Name** – passt der PTR nicht zum Namen, zeigt sie „PTR ≠“. Der Filter **PTR** (mit/ohne Name) grenzt die Liste danach ein.
 - **Netz anpingen** pingt alle Adressen eines Netzes (bis /20). Antwortende Adressen, die nicht im Plan stehen oder dort frei sind, werden zu **Befunden im Abgleich** (Quelle „Ping“); auf Wunsch gleich eintragen.
 - **Ping …** (Rechtsklick auf eine Adresse) öffnet einen Dauer-Ping vom Leitstand-Server: Latenz über die Zeit (die letzten 120 Pakete), Paketverlust, Min/Ø/Max und Jitter; Intervall 1, 2 oder 5 Sekunden, Pause und Zurücksetzen. Jedes Ergebnis steht auch in der Spalte **Ping**; antwortet die Adresse, zählt das als „zuletzt gesehen“.
+- **Bereinigen …** (Rechtsklick, auch für mehrere markierte Adressen) macht eine Adresse wieder frei, ohne sie zu löschen: Status Frei, Hostname, MAC, weitere Namen, Web-Link, Geräte-Zuordnung, DHCP-Reservierung, Prüfergebnisse und Herkunft werden geleert; auf Wunsch auch Beschreibung, Standort und Attribute. **Löschen** entfernt die Adresse dagegen ganz aus dem Plan.
 - **Woher und wann:** Die Hinweise über Hostname, MAC, Beschreibung, Status, Ping und „Zuletzt gesehen“ zeigen die Quelle (von Hand bzw. Integration und Quelle) und wann der Wert kam.
 
 ## Mehrere Zeilen auf einmal

@@ -631,6 +631,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/devices/cleanup/:space', route(req => { need(req, acl.scopeOfSpace(req.params.space)); return devices.cleanup({ spaceId: req.params.space, force: true }); }));
   router.post('/addresses', route(req => withRes(store.createAddress(body(req)), body(req))));
   router.post('/addresses/bulk', route(req => store.updateAddresses(body(req).items)));
+  router.post('/addresses/clear', route(req => store.clearAddresses(body(req).ids, { full: !!body(req).full })));
   router.post('/addresses/bulk-delete', route(req => store.removeAddresses(body(req).ids)));
   router.put('/addresses/:id', route(req => withRes(store.updateAddress(req.params.id, body(req)), body(req))));
   router.delete('/addresses/:id', route(req => store.removeAddress(req.params.id)));

@@ -575,6 +575,22 @@ export function createStore(db, hooks = {}) {
     return { updated: changed.length, addresses: changed.map(a => q.address.get(a.id)) };
   }
 
+  // Bereinigen: die Adresse bleibt im Plan, ist aber wieder frei – wie nie benutzt
+  // (Hostname, MAC, Gerät, Reservierung, weitere Namen, Web-Link, Prüfergebnisse, Herkunft).
+  // full: auch Beschreibung, Standort und Attribute leeren.
+  function clearAddresses(ids, { full = false } = {}) {
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine Adressen ausgewählt'));
+    if (ids.length > MAX_ADDRESSES) fail(T('Höchstens {0} Adressen auf einmal', MAX_ADDRESSES));
+    const list = ids.map(requireAddress);
+    const at = now();
+    const sql = `UPDATE addresses SET status = 'free', hostname = '', mac = '', device_id = NULL, dhcp_res = 0, dns_alias = '', web_proto = '', web_port = NULL,
+      ping_ok = NULL, ping_ms = NULL, ping_at = NULL, dns_name = NULL, dns_at = NULL, dns_fwd = NULL, dns_fqdn = NULL, dns_fwd_at = NULL,
+      origin_id = NULL, field_src = '{}', updated_at = ?${full ? ", description = '', location_id = NULL, loc_mode = '', custom = '{}'" : ''} WHERE id = ?`;
+    transaction(db, () => { for (const a of list) db.prepare(sql).run(at, a.id); });
+    log('Adressen bereinigt', `${list.length}: ${list.slice(0, 5).map(addrLabel).join(', ')}${list.length > 5 ? ' …' : ''}`);
+    return { cleared: list.length };
+  }
+
   function removeAddress(id) {
     const cur = requireAddress(id);
     db.prepare('DELETE FROM addresses WHERE id = ?').run(cur.id);
@@ -1135,7 +1151,7 @@ export function createStore(db, hooks = {}) {
     dump, logList, note: log,
     createSpace, updateSpace, tenantCheck, removeSpace,
     createNet, updateNet, updateMany, removeNet, removeMany, removeChildren, split, merge, copyStructure,
-    createAddress, addAddresses, updateAddress, updateAddresses, removeAddress, removeAddresses,
+    createAddress, addAddresses, updateAddress, updateAddresses, clearAddresses, removeAddress, removeAddresses,
     importCsv, exportCsv,
     isUserError: e => e instanceof IpamError
   };
