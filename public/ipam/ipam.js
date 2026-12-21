@@ -1240,11 +1240,13 @@ function createView(host, opts) {
     vendorText: mac => vendorText(mac),
     focus: () => { const f = devFocus; devFocus = null; return f; },
     canWriteSpace: id => { const sp = model.spaceById.get(id); return !!sp && writable(sp); },
+    hasNet: id => { const a = model.addrs.get(id); return !a || !!netOfAddr(a); },
+    orphanDialog: () => orphanDialog(),
     openAddress: id => {
       const a = model.addrs.get(id);
       if (!a) return toast(t('Adresse nicht gefunden'), 'error');
       const net = netOfAddr(a);
-      if (!net) return toast(t('Adresse liegt in keinem Netz'), 'error');
+      if (!net) return orphanDialog();
       setMode('nets');
       tab = 'addresses';
       goToNet(net);
@@ -1690,6 +1692,43 @@ function createView(host, opts) {
     setTimeout(() => name.focus(), 50);
   }
 
+  // Adressen, die in keinem Netz (mehr) liegen – z. B. nachdem nur das Netz entfernt wurde. Im Baum sind sie nicht zu sehen.
+  const orphanAddrs = () => [...model.addrs.values()].filter(a => a.space && !a.space.is_template && spaceVisible(a.space) && !netOfAddr(a));
+  function orphanDialog() {
+    const list = orphanAddrs().sort((x, y) => (x.space.name.localeCompare(y.space.name) || (x.v < y.v ? -1 : x.v > y.v ? 1 : 0)));
+    if (!list.length) return toast(t('Alle Adressen liegen in einem Netz'));
+    const chosen = new Set(list.filter(a => writable(a.space)).map(a => a.id));
+    // passende /24 (bzw. /64) vorschlagen, damit die Adressen wieder einen Platz haben
+    const nets = new Map();
+    for (const a of list) {
+      const pfx = a.family === 4 ? 24 : 64;
+      const net = cidrText(a.fam, a.v & maskOf(a.fam, pfx), pfx);
+      const k = `${a.space.id}|${net}`;
+      if (!nets.has(k)) nets.set(k, { space: a.space, cidr: net, n: 0 });
+      nets.get(k).n++;
+    }
+    const rows = list.map(a => h('label', { class: 'check-row small' },
+      h('input', { type: 'checkbox', checked: chosen.has(a.id), disabled: !writable(a.space), onchange: e => { if (e.target.checked) chosen.add(a.id); else chosen.delete(a.id); } }),
+      h('span', { class: 'mono' }, a.address), h('span', {}, a.hostname || '–'), h('span', { class: 'muted' }, a.space.name)));
+    const m = openModal({
+      title: t('Adressen ohne Netz ({0})', list.length),
+      wide: true,
+      body: h('div', {},
+        h('p', {}, t('Diese Adressen liegen in keinem Netz – meist, weil nur das Netz entfernt wurde. Im Baum tauchen sie nicht auf, zählen aber z. B. bei Geräte-Vorschlägen und im DNS mit.')),
+        h('div', { class: 'orphan-list' }, rows),
+        h('div', { class: 'section-title' }, t('Wieder ein Netz anlegen')),
+        h('div', { class: 'orphan-nets' }, [...nets.values()].map(x => h('button', { class: 'btn small-btn', disabled: !writable(x.space),
+          onclick: () => { m.close(); netDialog({ context: x.space, cidr: x.cidr }); } }, t('{0} in {1} ({2} Adressen)', x.cidr, x.space.name, x.n))))),
+      footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Schließen')),
+        h('button', { class: 'btn danger', onclick: async () => {
+          if (!chosen.size) return toast(t('Bitte Adressen auswählen'), 'error');
+          if (!await confirmDialog({ message: t('{0} aus dem Netzplan löschen? (Rückgängig möglich)', plural('addresses', chosen.size)) })) return;
+          m.close();
+          act(() => api('POST', `${API}/addresses/bulk-delete`, { ids: [...chosen] }), r => t('{0} gelöscht', plural('addresses', r.deleted)));
+        } }, t('Markierte löschen'))]
+    });
+  }
+
   function dataMenu(anchor) {
     const current = resolve(sel);
     const space = current ? (current.kind === 'space' ? current : current.space) : null;
@@ -1708,6 +1747,7 @@ function createView(host, opts) {
       { label: t('Export alle Adressen'), icon: 'mdi-file-delimited-outline', run: () => dl('addresses') },
       { sep: true },
       { label: t('Attribute (eigene Felder) …'), icon: 'mdi-form-textbox', run: () => setMode('fields') },
+      (() => { const n = orphanAddrs().length; return n ? { label: t('Adressen ohne Netz ({0}) …', n), icon: 'mdi-map-marker-question-outline', run: () => orphanDialog() } : null; })(),
       { label: t('Globale Einträge zuordnen …'), icon: 'mdi-domain-switch', on: model.tenants.length > 0 && (acc().superuser || acc().global === 'rw' || Object.values(acc().tenants).includes('admin')), run: () => assignGlobalsDialog(viewTenantId()) },
       { label: t('Einstellungen: Farbthema, Dichte, Seitengröße'), icon: 'mdi-palette-outline', run: () => settingsDialog() },
       { label: t('Integrationen und Zeitpläne …'), icon: 'mdi-sync', run: () => setMode('sync') },
@@ -2322,6 +2362,8 @@ function createView(host, opts) {
     const scopes = rel.flatMap(r => r.scopes);
     const zones = [...new Map(rel.map(r => r.reverse).filter(z => z?.exists && z.can && !z.others).map(z => [z.zone_id, z])).values()];
     const addrs = mode === 'all' ? nets.reduce((n, x) => n + addrsIn(x).length, 0) : 0;
+    // nur das Netz entfernen, ohne übergeordnetes Netz: dessen direkte Adressen hätten danach keinen Platz mehr
+    const lost = mode === 'net' ? nets.filter(x => !x.parent).reduce((n, x) => n + addrsIn(x).filter(a => !x.children.some(c => c.fam === a.fam && a.v >= c.first && a.v <= c.last)).length, 0) : 0;
     const scopeChk = h('input', { type: 'checkbox', checked: true });
     const zoneChks = zones.map(z => ({ z, el: h('input', { type: 'checkbox' }) }));
     const body = h('div', {},
@@ -2334,7 +2376,8 @@ function createView(host, opts) {
         ...zoneChks.map(({ z, el }) => h('label', { class: 'check-row' }, el, h('span', {},
           t('Reverse-Zone {0} auf {1} löschen', z.name, z.server),
           h('span', { class: 'muted small block danger-text' }, t('Kein anderes Netz braucht sie mehr. Wird sofort auf dem DNS-Server gelöscht, samt eigener Einträge darin – nicht rückgängig zu machen.'))))),
-        addrs ? h('div', { class: 'muted small' }, t('DNS: Die A-/PTR-Einträge der {0} Adressen verschwinden beim nächsten Übertragen (bzw. sofort bei „automatisch“).', addrs)) : null) : null);
+        addrs ? h('div', { class: 'muted small' }, t('DNS: Die A-/PTR-Einträge der {0} Adressen verschwinden beim nächsten Übertragen (bzw. sofort bei „automatisch“).', addrs)) : null) : null,
+      lost ? h('p', { class: 'small danger-text' }, t('Achtung: {0} Adressen liegen direkt in diesem Netz und danach in keinem Netz mehr – im Baum sind sie dann nicht mehr zu sehen (wiederzufinden unter Daten › Adressen ohne Netz). Besser „samt Adressen löschen“.', lost)) : null);
     if (!await confirmDialog({ message: body, confirmText: mode === 'all' ? t('Löschen') : t('Entfernen') })) return;
     picked.clear();
     const withScopes = scopes.length && scopeChk.checked;
@@ -4609,8 +4652,9 @@ function createView(host, opts) {
           h('span', { class: 'muted small block' }, t('Pool: größter freier Block des Netzes (danach unter DHCP anpassbar). Auf den DHCP-Server kommt er beim Übertragen.')))),
         r.dhcpServers.length > 1 ? field(t('DHCP-Server'), dhcpSrv) : null);
       }
-      relBox.replaceChildren(...(rows.length ? [h('div', { class: 'section-title' }, t('DNS und DHCP')), ...rows] : []));
-      relBox.hidden = !rows.length;
+      const shown = rows.filter(Boolean);
+      relBox.replaceChildren(...(shown.length ? [h('div', { class: 'section-title' }, t('DNS und DHCP')), ...shown] : []));
+      relBox.hidden = !shown.length;
     };
     let relTimer = null;
     if (!node) {

@@ -3125,5 +3125,17 @@ export default {
   '„Später“ lässt sie offen – ○ in der Spalte DNS-Name, übertragen mit ↑ oder unter Netzplan › DNS › Abgleich.': '“Later” leaves them open – ○ in the DNS name column, push with ↑ or under Network plan › DNS › Sync.',
   'DNS anpassen?': 'Update DNS?',
   'Jetzt übertragen': 'Push now',
-  'Später': 'Later'
+  'Später': 'Later',
+  'Alle Adressen liegen in einem Netz': 'All addresses are inside a network',
+  'Adressen ohne Netz ({0})': 'Addresses without a network ({0})',
+  'Diese Adressen liegen in keinem Netz – meist, weil nur das Netz entfernt wurde. Im Baum tauchen sie nicht auf, zählen aber z. B. bei Geräte-Vorschlägen und im DNS mit.': 'These addresses are not inside any network – usually because only the network was removed. They do not appear in the tree but still count, e.g. for device suggestions and in DNS.',
+  'Wieder ein Netz anlegen': 'Create a network again',
+  '{0} in {1} ({2} Adressen)': '{0} in {1} ({2} addresses)',
+  '{0} aus dem Netzplan löschen? (Rückgängig möglich)': 'Delete {0} from the network plan? (Can be undone)',
+  'Markierte löschen': 'Delete selected',
+  'Adressen ohne Netz ({0}) …': 'Addresses without a network ({0}) …',
+  'Achtung: {0} Adressen liegen direkt in diesem Netz und danach in keinem Netz mehr – im Baum sind sie dann nicht mehr zu sehen (wiederzufinden unter Daten › Adressen ohne Netz). Besser „samt Adressen löschen“.': 'Caution: {0} addresses sit directly in this network and will be in no network afterwards – they will no longer show in the tree (find them under Data › Addresses without a network). Better “delete including addresses”.',
+  'Liegt in keinem Netz mehr – vermutlich ist das Netz entfernt worden': 'No longer inside any network – the network was probably removed',
+  '{0} ohne Netz': '{0} without network',
+  'Adressen ohne Netz …': 'Addresses without a network …'
 };

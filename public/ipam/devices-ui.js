@@ -154,8 +154,12 @@ export function createDevicesUI(ctx) {
           h('span', {}, t('{0}: MAC gehört zum Gerät „{1}“', ips, sg.device)),
           w ? h('button', { class: 'btn small-btn', onclick: () => run(() => api('POST', `${API}/devices/from-addresses`, { device_id: sg.device_id, address_ids: sg.addresses.map(a => a.id) }), t('Zugeordnet')) }, t('Zuordnen')) : null);
       }
+      // Adressen ohne Netz (z. B. Netz entfernt): markieren und zum Aufräumen anbieten
+      const orphans = sg.addresses.filter(a => ctx.hasNet && !ctx.hasNet(a.id));
       return h('div', { class: 'dev-sug' }, icon('mdi-merge', '', 'sm'),
-        h('span', {}, sg.by === 'name' ? t('{0} Adressen heißen „{1}“: {2}', sg.addresses.length, sg.name, ips) : t('{0} Adressen mit derselben MAC: {1}', sg.addresses.length, ips)),
+        h('span', {}, sg.by === 'name' ? t('{0} Adressen heißen „{1}“: {2}', sg.addresses.length, sg.name, ips) : t('{0} Adressen mit derselben MAC: {1}', sg.addresses.length, ips),
+          orphans.length ? h('span', { class: 'chip tiny warn', title: t('Liegt in keinem Netz mehr – vermutlich ist das Netz entfernt worden') }, t('{0} ohne Netz', orphans.map(a => a.address).join(', '))) : null),
+        orphans.length ? h('button', { class: 'btn small-btn', onclick: () => ctx.orphanDialog() }, t('Adressen ohne Netz …')) : null,
         w ? h('button', { class: 'btn small-btn', onclick: () => deviceDialog(null, { name: sg.name, space_id: sg.space_id, address_ids: sg.addresses.map(a => a.id) }) }, t('Zu einem Gerät …')) : null);
     });
     put(box, h('details', { class: 'dhcp-howto dev-sugs', open: true }, h('summary', {}, t('Vorschläge ({0})', list.length)), ...rows,

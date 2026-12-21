@@ -1611,3 +1611,8 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dns-ask-list { display: grid; gap: 4px; margin: 6px 0 10px; }
 .dns-ask-row { display: flex; gap: 8px; align-items: center; }
 .dns-ask-row.delete .mono { color: var(--muted); text-decoration: line-through; }
+
+/* Adressen ohne Netz */
+.orphan-list { max-height: 40vh; overflow: auto; display: grid; gap: 2px; margin: 8px 0 14px; }
+.orphan-list .check-row { display: grid; grid-template-columns: 18px 130px 1fr auto; gap: 10px; align-items: center; }
+.orphan-nets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
