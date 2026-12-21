@@ -2,6 +2,9 @@ import { h, api, toast, openModal, confirmDialog, iconEl, svgIcon, copyText, wea
 import { TOOLS, generatePassword } from './tools.js';
 import { looksLikeMac, looksLikeNetwork, looksLikeIp } from './nettools.js';
 import { mountClock } from './clock.js';
+import { installTooltips, tipScale, setTipScale } from './tooltip.js';
+
+installTooltips();
 
 const ACCENTS = {
   slate: { label: 'Schieferblau', color: '#8ea3c0' },
@@ -2009,6 +2012,13 @@ const DESIGN_KEYS = ['accent', 'tint', 'listDividers', 'tileAlign', 'equalGroups
   'uiScale', 'textOutline', 'clockSeconds', 'clockScale', 'showIp', 'bgSaturation', 'bgRotate',
   'tabBgFx', 'tabBgDuration', 'tabTileFx', 'tabTileDuration', 'tabHoverFx'];
 
+// Schriftgröße der Hinweis-Popups (gilt in diesem Browser überall, auch im Netzplan)
+function tipSlider() {
+  const value = h('span', { class: 'range-value' }, `${tipScale()} %`);
+  const input = h('input', { type: 'range', min: 80, max: 180, step: 5, value: tipScale(), oninput: e => { setTipScale(Number(e.target.value)); value.textContent = `${e.target.value} %`; } });
+  return h('div', { class: 'field', title: 'Fahr mit der Maus über diesen Regler, um die Größe zu sehen' }, h('label', {}, 'Schriftgröße der Hinweis-Popups', ' ', value), input);
+}
+
 async function openSettings() {
   const original = JSON.parse(JSON.stringify(state.settings));
   const s = state.settings;
@@ -2170,7 +2180,8 @@ async function openSettings() {
       choice('clockStyle', 'Uhr', [['simple', 'Schlicht'], ['flip', 'Flip (digital)'], ['analog', 'Analog'], ['both', 'Analog + Flip']]),
       toggle('clockSeconds', 'Sekunden anzeigen'),
       toggle('showIp', 'Interne und öffentliche IP unter der Uhr anzeigen'),
-      slider('clockScale', 'Größe der Uhr', 60, 200, ' %', 5)]],
+      slider('clockScale', 'Größe der Uhr', 60, 200, ' %', 5),
+      tipSlider()]],
     ['Tab-Wechsel', [
       h('p', { class: 'help' }, 'Jeder Tab kann einen eigenen Hintergrund haben (Tab bearbeiten). Hier stellst du ein, wie gewechselt wird.'),
       choice('tabBgFx', 'Hintergrund', [['none', 'Sofort'], ['fade', 'Überblenden'], ['zoom', 'Überblenden mit Zoom']]),

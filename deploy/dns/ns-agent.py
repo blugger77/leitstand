@@ -20,7 +20,7 @@ Nur Python-Standardbibliothek. Aufrufe:
   ns-agent.py serve                               HTTPS-API starten
   ns-agent.py token                               neues API-Token erzeugen (altes wird ungültig)
   ns-agent.py info [--secrets]                    Zugangsdaten anzeigen (URL, Fingerabdruck; mit --secrets auch ns-xfer)
-  ns-agent.py cert [--ip IP] [--hostname NAME]    neues Zertifikat (z. B. nach IP-Wechsel) – neuer Fingerabdruck
+  ns-agent.py cert [--ip IP] [--hostname NAME]    neues Zertifikat (z. B. nach IP-Wechsel, Umbenennen) – neuer Fingerabdruck
   ns-agent.py allow --clients NETZE | --clear     Agent nur für bestimmte Adressen (z. B. die Leitstand-IP)
   ns-agent.py check                               Konfiguration prüfen und Status anzeigen
 """
@@ -49,7 +49,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -1175,6 +1175,13 @@ def cmd_cert(args):
     if ip:
         ip_ok(ip)
     host = args.hostname or st['hostname']
+    if args.hostname and args.hostname != st['hostname']:
+        if not re.fullmatch(r'[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?', args.hostname):
+            raise AgentError(f'Ungültiger Hostname: {args.hostname}')
+        st['hostname'] = args.hostname
+        save_json(SETTINGS_FILE, st)
+        _update_summary(hostname=args.hostname)
+        print(f'Hostname des Agents: {args.hostname}')
     fp = make_cert(cfg, host, [ip])
     url = f'https://{ip or host}:{cfg["port"]}'
     _update_summary(agent_cert_sha256=fp, agent_url=url, **({'ip': ip} if ip else {}))

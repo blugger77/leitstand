@@ -184,11 +184,15 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     return null;
   }
 
+  const hostOfUrl = u => { try { return new URL(u).hostname.replace(/^\[|\]$/g, ''); } catch { return ''; } };
   async function create(body) {
     const r = await test(body);
     if (r.needToken) fail(T('Agent-Token fehlt'));
     if (db.prepare('SELECT 1 FROM dns_servers WHERE url = ?').get(r.url)) fail(T('{0} ist schon eingetragen', raw(r.url)));
-    const name = String(body.name || '').trim().slice(0, 60) || r.status.hostname || r.url;
+    const taken = n => !!db.prepare('SELECT 1 FROM dns_servers WHERE lower(name) = lower(?)').get(n);
+    let name = String(body.name || '').trim().slice(0, 60);
+    if (name && taken(name)) fail(T('Den Namen „{0}“ hat schon ein anderer Server', raw(name)));
+    if (!name) name = [r.status.hostname, `${r.status.hostname}-${r.status.role}`, hostOfUrl(r.url)].find(n => n && !taken(n)) || r.url;
     const id = Number(db.prepare(`INSERT INTO dns_servers (name, url, config_enc, fingerprint, role, primary_id, spaces, auto, state, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`).run(name, r.url, secrets.encrypt({ token: r.token }), normFp(r.fingerprint), r.status.role,
       pairOf(r.status), JSON.stringify(Array.isArray(body.spaces) ? body.spaces.map(Number) : []),
@@ -208,7 +212,10 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   async function update(id, body) {
     const row = rowOf(id);
     const sets = {};
-    if ('name' in body) sets.name = String(body.name || '').trim().slice(0, 60) || row.name;
+    if ('name' in body) {
+      sets.name = String(body.name || '').trim().slice(0, 60) || row.name;
+      if (db.prepare('SELECT 1 FROM dns_servers WHERE lower(name) = lower(?) AND id != ?').get(sets.name, id)) fail(T('Den Namen „{0}“ hat schon ein anderer Server', raw(sets.name)));
+    }
     if ('url' in body || 'token' in body || 'fingerprint' in body) {
       const r = await test(body, row);
       if (r.needToken) fail(T('Agent-Token fehlt'));
@@ -1413,7 +1420,8 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
     } catch (err) { logger.warn?.('DNS:', err.message); } finally { ticking = false; }
   }
   function start() {
-    setTimeout(() => { refreshAll().catch(() => {}); tick(); }, 5000).unref?.();
+    // nach dem Start: Status holen und einmal vergleichen (Zustand je Adresse, offene Abweichungen)
+    setTimeout(() => { refreshAll().then(() => { lastRecount = Date.now(); return recount(); }).catch(() => {}); tick(); }, 5000).unref?.();
     setInterval(tick, TICK).unref?.();
   }
 

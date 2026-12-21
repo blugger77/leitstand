@@ -1054,3 +1054,13 @@ body.list-dividers .ts-list .tile-list:not(.row) { gap: 5px; }
 .mark-origin .tile:not(.tool) { box-shadow: inset 0 0 0 1px var(--line); }
 .mark-origin .tile.tool .ticon { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .quick-row input.quick-input, .quick-row input.quick-input:focus { border: 0; background: transparent; box-shadow: none; border-radius: 0; padding: 10px 0; }
+
+/* Einheitliche Hinweis-Popups (statt Browser-Tooltips), Größe über „Schriftgröße der Hinweise“ */
+.ls-tip { position: fixed; z-index: 10050; pointer-events: none; max-width: calc(440px * var(--tip-scale, 1)); padding: 0.6em 0.85em; border-radius: 10px;
+  background: var(--ipam-solid, #151920); border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+  font-size: calc(13.5px * var(--tip-scale, 1)); line-height: 1.45; color: #e6e9ee; white-space: normal; overflow-wrap: anywhere;
+  animation: ls-tip-in 0.12s ease-out; font-family: inherit; text-align: left; }
+.ls-tip-head { font-weight: 600; margin-bottom: 0.3em; }
+.ls-tip-line + .ls-tip-line, .ls-tip-head + .ls-tip-line { margin-top: 0.15em; }
+.ls-tip-head ~ .ls-tip-line { color: #b9c1cc; }
+@keyframes ls-tip-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }

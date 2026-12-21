@@ -79,7 +79,8 @@ export function createDnsUI(ctx) {
   // Knopf, der während der Anfrage gesperrt ist und „…“ zeigt
   const busyBtn = (label, fn, cls = 'btn small-btn') => {
     const b = h('button', { class: cls }, label);
-    b.addEventListener('click', async () => {
+    b.addEventListener('click', async e => {
+      e.stopPropagation();
       if (b.disabled) return;
       b.disabled = true;
       const old = b.textContent;
@@ -157,6 +158,27 @@ export function createDnsUI(ctx) {
     ];
   }
 
+  // Gleiche Namen bei mehreren Servern oder Agent meldet anderen Hostnamen
+  function nameIssues() {
+    const out = [];
+    for (const sv of data.servers) {
+      const dup = data.servers.some(o => o.id !== sv.id && o.name.toLowerCase() === sv.name.toLowerCase());
+      const other = sv.hostname && sv.hostname.toLowerCase() !== sv.name.toLowerCase();
+      if (dup || (other && data.servers.some(o => o.id !== sv.id && o.hostname?.toLowerCase() === sv.hostname.toLowerCase()))) out.push({ sv, dup, other });
+    }
+    return out;
+  }
+  function nameWarn(only) {
+    const list = nameIssues().filter(x => !only || x.sv.id === only.id);
+    if (!list.length) return null;
+    const dupHost = data.servers.filter(o => o.hostname).map(o => o.hostname.toLowerCase());
+    return h('div', { class: 'dhcp-msg warn' },
+      h('div', {}, list.some(x => x.dup) ? t('Zwei Server tragen denselben Namen.') : t('Die Namen der Server passen nicht zu ihren Hostnamen.')),
+      ...list.map(x => h('div', { class: 'small' }, t('{0} ({1}, {2}) meldet sich als „{3}“.', x.sv.name, roleText(x.sv.role), hostOf(x.sv.url), x.sv.hostname || '–'), ' ',
+        canWrite() ? h('button', { class: 'link-btn', onclick: () => { srvTab = 'conn'; setSection(`srv:${x.sv.id}`); } }, t('Umbenennen')) : null)),
+      dupHost.length !== new Set(dupHost).size ? h('div', { class: 'small muted' }, t('Beide Agents melden denselben Hostnamen – bei der Installation wurde vermutlich zweimal derselbe Name angegeben. Für die Funktion ist das egal (Zonen und Nameserver sind eigens eingestellt). Den Agent-Hostnamen korrigierst du im Container: python3 /opt/leitstand-dns/ns-agent.py cert --hostname ns1 – danach im Leitstand unter Verbindung den neuen Fingerabdruck übernehmen.')) : null);
+  }
+
   function setupView() {
     const steps = setupSteps();
     const need = steps.filter(s => !s.optional);
@@ -170,6 +192,7 @@ export function createDnsUI(ctx) {
       helpBox(
         h('p', {}, t('Zwei eigene DNS-Server (BIND9 in je einem LXC-Container auf Proxmox), die der Netzplan vollständig verwaltet: ns1 ist der Primary – dorthin schreibt der Netzplan. ns2 ist der Secondary und übernimmt alles automatisch von ns1 (Zonen und Einträge).')),
         h('p', {}, t('Aus jeder Adresse mit Hostname entstehen automatisch A/AAAA- und PTR-Einträge, aus „weiteren Namen“ CNAMEs. MX, TXT, SRV, Wildcards u. ä. pflegst du je Zone als freie Einträge.'))),
+      nameWarn(),
       h('div', { class: 'dns-steps' }, steps.map((s, i) => stepCard(s, i + 1, open.has(s.id)))));
     return wrap;
   }
@@ -634,12 +657,31 @@ export function createDnsUI(ctx) {
   const REASON = () => ({ replaced: t('ersetzt durch den Plan'), gone: t('nicht mehr im Plan'), conflict: t('Konflikt mit CNAME') });
   const srcText = s => (!s ? '' : s.kind === 'addr' ? (s.alias ? t('weiterer Name von {0}', s.label) : s.ptr ? t('PTR von {0}', s.label) : s.label) : s.kind === 'rec' ? t('freier Eintrag') : s.kind === 'deleg' ? t('Delegation') : '');
 
+  // Übertragen: bei Bedarf (mit Vorschau) oder automatisch (wenige Sekunden nach dem Speichern)
+  function modeSwitch(p) {
+    const set = auto => run(() => api('PUT', `${API}/dns/servers/${p.id}`, { auto }),
+      auto ? t('Automatisch: Änderungen gehen ab jetzt sofort zu {0}', p.name) : t('Bei Bedarf: übertragen wird nur noch über den Abgleich'), after);
+    return h('div', { class: 'seg dns-mode', title: t('Bei Bedarf: du überträgst selbst – alles oder einzelne Änderungen. Automatisch: neue und geänderte Einträge gehen wenige Sekunden nach dem Speichern zu {0}; gelöscht wird dabei nur, was der Leitstand selbst angelegt hat.', p.name) },
+      h('span', { class: 'muted small dns-mode-lbl' }, t('Übertragen')),
+      h('button', { class: p.auto ? '' : 'on', disabled: !canWrite(), onclick: () => { if (p.auto) set(false); } }, t('bei Bedarf')),
+      h('button', { class: p.auto ? 'on' : '', disabled: !canWrite(), onclick: () => { if (!p.auto) set(true); } }, t('automatisch')));
+  }
+  // Eine einzelne Änderung übertragen (Löschen mit Rückfrage)
+  function pushOneBtn(p, o) {
+    const del = o.op === 'delete' || o.op === 'remote';
+    return busyBtn(del ? t('Löschen …') : t('Übertragen'), async () => {
+      if (del && !await confirmDialog({ message: t('{0} {1} {2} auf {3} löschen?', o.name, o.type, o.data, p.name), danger: true, confirmText: t('Löschen') })) return;
+      await run(() => api('POST', `${API}/dns/servers/${p.id}/push`, { keys: [o.key] }),
+        r => (r.errors?.length ? t('Fehler: {0}', r.errors.join('; ')) : del ? t('{0} {1} gelöscht', o.name, o.type) : t('{0} {1} übertragen', o.name, o.type)), after);
+    }, `btn small-btn${del ? ' danger' : ''}`);
+  }
+
   function syncView() {
     const p = current();
     const wrap = h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-sync', '', 'sm'), h('span', { class: 'dt-net' }, t('Abgleich')), h('span', { class: 'dt-name' }, p ? t('Netzplan → {0}', p.name) : '')),
-        h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => { diffCache = null; paint(); } }, t('Neu vergleichen')))),
+        h('div', { class: 'net-chips' }, p ? modeSwitch(p) : null, h('button', { class: 'btn small-btn', onclick: () => { diffCache = null; paint(); } }, t('Neu vergleichen')))),
       h('div', { class: 'muted' }, t('Vergleiche Plan und Server …')));
     if (!p) { wrap.lastChild.textContent = t('Zuerst ns1 verbinden.'); return wrap; }
     const show = d => { if (wrap.isConnected) put(wrap, wrap.firstChild, ...syncBody(p, d, null)); };
@@ -649,16 +691,34 @@ export function createDnsUI(ctx) {
     return wrap;
   }
 
+  // Filter und Seiten im Abgleich (bleiben beim Neuzeichnen erhalten)
+  const syncF = { q: '', op: '', zone: '', type: '', rstate: 'open', page: 0, rpage: 0 };
+  const SYNC_PAGE = 100;
+  function pager(total, page, onPage) {
+    if (total <= SYNC_PAGE) return null;
+    const pages = Math.ceil(total / SYNC_PAGE);
+    const pg = Math.min(page, pages - 1);
+    return h('div', { class: 'dns-pager' },
+      h('button', { class: 'btn small-btn', disabled: pg === 0, onclick: () => onPage(pg - 1) }, '‹'),
+      h('span', { class: 'muted small' }, t('{0}–{1} von {2}', pg * SYNC_PAGE + 1, Math.min(total, (pg + 1) * SYNC_PAGE), total)),
+      h('button', { class: 'btn small-btn', disabled: pg >= pages - 1, onclick: () => onPage(pg + 1) }, '›'));
+  }
+
   function syncBody(p, d, zone) {
     const ops = d.ops;
-    const picked = new Set(ops.map(o => o.key));
-    const choice = new Map();
+    d._picked ||= new Set(ops.map(o => o.key));
+    d._choice ||= new Map(d.remote.map(o => [o.key, o.ignored ? 'keep' : 'open']));
+    const picked = d._picked;
+    const choice = d._choice;
     const opChip = o => h('span', { class: `dns-op ${o.op}` }, OPS()[o.op]);
-    const row = (o, ctl) => h('tr', { class: 'row' }, h('td', { class: 'pick' }, ctl), h('td', {}, opChip(o)),
-      zone ? null : h('td', { class: 'mono small' }, o.zone),
-      h('td', { class: 'mono' }, o.name), h('td', { class: 'mono' }, o.type), h('td', { class: 'mono dns-data' }, o.data),
-      h('td', { class: 'mono small num' }, o.op === 'ttl' ? `${ttlText(o.oldTtl)} → ${ttlText(o.ttl)}` : ttlText(o.ttl)),
-      h('td', { class: 'small muted' }, o.op === 'delete' ? REASON()[o.reason] : srcText(o.src)));
+    const textOf = o => `${o.zone} ${o.name} ${o.type} ${o.data} ${o.src ? srcText(o.src) : ''}`.toLowerCase();
+    const match = o => {
+      const q = syncF.q.trim().toLowerCase();
+      return (!q || textOf(o).includes(q)) && (zone || !syncF.zone || o.zone === syncF.zone) && (!syncF.type || o.type === syncF.type);
+    };
+    const shownOps = () => ops.filter(o => match(o) && (!syncF.op || o.op === syncF.op));
+    const shownRemote = () => d.remote.filter(o => match(o) && (!syncF.rstate || (syncF.rstate === 'open' ? !o.ignored : o.ignored)))
+      .sort((a, b) => (a.ignored ? 1 : 0) - (b.ignored ? 1 : 0));
     const doPush = async keys => {
       if (!keys.length) return toast(t('Nichts ausgewählt'), 'error');
       const list = [...d.ops, ...d.remote].filter(o => keys.includes(o.key));
@@ -671,15 +731,6 @@ export function createDnsUI(ctx) {
       await run(() => api('POST', `${API}/dns/servers/${p.id}/push`, { keys }),
         r => (r.errors?.length ? t('{0} übertragen, Fehler: {1}', r.applied, r.errors.join('; ')) : t('{0} übertragen', r.applied)), after);
     };
-    const remoteRows = [...d.remote].sort((a, b) => (a.ignored ? 1 : 0) - (b.ignored ? 1 : 0)).map(o => {
-      const start = o.ignored ? 'keep' : 'open';
-      choice.set(o.key, start);
-      const sel = selectEl([['open', t('offen – noch entscheiden')], ['keep', t('so lassen (merken)')], ['pull', t('in den Plan übernehmen')], ['delete', t('auf dem Server löschen')]], start);
-      sel.addEventListener('change', () => choice.set(o.key, sel.value));
-      return h('tr', { class: `row${o.ignored ? ' muted' : ' dhcp-open-row'}` }, h('td', { class: 'nowrap' }, sel),
-        zone ? null : h('td', { class: 'mono small' }, o.zone), h('td', { class: 'mono' }, o.name), h('td', { class: 'mono' }, o.type), h('td', { class: 'mono dns-data' }, o.data),
-        h('td', { class: 'mono small num' }, ttlText(o.ttl)), h('td', {}, o.ignored ? h('span', { class: 'chip tiny' }, t('so gelassen')) : null));
-    });
     const runChoices = async () => {
       const was = new Map(d.remote.map(o => [o.key, o.ignored ? 'keep' : 'open']));
       const sel = v => [...choice].filter(([, x]) => x === v).map(([k]) => k);
@@ -699,26 +750,100 @@ export function createDnsUI(ctx) {
       if (del.length) await doPush(del);
       else await after();
     };
-    const cols = [t('Änderung'), ...(zone ? [] : [t('Zone')]), t('Name'), t('Typ'), t('Inhalt'), 'TTL', t('Herkunft')];
+
+    // Filterleiste (gilt für beide Tabellen)
+    const all = [...ops, ...d.remote];
+    const zones = [...new Set(all.map(o => o.zone))].sort();
+    const types = [...new Set(all.map(o => o.type))].sort();
+    const search = input(syncF.q, { type: 'search', class: 'dns-search', placeholder: t('Name, Inhalt, Adresse …') });
+    let deb = null;
+    search.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => { syncF.q = search.value; syncF.page = 0; syncF.rpage = 0; draw(); }, 200); });
+    const fSel = (opts, key) => {
+      const el = selectEl(opts, syncF[key]);
+      el.addEventListener('change', () => { syncF[key] = el.value; syncF.page = 0; syncF.rpage = 0; draw(); });
+      return el;
+    };
+    const filterbar = all.length ? h('div', { class: 'ipam-tabbar dns-filterbar' }, search,
+      fSel([['', t('alle Änderungen')], ['create', t('neu')], ['ttl', t('TTL ändern')], ['delete', t('löschen')]], 'op'),
+      zone ? null : fSel([['', t('alle Zonen')], ...zones.map(z => [z, z])], 'zone'),
+      fSel([['', t('alle Typen')], ...types.map(x => [x, x])], 'type'),
+      h('span', { class: 'tb-space' }),
+      h('button', { class: 'link-btn small', onclick: () => { Object.assign(syncF, { q: '', op: '', zone: '', type: '', page: 0, rpage: 0 }); search.value = ''; paint(); } }, t('Filter zurücksetzen'))) : null;
+
+    const opsHead = h('div', { class: 'ipam-tabbar' });
+    const opsBox = h('div', {});
+    const remHead = h('div', { class: 'ipam-tabbar' });
+    const remBox = h('div', {});
+    const cols = [t('Änderung'), ...(zone ? [] : [t('Zone')]), t('Name'), t('Typ'), t('Inhalt'), 'TTL', t('Herkunft'), ''];
+
+    function drawOps() {
+      const list = shownOps();
+      const pages = Math.max(1, Math.ceil(list.length / SYNC_PAGE));
+      syncF.page = Math.min(syncF.page, pages - 1);
+      const pageList = list.slice(syncF.page * SYNC_PAGE, (syncF.page + 1) * SYNC_PAGE);
+      const nSel = ops.filter(o => picked.has(o.key)).length;
+      const allShownPicked = list.length > 0 && list.every(o => picked.has(o.key));
+      put(opsHead, h('span', { class: 'section-title' }, t('Plan → Server ({0})', ops.length)),
+        list.length !== ops.length ? h('span', { class: 'muted small' }, t('{0} gefiltert', list.length)) : null,
+        h('span', { class: 'tb-space' }),
+        ops.length ? h('span', { class: 'muted small' }, t('{0} ausgewählt', nSel)) : null,
+        ops.length && canWrite() ? h('button', { class: 'btn small-btn primary', disabled: !nSel, onclick: () => doPush(ops.filter(o => picked.has(o.key)).map(o => o.key)) }, t('Ausgewählte übertragen …')) : null);
+      if (!ops.length) return put(opsBox, h('div', { class: 'ipam-empty muted' }, t('Alles übertragen – Plan und Server stimmen überein.')));
+      if (!list.length) return put(opsBox, h('div', { class: 'ipam-empty muted' }, t('Nichts in dieser Auswahl.')));
+      const head = h('input', { type: 'checkbox', checked: allShownPicked, title: t('Alle gefilterten aus- oder abwählen (auf allen Seiten)'),
+        onchange: e => { list.forEach(o => (e.target.checked ? picked.add(o.key) : picked.delete(o.key))); drawOps(); } });
+      put(opsBox, h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table sync-table' },
+        h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, head), ...cols.map(x => h('th', {}, x)))),
+        h('tbody', {}, pageList.map(o => h('tr', { class: 'row' },
+          h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: picked.has(o.key), onchange: e => { if (e.target.checked) picked.add(o.key); else picked.delete(o.key); drawOps(); } })),
+          h('td', {}, opChip(o)), zone ? null : h('td', { class: 'mono small' }, o.zone),
+          h('td', { class: 'mono' }, o.name), h('td', { class: 'mono' }, o.type), h('td', { class: 'mono dns-data', title: o.data }, o.data),
+          h('td', { class: 'mono small num' }, o.op === 'ttl' ? `${ttlText(o.oldTtl)} → ${ttlText(o.ttl)}` : ttlText(o.ttl)),
+          h('td', { class: 'small muted' }, o.op === 'delete' ? REASON()[o.reason] : srcText(o.src)),
+          h('td', { class: 'nowrap' }, canWrite() ? pushOneBtn(p, o) : null)))))),
+        pager(list.length, syncF.page, pg => { syncF.page = pg; drawOps(); }));
+    }
+
+    function drawRemote() {
+      const list = shownRemote();
+      const pages = Math.max(1, Math.ceil(list.length / SYNC_PAGE));
+      syncF.rpage = Math.min(syncF.rpage, pages - 1);
+      const pageList = list.slice(syncF.rpage * SYNC_PAGE, (syncF.rpage + 1) * SYNC_PAGE);
+      const open = d.remote.filter(o => !o.ignored).length;
+      const bulk = selectEl([['', t('für alle gefilterten …')], ['open', t('offen – noch entscheiden')], ['keep', t('so lassen (merken)')], ['pull', t('in den Plan übernehmen')], ['delete', t('auf dem Server löschen')]], '');
+      bulk.addEventListener('change', () => { if (!bulk.value) return; list.forEach(o => choice.set(o.key, bulk.value)); drawRemote(); });
+      const rs = selectEl([['open', t('offene')], ['kept', t('so gelassene')], ['', t('alle')]], syncF.rstate);
+      rs.addEventListener('change', () => { syncF.rstate = rs.value; syncF.rpage = 0; drawRemote(); });
+      const changed = [...choice].filter(([k, v]) => v !== (d.remote.find(o => o.key === k)?.ignored ? 'keep' : 'open')).length;
+      put(remHead, h('span', { class: 'section-title' }, t('Nur auf dem Server ({0})', d.remote.length)),
+        open ? h('span', { class: 'muted small' }, t('{0} offen – je Zeile entscheiden, dann ausführen', open)) : null,
+        h('span', { class: 'tb-space' }),
+        d.remote.length ? rs : null,
+        d.remote.length && canWrite() ? bulk : null,
+        d.remote.length && canWrite() ? h('button', { class: 'btn small-btn', disabled: !changed, onclick: runChoices }, changed ? t('Auswahl ausführen ({0}) …', changed) : t('Auswahl ausführen …')) : null);
+      if (!d.remote.length) return put(remBox, h('div', { class: 'ipam-empty muted' }, t('Nichts, was nur auf dem Server steht.')));
+      if (!list.length) return put(remBox, h('div', { class: 'ipam-empty muted' }, t('Nichts in dieser Auswahl.')));
+      put(remBox, h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table sync-table' },
+        h('thead', {}, h('tr', {}, ...[t('Aktion'), ...(zone ? [] : [t('Zone')]), t('Name'), t('Typ'), t('Inhalt'), 'TTL', ''].map(x => h('th', {}, x)))),
+        h('tbody', {}, pageList.map(o => {
+          const sel = selectEl([['open', t('offen – noch entscheiden')], ['keep', t('so lassen (merken)')], ['pull', t('in den Plan übernehmen')], ['delete', t('auf dem Server löschen')]], choice.get(o.key));
+          sel.addEventListener('change', () => { choice.set(o.key, sel.value); drawRemote(); });
+          return h('tr', { class: `row${o.ignored ? ' muted' : ' dhcp-open-row'}` }, h('td', { class: 'nowrap' }, sel),
+            zone ? null : h('td', { class: 'mono small' }, o.zone), h('td', { class: 'mono' }, o.name), h('td', { class: 'mono' }, o.type), h('td', { class: 'mono dns-data', title: o.data }, o.data),
+            h('td', { class: 'mono small num' }, ttlText(o.ttl)), h('td', {}, o.ignored ? h('span', { class: 'chip tiny' }, t('so gelassen')) : null));
+        })))),
+        pager(list.length, syncF.rpage, pg => { syncF.rpage = pg; drawRemote(); }));
+    }
+    const draw = () => { drawOps(); drawRemote(); };
+    draw();
+
     const out = [
       d.errors?.length ? h('div', { class: 'dhcp-msg err' }, t('Nicht lesbar: {0}', d.errors.join('; '))) : null,
       p.auto ? h('div', { class: `dhcp-msg ${p.autoState && !p.autoState.ok ? 'err' : 'ok'}` }, t('Sofort übertragen ist eingeschaltet – Änderungen gehen wenige Sekunden nach dem Speichern zu {0}.', p.name),
         p.autoState ? ` ${p.autoState.ok ? t('Zuletzt {0}: {1} übertragen.', ago(p.autoState.at), p.autoState.applied) : t('Zuletzt {0} fehlgeschlagen: {1}', ago(p.autoState.at), t(p.autoState.error))}` : '') : null,
       d.blocked?.length ? h('div', { class: 'dhcp-msg warn' }, t('{0} Einträge mit Fehlern werden nicht übertragen – siehe Prüfung.', d.blocked.length), ' ',
         h('button', { class: 'link-btn', onclick: () => { checkFilter = 'error'; setSection('check'); } }, t('Prüfung öffnen'))) : null,
-      h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Plan → Server ({0})', ops.length)), h('span', { class: 'tb-space' }),
-        ops.length && canWrite() ? h('button', { class: 'btn small-btn primary', onclick: () => doPush([...picked]) }, t('Ausgewählte übertragen …')) : null),
-      ops.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table sync-table' },
-        h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, h('input', { type: 'checkbox', checked: true, onchange: e => { e.target.closest('table').querySelectorAll('tbody .pick input').forEach(b => { b.checked = e.target.checked; b.dispatchEvent(new Event('change')); }); } })),
-          ...cols.map(x => h('th', {}, x)))),
-        h('tbody', {}, ops.map(o => row(o, h('input', { type: 'checkbox', checked: true, onchange: e => { if (e.target.checked) picked.add(o.key); else picked.delete(o.key); } }))))))
-        : h('div', { class: 'ipam-empty muted' }, t('Alles übertragen – Plan und Server stimmen überein.')),
-      h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Nur auf dem Server ({0})', d.remote.length)),
-        d.remote.some(o => !o.ignored) ? h('span', { class: 'muted small' }, t('{0} offen – je Zeile entscheiden, dann ausführen', d.remote.filter(o => !o.ignored).length)) : null,
-        h('span', { class: 'tb-space' }), d.remote.length && canWrite() ? h('button', { class: 'btn small-btn', onclick: runChoices }, t('Auswahl ausführen …')) : null),
-      d.remote.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table sync-table' },
-        h('thead', {}, h('tr', {}, ...[t('Aktion'), ...(zone ? [] : [t('Zone')]), t('Name'), t('Typ'), t('Inhalt'), 'TTL', ''].map(x => h('th', {}, x)))), h('tbody', {}, remoteRows)))
-        : h('div', { class: 'ipam-empty muted' }, t('Nichts, was nur auf dem Server steht.')),
+      filterbar, opsHead, opsBox, remHead, remBox,
       h('details', { class: 'dhcp-howto' }, h('summary', {}, t('Wie der Abgleich arbeitet')),
         h('ul', {},
           h('li', {}, t('Plan → Server: was der Netzplan erzeugt (Adressen, weitere Namen, freie Einträge, Delegationen), aber auf dem Server fehlt oder anders ist.')),
@@ -804,6 +929,7 @@ export function createDnsUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon(z.reverse ? 'mdi-swap-horizontal' : 'mdi-web', '', 'sm'), h('span', { class: 'dt-net mono' }, z.name),
           h('span', { class: 'dt-name' }, [z.reverse ? t('Reverse-Zone') : t('Vorwärts-Zone'), z.serial ? t('Seriennummer {0}', z.serial) : '', z.ttl ? `TTL ${ttlText(z.ttl)}` : ''].filter(Boolean).join(' · '))),
         h('div', { class: 'net-chips' },
+          p && z.managed ? modeSwitch(p) : null,
           canWrite() && z.present ? h('button', { class: 'btn small-btn primary', onclick: () => recordDialog(z) }, t('Eintrag hinzufügen …')) : null,
           canWrite() ? h('button', { class: 'btn small-btn', onclick: () => zoneDialog(p, z) }, t('Einstellungen …')) : null,
           canWrite() ? h('button', { class: 'btn small-btn danger', onclick: () => removeZoneDialog(z) }, t('Löschen …')) : null)),
@@ -862,7 +988,8 @@ export function createDnsUI(ctx) {
         h('td', { class: 'mono small num' }, r.state === 'ttl' ? `${ttlText(r.op.oldTtl)} → ${ttlText(r.ttl)}` : ttlText(r.ttl)),
         srcCell(r),
         h('td', {}, h('span', { class: `dns-state ${r.state}`, title: r.blocked && r.state === 'err' ? t('Siehe Prüfung') : '' }, STATE[r.state])),
-        h('td', { class: 'nowrap' }, rec && canWrite() ? h('button', { class: 'icon-btn', title: t('Löschen'), onclick: async e => {
+        h('td', { class: 'nowrap' }, canWrite() && ['new', 'ttl', 'del'].includes(r.state) ? pushOneBtn(p, r.state === 'del' ? r : r.op) : null,
+          rec && canWrite() ? h('button', { class: 'icon-btn', title: t('Löschen'), onclick: async e => {
           e.stopPropagation();
           if (!await confirmDialog({ message: t('Freien Eintrag {0} {1} {2} löschen?', rel(r.name), r.type, r.data), danger: true })) return;
           run(() => api('POST', `${API}/dns/records/delete`, { ids: [rec.id] }), t('Eintrag gelöscht'), after);
@@ -943,6 +1070,7 @@ export function createDnsUI(ctx) {
     const st = s.status;
     const out = [];
     if (s.error) out.push(h('div', { class: 'dhcp-msg err' }, t('Nicht erreichbar: {0}', t(s.error))));
+    out.push(nameWarn(s));
     if (s.agentOld) out.push(h('div', { class: 'dhcp-msg warn' }, t('Agent {0} – im Leitstand ist {1} enthalten.', s.agent, s.agentLatest), ' ',
       canWrite() ? busyBtn(t('Jetzt aktualisieren'), () => run(() => api('POST', `${API}/dns/servers/${s.id}/agent-update`), r => t('Agent {0} → {1}', r.from, r.to), after)) : null));
     if (!st) { out.push(h('div', { class: 'muted' }, t('Noch kein Status – „Abfragen“.'))); return out; }

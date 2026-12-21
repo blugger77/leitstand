@@ -8,6 +8,7 @@ import {
 import { createRegistryUI } from './registry-ui.js';
 import { openHelp } from './help.js';
 import { t, lang, setLang, locale, LANGS } from './i18n.js';
+import { tipScale, setTipScale } from '../tooltip.js';
 import { fqdnOf as dnsFqdn, cleanHost as dnsCleanHost, aliasList as dnsAliasList, normDomain as dnsNormDomain, normAliases as dnsNormAliases, NO_DNS } from './dnsname.js';
 
 const API = '/api/ipam';
@@ -1259,7 +1260,7 @@ function createView(host, opts) {
       ? t('Hostname „{0}“ ist schon ein vollständiger Name', a.hostname)
       : t('Hostname „{0}“{1} + Domain {2} ({3})', a.hostname, r.cleaned ? t(' → {0} (klein, Umlaute umgeschrieben, Leer- und Sonderzeichen → „-“)', dnsCleanHost(a.hostname)) : '', r.d.domain, domainFromText(r.d));
     const title = [how, fwdText, ST[1], al.length ? t('weitere Namen: {0}', al.join(', ')) : '',
-      ds?.at && st !== 'plan' ? t('verglichen {0}', ago(ds.at)) : ''].filter(Boolean).join(' · ');
+      ds?.at && !['plan', 'unknown'].includes(st) ? t('verglichen {0}', ago(ds.at)) : ''].filter(Boolean).join(' · ');
     return h('td', { class: `mono small dns-name-cell ${st}`, title },
       h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), al.length ? h('span', { class: 'chip tiny', title: al.join(', ') }, `+${al.length}`) : null,
       fwd && (fwdBad || !fwd.length) ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, fwd.length ? `→ ${fwd[0]}` : t('nicht auflösbar')) : null);
@@ -2874,6 +2875,11 @@ function createView(host, opts) {
     const mapStyleBefore = loadPref(MAPSTYLE_KEY, 'band');
     const mapStyle = selectEl([['band', t('Pool als gelbes Band, Reservierung als oranger Rahmen')], ['classic', t('Pool schraffiert, Reservierung als ockerfarbener Rahmen (bisher)')]], mapStyleBefore);
     mapStyle.addEventListener('change', () => { try { localStorage.setItem(MAPSTYLE_KEY, mapStyle.value); } catch { /* egal */ } applyTheme(); });
+    // Schriftgröße der Hinweis-Popups (gilt in diesem Browser überall)
+    const tipBefore = tipScale();
+    const tipVal = h('span', { class: 'muted small' }, `${tipBefore} %`);
+    const tipRange = h('input', { type: 'range', min: 80, max: 180, step: 5, value: tipBefore, oninput: e => { setTipScale(Number(e.target.value)); tipVal.textContent = `${e.target.value} %`; } });
+    const tipDemo = h('span', { class: 'link-btn small', title: t('So sehen Hinweise aus · zweite Zeile mit Details') }, t('Vorschau: mit der Maus hierher'));
     // Namensauflösung (gilt für alle, gespeichert im Netzplan)
     const res = model.resolver || { mode: 'system', servers: [] };
     const resMode = selectEl([['system', t('DNS-Server des Leitstand-Containers')], ['leitstand', t('Eigene DNS-Server (ns1/ns2 aus Netzplan › DNS)')], ['custom', t('Diese DNS-Server …')]], res.mode);
@@ -2934,6 +2940,7 @@ function createView(host, opts) {
           localStorage.setItem(MAPSTYLE_KEY, mapStyleBefore);
           localStorage.setItem(TAG_ZONE_KEY, tagsBefore[0] ? '1' : '0'); localStorage.setItem(TAG_LOC_KEY, tagsBefore[1] ? '1' : '0'); localStorage.setItem(SHOW_V6_KEY, v6Before ? '1' : '0'); renderTree();
           for (const [k, v] of Object.entries(lookBefore)) localStorage.setItem(LOOK[k][0], v);
+          setTipScale(tipBefore);
         } catch { /* egal */ }
         applyTheme();
       },
@@ -2967,6 +2974,7 @@ function createView(host, opts) {
           field(t('Abdunklung des Hintergrunds'), range('dim', 0, 90, 1, '%')),
           field(t('Unschärfe des Hintergrunds'), range('bgBlur', 0, 20, 1, 'px'))),
         h('div', { class: 'ipam-two' }, field(t('Textgröße links (Baum)'), zoomL), field(t('Textgröße rechts (Ansicht)'), zoomR)),
+        field(t('Schriftgröße der Hinweis-Popups'), h('div', { class: 'tip-scale-row' }, tipRange, tipVal, tipDemo), t('Gilt für alle Hinweise beim Darüberfahren – im Netzplan und auf der Startseite.')),
         h('div', { class: 'ipam-two' },
           field(t('Seitenweise ab'), size, t('Tabellen mit mehr Einträgen werden auf Seiten verteilt. Filter und Suche wirken immer auf alle Einträge.')),
           field(t('Netze je Zeile in Übersichten'), chips, t('Zonen, Standorte, VRFs, AD-Sites, ASNs: so viele Netze direkt, der Rest über „+ weitere“ in einer durchsuchbaren Liste.'))),
