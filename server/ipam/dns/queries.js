@@ -216,6 +216,10 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
       if (types.length) { w.push(`qtype IN (${types.map(() => '?').join(', ')})`); args.push(...types); }
     }
     if (q.server) { w.push('server_id = ?'); args.push(Number(q.server)); }
+    // Ansicht: ausgeblendete Clients (z. B. der Leitstand selbst) und Rückwärtsabfragen (PTR) weglassen
+    const hide = String(q.xclients || '').split(',').map(x => x.trim()).filter(x => /^[0-9a-fA-F.:]{2,45}$/.test(x)).slice(0, 50);
+    if (hide.length) { w.push(`client NOT IN (${hide.map(() => '?').join(', ')})`); args.push(...hide); }
+    if (q.noptr === '1') w.push("qtype != 'PTR'");
     return { sql: `WHERE ${w.join(' AND ')}`, args, hours };
   }
   function list(q = {}) {

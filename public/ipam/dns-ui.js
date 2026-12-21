@@ -1673,13 +1673,17 @@ export function createDnsUI(ctx) {
       h('div', { class: 'ipam-dtitle' }, icon('mdi-format-list-text', '', 'sm'), h('span', { class: 'dt-net' }, t('Abfrage-Log'))),
       tabs, h('span', { class: 'tb-space' }), h('div', { class: 'net-chips' }, ranges)), body);
     const qs = () => { const p = new URLSearchParams({ hours: String(qHours) }); for (const [k, v] of Object.entries(qFilter)) if (v) p.set(k, v); return p; };
+    let seq = 0;
     const load = async () => {
+      const my = ++seq;
       try {
         if (qTab === 'top' || qTab === 'blocked') {
-          const [cfg, st] = await Promise.all([api('GET', `${API}/dns/filter`), api('GET', `${API}/dns/queries/stats?hours=${qHours}&top=25`)]);
+          const [cfg, st] = await Promise.all([api('GET', `${API}/dns/filter`), api('GET', `${API}/dns/queries/stats?${statsQs()}`)]);
+          if (my !== seq) return; // inzwischen neu angefragt
           (qTab === 'top' ? drawTop : drawBlocked)(body, cfg, st, load);
         } else {
           const [cfg, rows] = await Promise.all([api('GET', `${API}/dns/filter`), api('GET', `${API}/dns/queries?${qs()}&limit=500`)]);
+          if (my !== seq) return;
           drawList(body, cfg, rows, load);
         }
       } catch (err) { put(body, h('div', { class: 'kv-error' }, err.message)); }
@@ -1720,43 +1724,6 @@ export function createDnsUI(ctx) {
   // gedämpfte Farben für Anteile (Kreisdiagramme, Verlauf je Name)
   const PALETTE = ['#8fa7a0', '#86a1c0', '#c9b07e', '#a69cc4', '#9cb48a', '#c4a08a', '#7f99a6', '#b5a3b8'];
   const REST = 'rgba(160, 166, 178, 0.35)';
-  // Ring-Diagramm: items [{ label, value, color }] – Mitte: Summe oder eigener Text, rechts Legende mit Anteil
-  function donut({ title, sub, items, center, centerSub, onPick }) {
-    const total = items.reduce((a, x) => a + x.value, 0);
-    const R = 54;
-    const W = 16;
-    const C = 2 * Math.PI * R;
-    const svg = S('svg', { viewBox: '0 0 140 140', class: 'dns-donut-svg' });
-    svg.append(S('circle', { cx: 70, cy: 70, r: R, class: 'dns-donut-bg', 'stroke-width': W, fill: 'none' }));
-    let off = 0;
-    const segs = [];
-    for (const it of items) {
-      if (!it.value || !total) continue;
-      const len = (it.value / total) * C;
-      const seg = S('circle', { cx: 70, cy: 70, r: R, fill: 'none', stroke: it.color, 'stroke-width': W, 'stroke-dasharray': `${Math.max(0, len - 1.2)} ${C}`, 'stroke-dashoffset': -off, transform: 'rotate(-90 70 70)', class: 'dns-donut-seg' });
-      seg.append(S('title', {}, `${it.label}: ${numText(it.value)} (${((it.value / total) * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })} %)`));
-      if (onPick && it.key) seg.addEventListener('click', () => onPick(it.key));
-      svg.append(seg);
-      segs.push(seg);
-      off += len;
-    }
-    svg.append(S('text', { x: 70, y: 68, 'text-anchor': 'middle', class: 'dns-donut-c' }, center ?? numText(total)));
-    svg.append(S('text', { x: 70, y: 86, 'text-anchor': 'middle', class: 'dns-donut-cs' }, centerSub || ''));
-    return h('div', { class: 'dns-donut' },
-      h('div', { class: 'dns-rank-head' }, h('span', { class: 'dns-rank-title' }, title), sub ? h('span', { class: 'muted small' }, sub) : null),
-      h('div', { class: 'dns-donut-body' }, svg,
-        total ? h('div', { class: 'dns-donut-legend' }, items.filter(x => x.value).map(it => h('div', { class: `dns-donut-li${onPick && it.key ? ' pick' : ''}`, onclick: onPick && it.key ? () => onPick(it.key) : null },
-          h('span', { class: 'sw', style: { background: it.color } }), h('span', { class: 'dns-donut-l' }, it.label),
-          h('span', { class: 'mono small num' }, `${((it.value / total) * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })} %`))))
-          : h('div', { class: 'muted small' }, t('noch keine Daten'))));
-  }
-  // die ersten n Einträge + „übrige“
-  const topRest = (list, n, total, label = r => r.k) => {
-    const head = list.slice(0, n).map((r, i) => ({ key: r.k, label: label(r), value: r.n, color: PALETTE[i % PALETTE.length] }));
-    const rest = total - head.reduce((a, x) => a + x.value, 0);
-    return rest > 0 ? [...head, { label: t('übrige'), value: rest, color: REST }] : head;
-  };
-
   // Filter kurz pausieren (10/30/60 min) – die Server schalten ihn danach von selbst wieder ein
   function pauseCtl(cfg, done) {
     const until = cfg.servers.map(x => x.status?.paused_until).find(Boolean);
@@ -1783,98 +1750,129 @@ export function createDnsUI(ctx) {
         x.diag ? h('span', { class: 'muted' }, ` (+${numText(x.diag.added)} ${t('in 1 h')})`) : null,
         x.error ? ` – ${t('Abholen fehlgeschlagen: {0}', x.error)}` : x.at ? ` – ${t('abgeholt {0}', ago(x.at))}` : ` – ${t('noch nie abgeholt')}`,
         x.logging === false ? h('span', { class: 'danger-text', title: t('BIND schreibt auf diesem Server keine Abfragen mit („query logging is OFF“). Der Agent schaltet es beim nächsten Statusabruf wieder ein; sonst auf dem Server: rndc querylog on') }, ` – ${t('Mitschreiben aus')}`) : null)])) : null);
+  // ---------- Ansicht für Top-DNS und Geblockt ----------
+  // Je Browser gemerkt: ausgeblendete Clients (z. B. der Leitstand selbst), Rückwärtsabfragen ausblenden,
+  // Fokus auf einen Client oder Namen (Klick in einer Rangliste filtert die ganze Seite)
+  const QV_KEY = 'leitstand.ipam.dns.qview';
+  let qView = (() => { try { return { hide: [], noptr: false, ...(JSON.parse(localStorage.getItem(QV_KEY)) || {}) }; } catch { return { hide: [], noptr: false }; } })();
+  let qFocus = null; // { client } oder { name }
+  let qSearchKeep = false; // nach dem Suchen den Cursor im Suchfeld lassen
+  const saveQV = () => { try { localStorage.setItem(QV_KEY, JSON.stringify(qView)); } catch { /* egal */ } };
+  const statsQs = () => {
+    const p = new URLSearchParams({ hours: String(qHours), top: '25' });
+    if (qView.hide.length) p.set('xclients', qView.hide.map(x => x.ip).join(','));
+    if (qView.noptr) p.set('noptr', '1');
+    if (qFocus?.client) p.set('client', qFocus.client);
+    if (qFocus?.name) p.set('name', qFocus.name);
+    return p;
+  };
+  const hideClient = (ip, label) => { if (!qView.hide.some(x => x.ip === ip)) qView.hide.push({ ip, label }); if (qFocus?.client === ip) qFocus = null; saveQV(); paint(); };
+  const unhideClient = ip => { qView.hide = qView.hide.filter(x => x.ip !== ip); saveQV(); paint(); };
+  const setFocus = f => { qFocus = f; paint(); };
+  // Leiste über den Kennzahlen: Ansicht und Fokus
+  function viewBar(extra = null) {
+    const chips = [];
+    if (qFocus) chips.push(h('span', { class: 'chip on dns-focus' }, qFocus.client ? t('Client: {0}', qFocus.label || qFocus.client) : t('Name: {0}', qFocus.name),
+      h('button', { class: 'chip-x', title: t('Fokus aufheben'), onclick: () => setFocus(null) }, '✕')));
+    for (const x of qView.hide) chips.push(h('span', { class: 'chip muted-chip', title: t('Wird nicht mitgezählt – ✕ zeigt ihn wieder') }, t('ohne {0}', x.label || x.ip),
+      h('button', { class: 'chip-x', title: t('Wieder mitzählen'), onclick: () => unhideClient(x.ip) }, '✕')));
+    return h('div', { class: 'dns-viewbar' },
+      h('label', { class: 'check-row small', title: t('Rückwärtsabfragen (Name zu einer IP) machen oft den Großteil aus – meist Geräte und Programme, die IPs in Namen übersetzen. Ausblenden zeigt, wonach die Geräte wirklich fragen.') },
+        h('input', { type: 'checkbox', checked: qView.noptr, onchange: e => { qView.noptr = e.target.checked; saveQV(); paint(); } }), h('span', {}, t('Rückwärtsabfragen (PTR) ausblenden'))),
+      chips.length ? h('div', { class: 'dns-viewchips' }, chips) : h('span', { class: 'muted small' }, t('Klick auf einen Eintrag zeigt nur dessen Abfragen; „ausblenden“ nimmt einen Client aus der Statistik (z. B. den Leitstand selbst).')),
+      h('span', { class: 'tb-space' }), extra);
+  }
+  const pctTxt = (n, of) => (of ? `${((n / of) * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })} %` : '–');
+  const kpiTile = (label, value, sub, cls = '') => h('div', { class: `dhcp-kpi${cls}` }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
+  // Rangliste mit einheitlichen, einzeiligen Zeilen: Platz · Name (+IP) · Balken · Anzahl · geblockt · Anteil · Aktionen (bei Hover)
+  function rankBox({ title, sub, ico, rows, kind, total, more, cls = '' }) {
+    const max = Math.max(1, ...rows.map(r => r.n));
+    return h('div', { class: `dns-rank k-${kind} ${cls}` },
+      h('div', { class: 'dns-rank-head' }, icon(ico, '', 'sm'), h('span', { class: 'dns-rank-title' }, title), h('span', { class: 'muted small' }, sub)),
+      rows.length ? h('div', { class: 'dns-rank-list' }, rows.map((r, i) => h('div', { class: 'dns-rank-row', title: r.tip || '', onclick: r.onPick },
+        h('span', { class: 'dns-rank-no' }, String(i + 1)),
+        h('span', { class: `dns-rank-k${r.mono ? ' mono' : ''}` }, r.sw ? h('span', { class: 'sw', style: { background: r.sw } }) : null, h('span', { class: 'dns-rank-name' }, r.label), r.ip ? h('span', { class: 'dns-rank-ip mono' }, r.ip) : null),
+        h('span', { class: 'dns-rank-bar' }, h('span', { class: 'ok', style: { width: `${((r.n - (r.b || 0)) / max) * 100}%` } }), h('span', { class: 'bl', style: { width: `${((r.b || 0) / max) * 100}%` } })),
+        h('span', { class: 'dns-rank-n mono' }, numText(r.n)),
+        h('span', { class: 'dns-rank-b mono' }, r.bText ?? (r.b ? numText(r.b) : '')),
+        h('span', { class: 'dns-rank-p muted' }, r.pct ?? pctTxt(r.n, total)),
+        h('span', { class: 'dns-rank-act', onclick: e => e.stopPropagation() }, ...(r.acts || []))))) : h('div', { class: 'muted small dns-rank-empty' }, t('noch keine Daten')),
+      more ? h('div', { class: 'muted small dns-rank-foot' }, more) : null);
+  }
+  const listLink = patch => h('button', { class: 'link-btn small', title: t('In „Letzte Abfragen“ zeigen'), onclick: () => showList(patch) }, t('Liste'));
+  const hideBtn = (ip, label) => h('button', { class: 'link-btn small', title: t('Diesen Client aus der Statistik nehmen (nur in diesem Browser)'), onclick: () => hideClient(ip, label) }, t('ausblenden'));
+  // Typen als schmale, geteilte Leiste mit Legende (Klick filtert die Liste)
+  function typeStrip(types, total) {
+    const top = types.slice(0, 7);
+    const rest = total - top.reduce((a, r) => a + r.n, 0);
+    const items = [...top.map((r, i) => ({ k: r.k, n: r.n, c: PALETTE[i % PALETTE.length] })), ...(rest > 0 ? [{ k: '', n: rest, c: REST }] : [])];
+    return h('div', { class: 'dns-types' },
+      h('span', { class: 'dns-types-title section-title' }, t('Typen')),
+      h('div', { class: 'dns-types-bar' }, items.map(x => h('span', { style: { width: `${(x.n / Math.max(1, total)) * 100}%`, background: x.c }, title: `${x.k || t('übrige')}: ${numText(x.n)} (${pctTxt(x.n, total)})` }))),
+      h('div', { class: 'dns-types-leg small' }, items.map(x => h('button', { class: 'dns-leg link-btn', disabled: !x.k, onclick: () => { qFilter.qtype = x.k; showList({}); } },
+        h('span', { class: 'sw', style: { background: x.c } }), `${x.k || t('übrige')} `, h('span', { class: 'muted' }, pctTxt(x.n, total))))),
+      h('span', { class: 'muted small dns-types-help' }, t('A = IPv4, AAAA = IPv6, HTTPS = Dienstangaben, PTR = Rückwärts')));
+  }
+
   function drawTop(body, cfg, st, reload) {
     const c = cfg.config;
     const tot = st.totals;
-    const pctOf = (n, of = tot.queries) => (of ? `${((n / of) * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })} %` : '–');
-    const kpi = (label, value, sub, cls = '') => h('div', { class: `dhcp-kpi${cls}` }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
     const series = st.series.map(x => ({ t: x.t, total: x.n, v: { ok: x.n - x.b, fail: x.b } }));
-    // Rangliste: Platz, Name, Balken (erlaubt grau, geblockt rot), Anzahl, Anteil
-    const rank = (title, sub, list, kind, ico) => {
-      const max = Math.max(1, ...list.map(r => r.n));
-      const sum = list.reduce((a, r) => a + r.n, 0);
-      return h('div', { class: `dns-rank k-${kind}` },
-        h('div', { class: 'dns-rank-head' }, icon(ico, '', 'sm'), h('span', { class: 'dns-rank-title' }, title), h('span', { class: 'muted small' }, sub)),
-        list.length ? h('div', { class: 'dns-rank-list' }, list.map((r, i) => {
-          const allowedW = ((r.n - (r.b || 0)) / max) * 100;
-          const blockedW = ((r.b || 0) / max) * 100;
-          const label = kind === 'client'
-            ? h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, r.host || r.k), r.host ? h('span', { class: 'mono muted small' }, r.k) : null)
-            : h('span', { class: 'dns-rank-k mono' }, r.k);
-          return h('div', { class: 'dns-rank-row', title: kind === 'client' ? t('Abfragen dieses Clients zeigen') : t('Abfragen dieses Namens zeigen'),
-            onclick: () => showList(kind === 'client' ? { client: r.k } : { name: r.k, blocked: kind === 'blocked' ? '1' : '' }) },
-            h('span', { class: 'dns-rank-no' }, String(i + 1)),
-            label,
-            h('span', { class: 'dns-rank-bar' }, h('span', { class: 'ok', style: { width: `${kind === 'blocked' ? 0 : allowedW}%` } }), h('span', { class: 'bl', style: { width: `${kind === 'blocked' ? (r.n / max) * 100 : blockedW}%` } })),
-            h('span', { class: 'dns-rank-n mono' }, numText(r.n), kind !== 'blocked' && r.b ? h('span', { class: 'dns-rank-b' }, t('{0} geblockt', numText(r.b))) : null),
-            h('span', { class: 'dns-rank-p muted small' }, pctOf(r.n, kind === 'blocked' ? tot.blocked : tot.queries)),
-            h('span', { class: 'dns-rank-act' }, kind !== 'client' && c.blocking.enabled ? quickBtn(r.k, kind === 'blocked', reload) : null));
-        })) : h('div', { class: 'muted small dns-rank-empty' }, t('noch keine Daten')),
-        list.length && sum < (kind === 'blocked' ? tot.blocked : tot.queries) ? h('div', { class: 'muted small dns-rank-foot' }, t('Top {0} – zusammen {1}', list.length, pctOf(sum, kind === 'blocked' ? tot.blocked : tot.queries))) : null);
-    };
+    const perMin = tot.queries / Math.max(1, (qHours * 60));
+    const range = qHours === 168 ? t('7 Tage') : `${qHours} h`;
+    const clientRows = st.clients.map(r => ({ n: r.n, b: r.b, label: r.host || r.k, ip: r.host ? r.k : '', tip: t('Nur Abfragen dieses Clients zeigen'),
+      onPick: () => setFocus({ client: r.k, label: r.host || r.k }), acts: [listLink({ client: r.k }), hideBtn(r.k, r.host || r.k)] }));
+    const nameRows = st.domains.map(r => ({ n: r.n, b: r.b, label: r.k, mono: true, tip: t('Nur Abfragen dieses Namens zeigen'),
+      onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k }), c.blocking.enabled ? quickBtn(r.k, false, reload) : null].filter(Boolean) }));
+    const blockRows = st.blockedDomains.map(r => ({ n: r.n, b: r.n, bText: '', label: r.k, mono: true, pct: pctTxt(r.n, tot.blocked), tip: t('Nur Abfragen dieses Namens zeigen'),
+      onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) }));
+    const foot = (rows, sum) => (rows.length && rows.reduce((a, r) => a + r.n, 0) < sum ? t('Top {0} – zusammen {1}', rows.length, pctTxt(rows.reduce((a, r) => a + r.n, 0), sum)) : '');
     put(body,
       ...qNotes(cfg),
+      viewBar(),
       h('div', { class: 'dhcp-kpis' },
-        kpi(t('Anfragen'), numText(tot.queries), t('in {0}', qHours === 168 ? t('7 Tage') : `${qHours} h`)),
-        kpi(t('Geblockt'), numText(tot.blocked), c.blocking.enabled ? pctOf(tot.blocked) : t('Filter ist aus'), tot.blocked ? ' warn' : ''),
-        kpi(t('Clients'), numText(tot.clients), t('verschiedene Geräte')),
-        kpi(t('Namen'), numText(tot.domains), t('verschiedene Namen'))),
-      serverLine(st),
+        kpiTile(t('Anfragen'), numText(tot.queries), t('in {0} · ≈ {1} je Minute', range, perMin.toLocaleString(locale(), { maximumFractionDigits: perMin < 10 ? 1 : 0 }))),
+        kpiTile(t('Geblockt'), numText(tot.blocked), c.blocking.enabled ? t('{0} aller Anfragen', pctTxt(tot.blocked, tot.queries)) : t('Filter ist aus'), tot.blocked ? ' warn' : ''),
+        kpiTile(t('Clients'), numText(tot.clients), t('verschiedene Geräte')),
+        kpiTile(t('Namen'), numText(tot.domains), t('verschiedene Namen'))),
       stackChart({ hours: st.hours, bucketMs: st.bucketMs, title: 'Anfragen je {0}', kinds: [['ok', t('erlaubt')], ['fail', t('geblockt')]], series }),
-      h('div', { class: 'dns-donuts' },
-        donut({ title: t('Antworten'), items: [{ label: t('erlaubt'), value: tot.queries - tot.blocked, color: '#8fa7a0' }, { label: t('geblockt'), value: tot.blocked, color: '#c48f86' }],
-          center: pctOf(tot.blocked), centerSub: t('geblockt'), onPick: null }),
-        donut({ title: t('Clients'), sub: t('Anteil an allen Anfragen'), items: topRest(st.clients, 6, tot.queries, r => r.host || r.k), centerSub: t('Anfragen'), onPick: k => showList({ client: k }) }),
-        donut({ title: t('Typen'), sub: t('A = IPv4, AAAA = IPv6, HTTPS = Dienstangaben'), items: topRest(st.types, 6, tot.queries), centerSub: t('Anfragen'), onPick: k => { qFilter.qtype = k; showList({}); } })),
+      typeStrip(st.types, tot.queries),
       h('div', { class: 'dns-ranks' },
-        rank(t('Häufigste Clients'), t('wer fragt am meisten'), st.clients, 'client', 'mdi-devices'),
-        rank(t('Häufigste Namen'), t('alle Antworten'), st.domains, 'domain', 'mdi-web'),
-        rank(t('Häufigste geblockt'), c.blocking.enabled ? t('vom Filter gesperrt') : t('Filter ist aus'), st.blockedDomains, 'blocked', 'mdi-shield-off-outline')));
+        rankBox({ title: t('Häufigste Clients'), sub: t('Anfragen · geblockt · Anteil'), ico: 'mdi-devices', rows: clientRows, kind: 'client', total: tot.queries, more: foot(clientRows, tot.queries) }),
+        rankBox({ title: t('Häufigste Namen'), sub: t('Anfragen · geblockt · Anteil'), ico: 'mdi-web', rows: nameRows, kind: 'domain', total: tot.queries, more: foot(nameRows, tot.queries) }),
+        rankBox({ title: t('Häufigste geblockt'), sub: c.blocking.enabled ? t('Sperren · Anteil an allen Sperren') : t('Filter ist aus'), ico: 'mdi-shield-off-outline', rows: blockRows, kind: 'blocked', total: tot.blocked, more: foot(blockRows, tot.blocked) })),
+      serverLine(st));
   }
 
-  // Geblockt: Verlauf je gesperrtem Namen, Anteile, welche Geräte am meisten geblockt werden
+  // Geblockt: Verlauf je gesperrtem Namen, welche Namen und welche Geräte am meisten geblockt werden
   function drawBlocked(body, cfg, st, reload) {
     const c = cfg.config;
     const tot = st.totals;
-    const pctOf = (n, of = tot.queries) => (of ? `${((n / of) * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })} %` : '–');
-    const kpi = (label, value, sub, cls = '') => h('div', { class: `dhcp-kpi${cls}` }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
     const listCount = cfg.servers.find(x => x.ok)?.status?.state?.count;
     const kinds = [...st.blockedTop.map((n, i) => [n, n, PALETTE[i % PALETTE.length]]), ['', t('übrige'), REST]];
     const series = st.blockedSeries.map(x => ({ t: x.t, total: Object.values(x.v).reduce((a, b) => a + b, 0), v: x.v }));
     const topClient = st.blockedClients[0];
-    // Anteil geblockt je Client (Balken)
-    const share = h('div', { class: 'dns-rank' },
-      h('div', { class: 'dns-rank-head' }, icon('mdi-devices', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Geräte mit den meisten Sperren')), h('span', { class: 'muted small' }, t('Anteil ihrer Anfragen'))),
-      st.blockedClients.length ? h('div', { class: 'dns-rank-list' }, st.blockedClients.map((r, i) => h('div', { class: 'dns-rank-row b-row', title: t('Geblockte Abfragen dieses Clients zeigen'), onclick: () => showList({ client: r.k, blocked: '1' }) },
-        h('span', { class: 'dns-rank-no' }, String(i + 1)),
-        h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, r.host || r.k), r.host ? h('span', { class: 'mono muted small' }, r.k) : null),
-        h('span', { class: 'dns-rank-bar' }, h('span', { class: 'bl', style: { width: `${(r.b / r.n) * 100}%` } })),
-        h('span', { class: 'dns-rank-n mono' }, numText(r.b), h('span', { class: 'dns-rank-b muted' }, t('von {0}', numText(r.n)))),
-        h('span', { class: 'dns-rank-p small' }, pctOf(r.b, r.n)))))
-        : h('div', { class: 'muted small dns-rank-empty' }, t('noch keine Daten')));
-    const names = h('div', { class: 'dns-rank' },
-      h('div', { class: 'dns-rank-head' }, icon('mdi-shield-off-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Geblockte Namen')), h('span', { class: 'muted small' }, t('Klick: wer hat gefragt'))),
-      st.blockedDomains.length ? h('div', { class: 'dns-rank-list' }, st.blockedDomains.map((r, i) => h('div', { class: 'dns-rank-row b-row', onclick: () => showList({ name: r.k, blocked: '1' }) },
-        h('span', { class: 'dns-rank-no' }, String(i + 1)),
-        h('span', { class: 'dns-rank-k mono' }, h('span', { class: 'sw', style: { background: (st.blockedTop.indexOf(r.k) >= 0 ? PALETTE[st.blockedTop.indexOf(r.k)] : REST) } }), r.k),
-        h('span', { class: 'dns-rank-bar' }, h('span', { class: 'bl', style: { width: `${(r.n / st.blockedDomains[0].n) * 100}%` } })),
-        h('span', { class: 'dns-rank-n mono' }, numText(r.n)),
-        h('span', { class: 'dns-rank-act' }, c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)))))
-        : h('div', { class: 'muted small dns-rank-empty' }, t('noch keine Daten')));
+    const nameRows = st.blockedDomains.map(r => {
+      const i = st.blockedTop.indexOf(r.k);
+      return { n: r.n, b: r.n, bText: '', label: r.k, mono: true, sw: i >= 0 ? PALETTE[i % PALETTE.length] : REST, pct: pctTxt(r.n, tot.blocked), tip: t('Nur diesen Namen zeigen – wer hat gefragt'),
+        onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) };
+    });
+    // Geräte: Balken = Anteil geblockt an ihren eigenen Anfragen
+    const devRows = st.blockedClients.map(r => ({ n: r.b, b: r.b, bText: t('von {0}', numText(r.n)), label: r.host || r.k, ip: r.host ? r.k : '', pct: pctTxt(r.b, r.n), tip: t('Nur diesen Client zeigen'),
+      onPick: () => setFocus({ client: r.k, label: r.host || r.k }), acts: [listLink({ client: r.k, blocked: '1' }), hideBtn(r.k, r.host || r.k)] }));
     put(body,
       ...qNotes(cfg),
-      pauseCtl(cfg, reload),
       !c.blocking.enabled ? h('div', { class: 'dhcp-msg warn' }, t('Der Filter ist aus – es wird nichts geblockt.'), ' ', h('button', { class: 'link-btn', onclick: () => setSection('filter') }, t('Filter öffnen'))) : null,
+      viewBar(pauseCtl(cfg, reload)),
       h('div', { class: 'dhcp-kpis' },
-        kpi(t('Geblockt'), numText(tot.blocked), t('{0} aller Anfragen', pctOf(tot.blocked)), tot.blocked ? ' warn' : ''),
-        kpi(t('Gesperrte Namen'), listCount !== undefined ? numText(listCount) : '–', t('in den Listen und der eigenen Sperrliste')),
-        kpi(t('Verschiedene geblockt'), st.blockedDomains.length >= 25 ? '25+' : numText(st.blockedDomains.length), t('Namen in diesem Zeitraum')),
-        kpi(t('Am meisten geblockt bei'), topClient ? (topClient.host || topClient.k) : '–', topClient ? t('{0} Sperren', numText(topClient.b)) : '')),
+        kpiTile(t('Geblockt'), numText(tot.blocked), t('{0} aller Anfragen', pctTxt(tot.blocked, tot.queries)), tot.blocked ? ' warn' : ''),
+        kpiTile(t('Gesperrte Namen'), listCount !== undefined ? numText(listCount) : '–', t('in den Listen und der eigenen Sperrliste')),
+        kpiTile(t('Verschiedene geblockt'), st.blockedDomains.length >= 25 ? '25+' : numText(st.blockedDomains.length), t('Namen in diesem Zeitraum')),
+        kpiTile(t('Am meisten geblockt bei'), topClient ? (topClient.host || topClient.k) : '–', topClient ? t('{0} Sperren · {1} seiner Anfragen', numText(topClient.b), pctTxt(topClient.b, topClient.n)) : '')),
       stackChart({ hours: st.hours, bucketMs: st.bucketMs, title: 'Geblockt je {0}', kinds, series }),
-      h('div', { class: 'dns-donuts two' },
-        donut({ title: t('Geblockte Namen'), sub: t('Anteil an allen Sperren'), items: topRest(st.blockedDomains, 6, tot.blocked), centerSub: t('geblockt'), onPick: k => showList({ name: k, blocked: '1' }) }),
-        donut({ title: t('Geblockt je Gerät'), sub: t('Anteil an allen Sperren'), items: topRest(st.blockedClients.map(r => ({ ...r, n: r.b })), 6, tot.blocked, r => r.host || r.k), centerSub: t('geblockt'), onPick: k => showList({ client: k, blocked: '1' }) })),
-      h('div', { class: 'dns-ranks two' }, names, share));
+      h('div', { class: 'dns-ranks two' },
+        rankBox({ title: t('Geblockte Namen'), sub: t('Sperren · Anteil an allen Sperren'), ico: 'mdi-shield-off-outline', rows: nameRows, kind: 'blocked', total: tot.blocked }),
+        rankBox({ title: t('Geräte mit den meisten Sperren'), sub: t('Sperren · von Anfragen · Anteil'), ico: 'mdi-devices', rows: devRows, kind: 'devices', total: tot.blocked, cls: 'bar-share' })));
   }
 
   // Letzte Abfragen: Tabelle mit Filtern, erlaubt grün / geblockt rot
@@ -1882,9 +1880,17 @@ export function createDnsUI(ctx) {
     const c = cfg.config;
     const setF = (k, v) => { qFilter[k] = v; saveQF(); paint(); };
     const who = r => (r.host ? h('span', {}, h('span', {}, r.host), ' ', h('span', { class: 'muted mono small' }, r.client)) : h('span', { class: 'mono' }, r.client));
-    const search = input(qFilter.name, { type: 'search', class: 'dns-search', placeholder: t('Name enthält …') });
+    const search = input(qFilter.name, { type: 'search', class: 'dns-search', placeholder: t('Name enthält … (Enter sucht sofort)') });
+    // Suchen erst nach einer kurzen Tipp-Pause (oder Enter) und nur die Tabelle neu laden – das Eingabefeld bleibt
+    // dabei erhalten, sonst stockt die Eingabe, während ein großer Datensatz gelesen wird
     let deb = null;
-    search.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => setF('name', search.value.trim()), 400); });
+    const go = () => { clearTimeout(deb); const v = search.value.trim(); if (v === (qFilter.name || '')) return; qFilter.name = v; saveQF(); qSearchKeep = true; reload(); };
+    search.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(go, 700); });
+    search.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    if (qSearchKeep) {
+      qSearchKeep = false;
+      setTimeout(() => { search.focus(); const n = search.value.length; search.setSelectionRange?.(n, n); }, 0);
+    }
     const bsel = selectEl([['', t('alle Antworten')], ['1', t('nur geblockt')], ['0', t('nur erlaubt')]], qFilter.blocked);
     bsel.addEventListener('change', () => setF('blocked', bsel.value));
     // Typen: mehrere wählbar (Knöpfe), gemerkt
