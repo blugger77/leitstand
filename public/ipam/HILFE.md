@@ -122,9 +122,9 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 
 ### Erreichbarkeit und DNS
 
-- **Prüfen** schickt einen Ping und eine Reverse-DNS-Abfrage – **immer vom Leitstand-Server aus**, nicht vom eigenen PC.
-- Ergebnis in der Spalte **Ping** (online/offline mit Antwortzeit); die Reverse-Prüfung (PTR) steht in der Spalte **DNS-Name** – passt der PTR nicht zum Namen, zeigt sie „PTR ≠“. Der Filter **PTR** (mit/ohne Name) grenzt die Liste danach ein.
-- **Netz abtasten** pingt alle Adressen eines Netzes (bis /20) und kann gefundene Geräte gleich eintragen.
+- **Erreichbarkeit prüfen** schickt einen Ping und eine DNS-Abfrage (A und PTR) – **immer vom Leitstand-Server aus**, nicht vom eigenen PC.
+- Ergebnis in der Spalte **Ping** (online/offline mit Antwortzeit); die Rückwärtsprüfung (PTR) steht in der Spalte **DNS-Name** – passt der PTR nicht zum Namen, zeigt sie „PTR ≠“. Der Filter **PTR** (mit/ohne Name) grenzt die Liste danach ein.
+- **Netz anpingen** pingt alle Adressen eines Netzes (bis /20). Antwortende Adressen, die nicht im Plan stehen oder dort frei sind, werden zu **Befunden im Abgleich** (Quelle „Ping“); auf Wunsch gleich eintragen.
 
 ## Mehrere Zeilen auf einmal
 
@@ -264,10 +264,6 @@ Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt,
 - Die Tabelle zeigt je Site die zugeordneten Netze und für wie viele Netze sie insgesamt gilt. Oben steht, wie viele Netze noch **ohne Site** sind.
 - **PowerShell …** erzeugt ein Skript, das die Subnetze im AD anlegt oder aktualisiert (`New-/Set-ADReplicationSubnet`). Exportiert wird jeweils das Netz, an dem eine Site beginnt – das AD wählt selbst das genaueste Subnetz. Die Sites müssen im AD bereits existieren.
 
-## Abgleich: OPNsense, UniFi, DNS
-
-Der Netzplan kann bei einer OPNsense-Firewall nachsehen, was im Netz wirklich los ist, und das mit dem Plan vergleichen. Abgefragt wird **vom Leitstand-Server**, nicht vom Browser.
-
 ## Geräte
 
 Oben unter **Geräte**. Ein Gerät (z. B. „iPhone Benjamin“) hat einen **eindeutigen Namen** im Bereich, eine Art, einen Besitzer und eine oder mehrere **MACs** (z. B. eine je WLAN). Alle Adressen des Geräts tragen seinen Namen als Hostname und damit als DNS-Namen – egal in welchem Netz.
@@ -279,108 +275,86 @@ Oben unter **Geräte**. Ein Gerät (z. B. „iPhone Benjamin“) hat einen **ein
 - **Handys:** „Private WLAN-Adresse“ für die eigenen WLANs auf **„Fest“** stellen, sonst wechselt die MAC.
 - **Mandanten:** Geräte gehören zu einem Bereich und damit zu dessen Mandanten. Man sieht nur die Geräte, Vorschläge und Bereinigungen der Bereiche, die man lesen darf, und folgt der Mandantenauswahl oben. Anlegen, Zuordnen, Lösen und die Frist der Bereinigung (je Bereich) brauchen Schreibrechte im Bereich. Eine MAC wird nur innerhalb desselben Bereichs zugeordnet – nie über Mandanten hinweg. Vorlagen-Bereiche haben keine Geräte.
 
-### Ziel und Konzept (Umbau in Arbeit)
+## Abgleich: OPNsense, UniFi, DNS, Ping
 
-Der Netzplan ist **führend**. Integrationen wissen es nicht besser – sie haben drei Aufgaben:
+Der Netzplan ist **führend**. Integrationen zeigen, was im Netz wirklich los ist, und prüfen, ob die Zielsysteme zum Plan passen. Abgefragt wird **vom Leitstand-Server**, nicht vom Browser. Die Befunde je Integration sind nach Aufgabe gruppiert:
 
-| Aufgabe | Was | Quellen | Ändert den Plan? |
-|---|---|---|---|
-| **Entdecken** | neue Netze und neue Geräte finden | Interfaces, UniFi-Netze, ARP/NDP, Leases, UniFi-Clients, Netz anpingen | nur als Vorschlag (übernehmen / so lassen) |
-| **Anreichern** | Beobachtungen: welche MAC auf welcher IP, zuletzt gesehen, Hersteller | ARP/NDP, Leases, UniFi-Clients | automatisch – nur Beobachtungsfelder, nie Namen oder Status |
-| **Prüfen (Schiefstand)** | stimmt das Zielsystem mit dem Plan überein? | OPNsense-DHCP, UniFi-Namen und feste IPs, Interfaces, DNS | zeigt Abweichungen – „ins Zielsystem schreiben“ oder „in den Plan“ per Klick |
+| Aufgabe | Befunde | Aktion |
+|---|---|---|
+| **Entdecken** | in Benutzung, nicht im Plan · Netz fehlt im Plan · gesehen, aber kein passendes Netz | in den Plan / so lassen |
+| **Anreichern** | MAC/Hostname fehlt · im Plan frei, aber in Benutzung · Gerät hat jetzt eine andere IP · lange nicht gesehen | in den Plan / so lassen |
+| **Prüfen** | MAC/Hostname weicht ab · VLAN/Gateway des Netzes · anderes Präfix · Reservierung nur im Zielsystem / fehlt dort / andere MAC · Gerät nutzt seine Reservierung nicht · Name und feste IP in UniFi | in den Plan, ins Zielsystem schreiben (UniFi) / so lassen |
 
-- **Vorrang wird unwichtig:** Namen kommen nur aus dem Plan. Bei Beobachtungen gewinnt die **neueste** (ARP von vor 2 Minuten schlägt einen Lease von gestern).
-- **Gerät statt Zeile je IP** *(umgesetzt, siehe „Geräte“)*: Ein Gerät (z. B. „iPhone Benjamin“) hat einen eindeutigen Namen und eine oder mehrere MACs (z. B. eine je WLAN). Adressen gehören zu einem Gerät – je Netz **fest** (Reservierung) oder **dynamisch** (irgendeine IP aus dem Pool).
-- **iPhone/Android:** „Private WLAN-Adresse“ für die eigenen WLANs auf **„Fest“** stellen (iOS: Einstellungen › WLAN › (i)). „Rotierend“ macht ein Gerät für jedes Tool unkenntlich.
-- **MAC wandert** *(umgesetzt)*: Taucht eine MAC auf einer neuen IP auf, wird die alte *dynamische* Adresse nach einer Frist (Standard 24 Stunden) wieder frei; DNS zieht mit. Eine *Reservierung* wird nie bereinigt – stattdessen ein Befund „Gerät nutzt seine Reservierung nicht“.
-- **Dynamisches DNS:** Für dynamische Geräte schreibt der Leitstand A und PTR auf die jeweils aktuelle IP und entfernt den alten Eintrag (nicht OPNsense/Kea – der Plan bleibt allein führend).
-- **Prüfung je System:** OPNsense-DHCP (Reservierung ↔ Static Mapping), **UniFi** (Client-Name und feste IP ↔ Plan – der Leitstand darf dort Namen und feste IPs setzen), Interfaces (Netz fehlt, CIDR, VLAN, Gateway), DNS (A/PTR) und Beobachtung (in Benutzung aber frei, MAC anders, Name doppelt).
-- **Benennung:** „Netz scannen“ heißt künftig **„Netz anpingen“** (Ping-Sweep), „Prüfen“ **„Erreichbarkeit prüfen“** – Ergebnisse landen als Befunde in der Prüfung statt still im Plan.
-- **Betriebsart je Quelle:** *Aus*, *Beobachten* (anreichern + Befunde) oder *Automatisch* (zusätzlich sichere Aktionen: veraltete dynamische Adressen bereinigen, dynamisches DNS).
+- **Neueste Beobachtung gilt:** Liefern mehrere Quellen einen Wert, zählt die jüngste (ARP von vor 2 Minuten schlägt einen Lease von gestern).
+- **Von Hand eingetragene Werte** ersetzt der Abgleich nie automatisch – nur auf Klick. Stammt ein Wert aus einer älteren Beobachtung, zeigt die Spalte Quelle „älter: …“, sonst „von Hand“.
+- **So lassen** blendet einen Befund aus (lässt sich über „„So lassen“ zeigen“ wieder einblenden). Mehrere auf einmal über die Kästchen.
+- Jede Übernahme – auch die automatische – ist ein eigener Eintrag im Rückgängig-Verlauf und im Accounting-Log.
 
 ### Einrichten
 
-1. **Abgleich → Integrationen → OPNsense anbinden …**
-2. URL, API-Key und API-Secret eintragen (OPNsense: System → Zugang → Benutzer → API-Schlüssel; Leserechte für DHCP-Leases, Diagnose ARP/NDP und Interfaces genügen). Bei selbst signiertem Zertifikat „Zertifikat nicht prüfen“ anhaken.
-3. **Verbindung testen** zeigt je Quelle, ob und wie viel geliefert wird.
-4. Bereich wählen, mit dem abgeglichen wird, und je Quelle festlegen:
+1. **Abgleich → Integrationen → OPNsense/UniFi/DNS anbinden …**
+2. Zugangsdaten eintragen, **Verbindung testen** zeigt je Quelle, ob und wie viel geliefert wird. Zugangsdaten werden verschlüsselt gespeichert und nie an den Browser geschickt.
+3. Bereich wählen und je Quelle **Betriebsart** und **Intervall** festlegen:
+
+| Betriebsart | Was passiert |
+|---|---|
+| **Aus** | wird nicht abgefragt |
+| **Beobachten** | meldet Befunde, ändert nichts |
+| **Automatisch** | übernimmt zusätzlich Sicheres: neue Adressen und Netze, fehlende MAC/Hostnamen, umgezogene Leases; bestehende Werte nur, wenn sie aus einer älteren Beobachtung stammen |
+
+- **Intervall:** nur manuell, alle 30 Sekunden bis täglich. Die Ansicht aktualisiert sich von selbst, sobald sich etwas geändert hat.
+- Ins Zielsystem geschrieben wird **nie automatisch**, nur auf Klick.
+
+### OPNsense
 
 | Quelle | Inhalt |
 | --- | --- |
 | DHCP-Leases | Dnsmasq, Kea oder ISC – was auf der Firewall läuft |
-| ARP-Tabelle | IPv4-Geräte, mit denen die Firewall gesprochen hat |
-| NDP-Tabelle | dasselbe für IPv6 |
-| Interface-Netze | Netze und VLAN-Tags der Firewall-Interfaces |
+| ARP-Tabelle / NDP-Tabelle | IPv4- bzw. IPv6-Geräte, mit denen die Firewall gesprochen hat |
+| DHCP-Reservierungen | Kea-Reservierungen bzw. Dnsmasq-Hosts – Vergleich mit den Reservierungen im Plan |
+| Interface-Netze | Netze, VLAN-Tags und Gateways der Firewall-Interfaces |
 
-- **Intervall:** nur manuell, alle 30 Sekunden, jede Minute, alle 2/5/15/30 Minuten, stündlich, alle 6 Stunden oder täglich. Die Ansicht aktualisiert sich von selbst (alle 3 Sekunden geprüft), sobald sich etwas geändert hat – nicht während du etwas bearbeitest.
-- **Abweichungen:** „nur melden“, „Neues übernehmen“ (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze) oder **„Neues + überschreiben“** – dann werden auch bestehende Werte automatisch geändert, ohne dass du sie auswählen und übernehmen musst.
-- **Vorrang je Attribut** (Hostname, MAC, Status, VLAN): eine Reihe wie `Manuell › DHCP › ARP › NDP`, mit den Pfeilen umzustellen. Links gewinnt: liefern mehrere Quellen einen Wert, gilt die vorderste. Steht „Manuell“ vor einer Quelle, überschreibt diese nie, was du selbst eingetragen hast; steht die Quelle davor, darf sie es. Beispiel: `ARP › DHCP › Manuell` für die MAC – die Firewall weiß es am besten.
-- In der Liste der Abweichungen zeigt eine kleine Zeile, wer laut Vorrang gewinnt (grün = wird bei „überschreiben“ automatisch geändert, gelb = dein Wert bleibt).
-
-API-Key und Secret werden verschlüsselt gespeichert und nie an den Browser geschickt.
-
-**Herkunft der Werte:** Neben Hostname, MAC und Status steht eine kleine Marke (**DHCP**, **ARP**, **NDP**, bei Netzen **IF**), wenn der Wert aus dem Abgleich stammt – Tooltip mit Datum. Ohne Marke ist der Wert von Hand eingetragen. Änderst du einen Wert selbst, verschwindet die Marke: er gilt dann als manuell.
-
-**Herkunft zuordnen:** Werte, die schon vor dieser Funktion im Plan standen, gelten als manuell. Der Knopf **Herkunft zuordnen …** in der Abgleich-Ansicht ordnet alle Werte, die genau dem entsprechen, was die Firewall gerade meldet, ihrer Quelle zu. Danach folgen sie bei „Neues + überschreiben“ den Änderungen der Quelle – Einträge löschen ist nicht nötig. Abweichende Werte überschreibt die Quelle, sobald sie im Vorrang vor „Manuell“ steht. Was die Integration selbst angelegt hat, wird automatisch zugeordnet.
+Der API-Benutzer braucht nur Leserechte. **Reservierung fehlt im Zielsystem** wird nur gemeldet, wenn der Netzplan Kea nicht selbst verwaltet – sonst zeigt das DHCP › Offene Abweichungen.
 
 ### UniFi
 
-**UniFi anbinden …**: Adresse der UniFi-Konsole (z. B. `https://192.168.1.1`) und **API-Key** (UniFi OS → Einstellungen → Control Plane → Integrationen) – oder ein lokaler Benutzer mit Leserechten (ohne Zwei-Faktor). Site leer = `default`. Quellen:
+Adresse der UniFi-Konsole (z. B. `https://192.168.1.1`) und **API-Key** (UniFi OS → Einstellungen → Control Plane → Integrationen) – oder ein lokaler Benutzer (ohne Zwei-Faktor). Site leer = `default`.
 
 | Quelle | Inhalt |
 | --- | --- |
-| Verbundene Clients | Geräte im LAN/WLAN mit Name (Alias aus UniFi), Hostname und MAC – zeigt „in Benutzung“ |
-| Feste IPs | bekannte Clients mit fester IP-Zuweisung, auch wenn offline (nur Name und MAC) |
-| Netze | Netze und VLANs aus den UniFi-Einstellungen |
+| Verbundene Clients | Geräte im LAN/WLAN mit Name (Alias), Hostname und MAC – zeigt „in Benutzung“ |
+| Feste IPs | bekannte Clients mit fester IP-Zuweisung, auch wenn offline |
+| Netze | Netze, VLANs und ob UniFi dort DHCP macht |
 
-**Filter** (bei jeder Integration): **Nur private Adressen übernehmen** ignoriert öffentliche IPs (z. B. Geräte im WAN-Netz/-VLAN, die über einen UniFi-Switch laufen); **Diese Netze/Interfaces ignorieren** lässt ganze UniFi-Netze bzw. OPNsense-Interfaces aus (Namen wie in der Spalte „Gesehen“).
+Mit **„Namen und feste IPs aus dem Netzplan in UniFi schreiben dürfen“** (braucht Administrator-Rechte) bekommen die Befunde **Name in UniFi fehlt/weicht ab** und **Feste IP in UniFi fehlt/weicht ab** den Knopf **In UniFi schreiben**: Der Name kommt aus dem Plan (bei Geräten der Gerätename), die feste IP aus der Reservierung im Plan – nur in UniFi-Netzen, in denen UniFi DHCP macht. **Feste IP nur in UniFi** lässt sich als Reservierung in den Plan übernehmen oder in UniFi entfernen.
+
+**Filter** (bei jeder Integration): **Nur private Adressen übernehmen** ignoriert öffentliche IPs; **Diese Netze/Interfaces ignorieren** lässt ganze UniFi-Netze bzw. OPNsense-Interfaces aus.
 
 ### DNS
 
-**DNS anbinden …**: ein oder zwei DNS-Server (IP, optional mit Port wie `192.168.1.1:5353`). Für jede **eingetragene** Adresse des Bereichs wird der Name per Reverse-Lookup (PTR) nachgeschlagen; der zweite Server springt ein, wenn der erste nicht antwortet. Optionen: **Domain abschneiden** (`nas.home.lan` → `nas`) und **ersten Buchstaben groß** (`nas` → `Nas`). DNS liefert nur Hostnamen – es legt keine Adressen an und ändert keinen Status.
+Ein oder zwei DNS-Server (IP, optional mit Port wie `192.168.1.1:5353`). Für jede **eingetragene** Adresse des Bereichs wird der Name per Reverse-Lookup (PTR) nachgeschlagen. Optionen: **Domain abschneiden** und **ersten Buchstaben groß**. DNS liefert nur Hostnamen – es legt keine Adressen an und ändert keinen Status.
 
-### Vorrang (Abgleich → Vorrang)
+### Ping
 
-Je Bereich und Attribut (Hostname, MAC, Status, VLAN) eine Rangliste über **alle** Integrationen – per Ziehen oder ↑/↓ umsortieren, dann **Speichern**. **Oben gewinnt**: liefern UniFi und OPNsense beide einen Hostnamen, gilt der obere. **„Manuell“ ist die Grenze**: Quellen darüber dürfen von Hand eingetragene Werte überschreiben (bei „Neues + überschreiben“), Quellen darunter füllen nur leere Felder. Gehört ein Wert einer weiter oben stehenden Integration, meldet eine darunter keine Abweichung.
+Die Integration **Ping** legt der Netzplan je Bereich selbst an. Sie wird nicht abgefragt: Ihre Beobachtungen kommen von **Netz anpingen** und **Erreichbarkeit prüfen** (auch aus Zeitplänen). Antwortet eine Adresse, die nicht im Plan steht oder dort frei ist, erscheint sie hier als Befund.
 
-### Abweichungen
+### Dynamisches DNS
 
-| Abweichung | Übernehmen bedeutet |
-| --- | --- |
-| In Benutzung, nicht im Plan | Adresse eintragen (DHCP bzw. belegt) |
-| MAC / Hostname fehlt im Plan | Wert ergänzen |
-| MAC / Hostname weicht ab | Wert der Firewall übernehmen |
-| Im Plan frei/reserviert, aber in Benutzung | Status auf belegt bzw. DHCP |
-| Lange nicht mehr gesehen | als frei markieren |
-| Interface-Netz fehlt im Plan | Netz anlegen (mit VLAN und Gateway) |
-| VLAN des Interface-Netzes weicht ab | VLAN-ID übernehmen |
-| Gesehen, aber kein passendes Netz | nur Hinweis – erst Netz anlegen |
-
-- „Automatisch übernehmen“ trägt nur **Neues** ein (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze). Abweichende Werte und lange nicht Gesehenes werden **immer nur gemeldet**.
-- Jede Abweichung: **Übernehmen** oder **Ignorieren** (Ignoriertes lässt sich wieder einblenden). Mehrere auf einmal über die Kästchen.
-- Jede Übernahme – auch die automatische – ist ein eigener Eintrag im Rückgängig-Verlauf.
-- In der Adress-Tabelle zeigt **Zuletzt gesehen**, wann und wo (DHCP, ARP, Ping) eine Adresse zuletzt aktiv war. „auto“ markiert Einträge, die eine Integration angelegt hat.
+Geräte mit **„DNS folgt der aktuellen IP“** bekommen A/AAAA und PTR nur für die Adresse, unter der sie zuletzt gesehen wurden (je IP-Familie). Die übrigen Adressen des Geräts fallen aus dem DNS-Plan und werden beim Übertragen entfernt – bei Zonen mit „automatisch“ sofort nach dem nächsten Abruf. Ohne jede Beobachtung bleiben alle Adressen im DNS.
 
 ### Herkunft und Entfernen
 
-Einträge, die eine Integration angelegt hat, merken sich das. Sobald du so einen Eintrag selbst änderst, gehört er dir.
-
-**Entfernen** einer Integration fragt nach:
-
-- **Daten behalten** – alles bleibt im Plan.
-- **Aufräumen** – Adressen und Netze, die die Integration angelegt hat und die du nicht geändert hast, werden entfernt.
-
-Beides lässt sich rückgängig machen.
+- Neben Hostname, MAC und Status steht eine kleine Marke (**DHCP**, **ARP**, **NDP**, **UniFi**, **Ping**, bei Netzen **IF**), wenn der Wert aus dem Abgleich stammt – Tooltip mit Datum. Ohne Marke ist der Wert von Hand eingetragen; änderst du einen Wert selbst, gilt er als von Hand.
+- **Herkunft zuordnen …** ordnet Werte, die genau dem entsprechen, was die Quellen gerade melden, ihrer Quelle zu – danach folgen sie bei „Automatisch“ deren Änderungen.
+- **Entfernen** einer Integration fragt: **Daten behalten** oder **Aufräumen** (von ihr angelegte, nicht geänderte Adressen und Netze entfernen). Beides lässt sich rückgängig machen.
 
 ### Zeitpläne
 
 **Abgleich → Zeitpläne** (oder Rechtsklick auf ein Netz → „Regelmäßig prüfen …“):
 
-- **Prüfen:** Ping und Reverse-DNS für alle eingetragenen Adressen oder ausgewählte Netze.
-- **Abtasten:** alle Adressen ausgewählter Netze pingen, Gefundenes optional eintragen.
-- Intervall von 15 Minuten bis wöchentlich, jederzeit „Jetzt“ ausführen.
-
-Zeitpläne und Integrationen laufen auf dem Server weiter, auch wenn kein Browser offen ist.
+- **Erreichbarkeit prüfen:** Ping und DNS für alle eingetragenen Adressen oder ausgewählte Netze.
+- **Netze anpingen:** alle Adressen ausgewählter Netze pingen – Gefundenes wird zum Befund (Ping) oder optional gleich eingetragen.
+- Intervall von 15 Minuten bis wöchentlich, jederzeit „Jetzt“ ausführen. Läuft auf dem Server weiter, auch wenn kein Browser offen ist.
 
 ## DHCP
 
@@ -453,7 +427,7 @@ Zwei eigene DNS-Server (BIND9 in je einem LXC-Container auf Proxmox), die der Ne
 - **Name:** Hostname + Domain, z. B. `nas` → `nas.my.home`. Großbuchstaben, Umlaute und Leerzeichen werden angepasst („Mein PC“ → `mein-pc`). Ein Hostname mit Punkt am Ende ist schon vollständig.
 - **Weitere Namen** (Adresse bearbeiten oder Spalte „Weitere Namen“): werden zu CNAMEs auf den Namen der Adresse, z. B. `portainer, kestra` an docker1.
 - Spalte **DNS-Name** zeigt den Zustand: ✓ steht so im DNS, ○ (brauner Ring) noch nicht übertragen – übertragen im Abgleich, ✓ gedämpft: steht im DNS, nur die TTL weicht ab, ! Fehler (siehe Prüfung), – keine Zone oder Status „Frei“ (freie Adressen bekommen keinen DNS-Eintrag), ? noch nicht verglichen. Fehlt nur ein Teil (z. B. der PTR), steht das im Hinweis. Die Legende zeigt auch der Spaltenkopf. Übertragen geht auch direkt hier: **↑** in der Zeile (erscheint beim Darüberfahren) oder **DNS übertragen** bei markierten Adressen – das schreibt A/AAAA, PTR und weitere Namen dieser Adressen. Bekommt eine Adresse keinen Eintrag mehr (Status „Frei“, Hostname gelöscht), steht aber noch einer im DNS, zeigt die Spalte **! noch im DNS** – **✕** entfernt ihn (auch über „DNS übertragen“ bei markierten). **Übertragen bei Bedarf oder automatisch** stellst du im Abgleich für alle Zonen ein; je Zone (Zone öffnen) kannst du davon abweichen: „wie Server“, „bei Bedarf“ oder „automatisch“. **+N** neben dem Namen: so viele weitere Namen zeigen auf diese Adresse – weitere Namen (CNAME), freie Einträge (CNAME auf den Namen oder A/AAAA mit der IP) und Einträge, die nur auf dem Server stehen; die Liste steht im Hinweis. Nach „Prüfen“ zeigt ein Hinweis wie `→ 192.168.5.2`, wenn der Name über den gewählten DNS-Server auf eine andere IP auflöst (z. B. durch einen Wildcard-Eintrag).
-- **Namensauflösung** (Einstellungen oder DNS › Übersicht): gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ auflösen – Container-DNS, eigene ns1/ns2 oder eingetragene IPs (auch `IP:Port`).
+- **Namensauflösung** (Einstellungen oder DNS › Übersicht): gegen welchen DNS-Server „Erreichbarkeit prüfen“ und „Netz anpingen“ auflösen – Container-DNS, eigene ns1/ns2 oder eingetragene IPs (auch `IP:Port`).
 - Aus jeder Adresse mit Hostname entsteht ein **A/AAAA**-Eintrag und – wenn es die Reverse-Zone gibt – ein **PTR**. Spalte **DNS-Name** in der Adress-Tabelle zeigt den Namen, wie er im DNS steht; Spalte **DNS-Domain** in der Netz-Tabelle (einblendbar) die Domain je Netz.
 
 ### Abfragen und Filter (wie Pi-hole)

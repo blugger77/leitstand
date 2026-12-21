@@ -70,6 +70,8 @@ export function createDnsUI(ctx) {
   const zoneByName = n => data.zones.find(x => x.name === n && x.server_id === current()?.id) || data.zones.find(x => x.name === n);
   const canZoneName = n => canZone(zoneByName(n));
   const tenantList = () => model()?.tenants || [];
+  // offene Abweichungen eines Primaries in den Zonen, die zur Mandantenauswahl oben passen
+  const openShown = p => Object.entries(p?.openZones || {}).filter(([z]) => { const zz = zoneByName(z); return zz && (!ctx.visibleTenant || ctx.visibleTenant(zz.tenant_id ?? null)); }).reduce((n, [, c]) => n + c, 0);
   const tenantName = id => (id ? tenantList().find(x => x.id === id)?.name || `#${id}` : t('global'));
   const setSection = s => { section = s; diffCache = null; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
   const primaries = () => data.servers.filter(s => s.role === 'primary');
@@ -1959,7 +1961,7 @@ export function createDnsUI(ctx) {
         !infra() ? null : item('setup', t('Einrichtung'), null, 'mdi-format-list-checks', setupDone ? null : h('span', { class: 'mode-badge', title: t('{0} von {1} Schritten erledigt', need.filter(s => s.done).length, need.length) }, `${need.filter(s => s.done).length}/${need.length}`)),
         infra() ? item('overview', t('Übersicht'), null, 'mdi-view-dashboard-outline') : null,
         !infra() ? null : item('check', t('Prüfung'), null, 'mdi-clipboard-check-outline', iss.error ? h('span', { class: 'mode-badge err', title: t('{0} Fehler', iss.error) }, String(iss.error)) : iss.warn ? h('span', { class: 'mode-badge muted', title: t('{0} Warnungen', iss.warn) }, String(iss.warn)) : null),
-        item('sync', t('Abgleich'), null, 'mdi-sync', p?.open ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen', p.open) }, String(p.open)) : null),
+        item('sync', t('Abgleich'), null, 'mdi-sync', openShown(p) ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen', openShown(p)) }, String(openShown(p))) : null),
         canWrite() ? item('queries', t('Abfrage-Log'), null, 'mdi-format-list-text') : null,
         !canWrite() ? null : item('filter', t('Filter'), null, 'mdi-shield-outline', data.servers.some(sv => sv.status?.blocking?.paused_until && new Date(sv.status.blocking.paused_until) > new Date()) ? h('span', { class: 'mode-badge muted', title: t('Filter pausiert') }, t('Pause')) : null),
         item('zones', t('Zonen'), zones.length, 'mdi-folder-network-outline'),

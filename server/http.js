@@ -14,6 +14,8 @@ export function request(url, { method = 'GET', headers = {}, body, timeout = 800
     if (payload !== undefined && !Object.keys(finalHeaders).some(h => h.toLowerCase() === 'content-type')) {
       finalHeaders['Content-Type'] = 'application/json';
     }
+    // feste Länge statt „chunked“ – manche Geräte (Firewalls, Controller) verstehen nur das
+    if (payload !== undefined) finalHeaders['Content-Length'] = Buffer.byteLength(payload);
 
     const lib = target.protocol === 'https:' ? https : http;
     const started = Date.now();

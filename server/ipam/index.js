@@ -168,7 +168,13 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const dhcp = createDhcp({ db, store, journal, secrets, http, logger, onChange: bump });
   const sync = createSync({
     db, store, journal, checks, secrets, http, logger,
-    onFetched: (spaceId, sources) => { if (sources.includes('leases')) dhcp.updateUsage(spaceId); deviceUpkeep(); bump(); }
+    onFetched: (spaceId, sources) => {
+      if (sources.includes('leases')) dhcp.updateUsage(spaceId);
+      deviceUpkeep();
+      // dynamisches DNS: neue Beobachtungen können die aktuelle Adresse eines Geräts ändern
+      if (db.prepare('SELECT 1 FROM devices WHERE dynamic_dns = 1 LIMIT 1').get()) dns.afterWrite();
+      bump();
+    }
   });
   // Geräte: MACs erkennen, alte Adressen nach der Frist bereinigen (nach jedem Abruf und alle 5 Minuten)
   const devices = createDevices({ db, store, journal, logger });
@@ -181,6 +187,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   }
   setInterval(deviceUpkeep, 5 * 60 * 1000).unref?.();
   const dns = createDns({ db, store, journal, secrets, dataDir, logger, onChange: bump, recheckForward: ids => checks.recheckForward(ids) });
+  checks.setProbeSink((spaceId, results, opts) => sync.recordProbe(spaceId, results, opts));
   sync.start();
   dhcp.start();
   dns.start();
@@ -279,7 +286,11 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const view = dnsView(req);
     const dnsAllowed = acc.superuser || acl.readScope(acc, 'g') || Object.keys(acc.tenants || {}).length > 0;
     const dnsD = dnsAllowed ? dns.dump(view) : null;
-    const dnsOpen = view && !view.infra ? 0 : dnsD?.open || 0;
+    // offene DNS-Abweichungen je Zone (nur sichtbare) und Mandant der Zone – der Reiter zählt nach der Auswahl oben
+    const dnsOpenZones = {};
+    for (const sv of dnsD?.servers || []) for (const [z, c] of Object.entries(sv.openZones || {})) if (!view || view.zone(z)) dnsOpenZones[z] = (dnsOpenZones[z] || 0) + c;
+    const dnsZoneTenant = Object.fromEntries((dnsD?.zones || []).map(z => [z.name, z.tenant_id ?? null]));
+    const dnsOpen = Object.values(dnsOpenZones).reduce((n, c) => n + c, 0);
     const dnsZones = dnsD ? dnsD.zones.filter(z => z.present).map(z => z.name) : [];
     const resolver = dns.getResolver();
     let dnsState = null;
@@ -293,7 +304,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
       }
       dnsState = { servers: dnsD.servers.filter(s => s.role === 'primary').length, ...st };
     }
-    return { ...d, version, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    return { ...d, version, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsOpenZones, dnsZoneTenant, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
   }));
 
   // Standorte, VRFs, eigene Felder
@@ -333,7 +344,6 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     return {
       kinds: sync.kinds(),
       integrations: all.filter(i => acl.readScope(acc, acl.scopeOfSpace(i.space_id))),
-      priorities: [...new Set(all.map(i => i.space_id))].filter(sp => acl.readScope(acc, acl.scopeOfSpace(sp))).map(sp => sync.priorityView(sp)),
       schedules: sync.schedules().filter(sc => scheduleScopes(sc.target).every(k => (k === 'su' ? acc.superuser : acl.readScope(acc, k))))
     };
   }));
@@ -356,9 +366,12 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const r = sync.applyFindings(req.params.id, body(req).keys);
     return { ...r, errors: (r.errors || []).map(e => translate(e, langOf(req))) };
   }));
-  // Vorrang je Bereich (über alle Integrationen): lesen mit Leserecht, ändern als Admin des Bereichs
-  router.get('/sync/priority/:space', read(req => { needRead(req, acl.scopeOfSpace(req.params.space)); return sync.priorityView(Number(req.params.space)); }));
-  router.put('/sync/priority/:space', read(req => { need(req, `A:${acl.scopeOfSpace(req.params.space)}`); return sync.setPriority(Number(req.params.space), body(req)); }));
+  // Ins Zielsystem schreiben (z. B. Namen/feste IPs nach UniFi): Schreibrecht im Bereich der Integration
+  router.post('/sync/integrations/:id/push', slow(async req => {
+    need(req, integrationScope(req.params.id));
+    const r = await sync.pushFindings(req.params.id, body(req).keys);
+    return { ...r, errors: (r.errors || []).map(e => translate(e, langOf(req))) };
+  }));
   router.post('/sync/integrations/:id/adopt', read(req => { need(req, integrationScope(req.params.id)); return sync.adoptSources(req.params.id); }));
   router.post('/sync/integrations/:id/ignore', read(req => { need(req, integrationScope(req.params.id)); return sync.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
   const scheduleOf = id => db.prepare('SELECT target FROM schedules WHERE id = ?').get(Number(id));

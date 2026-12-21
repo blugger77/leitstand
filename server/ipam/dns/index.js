@@ -141,7 +141,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       id: row.id, name: row.name, url: row.url, fingerprint: fpText(row.fingerprint), role: row.role, primary_id: row.primary_id,
       spaces: json(row.spaces, []), auto: !!row.auto, backup_every: row.backup_every, backup_keep: row.backup_keep,
       hostname: st.hostname || '', agent: st.agent || '', agentLatest: latest, agentOld: !!(st.agent && latest && cmpVersion(st.agent, latest) < 0),
-      status: st.status || null, statusAt: st.statusAt || null, error: st.error || '', open: st.open ?? null, checkedAt: st.checkedAt || null,
+      status: st.status || null, statusAt: st.statusAt || null, error: st.error || '', open: st.open ?? null, openZones: st.openZones || {}, checkedAt: st.checkedAt || null,
       checkError: st.checkError || '', issues: st.issues || null, autoState: st.autoState || null, lastBackup: st.lastBackup || null,
       settings: st.settings || null
     };
@@ -606,6 +606,32 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   }
 
   // Liefert { records: [{ zone, name, type, data, ttl, src }], issues, zones, defaultTtl }
+  // Dynamisches DNS: Geräte mit „DNS folgt der aktuellen IP“ bekommen A/AAAA (und PTR) nur für die Adresse, unter der
+  // sie zuletzt gesehen wurden (je IP-Familie) – die übrigen Adressen des Geräts fallen aus dem Plan und werden beim
+  // Übertragen entfernt. Ohne jede Beobachtung bleiben alle Adressen stehen.
+  function dynamicStale(addrs) {
+    const out = new Set();
+    let dyn;
+    try { dyn = new Set(db.prepare('SELECT id FROM devices WHERE dynamic_dns = 1').all().map(d => d.id)); } catch { return out; }
+    if (!dyn.size) return out;
+    const seen = new Map(db.prepare(`SELECT i.space_id, o.family, o.skey, MAX(o.last_seen) AS t FROM observations o JOIN integrations i ON i.id = o.integration_id
+      GROUP BY i.space_id, o.family, o.skey`).all().map(r => [`${r.space_id}|${r.family}|${r.skey}`, r.t]));
+    const groups = new Map();
+    for (const a of addrs) {
+      if (!a.device_id || !dyn.has(a.device_id)) continue;
+      const t = [seen.get(`${a.space_id}|${a.family}|${a.skey}`), a.ping_ok === 1 ? a.ping_at : null].filter(Boolean).sort().pop() || '';
+      const k = `${a.device_id}|${a.family}`;
+      (groups.get(k) || groups.set(k, []).get(k)).push({ a, t });
+    }
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      const cur = list.reduce((x, y) => (y.t > x.t ? y : x), list[0]);
+      if (!cur.t) continue;
+      for (const x of list) if (x !== cur) out.add(x.a.id);
+    }
+    return out;
+  }
+
   function plan(sv, { skipRec = null } = {}) {
     const st = stateOf(sv).settings || {};
     const defTtl = st.default_ttl || 3600;
@@ -622,9 +648,11 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     const agg = new Map(); // gesammelte Hinweise (z. B. „keine Zone für …“)
     const bump = (k, mk) => { const x = agg.get(k) || mk(); x.count++; agg.set(k, x); return x; };
     const zoneTtl = z => z.ttl || defTtl;
-    const addrs = db.prepare("SELECT id, space_id, family, address, skey, hostname, status, dns_domain, dns_alias FROM addresses WHERE status != 'free' AND (hostname != '' OR dns_alias != '')").all()
+    const addrs = db.prepare("SELECT id, space_id, family, address, skey, hostname, status, dns_domain, dns_alias, device_id, ping_ok, ping_at FROM addresses WHERE status != 'free' AND (hostname != '' OR dns_alias != '')").all()
       .filter(a => spaceIds.has(a.space_id));
+    const notCurrent = dynamicStale(addrs);
     for (const a of addrs) {
+      if (notCurrent.has(a.id)) continue; // dynamisches Gerät: der Name zeigt nur auf die Adresse, unter der es zuletzt gesehen wurde
       const { domain, from, net } = resolve(a);
       const ad = parseAddr(a.address);
       if (!ad) continue;
@@ -875,7 +903,10 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     const blocked = p.records.filter(r => r.blocked && !['dup', 'ptr_multi'].includes(r.blocked) && managed.includes(r.zone));
     const open = ops.length + remote.filter(r => !r.ignored).length;
     if (!zoneFilter) {
-      setState(sv.id, { open, checkedAt: nowIso(), checkError: act.errors.join('; '), issues: issueCounts(p.issues) });
+      // offene Abweichungen je Zone – damit Zähler je Mandant (Zonen-Besitzer bzw. Auswahl oben) stimmen
+      const openZones = {};
+      for (const o of [...ops, ...remote.filter(r => !r.ignored)]) openZones[o.zone] = (openZones[o.zone] || 0) + 1;
+      setState(sv.id, { open, openZones, checkedAt: nowIso(), checkError: act.errors.join('; '), issues: issueCounts(p.issues) });
       // Zustand je Adresse für die Spalte „DNS-Name“: steht im DNS / noch nicht übertragen / Fehler / keine Zone
       const rank = { ok: 0, ttl: 1, unknown: 2, stale: 3, pending: 4, nozone: 5, error: 6 };
       const m = new Map();
@@ -1683,7 +1714,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   }
 
   // Mandanten ohne Infrastruktur-Rechte sehen von den Servern nur das Nötigste (Name, Rolle, Erreichbarkeit)
-  const slimServer = s => ({ id: s.id, name: s.name, role: s.role, primary_id: s.primary_id, auto: s.auto, error: s.error ? T('nicht erreichbar') : '', status: s.status ? { ok: true } : null, open: null, slim: true });
+  const slimServer = s => ({ id: s.id, name: s.name, role: s.role, primary_id: s.primary_id, auto: s.auto, error: s.error ? T('nicht erreichbar') : '', status: s.status ? { ok: true } : null, open: null, openZones: s.openZones, slim: true });
   function dump(view = null) {
     const zones = db.prepare('SELECT * FROM dns_zones ORDER BY name').all().filter(z => zoneOk(view, z.name));
     const zoneIds = new Set(zones.map(z => z.id));
@@ -1692,7 +1723,10 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
       zones: zones.map(publicZone),
       records: db.prepare('SELECT * FROM dns_records ORDER BY zone_id, name, type').all().filter(r => zoneIds.has(r.zone_id)),
       agentLatest: bundledAgent().version,
-      open: db.prepare("SELECT state FROM dns_servers WHERE role = 'primary'").all().reduce((n, r) => n + (json(r.state, {}).open || 0), 0)
+      open: db.prepare("SELECT state FROM dns_servers WHERE role = 'primary'").all().reduce((n, r) => {
+        const st = json(r.state, {});
+        return n + (view ? Object.entries(st.openZones || {}).filter(([z]) => zoneOk(view, z)).reduce((x, [, c]) => x + c, 0) : st.open || 0);
+      }, 0)
     };
   }
 

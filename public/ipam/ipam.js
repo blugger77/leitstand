@@ -297,6 +297,8 @@ function createView(host, opts) {
   const isAutark = tid => !!(tid && model?.tenantById.get(tid)?.autark);
   // Autarke Mandanten sehen keine globalen Einträge
   const visibleTenant = tid => !tenantView || ((tid === null || tid === undefined) ? !isAutark(Number(tenantView)) : tid === Number(tenantView));
+  // offene DNS-Abweichungen in Zonen, die zur Mandantenauswahl oben passen
+  const dnsOpenShown = () => Object.entries(model?.dnsOpenZones || {}).filter(([z]) => visibleTenant(model.dnsZoneTenant?.[z] ?? null)).reduce((n, [, c]) => n + c, 0);
   const spaceVisible = sp => !!sp && (!tenantView || sp.is_template || sp.tenant_id === Number(tenantView));
   // Mandant, dessen Einträge ein Bereich/Netz/Adresse verwenden darf (undefined = keine Einschränkung, z. B. Vorlagen)
   const holderOf = node => {
@@ -451,7 +453,7 @@ function createView(host, opts) {
       h('button', { class: id === mode ? 'on' : '', onclick: () => setMode(id) }, label,
         id === 'sync' && syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null,
         id === 'dhcp' && model?.dhcpOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DHCP-Server', model.dhcpOpen) }, String(model.dhcpOpen)) : null,
-        id === 'dns' && model?.dnsOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DNS-Server', model.dnsOpen) }, String(model.dnsOpen)) : null)].filter(Boolean)));
+        id === 'dns' && dnsOpenShown() ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DNS-Server', dnsOpenShown()) }, String(dnsOpenShown())) : null)].filter(Boolean)));
     mainNets.hidden = mode !== 'nets';
     mainOther.hidden = mode === 'nets';
   }
@@ -534,6 +536,8 @@ function createView(host, opts) {
       model.links = new Map((data.links || []).map(l => [l.net_id, l]));
       model.dhcp = new Map((data.dhcp || []).map(x => [x.net_id, x]));
       model.dhcpOpen = data.dhcpOpen || 0;
+      model.dnsOpenZones = data.dnsOpenZones || {};
+      model.dnsZoneTenant = data.dnsZoneTenant || {};
       model.dnsOpen = data.dnsOpen || 0;
       model.dnsZones = data.dnsZones || [];
       model.dnsState = data.dnsState || null;
@@ -2200,7 +2204,7 @@ function createView(host, opts) {
         }
       }, t('Löschen …'));
     const checkBtn = kind === 'addresses'
-      ? h('button', { class: 'btn small-btn', title: t('Markierte Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – ändert keine Werte'), onclick: () => checkDialog(null, chosen.map(a => a.id)) }, t('Prüfen'))
+      ? h('button', { class: 'btn small-btn', title: t('Markierte Adressen anpingen und per DNS nachschlagen (vom Leitstand-Server aus) – ändert keine Werte; antwortende, im Plan freie Adressen erscheinen im Abgleich (Ping)'), onclick: () => checkDialog(null, chosen.map(a => a.id)) }, t('Erreichbarkeit prüfen'))
       : null;
     // DNS-Einträge (A/AAAA, PTR, weitere Namen) der markierten Adressen gleich übertragen
     const dnsOpenOf = a => ['pending', 'ttl', 'stale'].includes(String(model.dnsState?.states?.[a.id] || '').split('|')[0]);
@@ -3128,7 +3132,7 @@ function createView(host, opts) {
         field(t('Belegungsraster: DHCP-Darstellung'), mapStyle, t('Wie DHCP-Pool und DHCP-Reservierungen im Raster markiert werden. Die Füllung zeigt immer den Status.')),
         field(t('„Adressen hinzufügen“: Vorauswahl'), addMode, t('Was beim Öffnen des Dialogs ausgewählt ist (geht es bei einem sehr großen Netz nicht, das Nächstpassende).')),
         h('div', { class: 'section-title ipam-set-title' }, t('Namensauflösung (für alle)')),
-        field(t('Prüfen fragt'), resMode, t('Gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ die Namen der Adressen auflösen (A und PTR). Das Ergebnis steht in der Spalte „DNS-Name“. So siehst du, was ein bestimmter Server wirklich liefert – z. B. den alten DNS-Server oder ns1/ns2.')),
+        field(t('Erreichbarkeit prüfen fragt'), resMode, t('Gegen welchen DNS-Server „Erreichbarkeit prüfen“ und „Netz anpingen“ die Namen der Adressen auflösen (A und PTR). Das Ergebnis steht in der Spalte „DNS-Name“. So siehst du, was ein bestimmter Server wirklich liefert – z. B. den alten DNS-Server oder ns1/ns2.')),
         field(t('DNS-Server'), resIps, t('Eine oder mehrere IPs, Komma-getrennt; der erste wird zuerst gefragt.')))
     });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), () => {
@@ -3291,7 +3295,7 @@ function createView(host, opts) {
       await reload();
     } catch (err) {
       toast(err.message, 'error');
-      if (btn) { btn.disabled = false; btn.textContent = t('Prüfen'); }
+      if (btn) { btn.disabled = false; btn.textContent = t('Erreichbarkeit prüfen'); }
     }
   }
 
@@ -3300,7 +3304,7 @@ function createView(host, opts) {
   const probeNotes = () => [
     t('Läuft auf dem Leitstand-Server (Docker-Container), nicht in diesem Browser – Ping und Reverse-DNS aus dessen Netz.'),
     t('„offline“ heißt nur: keine Antwort auf Ping. Viele Geräte (Windows, Handys, manches IoT) antworten grundsätzlich nicht, oder die Firewall blockt ICMP zwischen VLANs. Ob ein Gerät da ist, zeigen DHCP-Leases, ARP und UniFi im Abgleich verlässlicher.'),
-    t('Die Spalte „DNS-Name“ zeigt, ob Vorwärts- (A) und Rückwärtsauflösung (PTR) zum Namen passen. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“ und Vorrang).')
+    t('Die Spalte „DNS-Name“ zeigt, ob Vorwärts- (A) und Rückwärtsauflösung (PTR) zum Namen passen. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“).')
   ];
 
   // Eingetragene Adressen prüfen (Ping + Reverse-DNS) – nur Anzeige, ändert keine Werte
@@ -3308,7 +3312,7 @@ function createView(host, opts) {
     const count = ids ? ids.length : addrsIn(node).length;
     if (!count) return toast(t('Keine eingetragenen Adressen zum Prüfen'), 'error');
     const result = h('div', {});
-    const okBtn = h('button', { class: 'btn primary' }, t('Prüfen'));
+    const okBtn = h('button', { class: 'btn primary' }, t('Erreichbarkeit prüfen'));
     okBtn.onclick = async () => {
       okBtn.disabled = true;
       okBtn.textContent = t('Prüfe …');
@@ -3323,13 +3327,13 @@ function createView(host, opts) {
       } catch (err) {
         result.replaceChildren(h('div', { class: 'kv-error' }, err.message));
         okBtn.disabled = false;
-        okBtn.textContent = t('Prüfen');
+        okBtn.textContent = t('Erreichbarkeit prüfen');
       }
     };
     const modal = openModal({
       title: ids ? t('{0} {1} prüfen', count, count === 1 ? t('Adresse') : t('Adressen')) : t('Adressen prüfen: {0}/{1}', node.network, node.prefix),
       body: h('div', { class: 'paste-dialog' },
-        h('p', {}, t('Prüft nur die eingetragenen Adressen{0} – nicht eingetragene nicht (dafür „Netz scannen“).', ids ? t(' (die markierten)') : '')),
+        h('p', {}, t('Prüft nur die eingetragenen Adressen{0} – nicht eingetragene nicht (dafür „Netz anpingen“).', ids ? t(' (die markierten)') : '')),
         probeInfo([
           t('Ping: einmal, mit 1 Sekunde Wartezeit → Spalte „Ping“ (online mit Antwortzeit oder offline).'),
           t('DNS (A und PTR) → Spalte „DNS-Name“.'),
@@ -3349,20 +3353,21 @@ function createView(host, opts) {
     const add = h('input', { type: 'checkbox', checked: true });
     const dnsBox = h('input', { type: 'checkbox', checked: true });
     const result = h('div', {});
-    const okBtn = h('button', { class: 'btn primary' }, t('Scannen'));
+    const okBtn = h('button', { class: 'btn primary' }, t('Anpingen'));
     const run = async () => {
       okBtn.disabled = true;
-      okBtn.textContent = t('Scanne …');
-      result.replaceChildren(h('div', { class: 'muted' }, t('{0} Adressen werden vom Leitstand-Server aus abgetastet – das kann bis zu {1} Sekunden dauern.', num(hosts), Math.max(5, Math.ceil(Number(hosts) / 32) * 2))));
+      okBtn.textContent = t('Pinge an …');
+      result.replaceChildren(h('div', { class: 'muted' }, t('{0} Adressen werden vom Leitstand-Server aus angepingt – das kann bis zu {1} Sekunden dauern.', num(hosts), Math.max(5, Math.ceil(Number(hosts) / 32) * 2))));
       try {
         const r = await api('POST', `${API}/nets/${node.id}/scan`, { add: add.checked, dns: dnsBox.checked });
         result.replaceChildren(
-          h('div', {}, t('{0} abgetastet: {1} erreichbar, {2} mit DNS-Namen{3}.', r.checked, r.reachable, r.resolved, r.added ? t(', {0} neu eingetragen', r.added) : '')),
+          h('div', {}, t('{0} angepingt: {1} erreichbar, {2} mit DNS-Namen{3}.', r.checked, r.reachable, r.resolved, r.added ? t(', {0} neu eingetragen', r.added) : '')),
+          !add.checked && r.found.some(f => f.reachable && !f.known) ? h('div', { class: 'muted small' }, t('Neue erreichbare Adressen stehen als Befund im Abgleich (Quelle „Ping“) – dort in den Plan übernehmen oder so lassen.')) : null,
           r.found.length ? h('div', { class: 'scan-list' }, r.found.map(f => h('div', { class: 'scan-row' },
             h('span', { class: `ping-dot ${f.reachable ? 'ok' : 'down'}` }),
             h('span', { class: 'mono' }, f.address),
             h('span', { class: 'mono muted' }, f.dns || ''),
-            h('span', { class: 'muted small' }, f.known ? t('bereits eingetragen') : (add.checked ? t('eingetragen') : t('neu')))))) : null);
+            h('span', { class: 'muted small' }, f.known ? t('bereits eingetragen') : (add.checked && f.reachable ? t('eingetragen') : t('neu')))))) : null);
         okBtn.textContent = t('Fertig');
         okBtn.disabled = false;
         okBtn.onclick = () => modal.close();
@@ -3371,22 +3376,22 @@ function createView(host, opts) {
       } catch (err) {
         result.replaceChildren(h('div', { class: 'kv-error' }, err.message));
         okBtn.disabled = false;
-        okBtn.textContent = t('Scannen');
+        okBtn.textContent = t('Anpingen');
       }
     };
     okBtn.onclick = run;
     const modal = openModal({
-      title: t('Netz scannen: {0}/{1}', node.network, node.prefix),
+      title: t('Netz anpingen: {0}/{1}', node.network, node.prefix),
       body: h('div', { class: 'paste-dialog' },
-        h('p', {}, t('Tastet jede Adresse des Netzes ab – auch die nicht eingetragenen (ohne Netz- und Broadcast-Adresse).')),
+        h('p', {}, t('Pingt jede Adresse des Netzes an – auch die nicht eingetragenen (ohne Netz- und Broadcast-Adresse).')),
         probeInfo([
           t('Ping und (wenn gewählt) Reverse-DNS für alle {0} Adressen; gefunden ist, was antwortet oder einen DNS-Namen hat.', num(hosts)),
-          t('Mit „Gefundene Adressen eintragen“: neue Adressen werden mit Status „Belegt“, dem DNS-Namen als Hostname und der Beschreibung „gefunden beim Netz-Scan“ angelegt – rückgängig machbar.'),
-          t('Bei schon eingetragenen Adressen werden wie bei „Prüfen“ die Spalten „Ping“ und „DNS-Name“ aktualisiert; sonst ändert sich nichts.'),
-          t('Höchstens 4096 Adressen (bis /20). Regelmäßig: Abgleich → Zeitpläne („Netze abtasten“).'),
+          t('Antwortende Adressen, die nicht im Plan stehen oder dort frei sind, werden zu Befunden im Abgleich (Quelle „Ping“). Mit „Gefundene Adressen eintragen“ werden neue gleich angelegt (Status „Belegt“, Name aus DNS) – rückgängig machbar.'),
+          t('Bei schon eingetragenen Adressen werden wie bei „Erreichbarkeit prüfen“ die Spalten „Ping“ und „DNS-Name“ aktualisiert.'),
+          t('Höchstens 4096 Adressen (bis /20). Regelmäßig: Abgleich → Zeitpläne („Netze anpingen“).'),
           ...probeNotes()
         ]),
-        h('label', { class: 'check' }, add, h('span', {}, t('Gefundene Adressen eintragen (Hostname aus DNS)'))),
+        h('label', { class: 'check' }, add, h('span', {}, t('Gefundene Adressen gleich eintragen (Hostname aus DNS)'))),
         h('label', { class: 'check' }, dnsBox, h('span', {}, t('Reverse-DNS abfragen'))),
         result)
     });
@@ -3522,7 +3527,7 @@ function createView(host, opts) {
         [['a-used'], ['Belegt ohne DHCP-Markierung: typischerweise eine statische IP am Gerät.']]
       ]),
       S('„Belegt“ heißt nicht „online“',
-        'Der Status ist Dokumentation. Ob ein Gerät wirklich aktiv ist, zeigen Ping und „Zuletzt gesehen“ (Prüfen, Netz scannen, regelmäßige Prüfung).',
+        'Der Status ist Dokumentation. Ob ein Gerät wirklich aktiv ist, zeigen Ping und „Zuletzt gesehen“ (Erreichbarkeit prüfen, Netz anpingen, regelmäßige Prüfung).',
         'Eine belegte Adresse mit Reservierung kann daher inaktiv sein – Gerät aus, ausgetauscht oder Reservierung veraltet.'),
       S('Reservierung ist eine Zusage, kein Schutz',
         'Der DHCP-Server gibt die reservierte IP nur an diese MAC – trotzdem kann jedes Gerät die IP statisch eintragen.',
@@ -3555,7 +3560,7 @@ function createView(host, opts) {
         [['a-used'], ['Used without DHCP marker: typically a static IP configured on the device.']]
       ]),
       S('“Used” does not mean “online”',
-        'The status is documentation. Whether a device is really active is shown by ping and “last seen” (Check, Scan network, scheduled checks).',
+        'The status is documentation. Whether a device is really active is shown by ping and “last seen” (Check reachability, Ping network, scheduled checks).',
         'A used address with a reservation can therefore be inactive – device off, replaced, or the reservation is outdated.'),
       S('A reservation is a promise, not protection',
         'The DHCP server only gives the reserved IP to that MAC – but any device can still configure the IP statically.',
@@ -3926,8 +3931,8 @@ function createView(host, opts) {
         h('button', { class: 'btn small-btn', onclick: () => netDialog({ context: node }) }, t('Netz anlegen'))
       ]
       : [
-        h('button', { class: 'btn small-btn', title: t('Eingetragene Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – füllt die Spalten Ping und DNS-Name, ändert keine Werte'), onclick: () => checkDialog(node) }, t('Prüfen')),
-        h('button', { class: 'btn small-btn', title: t('Jede Adresse des Netzes anpingen – auch nicht eingetragene – und Gefundene auf Wunsch eintragen (vom Leitstand-Server aus)'), onclick: () => scanDialog(node) }, t('Netz scannen …')),
+        h('button', { class: 'btn small-btn', title: t('Eingetragene Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – füllt die Spalten Ping und DNS-Name, ändert keine Werte'), onclick: () => checkDialog(node) }, t('Erreichbarkeit prüfen')),
+        h('button', { class: 'btn small-btn', title: t('Jede Adresse des Netzes anpingen – auch nicht eingetragene; Gefundene erscheinen im Abgleich (vom Leitstand-Server aus)'), onclick: () => scanDialog(node) }, t('Netz anpingen …')),
         h('button', { class: 'btn small-btn', onclick: () => nextFree(node) }, t('Nächste freie Adresse')),
         h('button', { class: 'btn small-btn', onclick: () => addAddressesDialog(node) }, t('Adressen hinzufügen')),
         node.fam.v === 4 && node.size <= 1024n && addrsIn(node).length ? h('button', {

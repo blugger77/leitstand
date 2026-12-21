@@ -1,18 +1,21 @@
-// Integrationen des Netzplans (zuerst OPNsense) und Zeitpläne für Ping/DNS-Prüfungen.
+// Integrationen des Netzplans (OPNsense, UniFi, DNS, Ping) und Zeitpläne für Ping/DNS-Prüfungen.
 //
+// Der Netzplan ist führend. Integrationen entdecken (neue Adressen/Netze), reichern an (MAC, zuletzt gesehen) und
+// prüfen den Schiefstand der Zielsysteme (Reservierungen, UniFi-Namen und feste IPs, Interfaces).
 // Ablauf je Integration: Daten abholen (je Quelle eigenes Intervall) → als Beobachtungen speichern →
-// mit dem Plan vergleichen (Abweichungen) → je Quelle nur melden, Neues übernehmen oder auch Bestehendes überschreiben.
-// Vorrang je Attribut (z. B. Hostname: Manuell > DHCP > ARP): welche Quelle gilt und ob sie einen manuellen Wert schlägt.
-// Jedes übernommene Feld merkt sich seine Quelle (field_src) – sichtbar in den Tabellen.
+// mit dem Plan vergleichen (Befunde) → je Quelle: Aus, Beobachten (nur melden) oder Automatisch (Sicheres übernehmen).
+// Liefern mehrere Quellen einen Wert, gilt die neueste Beobachtung; von Hand eingetragene Werte überschreibt
+// der Abgleich nie automatisch. Jedes übernommene Feld merkt sich seine Quelle (field_src) – sichtbar in den Tabellen.
 // Übernommene Einträge merken sich ihre Herkunft (origin_id); beim Entfernen der Integration
 // lassen sie sich behalten oder wieder aufräumen. Übernahmen laufen als eigene, rückgängig machbare Aktion.
-import { parseAddr, keyOf, rangeLabel } from '../../../public/ipcore.js';
+import { parseAddr, keyOf, rangeLabel, maskOf, allOnes } from '../../../public/ipcore.js';
 import * as opnsense from './opnsense.js';
 import * as unifi from './unifi.js';
 import * as dns from './dns.js';
+import * as ping from './ping.js';
 import { T } from '../i18n.js';
 
-const PROVIDERS = { opnsense, unifi, dns };
+const PROVIDERS = { opnsense, unifi, dns, ping };
 const DAY = 24 * 3600 * 1000;
 const TICK = 10 * 1000; // feiner Takt, damit auch „alle 30 Sekunden“ pünktlich läuft
 
@@ -39,6 +42,7 @@ export const SYNC_SCHEMA = `
     hostname       TEXT NOT NULL DEFAULT '',
     iface          TEXT NOT NULL DEFAULT '',
     fixed          INTEGER NOT NULL DEFAULT 0,
+    extra          TEXT NOT NULL DEFAULT '{}',
     first_seen     TEXT NOT NULL,
     last_seen      TEXT NOT NULL,
     UNIQUE (integration_id, source, family, skey)
@@ -53,6 +57,8 @@ export const SYNC_SCHEMA = `
     iface          TEXT NOT NULL DEFAULT '',
     vlan           INTEGER,
     gateway        TEXT NOT NULL DEFAULT '',
+    dhcp           INTEGER,
+    ref            TEXT NOT NULL DEFAULT '',
     first_seen     TEXT NOT NULL,
     last_seen      TEXT NOT NULL,
     UNIQUE (integration_id, family, skey, prefix)
@@ -80,25 +86,37 @@ export const SYNC_SCHEMA = `
   );
 `;
 
-// Arten von Abweichungen.
-//   auto      = Neues/Fehlendes: wird bei „Neues übernehmen“ und „überschreiben“ automatisch übernommen
-//   overwrite = bestehenden Wert ändern: nur bei „überschreiben“ – und nur, wenn die Quelle laut Vorrang gewinnt
+// Arten von Befunden, nach Aufgabe:
+//   discover = Neues entdecken, enrich = Beobachtungsfelder ergänzen, check = Schiefstand zwischen Plan und Zielsystem
+//   auto      = wird bei „Automatisch“ übernommen (nur Neues/Fehlendes)
+//   overwrite = bestehenden Wert ändern: bei „Automatisch“ nur, wenn der Wert aus einer älteren Beobachtung stammt (nie Manuelles)
+//   push      = lässt sich ins Zielsystem schreiben (z. B. UniFi), plan = lässt sich in den Plan übernehmen
 export const FINDINGS = {
-  new_address: { label: 'In Benutzung, nicht im Plan', auto: true },
-  status_free: { label: 'Im Plan frei/reserviert, aber in Benutzung', overwrite: true, field: 'status' },
-  mac_fill: { label: 'MAC fehlt im Plan', auto: true, field: 'mac' },
-  mac_diff: { label: 'MAC weicht ab', overwrite: true, field: 'mac' },
-  host_fill: { label: 'Hostname fehlt im Plan', auto: true, field: 'hostname' },
-  host_diff: { label: 'Hostname weicht ab', overwrite: true, field: 'hostname' },
-  stale: { label: 'Lange nicht mehr gesehen' },
-  no_net: { label: 'Gesehen, aber kein passendes Netz im Plan' },
-  net_missing: { label: 'Netz fehlt im Plan', auto: true },
-  net_vlan: { label: 'VLAN des Netzes fehlt/weicht ab', overwrite: true, field: 'vlan' },
-  mac_moved: { label: 'Gerät hat jetzt eine andere IP', auto: true }
+  new_address: { label: 'In Benutzung, nicht im Plan', group: 'discover', auto: true },
+  no_net: { label: 'Gesehen, aber kein passendes Netz im Plan', group: 'discover', plan: false },
+  net_missing: { label: 'Netz fehlt im Plan', group: 'discover', auto: true },
+  status_free: { label: 'Im Plan frei/reserviert, aber in Benutzung', group: 'enrich', overwrite: true, field: 'status' },
+  mac_fill: { label: 'MAC fehlt im Plan', group: 'enrich', auto: true, field: 'mac' },
+  host_fill: { label: 'Hostname fehlt im Plan', group: 'enrich', auto: true, field: 'hostname' },
+  mac_moved: { label: 'Gerät hat jetzt eine andere IP', group: 'enrich', auto: true },
+  stale: { label: 'Lange nicht mehr gesehen', group: 'enrich' },
+  mac_diff: { label: 'MAC weicht ab', group: 'check', overwrite: true, field: 'mac' },
+  host_diff: { label: 'Hostname weicht ab', group: 'check', overwrite: true, field: 'hostname' },
+  net_vlan: { label: 'VLAN des Netzes fehlt/weicht ab', group: 'check', overwrite: true, field: 'vlan' },
+  net_gw: { label: 'Gateway des Netzes fehlt/weicht ab', group: 'check', overwrite: true, field: 'gateway' },
+  net_cidr: { label: 'Netz hat dort ein anderes Präfix', group: 'check', plan: false },
+  res_sys_only: { label: 'Reservierung nur im Zielsystem', group: 'check' },
+  res_plan_only: { label: 'Reservierung fehlt im Zielsystem', group: 'check', plan: false },
+  res_mac_diff: { label: 'Reservierung mit anderer MAC', group: 'check' },
+  res_unused: { label: 'Gerät nutzt seine Reservierung nicht', group: 'check', plan: false },
+  uni_name: { label: 'Name in UniFi fehlt/weicht ab', group: 'check', plan: false },
+  uni_fixed: { label: 'Feste IP in UniFi fehlt/weicht ab', group: 'check', plan: false },
+  uni_fixed_extra: { label: 'Feste IP nur in UniFi', group: 'check' }
 };
-const ATTRS = ['hostname', 'mac', 'status', 'vlan'];
 
-const MODES = ['manual', 'auto', 'overwrite'];
+// Betriebsart je Quelle: aus (nicht abfragen), beobachten (melden), automatisch (Sicheres übernehmen)
+const MODES = ['off', 'observe', 'auto'];
+const LEGACY_MODE = { manual: 'observe', auto: 'auto', overwrite: 'auto' };
 // Quellen, die zeigen, dass eine Adresse in Benutzung ist (für „Zuletzt gesehen“)
 const USAGE_SOURCES = [...new Set(Object.values(PROVIDERS).flatMap(p => Object.entries(p.SOURCES).filter(([, d]) => d.usage).map(([k]) => k)))];
 const DEFAULT_LIMITS = { staleDays: 30, keepDays: 90 };
@@ -109,6 +127,10 @@ const firstLabel = h => String(h || '').toLowerCase().split('.')[0];
 
 export function createSync({ db, store, journal, checks, secrets, http, logger = console, onFetched = null }) {
   db.exec(SYNC_SCHEMA);
+  for (const [table, cols] of Object.entries({ observations: { extra: "TEXT NOT NULL DEFAULT '{}'" }, observed_nets: { dhcp: 'INTEGER', ref: "TEXT NOT NULL DEFAULT ''" } })) {
+    const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name));
+    for (const [col, def] of Object.entries(cols)) if (!have.has(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  }
   const { fail } = store.internal;
   const running = new Set();
 
@@ -126,10 +148,12 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     for (const [k, d] of Object.entries(p.SOURCES)) {
       const def = base.sources?.[k] || d.defaults;
       const v = raw?.sources?.[k] || {};
+      const m = v.mode ?? def.mode;
+      const mode = MODES.includes(m) ? m : LEGACY_MODE[m] || 'observe';
       s.sources[k] = {
-        // Minuten; 0,5 = alle 30 Sekunden
-        every: (() => { const n = Number(v.every ?? def.every); return n === 0.5 || (Number.isInteger(n) && n >= 0) ? Math.min(10080, n) : def.every; })(),
-        mode: MODES.includes(v.mode ?? def.mode) ? (v.mode ?? def.mode) : 'manual'
+        // Minuten; 0,5 = alle 30 Sekunden; 0 = nur auf Klick
+        every: d.passive ? 0 : (() => { const n = Number(v.every ?? def.every); return n === 0.5 || (Number.isInteger(n) && n >= 0) ? Math.min(10080, n) : def.every; })(),
+        mode
       };
     }
     s.autoFree = raw?.autoFree !== undefined ? !!raw.autoFree : !!base.autoFree;
@@ -139,62 +163,12 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     s.excludeIfaces = (Array.isArray(ex) ? ex : String(ex || '').split(',')).map(x => String(x).trim()).filter(Boolean).slice(0, 50);
     if (raw?.staleDays !== undefined) s.staleDays = raw.staleDays;
     if (raw?.keepDays !== undefined) s.keepDays = raw.keepDays;
-    if (raw?.priority) s.priority = raw.priority; // ältere Version: Vorrang je Integration – wird beim ersten Mal in den Bereichs-Vorrang übernommen
     s.staleDays = Math.max(1, Math.min(3650, Number(s.staleDays) || DEFAULT_LIMITS.staleDays));
     s.keepDays = Math.max(s.staleDays, Math.min(3650, Number(s.keepDays) || DEFAULT_LIMITS.keepDays));
     return s;
   }
   const rowSettings = row => settingsOf(json(row.settings, {}), null, row.kind);
   const sourceDef = (kind, src) => PROVIDERS[kind]?.SOURCES?.[src] || {};
-
-  // ---------- Vorrang je Bereich über alle Integrationen ----------
-  // Je Attribut eine Reihe aus „manual“ und den Quellen aller Integrationen des Bereichs („<id>:<quelle>“); vorne gewinnt.
-  function prioKeys(spaceId, attr) {
-    const keys = [];
-    for (const r of db.prepare('SELECT id, kind FROM integrations WHERE space_id = ? ORDER BY id').all(spaceId)) {
-      for (const [src, d] of Object.entries(PROVIDERS[r.kind]?.SOURCES || {})) if ((d.attrs || []).includes(attr)) keys.push(`${r.id}:${src}`);
-    }
-    return keys;
-  }
-  function priorityOf(spaceId) {
-    const stored = json(db.prepare('SELECT v FROM sync_prefs WHERE k = ?').get(`prio:${spaceId}`)?.v, null);
-    const out = {};
-    for (const attr of ATTRS) {
-      const valid = ['manual', ...prioKeys(spaceId, attr)];
-      let list = Array.isArray(stored?.[attr]) ? stored[attr].filter((k, i, a) => valid.includes(k) && a.indexOf(k) === i) : null;
-      if (!list) {
-        // Erstbelegung: frühere Einstellung der ersten Integration übernehmen, sonst „Manuell“ vorne
-        const first = db.prepare('SELECT id, settings FROM integrations WHERE space_id = ? ORDER BY id').get(spaceId);
-        const legacy = first ? json(first.settings, {}).priority?.[attr] : null;
-        list = Array.isArray(legacy) ? legacy.map(x => (x === 'manual' ? x : `${first.id}:${x}`)).filter(k => valid.includes(k)) : ['manual'];
-      }
-      out[attr] = [...list, ...valid.filter(k => !list.includes(k))];
-    }
-    return out;
-  }
-  function setPriority(spaceId, body) {
-    const cur = priorityOf(spaceId);
-    const next = {};
-    for (const attr of ATTRS) {
-      const want = Array.isArray(body?.[attr]) ? body[attr].map(String) : cur[attr];
-      next[attr] = [...want.filter((k, i) => cur[attr].includes(k) && want.indexOf(k) === i), ...cur[attr].filter(k => !want.includes(k))];
-    }
-    db.prepare('INSERT INTO sync_prefs (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v').run(`prio:${spaceId}`, JSON.stringify(next));
-    store.note('Abgleich: Vorrang geändert', db.prepare('SELECT name FROM spaces WHERE id = ?').get(spaceId)?.name || '');
-    return priorityView(spaceId);
-  }
-  // Für die Oberfläche: Reihen mit Beschriftung
-  function priorityView(spaceId) {
-    const names = new Map(db.prepare('SELECT id, kind, name FROM integrations WHERE space_id = ?').all(spaceId).map(r => [String(r.id), r]));
-    const label = k => {
-      if (k === 'manual') return { key: k, integration: null, source: 'manual' };
-      const [id, src] = k.split(':');
-      const r = names.get(id);
-      return { key: k, integration: r?.name || '?', kind: r?.kind, source: src, label: sourceDef(r?.kind, src).label || src, short: sourceDef(r?.kind, src).short || src };
-    };
-    const prio = priorityOf(spaceId);
-    return { space_id: Number(spaceId), attrs: Object.fromEntries(ATTRS.map(a => [a, prio[a].map(label)]).filter(([a, l]) => l.length > 1)) };
-  }
 
   // Für den Browser: nie das Secret
   function publicOf(row) {
@@ -241,7 +215,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
 
   function create(body) {
     const kind = String(body.kind || 'opnsense');
-    providerOf(kind);
+    if (providerOf(kind).HIDDEN) fail(T('Diese Integration legt der Netzplan selbst an'));
     const name = String(body.name || '').trim().slice(0, 60) || providerOf(kind).NAME;
     const cfg = mergedConfig(kind, body.config || {});
     checkConfig(kind, cfg);
@@ -324,14 +298,14 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   // Adressen eines Bereichs, die eine Quelle mit Zielen (z. B. DNS) prüft
   const targetsOf = spaceId => db.prepare('SELECT address, family FROM addresses WHERE space_id = ? ORDER BY family, skey').all(Number(spaceId) || 0);
 
-  const upsertObs = db.prepare(`INSERT INTO observations (integration_id, source, family, address, skey, mac, hostname, iface, fixed, first_seen, last_seen)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const upsertObs = db.prepare(`INSERT INTO observations (integration_id, source, family, address, skey, mac, hostname, iface, fixed, extra, first_seen, last_seen)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (integration_id, source, family, skey) DO UPDATE SET mac = excluded.mac, hostname = excluded.hostname,
-      iface = excluded.iface, fixed = excluded.fixed, last_seen = excluded.last_seen`);
-  const upsertNet = db.prepare(`INSERT INTO observed_nets (integration_id, family, network, prefix, skey, iface, vlan, gateway, first_seen, last_seen)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      iface = excluded.iface, fixed = excluded.fixed, extra = excluded.extra, last_seen = excluded.last_seen`);
+  const upsertNet = db.prepare(`INSERT INTO observed_nets (integration_id, family, network, prefix, skey, iface, vlan, gateway, dhcp, ref, first_seen, last_seen)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (integration_id, family, skey, prefix) DO UPDATE SET iface = excluded.iface, vlan = excluded.vlan,
-      gateway = excluded.gateway, last_seen = excluded.last_seen`);
+      gateway = excluded.gateway, dhcp = excluded.dhcp, ref = excluded.ref, last_seen = excluded.last_seen`);
 
   // sources: Liste der Quellen; ohne Angabe alle aktivierten
   async function fetchNow(id, sources = null) {
@@ -340,7 +314,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     running.add(row.id);
     const p = providerOf(row.kind);
     const settings = rowSettings(row);
-    const list = sources || Object.keys(p.SOURCES);
+    // ohne Angabe: alle Quellen, die nicht aus sind; passive (Ping) werden nie abgefragt
+    const list = (sources || Object.keys(p.SOURCES).filter(k => settings.sources[k]?.mode !== 'off')).filter(k => !p.SOURCES[k]?.passive);
     const state = json(row.state, {});
     state.sources ||= {};
     try {
@@ -356,8 +331,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
               const a = parseAddr(def.type === 'nets' ? e.network : e.address);
               if (!a) continue;
               if (def.type !== 'nets' && filteredOut(settings, e)) continue;
-              if (def.type === 'nets') upsertNet.run(row.id, e.family, e.network, e.prefix, keyOf(a.value), e.iface, e.vlan, e.gateway, at, at);
-              else upsertObs.run(row.id, source, e.family, e.address, keyOf(a.value), e.mac, e.hostname, e.iface, e.fixed ? 1 : 0, at, at);
+              if (def.type === 'nets') upsertNet.run(row.id, e.family, e.network, e.prefix, keyOf(a.value), e.iface, e.vlan, e.gateway, e.dhcp === undefined ? null : e.dhcp ? 1 : 0, e.ref || '', at, at);
+              else upsertObs.run(row.id, source, e.family, e.address, keyOf(a.value), e.mac, e.hostname, e.iface, e.fixed ? 1 : 0, JSON.stringify(e.extra || {}), at, at);
             }
             db.exec('COMMIT');
           } catch (err) { db.exec('ROLLBACK'); throw err; }
@@ -380,26 +355,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const cutoff = new Date(Date.now() - settings.keepDays * DAY).toISOString();
       db.prepare('DELETE FROM observations WHERE integration_id = ? AND last_seen < ?').run(row.id, cutoff);
       db.prepare('DELETE FROM observed_nets WHERE integration_id = ? AND last_seen < ?').run(row.id, cutoff);
-      // Automatisch übernehmen: Neues bei „Neues übernehmen“/„überschreiben“, Abweichungen nur bei „überschreiben“
-      // und nur, wenn die Quelle laut Vorrang gewinnt
-      const fetched = new Set(list);
-      const modeOf = src => settings.sources[src]?.mode || 'manual';
-      const auto = findings(row.id).filter(f => {
-        if (f.ignored) return false;
-        const def = FINDINGS[f.type];
-        if (f.type === 'mac_moved' && !f.autoOk) return false;
-        if (def.auto) {
-          const srcs = f.type === 'new_address' ? f.sources : [f.src];
-          return srcs.some(x => fetched.has(x) && ['auto', 'overwrite'].includes(modeOf(x)));
-        }
-        if (def.overwrite) return f.wins && fetched.has(f.src) && modeOf(f.src) === 'overwrite';
-        if (f.type === 'stale') return settings.autoFree && f.fromSync;
-        return false;
-      });
-      if (auto.length) {
-        const r = applyFindings(row.id, auto.map(f => f.key), 'automatisch');
-        state.lastAuto = { at: nowIso(), ...r };
-      }
+      const r = autoApply(row, settings, new Set(list));
+      if (r) state.lastAuto = { at: nowIso(), ...r };
       state.lastRun = nowIso();
       return { state };
     } finally {
@@ -412,14 +369,32 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     }
   }
 
+  // Automatisch übernehmen (Betriebsart „Automatisch“): Neues und Fehlendes; bestehende Werte nur, wenn sie aus einer
+  // älteren Beobachtung stammen (nie von Hand eingetragene); veraltete Leases bereinigen, wenn es sicher ist
+  function autoApply(row, settings, fetched) {
+    const modeOf = src => settings.sources[src]?.mode || 'observe';
+    const auto = findings(row.id).filter(f => {
+      if (f.ignored) return false;
+      const def = FINDINGS[f.type];
+      if (f.type === 'mac_moved' && !f.autoOk) return false;
+      if (def.auto) {
+        const srcs = f.type === 'new_address' ? f.sources : [f.src];
+        return srcs.some(x => fetched.has(x) && modeOf(x) === 'auto');
+      }
+      if (def.overwrite) return f.wins && fetched.has(f.src) && modeOf(f.src) === 'auto';
+      if (f.type === 'stale') return settings.autoFree && f.fromSync;
+      return false;
+    });
+    return auto.length ? applyFindings(row.id, auto.map(f => f.key), 'automatisch') : null;
+  }
+
   // ---------- Herkunft nachtragen ----------
   // Einträge, die die Integration früher angelegt hat (origin_id, seitdem nicht von Hand geändert), bekommen die
   // Herkunft ihrer Werte nachträglich – sofern der Wert noch zu einer Beobachtung passt. Kein Eintrag im Verlauf.
   // all: alle Einträge des Bereichs (nicht nur von der Integration angelegte) – „Herkunft zuordnen“
   function backfillSources(row, all = false) {
     const p = providerOf(row.kind);
-    const prio = priorityOf(row.space_id);
-    const rank = (attr, x) => { const i = prio[attr].indexOf(`${row.id}:${x}`); return i < 0 ? 99 : i; };
+    const newest = (x, y) => (y.last_seen > x.last_seen ? 1 : y.last_seen < x.last_seen ? -1 : 0);
     const netSrc = Object.entries(p.SOURCES).find(([, d]) => d.type === 'nets')?.[0] || 'interfaces';
     const obsAt = db.prepare('SELECT * FROM observations WHERE integration_id = ? AND family = ? AND skey = ?');
     const save = (tbl, id, tags) => db.prepare(`UPDATE ${tbl} SET field_src = ? WHERE id = ?`).run(JSON.stringify(tags), id);
@@ -434,12 +409,12 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       for (const field of ['hostname', 'mac']) {
         if (!a[field] || tags[field]) continue;
         const same = v => (field === 'mac' ? v === a.mac : firstLabel(v) === firstLabel(a.hostname));
-        const o = obs.filter(x => x[field] && same(x[field]) && (p.SOURCES[x.source]?.attrs || []).includes(field)).sort((x, y) => rank(field, x.source) - rank(field, y.source))[0];
+        const o = obs.filter(x => x[field] && same(x[field]) && (p.SOURCES[x.source]?.attrs || []).includes(field)).sort(newest)[0];
         if (o) { tags[field] = { s: o.source, i: row.id, at: o.last_seen }; changed = true; }
       }
       const use = obs.filter(x => p.SOURCES[x.source]?.usage);
       if (!tags.status && ['used', 'dhcp'].includes(a.status) && use.length) {
-        const o = [...use].sort((x, y) => rank('status', x.source) - rank('status', y.source))[0];
+        const o = [...use].sort(newest)[0];
         tags.status = { s: o.source, i: row.id, at: o.last_seen };
         changed = true;
       }
@@ -473,7 +448,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   }
 
   // Herkunft zuordnen: Werte im Bereich, die genau dem entsprechen, was die Quellen melden, gelten ab jetzt als von
-  // dort übernommen – bei „Neues + überschreiben“ folgen sie künftigen Änderungen der Quelle. Rückgängig machbar.
+  // dort übernommen – bei „Automatisch“ folgen sie künftigen Änderungen der Quelle. Rückgängig machbar.
   function adoptSources(id) {
     const row = requireIntegration(id);
     const n = journal.run(`${row.name}: Herkunft zugeordnet`, () => backfillSources(row, true));
@@ -489,7 +464,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     const staleCut = new Date(Date.now() - settings.staleDays * DAY).toISOString();
     const ignored = new Set(db.prepare('SELECT key FROM sync_ignores WHERE integration_id = ?').all(row.id).map(r => r.key));
     const out = [];
-    const add = f => out.push({ ...f, label: FINDINGS[f.type].label, ignored: ignored.has(f.key) });
+    const add = f => out.push({ ...f, label: FINDINGS[f.type].label, group: FINDINGS[f.type].group, canPlan: FINDINGS[f.type].plan !== false, ignored: ignored.has(f.key) });
     const netAt = db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey <= ? AND ekey >= ? ORDER BY prefix DESC LIMIT 1');
     const addrAt = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey = ?');
     // Segment einer Adresse: das Netz mit DHCP-Scope (falls vorhanden), sonst das innerste Netz
@@ -497,12 +472,11 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       WHERE n.space_id = ? AND n.family = ? AND n.skey <= ? AND n.ekey >= ? ORDER BY n.prefix DESC LIMIT 1`);
     const segAt = (space, fam, skey) => scopeNetAt.get(space, fam, skey, skey) || netAt.get(space, fam, skey, skey);
 
-    // Beobachtungen je Adresse zusammenfassen; je Attribut gilt die Quelle mit dem höchsten Vorrang –
-    // über alle Integrationen des Bereichs („<integration>:<quelle>“, dazu „manual“)
+    // Beobachtungen je Adresse zusammenfassen; je Attribut gilt die neueste Beobachtung
     const p = providerOf(row.kind);
-    const prio = priorityOf(row.space_id);
-    const keyOfSrc = src => `${row.id}:${src}`;
-    const rank = (attr, k) => { const i = prio[attr].indexOf(k); return i < 0 ? 99 : i; };
+    const cfg = configOf(row);
+    const canPush = !!(p.WRITES && cfg.write);
+    const newest = (a, b) => (b.last_seen > a.last_seen ? 1 : b.last_seen < a.last_seen ? -1 : 0);
     const ownerKey = tag => (tag ? (tag.i ? `${tag.i}:${tag.s}` : tag.s) : null);
     const usage = src => !!p.SOURCES[src]?.usage;
     const byAddr = new Map();
@@ -510,18 +484,23 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const k = `${o.family}:${o.skey}`;
       (byAddr.get(k) || byAddr.set(k, []).get(k)).push(o);
     }
+    // Reservierungen (feste Zuordnungen im Zielsystem) zählen nicht als Beobachtung – die prüft reservationChecks
     const best = (obs, attr, field) => {
-      const c = obs.filter(o => o[field] && (p.SOURCES[o.source]?.attrs || []).includes(attr)).sort((a, b) => rank(attr, keyOfSrc(a.source)) - rank(attr, keyOfSrc(b.source)))[0];
-      return c ? { value: c[field], src: c.source } : { value: '', src: '' };
+      const c = obs.filter(o => o[field] && !p.SOURCES[o.source]?.reservation && (p.SOURCES[o.source]?.attrs || []).includes(attr)).sort(newest)[0];
+      return c ? { value: c[field], src: c.source, at: c.last_seen } : { value: '', src: '', at: '' };
     };
-    // Gewinnt die Quelle gegen den bisherigen Wert? Unbeschriftete Werte gelten als manuell.
-    // other = der Wert gehört einer anderen Integration mit höherem Vorrang → gar nicht melden (die andere ist maßgeblich)
-    const judge = (attr, src, planRow, field) => {
+    // Darf die Beobachtung den bisherigen Wert ersetzen? Unbeschriftete Werte gelten als von Hand eingetragen
+    // (nie automatisch). Stammt der Wert aus einer Beobachtung, gewinnt die neuere.
+    // other = der Wert kommt aus einer neueren Beobachtung einer anderen Integration → gar nicht melden
+    const judge = (src, planRow, field, at) => {
       let tags;
       try { tags = JSON.parse(planRow.field_src || '{}'); } catch { tags = {}; }
-      const owner = ownerKey(tags[field]) || (planRow[field] !== null && planRow[field] !== undefined && planRow[field] !== '' ? 'manual' : null);
-      const win = !owner || rank(attr, keyOfSrc(src)) <= rank(attr, owner);
-      return { owner, wins: win, other: !win && owner !== 'manual' && !owner.startsWith(`${row.id}:`) };
+      const tag = tags[field];
+      const owner = ownerKey(tag) || (planRow[field] !== null && planRow[field] !== undefined && planRow[field] !== '' ? 'manual' : null);
+      if (!owner) return { owner, wins: true, other: false };
+      if (owner === 'manual') return { owner, wins: false, other: false };
+      const wins = !tag.at || !at || at >= tag.at;
+      return { owner, wins, other: !wins && String(tag.i || '') !== String(row.id) };
     };
     const hexOf = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
     const sameMac = db.prepare("SELECT address, family, skey, mac, dhcp_res FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND mac != ''");
@@ -536,6 +515,14 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const onlyLease = !obs.some(o => p.SOURCES[o.source]?.usage && !p.SOURCES[o.source]?.dhcp);
       return others.some(x => x.dhcp_res) || (onlyLease && others.some(x => arpNow(x.family, x.skey)));
     };
+    // Plan-Name einer Adresse: der Name des Geräts, sonst der Hostname
+    const devName = id => (id ? db.prepare('SELECT name FROM devices WHERE id = ?').get(id)?.name || '' : '');
+    const planName = a => (a.device_id ? devName(a.device_id) : a.hostname) || '';
+    const lower = v => String(v || '').toLowerCase();
+    const extraOf = o => json(o.extra, {});
+    const fetchedNow = o => st.sources?.[o.source]?.ok && o.last_seen >= st.sources[o.source].at;
+    const resSrc = Object.entries(p.SOURCES).find(([, d]) => d.reservation)?.[0] || null;
+    const resOk = resSrc && st.sources?.[resSrc]?.ok;
     for (const obs of byAddr.values()) {
       const o0 = obs[0];
       const use = obs.filter(o => usage(o.source));
@@ -547,8 +534,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       };
       const host = best(obs, 'hostname', 'hostname');
       const mac = best(obs, 'mac', 'mac');
-      // Status „in Benutzung“: aus der vordersten Quelle, die Benutzung zeigt; DHCP-Quelle ohne feste Zuordnung → dhcp
-      const stObs = [...use].sort((a, b) => rank('status', keyOfSrc(a.source)) - rank('status', keyOfSrc(b.source)))[0];
+      // Status „in Benutzung“: aus der neuesten Beobachtung, die Benutzung zeigt; DHCP-Quelle ohne feste Zuordnung → dhcp
+      const stObs = [...use].sort(newest)[0];
       const stSrc = stObs?.source || '';
       const inUse = stObs && p.SOURCES[stSrc]?.dhcp && !stObs.fixed ? 'dhcp' : 'used';
       const seen = { mac: mac.value, hostname: host.value, iface: m.iface, last_seen: m.last_seen || obs.reduce((x, o) => (o.last_seen > x ? o.last_seen : x), ''),
@@ -556,8 +543,21 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const base = { address: m.address, family: m.family, sources: m.sources, seen };
       const addr = addrAt.get(row.space_id, m.family, m.skey);
       const inUseNow = use.length > 0 && m.last_seen >= staleCut;
+
+      // Reservierung im Zielsystem (DHCP-Reservierung) ↔ Reservierung im Plan
+      const ro = resSrc ? obs.find(o => o.source === resSrc) : null;
+      if (ro && ro.mac) {
+        const rb = { ...base, sources: [resSrc], src: resSrc, seen: { ...seen, mac: ro.mac, hostname: ro.hostname, fixed: true, last_seen: ro.last_seen, src: { mac: resSrc, hostname: resSrc } } };
+        if (!addr || !addr.dhcp_res) {
+          const net = netAt.get(row.space_id, m.family, m.skey, m.skey);
+          if (net) add({ ...rb, type: 'res_sys_only', key: `res_sys_only|${m.address}|${ro.mac}`, addr_id: addr?.id, net_id: addr ? undefined : net.id, net: `${net.network}/${net.prefix}`, plan: addr ? { id: addr.id, hostname: addr.hostname, mac: addr.mac, status: addr.status } : null });
+        } else if (addr.mac && hexOf(addr.mac) !== hexOf(ro.mac)) {
+          add({ ...rb, type: 'res_mac_diff', key: `res_mac_diff|${m.address}|${ro.mac}`, addr_id: addr.id, plan: { id: addr.id, hostname: addr.hostname, mac: addr.mac, status: addr.status } });
+        }
+      }
+
       if (!addr) {
-        if (!inUseNow) continue; // nur Hostnamen (z. B. DNS) oder lange nicht gesehen: nichts anlegen
+        if (!inUseNow) continue; // nur Hostnamen (z. B. DNS), nur Reservierung oder lange nicht gesehen: nichts anlegen
         const net = netAt.get(row.space_id, m.family, m.skey, m.skey);
         // Alter Lease eines Geräts, das im Netz schon unter einer anderen Adresse geführt wird (Reservierung,
         // oder nur noch der DHCP-Lease ohne ARP) – nicht wieder anlegen
@@ -583,33 +583,146 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
         }
         continue;
       }
-      const diff = (type, attr, field, src, extraKey) => {
-        const j = judge(attr, src, addr, field);
-        if (!j.other) add({ ...b, type, key: `${type}|${m.address}${extraKey ? `|${extraKey}` : ''}`, src, owner: j.owner, wins: j.wins });
+      // Name in UniFi (Alias) ↔ Name im Plan: ins Zielsystem schreiben, falls erlaubt
+      const uo = canPush ? obs.filter(o => extraOf(o).alias !== undefined && o.mac).sort(newest)[0] : null;
+      const want = planName(addr);
+      const uniPush = uo && want && lower(extraOf(uo).alias) !== lower(want)
+        ? { kind: 'name', mac: uo.mac, uid: extraOf(uo).uid, name: want, now: extraOf(uo).alias } : null;
+      let hostFinding = false;
+      const diff = (type, field, src, at, extraKey, extra = {}) => {
+        const j = judge(src, addr, field, at);
+        if (!j.other) add({ ...b, type, key: `${type}|${m.address}${extraKey ? `|${extraKey}` : ''}`, src, owner: j.owner, wins: j.wins, ...extra });
       };
-      if (inUseNow && ['free', 'reserved'].includes(addr.status)) diff('status_free', 'status', 'status', stSrc);
+      if (inUseNow && ['free', 'reserved'].includes(addr.status)) diff('status_free', 'status', stSrc, stObs?.last_seen);
       if (mac.value && !addr.mac) add({ ...b, type: 'mac_fill', key: `mac_fill|${m.address}|${mac.value}`, src: mac.src });
-      else if (mac.value && addr.mac && mac.value !== addr.mac) diff('mac_diff', 'mac', 'mac', mac.src, mac.value);
+      else if (mac.value && addr.mac && mac.value !== addr.mac) diff('mac_diff', 'mac', mac.src, mac.at, mac.value);
       // Gehört die Adresse zu einem Gerät, kommt der Name vom Gerät (Netzplan führend) – keine Hostnamen-Vorschläge
       if (addr.device_id) { /* Name aus dem Gerät */ } else if (host.value && !addr.hostname) add({ ...b, type: 'host_fill', key: `host_fill|${m.address}|${host.value}`, src: host.src });
       else if (host.value && addr.hostname && host.value !== addr.hostname
-        && (firstLabel(host.value) !== firstLabel(addr.hostname) || p.SOURCES[host.src]?.exactName)) diff('host_diff', 'hostname', 'hostname', host.src, host.value);
+        && (firstLabel(host.value) !== firstLabel(addr.hostname) || p.SOURCES[host.src]?.exactName)) {
+        diff('host_diff', 'hostname', host.src, host.at, host.value, uniPush ? { push: uniPush } : {});
+        hostFinding = !!uniPush;
+      }
+      if (uniPush && !hostFinding) add({ ...b, type: 'uni_name', key: `uni_name|${m.address}|${want}`, src: uo.source, push: uniPush, seen: { ...seen, hostname: uniPush.now || '' } });
     }
     // Eine MAC gehört je Netz zu einer IP: Gerät hat die Adresse gewechselt (z. B. neue Reservierung) → alter Eintrag ist überholt
     macMoves(row, add, segAt);
+    reservationChecks(row, add, { resSrc, resOk, cfg, byAddr, fetchedNow, segAt });
+    if (canPush) fixedIpChecks(row, add, { extraOf });
     // Netze (Interfaces bzw. UniFi-Netze)
     const netSrc = Object.entries(p.SOURCES).find(([, d]) => d.type === 'nets')?.[0] || 'interfaces';
     for (const on of db.prepare('SELECT * FROM observed_nets WHERE integration_id = ?').all(row.id)) {
       const cidr = `${on.network}/${on.prefix}`;
       const seen = { iface: on.iface, vlan: on.vlan, gateway: on.gateway, last_seen: on.last_seen, sources: [netSrc], src: { vlan: netSrc } };
       const net = db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?').get(row.space_id, on.family, on.skey, on.prefix);
-      if (!net) add({ type: 'net_missing', key: `net_missing|${cidr}`, address: cidr, family: on.family, sources: [netSrc], seen, src: netSrc });
-      else if (on.vlan && net.vlan_id !== on.vlan) {
-        const j = judge('vlan', netSrc, net, 'vlan_id');
-        if (!j.other) add({ type: 'net_vlan', key: `net_vlan|${cidr}|${on.vlan}`, address: cidr, family: on.family, sources: [netSrc], seen, net_id: net.id, plan: { vlan_id: net.vlan_id }, src: netSrc, owner: j.owner, wins: j.wins });
+      if (!net) {
+        // Überlappt ein Netz im Plan mit anderem Präfix (z. B. /24 im Plan, /23 auf der Firewall) → Präfix weicht ab statt „fehlt“
+        const pa = parseAddr(on.network);
+        const end = pa ? keyOf(pa.value | (allOnes(pa.fam) ^ maskOf(pa.fam, on.prefix))) : on.skey;
+        const other = db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey <= ? AND ekey >= ? ORDER BY ABS(prefix - ?) LIMIT 1').get(row.space_id, on.family, end, on.skey, on.prefix);
+        if (other) add({ type: 'net_cidr', key: `net_cidr|${cidr}`, address: cidr, family: on.family, sources: [netSrc], seen, net_id: other.id, plan: { cidr: `${other.network}/${other.prefix}` }, src: netSrc });
+        else add({ type: 'net_missing', key: `net_missing|${cidr}`, address: cidr, family: on.family, sources: [netSrc], seen, src: netSrc });
+        continue;
+      }
+      const nb = { address: cidr, family: on.family, sources: [netSrc], seen, net_id: net.id, src: netSrc };
+      if (on.vlan && net.vlan_id !== on.vlan) {
+        const j = judge(netSrc, net, 'vlan_id', on.last_seen);
+        if (!j.other) add({ ...nb, type: 'net_vlan', key: `net_vlan|${cidr}|${on.vlan}`, plan: { vlan_id: net.vlan_id }, owner: j.owner, wins: j.wins });
+      }
+      if (on.gateway && net.gateway !== on.gateway) {
+        const j = judge(netSrc, net, 'gateway', on.last_seen);
+        if (!j.other) add({ ...nb, type: 'net_gw', key: `net_gw|${cidr}|${on.gateway}`, plan: { gateway: net.gateway }, seen: { ...seen, src: { gateway: netSrc } }, owner: j.owner, wins: j.wins });
       }
     }
     return out;
+  }
+
+  // Liegt eine Adresse in einem beobachteten Netz (network/prefix)?
+  function inNet(n, address) {
+    const a = parseAddr(String(address || ''));
+    const b = parseAddr(String(n.network || ''));
+    if (!a || !b || a.fam.v !== b.fam.v) return false;
+    const m = maskOf(a.fam, n.prefix);
+    return (a.value & m) === (b.value & m);
+  }
+
+  // Reservierungen im Plan ↔ Zielsystem (OPNsense): fehlt dort (nur wenn der Netzplan DHCP nicht selbst überträgt –
+  // sonst zeigt das der DHCP-Abgleich) und „Gerät nutzt seine Reservierung nicht“
+  function reservationChecks(row, add, { resSrc, resOk, cfg, byAddr, fetchedNow, segAt }) {
+    if (!resSrc) return;
+    const p = providerOf(row.kind);
+    const hex = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+    const resIn = new Set();
+    for (const list of byAddr.values()) for (const o of list) if (o.source === resSrc && fetchedNow(o)) resIn.add(`${o.family}:${o.skey}`);
+    // Netze, die diese Integration bedient (Interface-Netze bzw. Netze mit Leases)
+    const served = db.prepare('SELECT network, prefix FROM observed_nets WHERE integration_id = ?').all(row.id);
+    const inServed = a => served.some(n => inNet(n, a.address));
+    // Wo ist welche MAC gerade (im letzten Abruf, Quellen mit „in Benutzung“)?
+    const nowAt = new Map();
+    for (const list of byAddr.values()) for (const o of list) {
+      if (!o.mac || !p.SOURCES[o.source]?.usage || !fetchedNow(o)) continue;
+      const k = hex(o.mac);
+      if (!nowAt.has(k) || o.last_seen > nowAt.get(k).last_seen) nowAt.set(k, o);
+    }
+    for (const a of db.prepare("SELECT * FROM addresses WHERE space_id = ? AND dhcp_res = 1 AND mac != ''").all(row.space_id)) {
+      const plan = { id: a.id, hostname: a.hostname, mac: a.mac, status: a.status };
+      const b = { address: a.address, family: a.family, sources: [resSrc], src: resSrc, addr_id: a.id, plan };
+      if (resOk && !cfg.dhcp && !resIn.has(`${a.family}:${a.skey}`) && inServed(a)) {
+        add({ ...b, type: 'res_plan_only', key: `res_plan_only|${a.address}|${a.mac}`, seen: { mac: '', hostname: '', last_seen: '', src: {} } });
+      }
+      const now = nowAt.get(hex(a.mac));
+      if (now && now.address !== a.address && now.family === a.family) {
+        const segA = segAt(row.space_id, a.family, a.skey);
+        const segN = segAt(row.space_id, now.family, now.skey);
+        if (segA && segN && segA.id === segN.id) {
+          add({ ...b, type: 'res_unused', key: `res_unused|${a.address}|${now.address}`, sources: [now.source], src: now.source, seen: { mac: now.mac, hostname: now.hostname, last_seen: now.last_seen, moved_to: now.address, src: {} } });
+        }
+      }
+    }
+  }
+
+  // Feste IPs in UniFi ↔ Reservierungen im Plan (nur in UniFi-Netzen mit eigenem DHCP)
+  function fixedIpChecks(row, add, { extraOf }) {
+    const hex = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+    const uniNets = db.prepare('SELECT * FROM observed_nets WHERE integration_id = ? AND family = 4').all(row.id);
+    const netOf = address => uniNets.find(n => inNet(n, address));
+    // feste IP je MAC laut UniFi (aus „Feste IPs“ und den Clients)
+    const fixedOf = new Map();
+    for (const o of db.prepare('SELECT * FROM observations WHERE integration_id = ? AND family = 4').all(row.id)) {
+      const x = extraOf(o);
+      // je MAC die neueste Beobachtung (eine geänderte feste IP hinterlässt die alte Beobachtung bis zum Vergessen)
+      const prev = fixedOf.get(hex(o.mac));
+      if (prev && prev.last_seen >= o.last_seen) continue;
+      if (!x.fixed_ip && prev) fixedOf.delete(hex(o.mac));
+      if (x.fixed_ip && o.mac) fixedOf.set(hex(o.mac), { ip: x.fixed_ip, uid: x.uid, network_id: x.network_id, mac: o.mac, hostname: o.hostname, last_seen: o.last_seen, source: o.source });
+    }
+    const planRes = new Map();
+    for (const a of db.prepare("SELECT * FROM addresses WHERE space_id = ? AND family = 4 AND dhcp_res = 1 AND mac != ''").all(row.space_id)) {
+      planRes.set(hex(a.mac), a);
+      const net = netOf(a.address);
+      if (!net || !net.dhcp) continue; // nur Netze, in denen UniFi selbst DHCP macht
+      const f = fixedOf.get(hex(a.mac));
+      if (f?.ip === a.address) continue;
+      add({
+        type: 'uni_fixed', key: `uni_fixed|${a.address}|${a.mac}`, address: a.address, family: 4, sources: ['fixed'], src: 'fixed', addr_id: a.id,
+        plan: { id: a.id, hostname: a.hostname, mac: a.mac, status: a.status },
+        seen: { mac: a.mac, hostname: f?.hostname || '', fixed_ip: f?.ip || '', last_seen: f?.last_seen || '', src: {} },
+        push: { kind: 'fixed', mac: a.mac, uid: f?.uid || '', fixed_ip: a.address, network_id: net.ref || '', name: (a.device_id ? db.prepare('SELECT name FROM devices WHERE id = ?').get(a.device_id)?.name : a.hostname) || undefined }
+      });
+    }
+    for (const [h, f] of fixedOf) {
+      const res = planRes.get(h);
+      if (res) continue; // oben behandelt (gleich oder abweichend)
+      const pa = parseAddr(f.ip);
+      if (!pa) continue;
+      const addr = db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = 4 AND skey = ?').get(row.space_id, keyOf(pa.value));
+      add({
+        type: 'uni_fixed_extra', key: `uni_fixed_extra|${f.ip}|${f.mac}`, address: f.ip, family: 4, sources: [f.source], src: f.source, addr_id: addr?.id,
+        plan: addr ? { id: addr.id, hostname: addr.hostname, mac: addr.mac, status: addr.status } : null,
+        seen: { mac: f.mac, hostname: f.hostname, fixed: true, last_seen: f.last_seen, src: {} },
+        push: { kind: 'fixed', mac: f.mac, uid: f.uid, fixed_ip: '' }
+      });
+    }
   }
 
   // Gleiche MAC an mehreren Adressen desselben Netzes. Maßgeblich ist die Adresse, unter der das Gerät jetzt
@@ -668,7 +781,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   function applyFindings(id, keys, how = '') {
     const row = requireIntegration(id);
     const wanted = new Set(keys || []);
-    const list = findings(row.id).filter(f => wanted.has(f.key) && f.type !== 'no_net');
+    const list = findings(row.id).filter(f => wanted.has(f.key) && FINDINGS[f.type].plan !== false);
     if (!list.length) return { applied: 0 };
     const { requireAddress, applyAddress, requireNet, applyUpdate } = store.internal;
     let applied = 0;
@@ -696,6 +809,23 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
             else applyAddress(cur, { status: 'free', mac: '', hostname: '', __sync: true, __srcInt: row.id, __src: {} });
           } else if (f.type === 'net_vlan') {
             applyUpdate(requireNet(f.net_id), { vlan_id: f.seen.vlan, __sync: true, __srcInt: row.id, __src: { vlan_id: f.src } });
+          } else if (f.type === 'net_gw') {
+            applyUpdate(requireNet(f.net_id), { gateway: f.seen.gateway, __sync: true, __srcInt: row.id, __src: { gateway: f.src } });
+          } else if (f.type === 'res_sys_only' || f.type === 'uni_fixed_extra' || f.type === 'res_mac_diff') {
+            // Reservierung in den Plan: Adresse (anlegen), MAC und – wenn leer – Hostname, dann als reserviert markieren
+            let cur = f.addr_id ? requireAddress(f.addr_id) : null;
+            if (!cur) {
+              cur = store.createAddress({
+                space_id: row.space_id, address: f.address, hostname: f.seen.hostname, mac: f.seen.mac, status: 'used',
+                __origin: row.id, __srcInt: row.id, __src: { hostname: f.seen.hostname ? f.src : '', mac: f.src }
+              });
+            } else {
+              const body = { mac: f.seen.mac };
+              if (!cur.hostname && f.seen.hostname && !cur.device_id) body.hostname = f.seen.hostname;
+              if (cur.status === 'free') body.status = 'used';
+              applyAddress(cur, { ...body, __sync: true, __srcInt: row.id, __src: { mac: f.src, ...(body.hostname ? { hostname: f.src } : {}) } });
+            }
+            if (f.type !== 'res_mac_diff') db.prepare('UPDATE addresses SET dhcp_res = 1 WHERE id = ?').run(cur.id);
           } else {
             const cur = requireAddress(f.addr_id);
             const body = {
@@ -729,6 +859,78 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     return { ok: true };
   }
 
+  // Ausgewählte Befunde ins Zielsystem schreiben (UniFi: Name/Alias und feste IP aus dem Plan).
+  // Danach die betroffenen Quellen neu abrufen, damit der Befund verschwindet.
+  async function pushFindings(id, keys) {
+    const row = requireIntegration(id);
+    const p = providerOf(row.kind);
+    const cfg = configOf(row);
+    if (!p.WRITES || !cfg.write) fail(T('Schreiben ist für diese Integration nicht freigegeben (Einstellungen)'));
+    const wanted = new Set(keys || []);
+    const list = findings(row.id).filter(f => wanted.has(f.key) && f.push);
+    if (!list.length) return { pushed: 0, errors: [] };
+    const client = p.createClient(cfg, http);
+    let pushed = 0;
+    const errors = [];
+    const done = [];
+    for (const f of list) {
+      try {
+        const x = f.push;
+        if (x.kind === 'name') await client.setClient({ mac: x.mac, uid: x.uid, name: x.name });
+        else if (x.kind === 'fixed') await client.setClient({ mac: x.mac, uid: x.uid, fixed_ip: x.fixed_ip, network_id: x.network_id, createName: x.name });
+        pushed++;
+        done.push(`${f.address} ${x.kind === 'name' ? `„${x.name}“` : x.fixed_ip ? `feste IP ${x.fixed_ip}` : 'feste IP entfernt'}`);
+      } catch (err) {
+        errors.push(T('{0}: {1}', f.address, err.message));
+      }
+    }
+    store.note(`${row.name}: in ${p.NAME} geschrieben`, `${done.slice(0, 10).join(', ')}${done.length > 10 ? ' …' : ''}${errors.length ? ` – ${errors.length} Fehler` : ''}`);
+    await fetchNow(row.id, Object.keys(p.SOURCES).filter(k => p.SOURCES[k].type === 'addresses')).catch(() => {});
+    return { pushed, errors };
+  }
+
+  // Ergebnisse von „Netz anpingen“ / „Erreichbarkeit prüfen“: als Beobachtungen der Ping-Integration des Bereichs
+  // speichern (wird beim ersten Mal angelegt). Antwortende Adressen zeigen „in Benutzung“ – daraus werden Befunde.
+  // add = gefundene, noch nicht eingetragene Adressen gleich übernehmen
+  function recordProbe(spaceId, results, { add = false } = {}) {
+    const sp = db.prepare('SELECT id, is_template FROM spaces WHERE id = ?').get(Number(spaceId));
+    if (!sp || sp.is_template) return { recorded: 0, added: 0 };
+    let row = db.prepare("SELECT * FROM integrations WHERE kind = 'ping' AND space_id = ?").get(sp.id);
+    if (!row) {
+      const id = Number(db.prepare("INSERT INTO integrations (kind, name, space_id, config_enc, settings, enabled, created_at) VALUES ('ping', ?, ?, ?, ?, 1, ?)")
+        .run('Ping', sp.id, secrets.encrypt({}), JSON.stringify(settingsOf({}, null, 'ping')), nowIso()).lastInsertRowid);
+      row = requireIntegration(id);
+    }
+    const at = nowIso();
+    let n = 0;
+    db.exec('BEGIN');
+    try {
+      for (const r of results) {
+        if (!r.ping?.ok) continue;
+        const a = parseAddr(r.address);
+        if (!a) continue;
+        const host = String(r.dns || '').replace(/\.$/, '').split('.')[0].slice(0, 63);
+        upsertObs.run(row.id, 'ping', a.fam.v, r.address, keyOf(a.value), '', host, '', 0, '{}', at, at);
+        n++;
+      }
+      db.exec('COMMIT');
+    } catch (err) { db.exec('ROLLBACK'); throw err; }
+    const state = json(row.state, {});
+    state.sources = { ...(state.sources || {}), ping: { at, ok: true, count: n } };
+    state.lastRun = at;
+    db.prepare('UPDATE integrations SET state = ? WHERE id = ?').run(JSON.stringify(state), row.id);
+    let added = 0;
+    if (add) {
+      const keys = new Set(results.filter(r => r.ping?.ok).map(r => `new_address|${r.address}`));
+      const r = applyFindings(row.id, findings(row.id).filter(f => keys.has(f.key)).map(f => f.key), 'Netz anpingen');
+      added = r.applied;
+    } else {
+      const r = autoApply(row, rowSettings(row), new Set(['ping']));
+      if (r) added = r.applied;
+    }
+    return { recorded: n, added };
+  }
+
   // „Zuletzt gesehen“ je Adresse für die Adress-Tabelle
   function seen() {
     return db.prepare(`SELECT i.space_id, o.family, o.address, MAX(o.last_seen) AS last_seen, group_concat(DISTINCT o.source) AS sources,
@@ -745,7 +947,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     });
   }
 
-  const kinds = () => Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.NAME, description: p.DESCRIPTION, hint: p.HINT || '', fields: p.FIELDS, sources: p.SOURCES }));
+  const kinds = () => Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.NAME, description: p.DESCRIPTION, hint: p.HINT || '', fields: p.FIELDS, sources: p.SOURCES, hidden: !!p.HIDDEN, writes: p.WRITES || [] }));
 
   // ---------- Zeitpläne (Ping/DNS) ----------
 
@@ -844,7 +1046,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const settings = rowSettings(row);
       const state = json(row.state, {});
       const sources = Object.entries(settings.sources)
-        .filter(([k, v]) => v.every > 0 && due(state.sources?.[k]?.at, v.every)).map(([k]) => k);
+        .filter(([k, v]) => v.mode !== 'off' && v.every > 0 && due(state.sources?.[k]?.at, v.every)).map(([k]) => k);
       if (sources.length) await fetchNow(row.id, sources).catch(err => logger.error(`Netzplan-Integration ${row.name}:`, err.message));
     }
     for (const s of db.prepare('SELECT * FROM schedules WHERE enabled = 1').all()) {
@@ -885,7 +1087,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   }
 
   return {
-    kinds, list, create, update, remove, test, fetchNow, findings, applyFindings, ignore, seen, adoptSources, priorityView, setPriority,
+    kinds, list, create, update, remove, test, fetchNow, findings, applyFindings, pushFindings, recordProbe, ignore, seen, adoptSources,
     schedules, createSchedule, updateSchedule, removeSchedule, runSchedule, start
   };
 }

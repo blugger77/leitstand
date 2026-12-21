@@ -122,9 +122,9 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 
 ### Reachability and DNS
 
-- **Check** sends a ping and a reverse DNS query – **always from the Leitstand server**, not from your own PC.
+- **Check reachability** sends a ping and a DNS query (A and PTR) – **always from the Leitstand server**, not from your own PC.
 - The result is shown in the column **Ping** (online/offline with response time); the reverse check (PTR) is shown in the **DNS name** column – if the PTR does not match the name it shows “PTR ≠”. The **PTR** filter (with/without name) narrows the list accordingly.
-- **Scan network** pings all addresses of a network (up to /20) and can add the devices it finds.
+- **Ping network** pings all addresses of a network (up to /20). Responding addresses that are not in the plan or free there become **findings in reconciliation** (source “Ping”); optionally add them right away.
 
 ## Several rows at once
 
@@ -266,10 +266,6 @@ The ASN view helps with backbone planning: which AS lies behind which, who peers
 - The table shows the assigned networks per site and how many networks it applies to in total. At the top you see how many networks still have **no site**.
 - **PowerShell …** creates a script that creates or updates the subnets in AD (`New-/Set-ADReplicationSubnet`). Exported is the network where a site begins – AD itself picks the most specific subnet. The sites must already exist in AD.
 
-## Reconciliation: OPNsense, UniFi, DNS
-
-The network plan can look at an OPNsense firewall to see what is really going on in the network and compare it with the plan. The queries are made **by the Leitstand server**, not by the browser.
-
 ## Devices
 
 Top tab **Devices**. A device (e.g. "Benjamin's iPhone") has a **unique name** in the space, a type, an owner and one or more **MACs** (e.g. one per Wi-Fi). All addresses of the device carry its name as host name and therefore as DNS name – in any network.
@@ -281,101 +277,86 @@ Top tab **Devices**. A device (e.g. "Benjamin's iPhone") has a **unique name** i
 - **Phones:** set "Private Wi-Fi address" to **"Fixed"** for your own Wi-Fis, otherwise the MAC changes.
 - **Tenants:** devices belong to a space and therefore to its tenant. You only see devices, suggestions and clean-ups of spaces you may read, following the tenant selection at the top. Creating, assigning, detaching and the clean-up grace period (per space) need write access to the space. A MAC is only matched within the same space – never across tenants. Template spaces have no devices.
 
-### Goal and concept (rework in progress)
+## Reconciliation: OPNsense, UniFi, DNS, Ping
 
-The network plan is the **source of truth**. Integrations don't know better – they have three jobs:
+The network plan is **leading**. Integrations show what is really going on in the network and check whether the target systems match the plan. Queries run **from the Leitstand server**, not from the browser. The findings of each integration are grouped by task:
 
-| Job | What | Sources | Changes the plan? |
-|---|---|---|---|
-| **Discover** | find new networks and new devices | interfaces, UniFi networks, ARP/NDP, leases, UniFi clients, ping network | only as a suggestion (adopt / leave as is) |
-| **Enrich** | observations: which MAC on which IP, last seen, vendor | ARP/NDP, leases, UniFi clients | automatically – observation fields only, never names or status |
-| **Check (drift)** | does the target system match the plan? | OPNsense DHCP, UniFi names and fixed IPs, interfaces, DNS | shows differences – “write to target system” or “into the plan” with one click |
+| Task | Findings | Action |
+|---|---|---|
+| **Discover** | in use, not in the plan · network missing in the plan · seen, but no matching network | into the plan / leave as is |
+| **Enrich** | MAC/host name missing · free in the plan, but in use · device now has another IP · not seen for a long time | into the plan / leave as is |
+| **Check** | MAC/host name differs · network VLAN/gateway · different prefix · reservation only in the target system / missing there / different MAC · device does not use its reservation · name and fixed IP in UniFi | into the plan, write to the target system (UniFi) / leave as is |
 
-- **Precedence no longer matters:** names come only from the plan. For observations the **newest** wins (ARP from 2 minutes ago beats yesterday's lease).
-- **Device instead of one row per IP:** a device (e.g. “Benjamin's iPhone”) has a unique name and one or more MACs (e.g. one per Wi-Fi). Addresses belong to a device – per network **fixed** (reservation) or **dynamic** (any IP from the pool).
-- **iPhone/Android:** set “Private Wi-Fi address” to **“Fixed”** for your own Wi-Fis (iOS: Settings › Wi-Fi › (i)). “Rotating” makes a device unrecognisable for any tool.
-- **MAC moves:** if a MAC shows up on a new IP, the old *dynamic* address is freed after a grace period (default 24 hours); DNS follows. A *reservation* is never cleaned up – instead there is a finding “device does not use its reservation”.
-- **Dynamic DNS:** for dynamic devices Leitstand writes A and PTR to the current IP and removes the old record (not OPNsense/Kea – the plan stays the only source of truth).
-- **Check per system:** OPNsense DHCP (reservation ↔ static mapping), **UniFi** (client name and fixed IP ↔ plan – Leitstand may set names and fixed IPs there), interfaces (network missing, CIDR, VLAN, gateway), DNS (A/PTR) and observation (in use but free, different MAC, duplicate name).
-- **Naming:** “Scan network” becomes **“Ping network”** (ping sweep), “Check” becomes **“Check reachability”** – results become findings in the check instead of silently changing the plan.
-- **Mode per source:** *Off*, *Observe* (enrich + findings) or *Automatic* (also safe actions: clean up stale dynamic addresses, dynamic DNS).
+- **The newest observation wins:** if several sources report a value, the most recent counts (ARP from 2 minutes ago beats a lease from yesterday).
+- **Values entered by hand** are never replaced automatically – only on click. If a value comes from an older observation, the source column shows “older: …”, otherwise “by hand”.
+- **Leave as is** hides a finding (show it again with “Show “Leave as is””). Several at once via the checkboxes.
+- Every takeover – automatic ones too – is its own entry in the undo history and in the accounting log.
 
 ### Setup
 
-1. **Reconcile → Integrations → Connect OPNsense …**
-2. Enter URL, API key and API secret (OPNsense: System → Access → Users → API keys; read access to DHCP leases, diagnostics ARP/NDP and interfaces is enough). With a self-signed certificate tick “Do not verify certificate”.
-3. **Test connection** shows per source whether and how much is delivered.
-4. Choose the space to reconcile with, and set per source:
+1. **Reconciliation → Integrations → Connect OPNsense/UniFi/DNS …**
+2. Enter the credentials; **Test connection** shows per source whether and how much is delivered. Credentials are stored encrypted and never sent to the browser.
+3. Choose the space and set **mode** and **interval** per source:
+
+| Mode | What happens |
+|---|---|
+| **Off** | not queried |
+| **Observe** | reports findings, changes nothing |
+| **Automatic** | additionally takes over what is safe: new addresses and networks, missing MAC/host names, moved leases; existing values only if they come from an older observation |
+
+- **Interval:** manual only, every 30 seconds up to daily. The view refreshes itself as soon as something changed.
+- The target system is **never written automatically**, only on click.
+
+### OPNsense
 
 | Source | Content |
 | --- | --- |
 | DHCP leases | Dnsmasq, Kea or ISC – whatever runs on the firewall |
-| ARP table | IPv4 devices the firewall talked to |
-| NDP table | the same for IPv6 |
-| Interface networks | networks and VLAN tags of the firewall interfaces |
+| ARP table / NDP table | IPv4 or IPv6 devices the firewall talked to |
+| DHCP reservations | Kea reservations or Dnsmasq hosts – compared with the reservations in the plan |
+| Interface networks | networks, VLAN tags and gateways of the firewall interfaces |
 
-- **Interval:** manual only, every 30 seconds, every minute, every 2/5/15/30 minutes, hourly, every 6 hours or daily. The view refreshes by itself (checked every 3 seconds) as soon as something changed – not while you are editing.
-- **Differences:** “apply automatically” or “report only”.
-
-The secret is stored encrypted and never sent to the browser.
-
-- **Differences per source:** “report only”, “apply new” (new addresses, missing MACs/hostnames, missing networks) or **“new + overwrite”** – then existing values are changed automatically as well, without selecting and applying them yourself.
-- **Precedence per attribute** (hostname, MAC, status, VLAN): a chain like `Manual › DHCP › ARP › NDP`, reordered with the arrows. Left wins: if several sources deliver a value, the first one applies. If “Manual” is in front of a source, that source never overwrites what you entered; if the source is in front, it may. Example: `ARP › DHCP › Manual` for the MAC.
-- **Origin of values:** a small tag (**DHCP**, **ARP**, **NDP**, for networks **IF**) next to hostname, MAC and status shows that the value came from reconciliation. No tag = entered by hand. Editing a value yourself removes the tag.
-- **Assign origin:** values that were in the plan before this feature count as manual. The **Assign origin …** button in the reconcile view assigns all values that exactly match what the firewall currently reports to their source. Afterwards they follow changes of the source with “new + overwrite” – no need to delete entries. Differing values are overwritten once the source is ahead of “Manual” in the precedence. Entries the integration created itself are assigned automatically.
+The API user only needs read access. **Reservation missing in the target system** is only reported if the network plan does not manage Kea itself – otherwise DHCP › Open differences shows it.
 
 ### UniFi
 
-**Connect UniFi …**: address of the UniFi console (e.g. `https://192.168.1.1`) and an **API key** (UniFi OS → Settings → Control Plane → Integrations) – or a local user with read access (no two-factor). Empty site = `default`. Sources: **connected clients** (name/alias, hostname, MAC – shows “in use”), **fixed IPs** (known clients with a fixed IP, also offline) and **networks** (networks and VLANs from the UniFi settings).
+Address of the UniFi console (e.g. `https://192.168.1.1`) and **API key** (UniFi OS → Settings → Control Plane → Integrations) – or a local user (without two-factor). Empty site = `default`.
 
-**Filters** (for every integration): **Only take private addresses** ignores public IPs (e.g. devices in a WAN network/VLAN passing a UniFi switch); **Ignore these networks/interfaces** skips whole UniFi networks or OPNsense interfaces (names as in the “Seen” column).
+| Source | Content |
+| --- | --- |
+| Connected clients | devices in LAN/Wi-Fi with name (alias), host name and MAC – shows “in use” |
+| Fixed IPs | known clients with a fixed IP, even when offline |
+| Networks | networks, VLANs and whether UniFi does DHCP there |
+
+With **“Allow writing names and fixed IPs from the network plan to UniFi”** (needs administrator rights) the findings **Name in UniFi missing/different** and **Fixed IP in UniFi missing/different** get the button **Write to UniFi**: the name comes from the plan (for devices the device name), the fixed IP from the reservation in the plan – only in UniFi networks where UniFi does DHCP. **Fixed IP only in UniFi** can be taken into the plan as a reservation or removed in UniFi.
+
+**Filters** (for every integration): **Only take over private addresses** ignores public IPs; **Ignore these networks/interfaces** skips whole UniFi networks or OPNsense interfaces.
 
 ### DNS
 
-**Connect DNS …**: one or two DNS servers (IP, optionally with port). Every address **in the plan** is looked up via reverse lookup (PTR); the second server steps in if the first does not answer. Options: **strip the domain** (`nas.home.lan` → `nas`) and **capitalize** (`nas` → `Nas`). DNS only delivers hostnames – it never adds addresses or changes a status.
+One or two DNS servers (IP, optionally with port like `192.168.1.1:5353`). For every **registered** address of the space the name is looked up via reverse lookup (PTR). Options: **strip domain** and **capitalise first letter**. DNS only delivers host names – it creates no addresses and changes no status.
 
-### Precedence (Reconcile → Precedence)
+### Ping
 
-Per space and attribute (hostname, MAC, status, VLAN) a ranking across **all** integrations – reorder by dragging or ↑/↓, then **Save**. **Top wins**: if UniFi and OPNsense both deliver a hostname, the upper one applies. **“Manual” is the boundary**: sources above it may overwrite values entered by hand (with “new + overwrite”), sources below only fill empty fields. If a value belongs to an integration further up, one below does not report a difference.
+The network plan creates the **Ping** integration per space itself. It is not queried: its observations come from **Ping network** and **Check reachability** (also from schedules). If an address answers that is not in the plan or free there, it shows up here as a finding.
 
-### Differences
+### Dynamic DNS
 
-| Difference | Apply means |
-| --- | --- |
-| In use, not in the plan | add the address (DHCP or used) |
-| MAC / hostname missing in the plan | fill in the value |
-| MAC / hostname differs | take the firewall's value |
-| Free/reserved in the plan, but in use | set status to used or DHCP |
-| Not seen for a long time | mark as free |
-| Interface network missing in the plan | create the network (with VLAN and gateway) |
-| VLAN of the interface network differs | take the VLAN ID |
-| Seen, but no matching network | note only – create the network first |
-
-- “Apply automatically” only adds what is **new** (new addresses, missing MACs/hostnames, missing networks). Differing values and things not seen for a long time are **always only reported**.
-- Each difference: **Apply** or **Ignore** (ignored ones can be shown again). Several at once via the boxes.
-- Every applied change – also an automatic one – is its own entry in the undo history.
-- In the address table **Last seen** shows when and where (DHCP, ARP, ping) an address was last active. “auto” marks entries created by an integration.
+Devices with **“DNS follows the current IP”** get A/AAAA and PTR only for the address where they were last seen (per IP family). The other addresses of the device drop out of the DNS plan and are removed on push – for zones set to “automatic” right after the next fetch. Without any observation all addresses stay in DNS.
 
 ### Origin and removal
 
-Entries created by an integration remember that. As soon as you change such an entry yourself, it belongs to you.
-
-**Removing** an integration asks:
-
-- **Keep data** – everything stays in the plan.
-- **Clean up** – addresses and networks created by the integration that you have not changed are removed.
-
-Both can be undone.
+- Next to host name, MAC and status a small badge (**DHCP**, **ARP**, **NDP**, **UniFi**, **Ping**, for networks **IF**) shows that the value comes from reconciliation – tooltip with date. Without a badge the value was entered by hand; if you change a value yourself, it counts as by hand.
+- **Assign origin …** assigns values that match exactly what the sources currently report to their source – afterwards they follow its changes with “Automatic”.
+- **Removing** an integration asks: **keep data** or **clean up** (remove addresses and networks it created and you did not change). Both can be undone.
 
 ### Schedules
 
-**Reconcile → Schedules** (or right-click a network → “Check regularly …”):
+**Reconciliation → Schedules** (or right-click a network → “Check regularly …”):
 
-- **Check:** ping and reverse DNS for all registered addresses or selected networks.
-- **Scan:** ping all addresses of selected networks, optionally add what is found.
-- Interval from 15 minutes to weekly, run “Now” at any time.
-
-Schedules and integrations keep running on the server even when no browser is open.
+- **Check reachability:** ping and DNS for all registered addresses or selected networks.
+- **Ping networks:** ping all addresses of selected networks – found ones become findings (Ping) or are optionally added right away.
+- Interval from 15 minutes to weekly, run “Now” at any time. Keeps running on the server even when no browser is open.
 
 ## DHCP
 
@@ -448,7 +429,7 @@ Two DNS servers of your own (BIND9, each in an LXC container on Proxmox), fully 
 - **Name:** hostname + domain, e.g. `nas` → `nas.my.home`. Capitals, umlauts and spaces are adjusted (“Mein PC” → `mein-pc`). A hostname with a trailing dot is already complete.
 - **Additional names** (edit address or column “Additional names”): become CNAMEs pointing to the address's name, e.g. `portainer, kestra` on docker1.
 - The **DNS name** column shows the state: ✓ in DNS like this, ○ (brown ring) not pushed yet – push in reconciliation, ✓ dimmed: in DNS, only the TTL differs, ! error (see check), – no zone or status “Free” (free addresses get no DNS record), ? not compared yet. If only one part is missing (e.g. the PTR), the hint says so. The column header shows the legend too. You can also push right here: **↑** in the row (appears on hover) or **Push DNS** for selected addresses – this writes A/AAAA, PTR and additional names of these addresses. If an address no longer gets a record (status “Free”, host name removed) but one is still in DNS, the column shows **! still in DNS** – **✕** removes it (also via “Push DNS” for selected ones). **Push on demand or automatically** is set in reconciliation for all zones; per zone (open the zone) you can deviate: “like server”, “on demand” or “automatic”. **+N** next to the name: that many other names point to this address – additional names (CNAME), free records (CNAME to the name or A/AAAA with the IP) and records that exist only on the server; the hint lists them. After “Check”, a note like `→ 192.168.5.2` shows when the name resolves to another IP via the chosen DNS server (e.g. because of a wildcard record).
-- **Name resolution** (settings or DNS › Overview): which DNS server “Check” and “Scan network” use – container DNS, own ns1/ns2 or entered IPs (also `IP:port`).
+- **Name resolution** (settings or DNS › Overview): which DNS server “Check reachability” and “Ping network” use – container DNS, own ns1/ns2 or entered IPs (also `IP:port`).
 - Every address with a hostname gets an **A/AAAA** record and – if the reverse zone exists – a **PTR**. The **DNS name** column in the address table shows the name as it is in DNS; the **DNS domain** column in the network table (can be shown) the domain per network.
 
 ### Queries and filter (like Pi-hole)

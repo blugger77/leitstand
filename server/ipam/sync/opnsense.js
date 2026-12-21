@@ -1,6 +1,6 @@
 // OPNsense als Datenquelle für den Netzplan (nur lesend).
 // Benötigt einen API-Schlüssel (System → Zugang → Benutzer → API-Schlüssel) mit Leserechten auf
-// DHCP-Leases (Dnsmasq, Kea oder ISC), Diagnose: ARP/NDP und Interfaces.
+// DHCP-Leases und -Reservierungen (Dnsmasq, Kea oder ISC), Diagnose: ARP/NDP und Interfaces.
 import { parseAddr, maskOf, fmt } from '../../../public/ipcore.js';
 
 // Je Quelle: type addresses|nets, attrs = Attribute, die sie liefert, usage = zeigt „in Benutzung“,
@@ -11,6 +11,7 @@ export const SOURCES = {
   leases: { name: 'DHCP', label: 'DHCP-Leases', help: 'Dnsmasq, Kea oder ISC – je nachdem, was auf der Firewall läuft', short: 'DHCP', type: 'addresses', attrs: ['hostname', 'mac', 'status'], usage: true, dhcp: true, defaults: { every: 15, mode: 'auto' } },
   arp: { name: 'ARP', label: 'ARP-Tabelle', help: 'IPv4-Geräte, mit denen die Firewall zuletzt gesprochen hat', short: 'ARP', type: 'addresses', attrs: ['hostname', 'mac', 'status'], usage: true, defaults: { every: 15, mode: 'manual' } },
   ndp: { name: 'NDP', label: 'NDP-Tabelle', help: 'dasselbe für IPv6', short: 'NDP', type: 'addresses', attrs: ['hostname', 'mac', 'status'], usage: true, defaults: { every: 60, mode: 'manual' } },
+  reservations: { name: 'Reservierungen', label: 'DHCP-Reservierungen', help: 'Feste Zuordnungen MAC → IP (Kea-Reservierungen oder Dnsmasq-Hosts) – zum Vergleich mit den Reservierungen im Plan', short: 'RES', type: 'addresses', attrs: ['hostname', 'mac'], reservation: true, defaults: { every: 60, mode: 'observe' } },
   interfaces: { name: 'Interfaces', label: 'Interface-Netze', help: 'Netze und VLANs der Firewall-Interfaces', short: 'IF', type: 'nets', attrs: ['vlan'], defaults: { every: 1440, mode: 'manual' } }
 };
 
@@ -23,7 +24,7 @@ export const FIELDS = [
   { key: 'dhcpAuto', label: 'DHCP-Änderungen sofort übertragen (ohne Vorschau, wenige Sekunden nach jeder Änderung im Netzplan)', type: 'checkbox' }
 ];
 
-export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll.';
+export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases und -Reservierungen, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll.';
 
 const pick = (row, ...keys) => {
   for (const k of keys) if (row?.[k] !== undefined && row[k] !== null && row[k] !== '') return row[k];
@@ -124,6 +125,31 @@ export function createClient(cfg, { requestJson }) {
     async ndp() {
       const rows = await first([() => search('/api/diagnostics/interface/search_ndp'), async () => rowsOf(await get('/api/diagnostics/interface/getNdp'))]);
       return { items: rows.map(r => entry(String(pick(r, 'ip', 'address')).split('%')[0], r, 'ndp')).filter(e => e && !/^fe80:/i.test(e.address)) };
+    },
+
+    // Feste Zuordnungen: Kea-Reservierungen (v4) und Dnsmasq-Hosts – was antwortet, zählt
+    async reservations() {
+      const out = [];
+      const used = [];
+      let denied = null;
+      const tries = [
+        ['Kea', '/api/kea/dhcpv4/search_reservation', r => [[pick(r, 'ip_address', 'ipaddr'), r]]],
+        ['Dnsmasq', '/api/dnsmasq/settings/search_host', r => String(pick(r, 'ip', 'address')).split(/[,\s]+/).filter(Boolean).map(ip => [ip, { ...r, hostname: pick(r, 'host', 'hostname'), mac: pick(r, 'hwaddr', 'mac') }])]
+      ];
+      for (const [name, path, ips] of tries) {
+        try {
+          const rows = await search(path);
+          if (rows.length) used.push(`${name} (${rows.length})`);
+          for (const r of rows) for (const [ip, row] of ips(r)) {
+            const e = entry(ip, { ...row, mac: row.mac || row.hw_address }, 'reservations');
+            if (e && e.mac) out.push({ ...e, fixed: true });
+          }
+        } catch (err) {
+          if (/Zugriff verweigert/.test(err.message)) denied = err;
+        }
+      }
+      if (!out.length && denied) throw denied;
+      return { items: out, note: used.length ? used.join(', ') : 'keine Reservierungen gefunden' };
     },
 
     // Netze der Interfaces (ohne Link-Local, Host-Routen und Loopback)

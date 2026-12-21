@@ -1,7 +1,8 @@
-// UniFi Network als Datenquelle für den Netzplan (nur lesend).
+// UniFi Network als Datenquelle für den Netzplan – und auf Wunsch als Ziel: Namen (Alias) und feste IPs der Clients
+// lassen sich aus dem Netzplan nach UniFi schreiben (der Netzplan ist führend).
 // UniFi OS (Cloud Gateway, UDM, Cloud Key, UniFi OS Server) oder klassischer Network-Controller.
 // Anmeldung entweder mit API-Key (UniFi OS: Einstellungen → Control Plane → Integrationen) oder mit einem
-// lokalen Benutzer mit Leserechten.
+// lokalen Benutzer (Leserechte; zum Schreiben Administrator-Rechte für die Site).
 import { parseAddr, maskOf, fmt } from '../../../public/ipcore.js';
 
 export const NAME = 'UniFi';
@@ -18,10 +19,13 @@ export const FIELDS = [
   { key: 'username', label: 'Benutzer (wenn kein API-Key)' },
   { key: 'password', label: 'Passwort', secret: true },
   { key: 'site', label: 'Site (leer = default)', placeholder: 'default' },
-  { key: 'insecure', label: 'Zertifikat nicht prüfen (selbst signiert)', type: 'checkbox' }
+  { key: 'insecure', label: 'Zertifikat nicht prüfen (selbst signiert)', type: 'checkbox' },
+  { key: 'write', label: 'Namen und feste IPs aus dem Netzplan in UniFi schreiben dürfen (nur auf Klick im Abgleich; braucht Schreibrechte)', type: 'checkbox' }
 ];
 
-export const HINT = 'Leserechte genügen. API-Key: UniFi OS → Einstellungen → Control Plane → Integrationen. Alternativ ein lokaler Benutzer (keine Zwei-Faktor-Anmeldung, kein UI-Konto).';
+export const HINT = 'Zum Lesen genügen Leserechte; zum Schreiben von Namen und festen IPs braucht der Benutzer bzw. API-Key Administrator-Rechte. API-Key: UniFi OS → Einstellungen → Control Plane → Integrationen. Alternativ ein lokaler Benutzer (keine Zwei-Faktor-Anmeldung, kein UI-Konto).';
+// Kann in das Zielsystem schreiben (wenn in den Einstellungen erlaubt)
+export const WRITES = ['name', 'fixed'];
 
 export function validate(cfg) {
   if (!cfg.apikey && !(cfg.username && cfg.password)) return 'API-Key oder Benutzer und Passwort angeben';
@@ -72,14 +76,19 @@ export function createClient(cfg, { request }) {
     throw new Error(`Anmeldung fehlgeschlagen (HTTP ${os.status}/${classic.status}) – Adresse und Port prüfen`);
   }
 
-  async function get(path) {
+  async function call(path, method = 'GET', body = undefined) {
     session ||= await login();
-    const res = await request(`${base}${session.prefix}/api/s/${site}${path}`, { headers: session.headers, insecure, timeout: 20000, maxBytes: 30_000_000 });
-    if (res.status === 401 || res.status === 403) throw new Error('Zugriff verweigert – Zugangsdaten prüfen');
-    if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
+    const res = await request(`${base}${session.prefix}/api/s/${site}${path}`, { method, body, headers: session.headers, insecure, timeout: 20000, maxBytes: 30_000_000 });
+    if (res.status === 401 || res.status === 403) throw new Error(method === 'GET' ? 'Zugriff verweigert – Zugangsdaten prüfen' : 'Schreiben verweigert – Benutzer bzw. API-Key braucht Administrator-Rechte');
+    if (res.status >= 400) {
+      let msg = '';
+      try { msg = res.json()?.meta?.msg || ''; } catch { /* egal */ }
+      throw new Error(`HTTP ${res.status}${msg ? ` (${msg})` : ''}`);
+    }
     const j = res.json();
     return Array.isArray(j?.data) ? j.data : [];
   }
+  const get = path => call(path);
 
   const entry = (ip, row, source, fixed) => {
     const a = parseAddr(String(ip || '').trim());
@@ -90,7 +99,9 @@ export function createClient(cfg, { request }) {
       // Alias aus UniFi („Name“) vor dem gemeldeten Hostnamen
       hostname: clean(row.name || row.hostname),
       iface: String(row.network || row.essid || row.last_connection_network_name || '').slice(0, 60),
-      fixed
+      fixed,
+      // für den Abgleich in Gegenrichtung: Alias, Client-Datensatz, feste IP
+      extra: { alias: clean(row.name), uid: row.user_id || row._id || '', network_id: row.network_id || '', fixed_ip: row.use_fixedip ? String(row.fixed_ip || '') : '' }
     };
   };
 
@@ -131,12 +142,41 @@ export function createClient(cfg, { request }) {
           const vlan = r.vlan_enabled !== false && Number(r.vlan) >= 1 && Number(r.vlan) <= 4094 ? Number(r.vlan) : null;
           out.push({
             network: fmt(a.fam, a.value & maskOf(a.fam, bits)), prefix: bits, family: a.fam.v,
-            gateway: fmt(a.fam, a.value), iface: String(r.name || '').slice(0, 60), vlan
+            gateway: fmt(a.fam, a.value), iface: String(r.name || '').slice(0, 60), vlan,
+            dhcp: a.fam.v === 4 ? !!r.dhcpd_enabled : false, ref: String(r._id || '')
           });
         }
       }
       const note = [`${out.length} mit Subnetz`, vlanOnly.length ? `${vlanOnly.length} nur VLAN ohne Subnetz (übersprungen): ${vlanOnly.slice(0, 8).join(', ')}${vlanOnly.length > 8 ? ' …' : ''}` : ''].filter(Boolean).join(' · ');
       return { items: out, note };
+    },
+
+    // Client in UniFi setzen: Name (Alias) und/oder feste IP. Ohne Client-Datensatz wird er über die MAC angelegt.
+    // createName: Name nur für einen neu angelegten Client (beim Setzen einer festen IP)
+    async setClient({ mac, uid = '', name, fixed_ip, network_id, createName }) {
+      const m = macOf(mac);
+      if (!m) throw new Error('MAC fehlt');
+      let id = uid;
+      if (!id) {
+        const found = await get(`/stat/user/${m}`).catch(() => []);
+        id = found[0]?._id || '';
+      }
+      if (!id) {
+        const newName = name !== undefined ? name : createName;
+        await call('/group/user', 'POST', { objects: [{ data: { mac: m, ...(newName ? { name: newName } : {}) } }] });
+        const found = await get(`/stat/user/${m}`);
+        id = found[0]?._id || '';
+        if (!id) throw new Error('Client konnte nicht angelegt werden');
+        if (fixed_ip === undefined) return { id };
+      }
+      const body = {};
+      if (name !== undefined) body.name = name;
+      if (fixed_ip !== undefined) {
+        if (fixed_ip) Object.assign(body, { use_fixedip: true, fixed_ip, ...(network_id ? { network_id } : {}) });
+        else Object.assign(body, { use_fixedip: false });
+      }
+      await call(`/rest/user/${id}`, 'PUT', body);
+      return { id };
     }
   };
 }

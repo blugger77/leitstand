@@ -52,6 +52,9 @@ async function pool(items, worker) {
 // resolvers(): DNS-Server für die Rückwärtsauflösung (leer = die des Leitstand-Containers)
 export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = () => () => null) {
   const { fail, requireNet, famOf, bigOf } = store.internal;
+  // Ergebnisse gehen als Beobachtungen in den Abgleich (Ping-Integration des Bereichs) – dort entstehen die Befunde
+  let probeSink = () => ({ added: 0 });
+  const setProbeSink = fn => { probeSink = fn; };
 
   async function probe(addresses, v6, what) {
     const servers = what.dns ? resolvers() : [];
@@ -84,8 +87,9 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
       const subset = rows.filter(r => r.family === fam);
       if (!subset.length) continue;
       const res = await probe(subset.map(r => r.address), fam === 6, what);
-      subset.forEach((r, i) => { saveResult(r.id, res[i], at); results.push(res[i]); });
+      subset.forEach((r, i) => { saveResult(r.id, res[i], at); results.push({ ...res[i], space_id: r.space_id }); });
     }
+    if (what.ping) for (const sp of new Set(results.map(r => r.space_id))) probeSink(sp, results.filter(r => r.space_id === sp));
     // Vorwärts: löst der Name der Adresse (Hostname + Domain) auf genau diese IP auf?
     if (what.dns) await forwardRows(rows);
     return summary(results, 0);
@@ -118,7 +122,8 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
     return rows.length;
   }
 
-  // Ganzes Netz abtasten (auch nicht eingetragene Adressen); gefundene optional eintragen
+  // Ganzes Netz anpingen (auch nicht eingetragene Adressen). Gefundene werden zu Befunden im Abgleich;
+  // add = gleich in den Plan übernehmen
   async function scan(netId, body) {
     const net = requireNet(netId);
     const fam = famOf(net);
@@ -135,21 +140,7 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
     const existing = new Map(db.prepare('SELECT * FROM addresses WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ?')
       .all(net.space_id, net.family, net.skey, net.ekey).map(r => [r.address, r]));
     const found = results.filter(r => r.ping?.ok || r.dns);
-    let added = 0;
-    if (body.add) {
-      const fresh = found.filter(r => !existing.has(r.address));
-      if (fresh.length) {
-        journal.run(null, () => {
-          const ins = db.prepare('INSERT INTO addresses (space_id, family, address, skey, hostname, description, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-          for (const r of fresh) {
-            const v = parseAddr(r.address).value;
-            ins.run(net.space_id, fam.v, r.address, keyOf(v), r.dns || '', 'gefunden beim Netz-Scan', 'used', at);
-            added++;
-          }
-          store.note('Netz-Scan', `${net.network}/${net.prefix}: ${added} Adressen eingetragen`);
-        });
-      }
-    }
+    const { added = 0 } = probeSink(net.space_id, results, { add: !!body.add }) || {};
     // Ergebnisse bei allen (jetzt) eingetragenen Adressen speichern
     for (const r of results) {
       const row = db.prepare('SELECT id FROM addresses WHERE space_id = ? AND family = ? AND skey = ?').get(net.space_id, fam.v, keyOf(parseAddr(r.address).value));
@@ -167,5 +158,5 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
     };
   }
 
-  return { check, scan, recheckForward };
+  return { check, scan, recheckForward, setProbeSink };
 }
