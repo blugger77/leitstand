@@ -904,6 +904,23 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     return { applied: chosen.length, open: after?.open ?? null, errors };
   }
 
+  // Einträge bestimmter Adressen übertragen (A/AAAA, PTR, weitere Namen) – aus der Adress-Tabelle heraus
+  async function pushAddresses(ids) {
+    const want = new Set((ids || []).map(Number).filter(Boolean));
+    if (!want.size) fail(T('Keine Adressen angegeben'));
+    let applied = 0;
+    const errors = [];
+    for (const sv of primaries()) {
+      const d = await computeDiff(sv);
+      const keys = d.ops.filter(o => (o.op === 'create' || o.op === 'ttl') && o.src?.kind === 'addr' && want.has(o.src.id)).map(o => o.key);
+      if (!keys.length) continue;
+      const r = await push(sv.id, keys);
+      applied += r.applied;
+      errors.push(...(r.errors || []));
+    }
+    return { applied, errors };
+  }
+
   function ignore(serverId, keys, on = true) {
     const sv = requirePrimary(serverId);
     const recs = (keys || []).map(k => k.replace(/^rem\t/, ''));
@@ -1549,7 +1566,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   return {
     list, dump, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
     createZone, createZones, updateZone, zoneUsage, removeZone, createRecord, updateRecord, removeRecords,
-    planView, diff, push, ignore, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
+    planView, diff, push, pushAddresses, ignore, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
     updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats,
     serverOf: id => rowOf(id), zoneOf: id => zoneRow(id), recordOf: id => recRow(id)
   };

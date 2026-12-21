@@ -342,7 +342,7 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', t('Netze')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+  const MODES = [['nets', 'IPAM'], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
@@ -1233,6 +1233,14 @@ function createView(host, opts) {
     const d = dnsDomainOf(a);
     return { ...dnsFqdn(a.hostname, d.domain, model.dnsZones || []), d };
   }
+  const resCanWriteNow = () => !model.access || model.access.superuser || model.access.global === 'rw';
+  async function pushDnsFor(ids) {
+    try {
+      const r = await api('POST', `${API}/dns/push-addresses`, { ids });
+      toast(r.errors?.length ? t('{0} übertragen, Fehler: {1}', r.applied, r.errors.join('; ')) : t('DNS: {0} Einträge übertragen', r.applied), r.errors?.length ? 'error' : undefined);
+    } catch (err) { toast(err.message, 'error'); }
+    await reload();
+  }
   function dnsCellName(a) {
     if (!a.hostname) return h('td', { class: 'muted' }, '–');
     const r = dnsNameOf(a);
@@ -1248,7 +1256,7 @@ function createView(host, opts) {
       plan: ['○', t('geplant – noch kein DNS-Server im Leitstand verbunden (Netzplan › DNS › Einrichtung)')],
       ok: ['✓', t('steht so im DNS')],
       ttl: ['✓', t('steht im DNS, nur die TTL weicht ab – Netzplan › DNS › Abgleich')],
-      pending: ['○', t('noch nicht übertragen – Netzplan › DNS › Abgleich')],
+      pending: ['○', t('noch nicht übertragen – ↑ in der Zeile, „DNS übertragen“ bei markierten Adressen oder Netzplan › DNS › Abgleich')],
       error: ['!', t('wird nicht übertragen: Fehler – siehe Netzplan › DNS › Prüfung')],
       nozone: ['–', t('keine passende Zone – Netzplan › DNS › Zonen')],
       unknown: ['?', t('noch nicht mit dem DNS-Server verglichen')]
@@ -1278,7 +1286,9 @@ function createView(host, opts) {
     return h('td', { class: `mono small dns-name-cell ${st}`, title },
       h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), allNames.length ? h('span', { class: `chip tiny${pointing.some(p => p.from === 'server') ? ' dns-srv-names' : ''}`, title: `${t('Zeigen auch hierher')}\n${allNames.join('\n')}` }, `+${allNames.length}`) : null,
       fwd && (fwdBad || !fwd.length) ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, fwd.length ? `→ ${fwd[0]}` : t('nicht auflösbar')) : null,
-      fwdErr ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, t('Prüfung ?')) : null);
+      fwdErr ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, t('Prüfung ?')) : null,
+      ['pending', 'ttl'].includes(st) && resCanWriteNow() ? h('button', { class: 'dns-push-one', title: t('Jetzt zum DNS-Server übertragen (A/AAAA, PTR, weitere Namen)'),
+        onclick: async e => { e.stopPropagation(); e.currentTarget.disabled = true; await pushDnsFor([a.id]); } }, '↑') : null);
   }
   function dnsDomCell(n) {
     const td = editCell(n, 'dns_domain', 'nets');
@@ -2093,6 +2103,12 @@ function createView(host, opts) {
     const checkBtn = kind === 'addresses'
       ? h('button', { class: 'btn small-btn', title: t('Markierte Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – ändert keine Werte'), onclick: () => checkDialog(null, chosen.map(a => a.id)) }, t('Prüfen'))
       : null;
+    // DNS-Einträge (A/AAAA, PTR, weitere Namen) der markierten Adressen gleich übertragen
+    const dnsOpenOf = a => ['pending', 'ttl'].includes(String(model.dnsState?.states?.[a.id] || '').split('|')[0]);
+    const dnsBtn = kind === 'addresses' && resCanWriteNow() && chosen.some(dnsOpenOf)
+      ? h('button', { class: 'btn small-btn', title: t('A/AAAA, PTR und weitere Namen der markierten Adressen jetzt zum DNS-Server übertragen'),
+        onclick: () => pushDnsFor(chosen.filter(dnsOpenOf).map(a => a.id)) }, t('DNS übertragen ({0})', chosen.filter(dnsOpenOf).length))
+      : null;
     const resBtn = kind === 'addresses' && chosen.some(a => scopeOfAddr(a))
       ? h('button', { class: 'btn small-btn', title: t('Markierte als DHCP-Reservierung eintragen (nur mit MAC, in Netzen mit Scope)'), onclick: () => reserveAddrs(chosen) }, t('Reservieren …'))
       : null;
@@ -2117,6 +2133,7 @@ function createView(host, opts) {
       h('button', { class: 'btn small-btn primary', onclick: apply }, t('Übernehmen')),
       mergeBtn,
       checkBtn,
+      dnsBtn,
       resBtn,
       delBtn,
       h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { picked.clear(); repaint(); } }, svgIcon('close')));

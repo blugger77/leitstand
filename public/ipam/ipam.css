@@ -1509,3 +1509,6 @@ input.dns-num { width: 80px; flex: none; }
 .ipam-tabbar select { width: auto; }
 .dns-st-mark.ttl { color: color-mix(in srgb, var(--a-used) 60%, #c9b07e); }
 .dns-offscreen { position: absolute; left: -10000px; top: 0; width: 100%; visibility: hidden; pointer-events: none; }
+.dns-push-one { margin-left: 6px; padding: 0 6px; height: 18px; line-height: 16px; font-size: 11px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+tr:hover .dns-push-one, .dns-push-one:focus-visible { opacity: 1; }
+.dns-push-one:hover { color: var(--text); border-color: var(--accent); }

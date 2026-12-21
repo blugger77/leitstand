@@ -10,7 +10,7 @@ Die Ansichten:
 
 | Ansicht | Wofür |
 | --- | --- |
-| **Netze** | Baum aller Netze links, Details und Tabellen rechts – hier passiert das meiste |
+| **IPAM** | Baum aller Netze links, Details und Tabellen rechts – hier passiert das meiste |
 | **DHCP** | Scopes, Pools, Reservierungen, Auslastung und Abgleich mit Kea |
 | **DNS** | Eigene BIND-Server (ns1/ns2): Einrichtung, Zonen, Einträge, Prüfung, Abgleich, Statistik, Sicherung |
 | **Standorte** | Standorte mit Adresse/Kontakt; bündeln VLAN-Gruppe, ASN und AD-Site |
@@ -354,7 +354,7 @@ Zeitpläne und Integrationen laufen auf dem Server weiter, auch wenn kein Browse
 
 ## DHCP
 
-Ansicht **DHCP** (oben neben „Netze“). Der Netzplan ist führend: Scopes und Reservierungen werden hier gepflegt und auf Knopfdruck zum DHCP-Server übertragen – nie automatisch, immer mit Vorschau. Netze ohne Scope sehen aus wie bisher.
+Ansicht **DHCP** (oben neben „IPAM“). Der Netzplan ist führend: Scopes und Reservierungen werden hier gepflegt und auf Knopfdruck zum DHCP-Server übertragen – nie automatisch, immer mit Vorschau. Netze ohne Scope sehen aus wie bisher.
 
 ### Scope anlegen
 
@@ -422,7 +422,7 @@ Zwei eigene DNS-Server (BIND9 in je einem LXC-Container auf Proxmox), die der Ne
 - **Vererbung:** Bereich → Netz (gilt auch für alle Unternetze) → Adresse; die genaueste Angabe gewinnt. Am Bereich z. B. `my.home`, am Netz 192.168.13.0/24 `k8s.my.home`, an einer Adresse eine ganz andere Domain. `-` heißt: ab hier keine DNS-Einträge.
 - **Name:** Hostname + Domain, z. B. `nas` → `nas.my.home`. Großbuchstaben, Umlaute und Leerzeichen werden angepasst („Mein PC“ → `mein-pc`). Ein Hostname mit Punkt am Ende ist schon vollständig.
 - **Weitere Namen** (Adresse bearbeiten oder Spalte „Weitere Namen“): werden zu CNAMEs auf den Namen der Adresse, z. B. `portainer, kestra` an docker1.
-- Spalte **DNS-Name** zeigt den Zustand: ✓ steht so im DNS, ○ (brauner Ring) noch nicht übertragen – übertragen im Abgleich, ✓ gedämpft: steht im DNS, nur die TTL weicht ab, ! Fehler (siehe Prüfung), – keine Zone, ? noch nicht verglichen. Fehlt nur ein Teil (z. B. der PTR), steht das im Hinweis. Die Legende zeigt auch der Spaltenkopf. **+N** neben dem Namen: so viele weitere Namen zeigen auf diese Adresse – weitere Namen (CNAME), freie Einträge (CNAME auf den Namen oder A/AAAA mit der IP) und Einträge, die nur auf dem Server stehen; die Liste steht im Hinweis. Nach „Prüfen“ zeigt ein Hinweis wie `→ 192.168.5.2`, wenn der Name über den gewählten DNS-Server auf eine andere IP auflöst (z. B. durch einen Wildcard-Eintrag).
+- Spalte **DNS-Name** zeigt den Zustand: ✓ steht so im DNS, ○ (brauner Ring) noch nicht übertragen – übertragen im Abgleich, ✓ gedämpft: steht im DNS, nur die TTL weicht ab, ! Fehler (siehe Prüfung), – keine Zone, ? noch nicht verglichen. Fehlt nur ein Teil (z. B. der PTR), steht das im Hinweis. Die Legende zeigt auch der Spaltenkopf. Übertragen geht auch direkt hier: **↑** in der Zeile (erscheint beim Darüberfahren) oder **DNS übertragen** bei markierten Adressen – das schreibt A/AAAA, PTR und weitere Namen dieser Adressen. **+N** neben dem Namen: so viele weitere Namen zeigen auf diese Adresse – weitere Namen (CNAME), freie Einträge (CNAME auf den Namen oder A/AAAA mit der IP) und Einträge, die nur auf dem Server stehen; die Liste steht im Hinweis. Nach „Prüfen“ zeigt ein Hinweis wie `→ 192.168.5.2`, wenn der Name über den gewählten DNS-Server auf eine andere IP auflöst (z. B. durch einen Wildcard-Eintrag).
 - **Namensauflösung** (Einstellungen oder DNS › Übersicht): gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ auflösen – Container-DNS, eigene ns1/ns2 oder eingetragene IPs (auch `IP:Port`).
 - Aus jeder Adresse mit Hostname entsteht ein **A/AAAA**-Eintrag und – wenn es die Reverse-Zone gibt – ein **PTR**. Spalte **DNS-Name** in der Adress-Tabelle zeigt den Namen, wie er im DNS steht; Spalte **DNS-Domain** in der Netz-Tabelle (einblendbar) die Domain je Netz.
 

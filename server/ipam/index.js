@@ -391,6 +391,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/dns/servers/:id/suggest', read(req => { dnsRead(req); return dns.suggest(req.params.id); }));
   router.get('/dns/servers/:id/diff', slow(req => { dnsRead(req); return dns.diff(req.params.id, req.query.zone || null); }));
   router.post('/dns/servers/:id/push', slow(req => { dnsWrite(req); return dns.push(req.params.id, body(req).keys); }));
+  router.post('/dns/push-addresses', slow(req => { dnsWrite(req); return dns.pushAddresses(body(req).ids); }));
   router.post('/dns/servers/:id/ignore', read(req => { dnsWrite(req); return dns.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
   router.post('/dns/servers/:id/pull', slow(req => { dnsWrite(req); return dns.pull(req.params.id, body(req).keys, inJournal(req, null)); }));
   router.post('/dns/servers/:id/zones', slow(req => { dnsWrite(req); return Array.isArray(body(req).names) ? dns.createZones(req.params.id, body(req).names) : dns.createZone(req.params.id, body(req)); }));

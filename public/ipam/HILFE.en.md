@@ -10,7 +10,7 @@ The views:
 
 | View | Purpose |
 | --- | --- |
-| **Networks** | Tree of all networks on the left, details and tables on the right – most work happens here |
+| **IPAM** | Tree of all networks on the left, details and tables on the right – most work happens here |
 | **DHCP** | Scopes, pools, reservations, utilisation and comparison with Kea |
 | **DNS** | Your own BIND servers (ns1/ns2): setup, zones, records, check, reconciliation, statistics, backup |
 | **Locations** | Locations with address/contact; they bundle VLAN group, ASN and AD site |
@@ -349,7 +349,7 @@ Schedules and integrations keep running on the server even when no browser is op
 
 ## DHCP
 
-View **DHCP** (top, next to “Networks”). The network plan is the source of truth: scopes and reservations are maintained here and pushed to the DHCP server on demand – never automatically, always with a preview. Networks without a scope look as before.
+View **DHCP** (top, next to “IPAM”). The network plan is the source of truth: scopes and reservations are maintained here and pushed to the DHCP server on demand – never automatically, always with a preview. Networks without a scope look as before.
 
 ### Create a scope
 
@@ -417,7 +417,7 @@ Two DNS servers of your own (BIND9, each in an LXC container on Proxmox), fully 
 - **Inheritance:** space → network (also applies to all subnets) → address; the most specific entry wins. E.g. `my.home` on the space, `k8s.my.home` on the network 192.168.13.0/24, a completely different domain on a single address. `-` means: no DNS records from here on.
 - **Name:** hostname + domain, e.g. `nas` → `nas.my.home`. Capitals, umlauts and spaces are adjusted (“Mein PC” → `mein-pc`). A hostname with a trailing dot is already complete.
 - **Additional names** (edit address or column “Additional names”): become CNAMEs pointing to the address's name, e.g. `portainer, kestra` on docker1.
-- The **DNS name** column shows the state: ✓ in DNS like this, ○ (brown ring) not pushed yet – push in reconciliation, ✓ dimmed: in DNS, only the TTL differs, ! error (see check), – no zone, ? not compared yet. If only one part is missing (e.g. the PTR), the hint says so. The column header shows the legend too. **+N** next to the name: that many other names point to this address – additional names (CNAME), free records (CNAME to the name or A/AAAA with the IP) and records that exist only on the server; the hint lists them. After “Check”, a note like `→ 192.168.5.2` shows when the name resolves to another IP via the chosen DNS server (e.g. because of a wildcard record).
+- The **DNS name** column shows the state: ✓ in DNS like this, ○ (brown ring) not pushed yet – push in reconciliation, ✓ dimmed: in DNS, only the TTL differs, ! error (see check), – no zone, ? not compared yet. If only one part is missing (e.g. the PTR), the hint says so. The column header shows the legend too. You can also push right here: **↑** in the row (appears on hover) or **Push DNS** for selected addresses – this writes A/AAAA, PTR and additional names of these addresses. **+N** next to the name: that many other names point to this address – additional names (CNAME), free records (CNAME to the name or A/AAAA with the IP) and records that exist only on the server; the hint lists them. After “Check”, a note like `→ 192.168.5.2` shows when the name resolves to another IP via the chosen DNS server (e.g. because of a wildcard record).
 - **Name resolution** (settings or DNS › Overview): which DNS server “Check” and “Scan network” use – container DNS, own ns1/ns2 or entered IPs (also `IP:port`).
 - Every address with a hostname gets an **A/AAAA** record and – if the reverse zone exists – a **PTR**. The **DNS name** column in the address table shows the name as it is in DNS; the **DNS domain** column in the network table (can be shown) the domain per network.
 

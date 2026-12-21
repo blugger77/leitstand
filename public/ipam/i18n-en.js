@@ -2669,5 +2669,10 @@ export default {
   'Zeichen vor dem Namen: ✓ steht so im DNS · ○ (braun) noch nicht übertragen – Netzplan › DNS › Abgleich · ✓ (gedämpft) steht im DNS, nur die TTL weicht ab · ! Fehler – siehe DNS › Prüfung · – keine passende Zone · ? noch nicht verglichen · → IP: löst beim Prüfen auf eine andere IP auf · Details: Maus auf den Namen': 'Mark before the name: ✓ in DNS like this · ○ (brown) not pushed yet – Network plan › DNS › Reconcile · ✓ (dimmed) in DNS, only the TTL differs · ! error – see DNS › Check · – no matching zone · ? not compared yet · → IP: resolves to another IP when checked · details: hover the name',
   'weiterer Name': 'additional name',
   'Zeigen auch hierher: {0}': 'Also pointing here: {0}',
-  'Zeigen auch hierher': 'Also pointing here'
+  'Zeigen auch hierher': 'Also pointing here',
+  'DNS: {0} Einträge übertragen': 'DNS: {0} records pushed',
+  'Jetzt zum DNS-Server übertragen (A/AAAA, PTR, weitere Namen)': 'Push to the DNS server now (A/AAAA, PTR, additional names)',
+  'A/AAAA, PTR und weitere Namen der markierten Adressen jetzt zum DNS-Server übertragen': 'Push A/AAAA, PTR and additional names of the selected addresses to the DNS server now',
+  'DNS übertragen ({0})': 'Push DNS ({0})',
+  'noch nicht übertragen – ↑ in der Zeile, „DNS übertragen“ bei markierten Adressen oder Netzplan › DNS › Abgleich': 'not pushed yet – ↑ in the row, “Push DNS” for selected addresses or Network plan › DNS › Reconcile'
 };
