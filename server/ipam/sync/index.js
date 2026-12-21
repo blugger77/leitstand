@@ -155,7 +155,12 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       const mode = MODES.includes(m) ? m : LEGACY_MODE[m] || 'observe';
       s.sources[k] = {
         // Minuten; 0,5 = alle 30 Sekunden; 0 = nur auf Klick
-        every: d.passive ? 0 : (() => { const n = Number(v.every ?? def.every); return n === 0.5 || (Number.isInteger(n) && n >= 0) ? Math.min(10080, n) : def.every; })(),
+        // Quellen, die jede Adresse des Bereichs einzeln abfragen (PTR), höchstens alle 15 Minuten – sonst flutet das den DNS-Server
+        every: d.passive ? 0 : (() => {
+          const n = Number(v.every ?? def.every);
+          const ok = n === 0.5 || (Number.isInteger(n) && n >= 0) ? Math.min(10080, n) : def.every;
+          return d.targets && ok > 0 && ok < 15 ? 15 : ok;
+        })(),
         mode
       };
     }

@@ -67,7 +67,8 @@ export function createSyncUI(ctx) {
     const settings = row?.settings || { sources: {}, staleDays: 30, keepDays: 90 };
     const srcRows = Object.entries(kind.sources).filter(([, src]) => !src.passive).map(([key, src]) => {
       const cur = settings.sources?.[key] || src.defaults || { every: 15, mode: 'observe' };
-      const every = selectEl(EVERY().map(([v, l]) => [String(v), l]), String(cur.every));
+      // PTR fragt jede Adresse einzeln – kürzer als 15 Minuten nicht anbieten
+      const every = selectEl(EVERY().filter(([v]) => !src.targets || !v || v >= 15).map(([v, l]) => [String(v), l]), String(src.targets && cur.every > 0 && cur.every < 15 ? 15 : cur.every));
       const mode = selectEl(MODES(), cur.mode);
       const sync = () => { every.disabled = mode.value === 'off'; };
       mode.addEventListener('change', sync);
