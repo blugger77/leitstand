@@ -282,7 +282,7 @@ Der Netzplan kann bei einer OPNsense-Firewall nachsehen, was im Netz wirklich lo
 | NDP-Tabelle | dasselbe für IPv6 |
 | Interface-Netze | Netze und VLAN-Tags der Firewall-Interfaces |
 
-- **Intervall:** nur manuell, alle 30 Sekunden, jede Minute, alle 2/5/15/30 Minuten, stündlich, alle 6 Stunden oder täglich. Die Ansicht aktualisiert sich von selbst (alle 10 Sekunden geprüft), sobald sich etwas geändert hat – nicht während du etwas bearbeitest.
+- **Intervall:** nur manuell, alle 30 Sekunden, jede Minute, alle 2/5/15/30 Minuten, stündlich, alle 6 Stunden oder täglich. Die Ansicht aktualisiert sich von selbst (alle 3 Sekunden geprüft), sobald sich etwas geändert hat – nicht während du etwas bearbeitest.
 - **Abweichungen:** „nur melden“, „Neues übernehmen“ (neue Adressen, fehlende MAC/Hostnamen, fehlende Netze) oder **„Neues + überschreiben“** – dann werden auch bestehende Werte automatisch geändert, ohne dass du sie auswählen und übernehmen musst.
 - **Vorrang je Attribut** (Hostname, MAC, Status, VLAN): eine Reihe wie `Manuell › DHCP › ARP › NDP`, mit den Pfeilen umzustellen. Links gewinnt: liefern mehrere Quellen einen Wert, gilt die vorderste. Steht „Manuell“ vor einer Quelle, überschreibt diese nie, was du selbst eingetragen hast; steht die Quelle davor, darf sie es. Beispiel: `ARP › DHCP › Manuell` für die MAC – die Firewall weiß es am besten.
 - In der Liste der Abweichungen zeigt eine kleine Zeile, wer laut Vorrang gewinnt (grün = wird bei „überschreiben“ automatisch geändert, gelb = dein Wert bleibt).

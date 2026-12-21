@@ -284,7 +284,7 @@ The network plan can look at an OPNsense firewall to see what is really going on
 | NDP table | the same for IPv6 |
 | Interface networks | networks and VLAN tags of the firewall interfaces |
 
-- **Interval:** manual only, every 30 seconds, every minute, every 2/5/15/30 minutes, hourly, every 6 hours or daily. The view refreshes by itself (checked every 10 seconds) as soon as something changed – not while you are editing.
+- **Interval:** manual only, every 30 seconds, every minute, every 2/5/15/30 minutes, hourly, every 6 hours or daily. The view refreshes by itself (checked every 3 seconds) as soon as something changed – not while you are editing.
 - **Differences:** “apply automatically” or “report only”.
 
 The secret is stored encrypted and never sent to the browser.

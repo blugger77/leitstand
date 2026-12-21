@@ -1426,7 +1426,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   }
   // Nach Änderungen im Plan: offene Abweichungen neu zählen (Marke am DNS-Reiter), ohne zu übertragen
   let recountTimer = null;
-  const RECOUNT_DELAY = 5000;
+  const RECOUNT_DELAY = 1500;
   async function recount() {
     const sig = () => JSON.stringify(primaries().map(sv => { const st = stateOf(sv); const e = addrStates.get(sv.id); return [sv.id, st.open, st.issues, st.checkError, e ? [...e.map.entries()] : null, e?.names ? [...e.names.entries()] : null]; }));
     const before = sig();

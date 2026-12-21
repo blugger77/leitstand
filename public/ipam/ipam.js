@@ -5437,7 +5437,7 @@ function createView(host, opts) {
     setNumberLocale('de-AT'); // übriger Leitstand ist deutsch
   }
 
-  // Automatisch aktualisieren: Änderungszähler alle 10 s abfragen (nur sichtbar und wenn nicht gerade bearbeitet wird)
+  // Automatisch aktualisieren: Änderungszähler alle 3 s abfragen (nur sichtbar und wenn nicht gerade bearbeitet wird)
   let seenVersion = null;
   let refreshing = false;
   const busyNow = () => {
@@ -5499,7 +5499,7 @@ function createView(host, opts) {
     try { await reload(); } finally { refreshing = false; }
     seenVersion = v > seenVersion ? v : seenVersion;
     restoreScroll(scrolls);
-  }, 10000);
+  }, 3000);
 
   reload().then(() => { if (query) search(query); tree.focus(); });
   return { search, close };
