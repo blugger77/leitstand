@@ -108,6 +108,13 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
       : db.prepare("SELECT * FROM addresses WHERE dns_fwd IS NOT NULL AND hostname != ''").all();
     if (!ids) db.prepare('UPDATE addresses SET dns_fwd = NULL, dns_fqdn = NULL WHERE dns_fwd IS NOT NULL').run();
     for (let i = 0; i < rows.length; i += 256) await forwardRows(rows.slice(i, i + 256));
+    // auch die Rückwärtsauflösung (Spalte „Reverse-DNS“) neu – sonst steht dort noch der alte Stand
+    const servers = resolvers();
+    const revRows = ids ? rows : db.prepare("SELECT * FROM addresses WHERE dns_at IS NOT NULL").all();
+    const upd = db.prepare('UPDATE addresses SET dns_name = ?, dns_at = ? WHERE id = ?');
+    const at = new Date().toISOString();
+    const res = await pool(revRows, async r => ({ r, name: await reverse(r.address, servers) }));
+    for (const { r, name } of res) upd.run(name, at, r.id);
     return rows.length;
   }
 

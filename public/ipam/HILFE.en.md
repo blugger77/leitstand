@@ -123,7 +123,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 ### Reachability and DNS
 
 - **Check** sends a ping and a reverse DNS query – **always from the Leitstand server**, not from your own PC.
-- The result is shown in the columns **Ping** (online/offline with response time) and **DNS (resolved)**, each with the time in the tooltip. A DNS name that does not match the hostname is highlighted.
+- The result is shown in the columns **Ping** (online/offline with response time) and **Reverse DNS**, each with the time in the tooltip. A DNS name that does not match the hostname is highlighted.
 - **Scan network** pings all addresses of a network (up to /20) and can add the devices it finds.
 
 ## Several rows at once

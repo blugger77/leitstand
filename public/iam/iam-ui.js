@@ -250,7 +250,8 @@ export async function openIamAdmin(ctx, start = 'rights') {
     ['entra', 'Microsoft Entra ID', data.superuser],
     ['sessions', 'Angemeldete Geräte', data.full],
     ['keys', 'API-Schlüssel', data.full],
-    ['audit', 'Protokoll', data.full]
+    ['audit', 'Protokoll', data.full],
+    ['accounting', 'Accounting-Log', data.full || (data.tenants || []).length > 0]
   ].filter(p => p[2]);
   const nav = h('div', { class: 'settings-nav' });
   const pane = h('div', { class: 'settings-pane iam-pane' });
@@ -258,7 +259,7 @@ export async function openIamAdmin(ctx, start = 'rights') {
   const show = async id => {
     current = id;
     nav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.id === id));
-    const render = { rights: rightsPage, users: usersPage, groups: groupsPage, check: checkPage, entra: entraPage, sessions: sessionsPage, keys: keysPage, audit: auditPage }[id];
+    const render = { rights: rightsPage, users: usersPage, groups: groupsPage, check: checkPage, entra: entraPage, sessions: sessionsPage, keys: keysPage, audit: auditPage, accounting: accountingPage }[id];
     pane.replaceChildren(h('div', { class: 'help' }, 'Laden …'));
     try { pane.replaceChildren(...[await render()].flat().filter(Boolean)); } catch (err) { pane.replaceChildren(h('div', { class: 'error-text' }, err.message)); }
   };
@@ -510,6 +511,81 @@ export async function openIamAdmin(ctx, start = 'rights') {
     paint();
     return [h('div', { class: 'iam-actions' }, filter), wrap,
       h('p', { class: 'help' }, 'Anmeldungen und Änderungen an Benutzern, Gruppen und Rechten. Änderungen im Netzplan stehen dort im Verlauf (mit Benutzer).')];
+  }
+
+  // Accounting-Log: alle Änderungen im Leitstand – wer, wann, von wo, was, Ergebnis
+  async function accountingPage() {
+    const F = { q: '', actor: '', result: '', via: '', range: '24h' };
+    const RANGES = [['1h', 'letzte Stunde', 3600e3], ['24h', 'letzte 24 h', 86400e3], ['7d', 'letzte 7 Tage', 7 * 86400e3], ['all', 'alles', 0]];
+    const RES = { ok: ['ok', 'ok'], denied: ['abgelehnt', 'warn'], error: ['Fehler', 'err'] };
+    const VIA = { web: 'Browser', api: 'API-Schlüssel', system: 'System' };
+    const search = k.input('', { placeholder: 'Suchen: Aktion, Details, Benutzer, Adresse …' });
+    const actorSel = h('select', {});
+    const resSel = k.select([['', 'alle Ergebnisse'], ['ok', 'ok'], ['denied', 'abgelehnt'], ['error', 'Fehler']], '');
+    const viaSel = k.select([['', 'alle Wege'], ['web', 'Browser'], ['api', 'API-Schlüssel'], ['system', 'System']], '');
+    const rangeSel = k.select(RANGES.map(([v, l]) => [v, l]), F.range);
+    const info = h('span', { class: 'help' });
+    const wrap = h('div', { class: 'acct-wrap' });
+    const query = () => {
+      const p = new URLSearchParams({ limit: '1000' });
+      if (F.q) p.set('q', F.q);
+      if (F.actor) p.set('actor', F.actor);
+      if (F.result) p.set('result', F.result);
+      if (F.via) p.set('via', F.via);
+      const r = RANGES.find(x => x[0] === F.range);
+      if (r?.[2]) p.set('from', new Date(Date.now() - r[2]).toISOString());
+      return p;
+    };
+    const csvLink = h('a', { class: 'btn', download: '' }, 'CSV-Export');
+    const load = async () => {
+      const r = await k.run(() => api('GET', `/api/accounting?${query()}`));
+      if (!r) return;
+      const cur = actorSel.value;
+      actorSel.replaceChildren(h('option', { value: '' }, 'alle Benutzer'), ...r.actors.map(a => h('option', { value: a }, a)));
+      actorSel.value = r.actors.includes(cur) ? cur : '';
+      csvLink.href = `/api/accounting/export.csv?${query()}`;
+      info.textContent = `${r.entries.length}${r.entries.length >= 1000 ? '+' : ''} Einträge · aufbewahrt ${r.retentionDays} Tage${r.admin ? '' : ' · nur deine Mandanten'}`;
+      wrap.replaceChildren(k.table(['Zeit', 'Wer', 'Ergebnis', 'Aktion', 'Details', 'Von'], r.entries.map(e => h('tr', { class: e.result === 'ok' ? '' : 'warn' },
+        h('td', { class: 'nowrap', title: e.at }, fmtTime(e.at)),
+        h('td', {}, e.actor || '–', e.via !== 'web' ? h('div', { class: 'help' }, VIA[e.via] || e.via) : null),
+        h('td', {}, k.tag(RES[e.result]?.[0] || e.result, RES[e.result]?.[1] || ''), e.status && e.result !== 'ok' ? h('div', { class: 'help' }, String(e.status)) : null),
+        h('td', { class: 'acct-action', title: e.method ? `${e.method} ${e.path}${e.ms !== null ? ` · ${e.ms} ms` : ''}` : '' }, e.action),
+        h('td', { class: 'acct-detail' }, e.detail || ''),
+        h('td', { class: 'nowrap' }, e.ip || '–'))), 'Keine Einträge in diesem Zeitraum'));
+    };
+    let deb = null;
+    search.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => { F.q = search.value.trim(); load(); }, 300); });
+    for (const [el, key] of [[actorSel, 'actor'], [resSel, 'result'], [viaSel, 'via'], [rangeSel, 'range']]) el.addEventListener('change', () => { F[key] = el.value; load(); });
+    await load();
+    const out = [
+      h('div', { class: 'iam-actions acct-filters' }, search, actorSel, resSel, viaSel, rangeSel, h('button', { class: 'btn', onclick: load }, 'Aktualisieren'), csvLink),
+      info, wrap,
+      h('p', { class: 'help' }, 'Jede Änderung im Leitstand – Startseite, Einstellungen, Benutzer, Netzplan, DNS, DHCP – mit Benutzer, Zeit, Adresse und Ergebnis, auch abgelehnte und fehlgeschlagene Versuche. Automatische Aktionen (z. B. DNS sofort übertragen) stehen als „System“. Passwörter, Schlüssel und Token werden nie gespeichert.')
+    ];
+    if (data.full) out.push(await accountingSettings());
+    return out;
+  }
+
+  async function accountingSettings() {
+    const c = await api('GET', '/api/accounting/config');
+    const days = h('input', { type: 'number', min: 1, max: c.maxDays, value: c.retentionDays, class: 'acct-days' });
+    const en = k.check('An Syslog-Server weiterleiten', c.syslog.enabled);
+    const host = k.input(c.syslog.host, { placeholder: 'z. B. 192.168.5.20 oder syslog.my.home' });
+    const port = h('input', { type: 'number', min: 1, max: 65535, value: c.syslog.port });
+    const proto = k.select([['udp', 'UDP'], ['tcp', 'TCP']], c.syslog.proto);
+    const fmt = k.select([['rfc5424', 'RFC 5424 (Text)'], ['rfc5424-json', 'RFC 5424 mit JSON-Nachricht'], ['json', 'nur JSON (eine Zeile)']], c.syslog.format);
+    const fac = k.select(Array.from({ length: 8 }, (_, i) => [String(16 + i), `local${i}`]), String(c.syslog.facility));
+    const syslog = () => ({ enabled: en.input.checked, host: host.value.trim(), port: Number(port.value), proto: proto.value, format: fmt.value, facility: Number(fac.value) });
+    const save = () => k.run(() => api('PUT', '/api/accounting/config', { retentionDays: Number(days.value), syslog: syslog() }), 'Gespeichert');
+    const test = () => k.run(() => api('POST', '/api/accounting/test', { syslog: syslog() }), 'Testnachricht gesendet');
+    return h('details', { class: 'acct-settings' }, h('summary', {}, 'Aufbewahrung und Weiterleitung'),
+      k.field('Aufbewahren (Tage)', days, `1 bis ${c.maxDays} Tage, Standard 7. Ältere Einträge werden stündlich gelöscht – für länger an einen Syslog-Server weiterleiten.`),
+      h('div', { class: 'check-list' }, en.el),
+      h('div', { class: 'acct-grid' }, k.field('Syslog-Server', host), k.field('Port', port), k.field('Protokoll', proto), k.field('Format', fmt), k.field('Facility', fac)),
+      h('div', { class: 'iam-actions' }, h('button', { class: 'btn', onclick: test }, 'Testnachricht senden'), h('button', { class: 'btn primary', onclick: save }, 'Speichern')),
+      h('p', { class: 'help' }, 'Abholen per Schnittstelle (z. B. für ein SIEM): mit einem API-Schlüssel eines Admins'),
+      h('pre', { class: 'acct-code' }, `curl -H "Authorization: Bearer lsk_…" "${location.origin}/api/accounting?since=0&limit=1000"`),
+      h('p', { class: 'help' }, '„since“ = letzte bereits abgeholte ID: die Antwort enthält nur neuere Einträge, aufsteigend sortiert. CSV: /api/accounting/export.csv'));
   }
 
   const modal = openModal({

@@ -123,7 +123,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 ### Erreichbarkeit und DNS
 
 - **Prüfen** schickt einen Ping und eine Reverse-DNS-Abfrage – **immer vom Leitstand-Server aus**, nicht vom eigenen PC.
-- Ergebnis in den Spalten **Ping** (online/offline mit Antwortzeit) und **DNS (aufgelöst)**, jeweils mit Zeitpunkt im Tooltip. Ein DNS-Name, der nicht zum Hostnamen passt, ist markiert.
+- Ergebnis in den Spalten **Ping** (online/offline mit Antwortzeit) und **Reverse-DNS**, jeweils mit Zeitpunkt im Tooltip. Ein DNS-Name, der nicht zum Hostnamen passt, ist markiert.
 - **Netz abtasten** pingt alle Adressen eines Netzes (bis /20) und kann gefundene Geräte gleich eintragen.
 
 ## Mehrere Zeilen auf einmal

@@ -893,6 +893,12 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   }
 
   // Übertragen: ausgewählte Änderungen (Plan → Server) und Löschungen von „nur auf dem Server“
+  // Kurzfassung für Verlauf und Accounting: welche Namen sind betroffen
+  function summarizeOps(list) {
+    const verb = { create: '+', ttl: '~', delete: '−', remote: '−' };
+    const items = list.map(o => `${verb[o.op] || ''}${o.name} ${o.type}`);
+    return items.length > 12 ? `${items.slice(0, 12).join(', ')} … (+${items.length - 12})` : items.join(', ');
+  }
   async function push(serverId, keys, { auto = false } = {}) {
     const sv = requirePrimary(serverId);
     const d = await computeDiff(sv);
@@ -931,10 +937,11 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
         }
       }
     }
-    if (!auto) note('DNS übertragen', `${sv.name}: ${chosen.length} Änderungen${errors.length ? `, Fehler: ${errors.join('; ')}` : ''}`);
+    note(auto ? 'DNS automatisch übertragen' : 'DNS übertragen', `${sv.name}: ${chosen.length} Änderungen (${summarizeOps(chosen)})${errors.length ? `, Fehler: ${errors.join('; ')}` : ''}`);
     const after = await computeDiff(sv).catch(() => null);
     // Vorwärtsprüfung der betroffenen Adressen gleich neu – sonst zeigt die Tabelle noch das alte Ergebnis
-    const touched = [...new Set(chosen.map(o => o.src).filter(x => x && x.kind === 'addr' && x.id).map(x => x.id))];
+    const delMap = deleteOpsByAddr(chosen);
+    const touched = [...new Set([...chosen.map(o => o.src).filter(x => x && x.kind === 'addr' && x.id).map(x => x.id), ...[...delMap.values()].flat()])];
     if (touched.length) await recheckForward(touched).catch(err => logger.warn?.('DNS-Vorwärtsprüfung:', err.message));
     onChange();
     if (errors.length && !applied) fail(T('Übertragen fehlgeschlagen: {0}', raw(errors.join('; '))));
@@ -1540,7 +1547,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   }
 
   // Für die Übersicht des Netzplans: Server, Zonen, freie Einträge, Agent-Version
-  // ---------- Namensauflösung für die Spalte „DNS (aufgelöst)“ (Prüfen/Scannen im Netzplan) ----------
+  // ---------- Namensauflösung für die Spalte „Reverse-DNS“ (Prüfen/Scannen im Netzplan) ----------
   // system = DNS-Server des Leitstand-Containers, leitstand = eigene DNS-Server (ns1/ns2), custom = eingetragene IPs
   function getResolver() {
     const row = db.prepare("SELECT value FROM ipam_settings WHERE key = 'resolver'").get();

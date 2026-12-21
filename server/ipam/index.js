@@ -145,7 +145,7 @@ function migrate(db) {
 //   secrets: { encrypt(value) -> text, decrypt(text) -> value }  – für Zugangsdaten der Integrationen
 //   http:    { requestJson(url, options) }                         – HTTP-Client (inkl. selbst signierter Zertifikate)
 //   access:  req -> { user, superuser, global, tenants }             – Rechte des Benutzers (siehe access.js)
-export function createIpamModule({ dataDir, logger = console, secrets, http, access = () => FULL_ACCESS, macVendor = null }) {
+export function createIpamModule({ dataDir, logger = console, secrets, http, access = () => FULL_ACCESS, macVendor = null, accounting = null }) {
   const db = new DatabaseSync(path.join(dataDir, 'ipam.db'));
   db.exec(SCHEMA);
   db.exec(REGISTRY_SCHEMA);
@@ -153,7 +153,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   db.exec(DNS_SCHEMA);
   migrate(db);
   const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES, 'dhcp_scopes', 'dns_records']);
-  const store = createStore(db, { onLog: (action, detail) => journal.setLabel(`${action}: ${detail}`), user: () => journal.currentUser() });
+  const store = createStore(db, { onLog: (action, detail) => { journal.setLabel(`${action}: ${detail}`); accounting?.note(action, detail); }, user: () => journal.currentUser() });
   const templates = createTemplates(db, store);
   // Rückwärtsauflösung über die im Netzplan gewählten DNS-Server (dns wird weiter unten angelegt)
   const checks = createChecks(db, store, journal, () => dns.resolverServers(), () => dns.fqdnResolver());
@@ -172,7 +172,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   dhcp.start();
   dns.start();
   const acl = createAccess(db);
-  journal.setScoper(id => acl.scopesOfBatch(id));
+  journal.setScoper(id => { const sc = acl.scopesOfBatch(id); accounting?.addScopes(sc); return sc; });
   const router = express.Router();
 
   // Rechte der Anfrage für das Journal (Prüfung je Aktion, Rückgängig/Verlauf je Benutzer)

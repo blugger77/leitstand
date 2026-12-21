@@ -16,6 +16,7 @@ import { fromHomeAssistant, fromOpenMeteo, weatherEntities, WEATHER_PAGE_DEFAULT
 import { createOui, extractMacs, parsePrefix } from './oui.js';
 import { createIpamModule } from './ipam/index.js';
 import { createIam } from './iam/index.js';
+import { createAccounting } from './accounting.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(root, 'data');
@@ -40,10 +41,12 @@ const integrations = await loadIntegrations();
 try { const n = applyLegacyFields(db, key, integrations); if (n) console.log(`Werteauswahl für ${n} Kachel(n) aus GetHomepage übernommen`); } catch (err) { console.warn('Werteauswahl:', err.message); }
 const ha = createHomeAssistant(db, key);
 const secrets = { encrypt: value => encrypt(key, value), decrypt: text => decrypt(key, text) };
+// Accounting-Log: wer hat wann was getan (eigene Datenbank accounting.db)
+const accounting = createAccounting({ dataDir: DATA_DIR });
 // Benutzerverwaltung (eigene Datenbank iam.db); Mandanten kommen aus dem Netzplan
 let ipam = null;
 const iam = createIam({
-  dataDir: DATA_DIR, secrets, adminPassword: process.env.ADMIN_PASSWORD, request,
+  dataDir: DATA_DIR, secrets, adminPassword: process.env.ADMIN_PASSWORD, request, accounting,
   tenants: () => ipam?.tenants() || [], secureCookie: SECURE_COOKIE, publicView: PUBLIC_VIEW
 });
 const oui = createOui({
@@ -55,6 +58,7 @@ ipam = createIpamModule({
   dataDir: DATA_DIR, secrets,
   http: { requestJson, request },
   access: req => iam.ipamAccess(req),
+  accounting,
   // Hersteller zu einer MAC (OUI-Liste des Leitstands)
   macVendor: hex => oui.describe(hex)
 });
@@ -72,6 +76,7 @@ const jsonImport = express.json({ limit: '80mb' });
 app.use((req, res, next) => (/^\/api\/ipam\/(dns\/)?import(\/|$)/.test(req.path) ? jsonImport : jsonSmall)(req, res, next));
 app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 app.use(iam.identify);
+app.use(accounting.middleware);
 app.use('/api', iam.router);
 
 // ---------- Hilfsfunktionen ----------
@@ -505,6 +510,39 @@ function cleanSettings(b) {
   }
   return values;
 }
+
+// ---------- Accounting-Log ----------
+// Admins sehen alles, Mandanten-Admins nur Einträge ihrer Mandanten. Abholen per API-Schlüssel: ?since=<id> (aufsteigend).
+function accountingView(req, res) {
+  if (!req.iam) { fail(res, 401, 'Anmeldung erforderlich'); return null; }
+  const a = req.iam.access || {};
+  const admin = !!a.superuser || a.app === 'admin';
+  const tenants = Object.entries(a.tenants || {}).filter(([, r]) => r === 'admin').map(([id]) => String(id));
+  if (!admin && !tenants.length) { fail(res, 403, 'Keine Berechtigung'); return null; }
+  const canSee = admin ? () => true : e => e.scopes.some(sc => { const m = /^(?:A:)?t:(\d+)$/.exec(sc); return m && tenants.includes(m[1]); });
+  return { admin, canSee };
+}
+app.get('/api/accounting', (req, res) => {
+  const v = accountingView(req, res);
+  if (!v) return;
+  const entries = accounting.list(req.query, v.canSee);
+  res.json({ entries, admin: v.admin, actors: v.admin ? accounting.actors() : [...new Set(entries.map(e => e.actor))].sort(), retentionDays: accounting.getConfig().retentionDays });
+});
+app.get('/api/accounting/export.csv', (req, res) => {
+  const v = accountingView(req, res);
+  if (!v) return;
+  const rows = accounting.list({ ...req.query, limit: 5000 }, v.canSee);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="leitstand-accounting-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send(`\ufeff${accounting.csv(rows)}`);
+});
+app.get('/api/accounting/config', requireAdmin, (req, res) => res.json({ ...accounting.getConfig(), maxDays: accounting.MAX_DAYS }));
+app.put('/api/accounting/config', requireAdmin, (req, res) => {
+  try { res.json(accounting.putConfig(req.body || {})); } catch (err) { fail(res, err.status || 500, err.message); }
+});
+app.post('/api/accounting/test', requireAdmin, (req, res) => {
+  try { accounting.test(req.body?.syslog); res.json({ ok: true }); } catch (err) { fail(res, err.status || 500, err.message); }
+});
 
 app.put('/api/settings', requireEditor, (req, res) => {
   const values = cleanSettings(req.body || {});

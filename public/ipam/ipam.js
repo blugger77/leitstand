@@ -2143,9 +2143,12 @@ function createView(host, opts) {
       : null;
     // DNS-Einträge (A/AAAA, PTR, weitere Namen) der markierten Adressen gleich übertragen
     const dnsOpenOf = a => ['pending', 'ttl', 'stale'].includes(String(model.dnsState?.states?.[a.id] || '').split('|')[0]);
-    const dnsBtn = kind === 'addresses' && resCanWriteNow() && chosen.some(dnsOpenOf)
-      ? h('button', { class: 'btn small-btn', title: t('DNS-Einträge der markierten Adressen jetzt abgleichen: fehlende anlegen, nicht mehr gewollte entfernen (A/AAAA, PTR, weitere Namen)'),
-        onclick: () => pushDnsFor(chosen.filter(dnsOpenOf).map(a => a.id)) }, t('DNS übertragen ({0})', chosen.filter(dnsOpenOf).length))
+    // immer zeigen, sobald DNS eingerichtet ist – ausgegraut, wenn bei den markierten nichts offen ist
+    const dnsOpenN = chosen.filter(dnsOpenOf).length;
+    const dnsBtn = kind === 'addresses' && resCanWriteNow() && model.dnsState?.servers
+      ? h('button', { class: 'btn small-btn', disabled: !dnsOpenN,
+        title: dnsOpenN ? t('DNS-Einträge der markierten Adressen jetzt abgleichen: fehlende anlegen, nicht mehr gewollte entfernen (A/AAAA, PTR, weitere Namen)') : t('Bei den markierten Adressen ist im DNS nichts offen'),
+        onclick: () => pushDnsFor(chosen.filter(dnsOpenOf).map(a => a.id)) }, dnsOpenN ? t('DNS übertragen ({0})', dnsOpenN) : t('DNS übertragen'))
       : null;
     const resBtn = kind === 'addresses' && chosen.some(a => scopeOfAddr(a))
       ? h('button', { class: 'btn small-btn', title: t('Markierte als DHCP-Reservierung eintragen (nur mit MAC, in Netzen mit Scope)'), onclick: () => reserveAddrs(chosen) }, t('Reservieren …'))
@@ -3057,7 +3060,7 @@ function createView(host, opts) {
         field(t('Belegungsraster: DHCP-Darstellung'), mapStyle, t('Wie DHCP-Pool und DHCP-Reservierungen im Raster markiert werden. Die Füllung zeigt immer den Status.')),
         field(t('„Adressen hinzufügen“: Vorauswahl'), addMode, t('Was beim Öffnen des Dialogs ausgewählt ist (geht es bei einem sehr großen Netz nicht, das Nächstpassende).')),
         h('div', { class: 'section-title ipam-set-title' }, t('Namensauflösung (für alle)')),
-        field(t('Spalte „DNS (aufgelöst)“ fragt'), resMode, t('Gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ die Namen der Adressen auflösen (PTR). So siehst du, was ein bestimmter Server wirklich liefert – z. B. den alten DNS-Server oder ns1/ns2.')),
+        field(t('Spalte „Reverse-DNS“ fragt'), resMode, t('Gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ die Namen der Adressen auflösen (PTR). So siehst du, was ein bestimmter Server wirklich liefert – z. B. den alten DNS-Server oder ns1/ns2.')),
         field(t('DNS-Server'), resIps, t('Eine oder mehrere IPs, Komma-getrennt; der erste wird zuerst gefragt.')))
     });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), () => {
@@ -3113,7 +3116,7 @@ function createView(host, opts) {
       ['vstatus', t('Status')], ['lnets', t('Netze')], ['ltotal', t('Gilt für')], ['tenant', t('Mandant')]],
     zones: [['name', t('Name')], ['zcolor', t('Farbe')], ['level', t('Stufe')], ['desc', t('Beschreibung')], ['znets', t('Netze')], ['tenant', t('Mandant')]],
     vrfs: [['name', t('Name')], ['rd', 'RD'], ['rti', t('RT Import')], ['rte', t('RT Export')], ['desc', t('Beschreibung')], ['vstatus', t('Status')], ['vnets', t('Netze')], ['conf', t('Überschneidungen')], ['tenant', t('Mandant')]],
-    addresses: [['addr', t('Adresse')], ['host', t('Hostname')], ['mac', 'MAC'], ['desc', t('Beschreibung')], ['astatus', t('Status')], ['ping', t('Ping')], ['dns', t('DNS (aufgelöst)')],
+    addresses: [['addr', t('Adresse')], ['host', t('Hostname')], ['mac', 'MAC'], ['desc', t('Beschreibung')], ['astatus', t('Status')], ['ping', t('Ping')], ['dns', t('Reverse-DNS')],
       ['seen', t('Zuletzt gesehen')], ['aloc', t('Standort'), true], ['dnsname', t('DNS-Name')], ['dnsalias', t('Weitere Namen'), true]]
   };
   const headsOf = kind => [
@@ -3236,7 +3239,7 @@ function createView(host, opts) {
   const probeNotes = () => [
     t('Läuft auf dem Leitstand-Server (Docker-Container), nicht in diesem Browser – Ping und Reverse-DNS aus dessen Netz.'),
     t('„offline“ heißt nur: keine Antwort auf Ping. Viele Geräte (Windows, Handys, manches IoT) antworten grundsätzlich nicht, oder die Firewall blockt ICMP zwischen VLANs. Ob ein Gerät da ist, zeigen DHCP-Leases, ARP und UniFi im Abgleich verlässlicher.'),
-    t('„DNS (aufgelöst)“ zeigt den vollen Reverse-Namen – beim Prüfen vom DNS-Server des Containers, bei der DNS-Integration von deren DNS-Servern. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“ und Vorrang).')
+    t('„Reverse-DNS“ zeigt den vollen Reverse-Namen – beim Prüfen vom DNS-Server des Containers, bei der DNS-Integration von deren DNS-Servern. Den Hostnamen befüllt die DNS-Integration im Abgleich (mit „Domain abschneiden“ und Vorrang).')
   ];
 
   // Eingetragene Adressen prüfen (Ping + Reverse-DNS) – nur Anzeige, ändert keine Werte
@@ -3268,7 +3271,7 @@ function createView(host, opts) {
         h('p', {}, t('Prüft nur die eingetragenen Adressen{0} – nicht eingetragene nicht (dafür „Netz scannen“).', ids ? t(' (die markierten)') : '')),
         probeInfo([
           t('Ping: einmal, mit 1 Sekunde Wartezeit → Spalte „Ping“ (online mit Antwortzeit oder offline).'),
-          t('Reverse-DNS → Spalte „DNS (aufgelöst)“.'),
+          t('Reverse-DNS → Spalte „Reverse-DNS“.'),
           t('Ändert keine Werte: Hostname, Status und alles andere bleiben, es wird nichts angelegt.'),
           t('Höchstens 4096 Adressen auf einmal. Regelmäßig: Rechtsklick auf ein Netz → „Regelmäßig prüfen (Ping/DNS) …“.'),
           ...probeNotes()
@@ -3318,7 +3321,7 @@ function createView(host, opts) {
         probeInfo([
           t('Ping und (wenn gewählt) Reverse-DNS für alle {0} Adressen; gefunden ist, was antwortet oder einen DNS-Namen hat.', num(hosts)),
           t('Mit „Gefundene Adressen eintragen“: neue Adressen werden mit Status „Belegt“, dem DNS-Namen als Hostname und der Beschreibung „gefunden beim Netz-Scan“ angelegt – rückgängig machbar.'),
-          t('Bei schon eingetragenen Adressen werden wie bei „Prüfen“ die Spalten „Ping“ und „DNS (aufgelöst)“ aktualisiert; sonst ändert sich nichts.'),
+          t('Bei schon eingetragenen Adressen werden wie bei „Prüfen“ die Spalten „Ping“ und „Reverse-DNS“ aktualisiert; sonst ändert sich nichts.'),
           t('Höchstens 4096 Adressen (bis /20). Regelmäßig: Abgleich → Zeitpläne („Netze abtasten“).'),
           ...probeNotes()
         ]),
@@ -3369,7 +3372,7 @@ function createView(host, opts) {
         { head: t('Beschreibung'), col: 'desc', cell: a => editCell(a, 'description', 'addresses') },
         { head: t('Status'), col: 'astatus', cell: a => statusCell(a, 'addresses') },
         { head: t('Ping'), col: 'ping', cell: a => pingCell(a) },
-        { head: t('DNS (aufgelöst)'), col: 'dns', cell: a => dnsCell(a) },
+        { head: t('Reverse-DNS'), col: 'dns', cell: a => dnsCell(a), hint: t('Was die Rückwärtsauflösung (PTR) für diese IP liefert – gefragt wird der eingestellte DNS-Server (Netzplan-Einstellungen › Namensauflösung). Aktualisiert beim „Prüfen“, nach dem Übertragen und wenn sich die Namensauflösung ändert. Passt der Name nicht zum Hostnamen, ist er markiert.') },
         { head: t('Zuletzt gesehen'), col: 'seen', cell: a => seenCell(a) },
         { head: t('Standort'), col: 'aloc', cell: a => locCell(a, 'addresses') },
         { head: t('DNS-Name'), col: 'dnsname', cell: a => dnsCellName(a), hint: t('Zeichen vor dem Namen: ✓ steht so im DNS · ○ (braun) noch nicht übertragen – Netzplan › DNS › Abgleich · ✓ (gedämpft) steht im DNS, nur die TTL weicht ab · ! Fehler – siehe DNS › Prüfung · – keine passende Zone · ? noch nicht verglichen · → IP: löst beim Prüfen auf eine andere IP auf · Details: Maus auf den Namen') },

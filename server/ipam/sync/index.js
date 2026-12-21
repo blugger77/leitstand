@@ -361,7 +361,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
             }
             db.exec('COMMIT');
           } catch (err) { db.exec('ROLLBACK'); throw err; }
-          // DNS-Integration: vollen Namen auch in „DNS (aufgelöst)“ eintragen (wie beim Prüfen; ändert sonst nichts)
+          // DNS-Integration: vollen Namen auch in „Reverse-DNS“ eintragen (wie beim Prüfen; ändert sonst nichts)
           if (Array.isArray(r.resolved)) {
             const upd = db.prepare('UPDATE addresses SET dns_name = ?, dns_at = ? WHERE space_id = ? AND family = ? AND skey = ?');
             for (const x of r.resolved) { const a = parseAddr(x.address); if (a) upd.run(x.name, at, row.space_id, x.family, keyOf(a.value)); }

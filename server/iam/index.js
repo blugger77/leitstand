@@ -28,7 +28,7 @@ class IamError extends Error {
 }
 const fail = (status, message) => { throw new IamError(status, message); };
 
-export function createIam({ dataDir, secrets, adminPassword, request, tenants = () => [], secureCookie = false, publicView = false, logger = console }) {
+export function createIam({ dataDir, secrets, adminPassword, request, tenants = () => [], secureCookie = false, publicView = false, logger = console, accounting = null }) {
   const db = openIamDb(dataDir);
   const now = () => new Date().toISOString();
   const str = (v, n = 200) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, n);
@@ -47,6 +47,7 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
     const actor = req?.iam?.user?.username || '';
     db.prepare('INSERT INTO audit (at, actor, ip, action, detail) VALUES (?, ?, ?, ?, ?)').run(now(), actor, req ? ipOf(req) : '', action, String(detail).slice(0, 500));
     db.prepare('DELETE FROM audit WHERE id <= (SELECT id FROM audit ORDER BY id DESC LIMIT 1 OFFSET 5000)').run();
+    accounting?.note(action, String(detail).slice(0, 500), { actor: actor || null });
   }
 
   // ---------- Einstellungen ----------

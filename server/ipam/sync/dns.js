@@ -59,7 +59,7 @@ export function createClient(cfg) {
     // targets: Adressen des Bereichs (vom Abgleich übergeben)
     async ptr({ targets = [] } = {}) {
       const out = [];
-      const resolved = []; // voller Name (bzw. leer = kein PTR) für die Spalte „DNS (aufgelöst)“
+      const resolved = []; // voller Name (bzw. leer = kein PTR) für die Spalte „Reverse-DNS“
       let found = 0;
       let failed = 0;
       let lastErr = '';
