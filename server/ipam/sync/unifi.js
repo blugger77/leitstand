@@ -128,6 +128,9 @@ export function createClient(cfg, { request }) {
     // Netze aus networkconf: ip_subnet ist „Gateway/Präfix“ (z. B. 192.168.10.1/24); WAN/VPN ohne Subnetz entfallen
     async networks() {
       const rows = await get('/rest/networkconf');
+      // DHCP macht UniFi nur mit eigenem Gateway (UDM, UCG, UXG, USG) – sonst ist „DHCP an“ in der Netz-Einstellung ohne Wirkung
+      const devices = await get('/stat/device-basic').catch(() => []);
+      const hasGateway = devices.some(d => ['ugw', 'udm', 'uxg'].includes(String(d.type || '').toLowerCase()));
       const out = [];
       const vlanOnly = [];
       for (const r of rows) {
@@ -143,7 +146,7 @@ export function createClient(cfg, { request }) {
           out.push({
             network: fmt(a.fam, a.value & maskOf(a.fam, bits)), prefix: bits, family: a.fam.v,
             gateway: fmt(a.fam, a.value), iface: String(r.name || '').slice(0, 60), vlan,
-            dhcp: a.fam.v === 4 ? !!r.dhcpd_enabled : false, ref: String(r._id || '')
+            dhcp: a.fam.v === 4 ? hasGateway && !!r.dhcpd_enabled : false, ref: String(r._id || '')
           });
         }
       }

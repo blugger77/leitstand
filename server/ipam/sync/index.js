@@ -14,6 +14,7 @@ import * as unifi from './unifi.js';
 import * as dns from './dns.js';
 import * as ping from './ping.js';
 import { T } from '../i18n.js';
+import { cleanHost } from '../../../public/ipam/dnsname.js';
 
 const PROVIDERS = { opnsense, unifi, dns, ping };
 const DAY = 24 * 3600 * 1000;
@@ -124,6 +125,8 @@ const DEFAULT_LIMITS = { staleDays: 30, keepDays: 90 };
 const json = (v, d) => { try { return JSON.parse(v || '') ?? d; } catch { return d; } };
 const nowIso = () => new Date().toISOString();
 const firstLabel = h => String(h || '').toLowerCase().split('.')[0];
+// Gleicher Name? Wie im DNS geschrieben verglichen: „RS Küche“ = „rs-kueche“ = „RS-Kueche.my.home“
+const sameName = (a, b) => cleanHost(firstLabel(a)) === cleanHost(firstLabel(b));
 
 export function createSync({ db, store, journal, checks, secrets, http, logger = console, onFetched = null }) {
   db.exec(SYNC_SCHEMA);
@@ -582,12 +585,16 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
         }
         continue;
       }
+      // Im Plan frei und beim letzten Abruf nicht gemeldet (Gerät ist weitergezogen): nichts ergänzen oder vergleichen
+      if (addr.status === 'free' && !use.some(fetchedNow)) continue;
       // Name in UniFi (Alias) ↔ Name im Plan: ins Zielsystem schreiben, falls erlaubt
       // Prüfung läuft immer; ins Zielsystem schreiben nur, wenn in den Einstellungen der Integration erlaubt
       const uo = p.WRITES ? obs.filter(o => extraOf(o).alias !== undefined && o.mac).sort(newest)[0] : null;
       const want = planName(addr);
-      const uniPush = uo && want && lower(extraOf(uo).alias) !== lower(want)
-        ? { kind: 'name', mac: uo.mac, uid: extraOf(uo).uid, name: want, now: extraOf(uo).alias } : null;
+      // Name in UniFi: der Alias – ohne Alias zeigt UniFi den Hostnamen des Geräts; passt der schon, ist nichts zu tun
+      const uAlias = uo ? extraOf(uo).alias : '';
+      const uniPush = uo && want && (uAlias ? lower(uAlias) !== lower(want) : !sameName(uo.hostname, want))
+        ? { kind: 'name', mac: uo.mac, uid: extraOf(uo).uid, name: want, now: uAlias } : null;
       let hostFinding = false;
       const diff = (type, field, src, at, extraKey, extra = {}) => {
         const j = judge(src, addr, field, at);
@@ -600,8 +607,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       else if (mac.value && addr.mac && mac.value !== addr.mac) diff('mac_diff', 'mac', mac.src, mac.at, mac.value);
       // Gehört die Adresse zu einem Gerät, kommt der Name vom Gerät (Netzplan führend) – keine Hostnamen-Vorschläge
       if (addr.device_id) { /* Name aus dem Gerät */ } else if (host.value && !addr.hostname) add({ ...b, type: 'host_fill', key: `host_fill|${m.address}|${host.value}`, src: host.src });
-      else if (host.value && addr.hostname && host.value !== addr.hostname
-        && (firstLabel(host.value) !== firstLabel(addr.hostname) || p.SOURCES[host.src]?.exactName)) {
+      else if (host.value && addr.hostname && !sameName(host.value, addr.hostname)) {
         diff('host_diff', 'hostname', host.src, host.at, host.value, uniPush ? { push: uniPush } : {});
         hostFinding = !!uniPush;
       }

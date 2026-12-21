@@ -314,7 +314,6 @@ export function createSyncUI(ctx) {
         if (n) goToNet(n);
       }
     };
-    const pushText = x => (x.kind === 'name' ? t('Name „{0}“', x.name) : x.fixed_ip ? t('feste IP {0}', x.fixed_ip) : t('feste IP entfernen'));
     const seenText = f => {
       if (f.type === 'mac_moved' || f.type === 'res_unused') return [t('jetzt auf {0}', f.seen.moved_to), f.seen.mac, f.seen.still ? t('alter Lease noch aktiv') : ''].filter(Boolean).join(' · ');
       if (f.type === 'res_plan_only') return t('keine Reservierung');
@@ -330,6 +329,41 @@ export function createSyncUI(ctx) {
     const ownerHint = f => (f.owner && f.wins !== undefined && f.wins !== null
       ? h('div', { class: `owner-hint ${f.wins ? 'win' : 'lose'}`, title: f.wins ? t('Der Wert im Plan stammt aus einer älteren Beobachtung ({0}) – bei „Automatisch“ wird er ersetzt', ownerName(f.owner)) : t('Der Wert im Plan wurde von Hand eingetragen – wird nur auf Klick ersetzt') },
         f.wins ? t('älter: {0}', ownerName(f.owner)) : t('von Hand')) : null);
+    // Hinweise zu den Knöpfen: genau, was beim Klick passiert (zweispaltig: „Bezeichnung\tText“)
+    const ST_TXT = st => ({ used: t('belegt'), dhcp: 'DHCP', reserved: t('reserviert'), free: t('frei') }[st] || st || '');
+    const tipOf = (title, what, after) => [title, `${t('Was passiert')}\t${what}`, after ? `${t('Danach')}\t${after}` : '', `${t('Rückgängig')}\t${t('über ↶ bzw. die Zeitmaschine')}`].filter(Boolean).join('\n');
+    const planHelp = f => {
+      const sv = f.seen || {};
+      const pl = f.plan || {};
+      const what = {
+        new_address: t('Legt {0} im Netz {1} an – Status „{2}“{3}{4}. Die Herkunft wird vermerkt.', f.address, f.net || '', ST_TXT(sv.status), sv.mac ? t(', MAC {0}', sv.mac) : '', sv.hostname ? t(', Hostname „{0}“', sv.hostname) : ''),
+        status_free: t('Setzt den Status von {0} von „{1}“ auf „{2}“. Hostname, MAC und Notizen bleiben.', f.address, ST_TXT(pl.status), ST_TXT(sv.status)),
+        mac_fill: t('Trägt bei {0} die MAC {1} ein.', f.address, sv.mac),
+        host_fill: t('Trägt bei {0} den Hostnamen „{1}“ ein – der DNS-Name entsteht daraus beim nächsten Übertragen.', f.address, sv.hostname),
+        mac_diff: t('Ersetzt bei {0} die MAC {1} durch {2}.', f.address, pl.mac, sv.mac),
+        host_diff: t('Ersetzt bei {0} den Hostnamen „{1}“ durch „{2}“ – der DNS-Name (A/PTR) ändert sich beim nächsten Übertragen mit.', f.address, pl.hostname, sv.hostname),
+        stale: t('Setzt {0} auf „frei“. Hostname, MAC und Notizen bleiben erhalten; DNS-Einträge werden beim nächsten Übertragen entfernt.', f.address),
+        mac_moved: f.remove ? t('Löscht den überholten Eintrag {0} – er wurde von der Integration angelegt und nie bearbeitet. Das Gerät steht jetzt unter {1}.', f.address, sv.moved_to)
+          : t('Gibt den überholten Eintrag {0} frei: Status „frei“, MAC und Hostname werden entfernt (Notizen bleiben). Das Gerät steht jetzt unter {1}.', f.address, sv.moved_to),
+        net_missing: t('Legt das Netz {0} im Bereich an{1}{2}{3}.', f.address, sv.iface ? t(' mit dem Namen „{0}“', sv.iface) : '', sv.vlan ? t(', VLAN {0}', sv.vlan) : '', sv.gateway ? t(', Gateway {0}', sv.gateway) : ''),
+        net_vlan: t('Setzt die VLAN-ID des Netzes {0} auf {1}.', f.address, sv.vlan),
+        net_gw: t('Setzt das Gateway des Netzes {0} auf {1}.', f.address, sv.gateway),
+        res_sys_only: t('Trägt {0} im Plan als DHCP-Reservierung ein: MAC {1}{2}, Status „belegt“. Fehlt die Adresse, wird sie angelegt.', f.address, sv.mac, sv.hostname ? t(', Hostname „{0}“ (nur wenn im Plan leer)', sv.hostname) : ''),
+        uni_fixed_extra: t('Trägt {0} im Plan als DHCP-Reservierung ein: MAC {1}{2}, Status „belegt“. Fehlt die Adresse, wird sie angelegt.', f.address, sv.mac, sv.hostname ? t(', Hostname „{0}“ (nur wenn im Plan leer)', sv.hostname) : ''),
+        res_mac_diff: t('Ersetzt bei der Reservierung {0} im Plan die MAC {1} durch {2} (wie im Zielsystem).', f.address, pl.mac, sv.mac)
+      }[f.type] || t('Übernimmt den gemeldeten Wert in den Plan.');
+      return tipOf(planLabel(f), what, t('Der Befund verschwindet; die Integration ändert nichts im Zielsystem.'));
+    };
+    const pushHelp = f => {
+      const x = f.push;
+      const what = x.kind === 'name' ? t('Setzt in {0} beim Client {1} den Namen (Alias) auf „{2}“. Ist der Client dort noch nicht bekannt, wird er über die MAC angelegt.', kind.name, x.mac, x.name)
+        : x.fixed_ip ? t('Setzt in {0} für den Client {1} die feste IP {2}{3}. Ist der Client dort noch nicht bekannt, wird er über die MAC angelegt.', kind.name, x.mac, x.fixed_ip, x.name ? t(' (neuer Client mit Namen „{0}“)', x.name) : '')
+          : t('Entfernt in {0} die feste IP des Clients {1} – er bekommt wieder eine dynamische Adresse.', kind.name, x.mac);
+      return [t('In {0} schreiben', kind.name), `${t('Was passiert')}\t${what}`, `${t('Danach')}\t${t('{0} wird neu abgefragt, der Befund verschwindet. Im Plan ändert sich nichts.', kind.name)}`, `${t('Rückgängig')}\t${t('nur in {0} selbst – der Netzplan kann das nicht zurücknehmen', kind.name)}`].join('\n');
+    };
+    const leaveHelp = (on, n = 1) => (on
+      ? [t('So lassen'), `${t('Was passiert')}\t${n > 1 ? t('Blendet {0} Befunde aus.', n) : t('Blendet den Befund aus.')} ${t('Im Plan und im Zielsystem ändert sich nichts.')}`, `${t('Danach')}\t${t('Kommt dieselbe Abweichung wieder, bleibt sie ausgeblendet. Wieder sichtbar über „„So lassen“ zeigen“ › „Wieder zeigen“.')}`].join('\n')
+      : [t('Wieder zeigen'), `${t('Was passiert')}\t${t('Zeigt den Befund wieder an – er kann dann übernommen werden.')}`].join('\n'));
     const planLabel = f => ({ stale: t('Als frei markieren'), mac_moved: t('Bereinigen'), res_sys_only: t('Reservierung in den Plan'), uni_fixed_extra: t('Reservierung in den Plan'), res_mac_diff: t('MAC in den Plan') }[f.type] || t('In den Plan'));
     const pickedList = visible.filter(f => picked.has(f.key));
     const allBox = h('input', {
@@ -365,9 +399,9 @@ export function createSyncUI(ctx) {
       picked.size ? h('div', { class: 'bulk-bar' },
         h('span', { class: 'bulk-count' }, t('{0} ausgewählt', picked.size)),
         h('span', { class: 'tb-space' }),
-        pickedList.some(f => f.canPlan) ? h('button', { class: 'btn small-btn primary', onclick: () => toPlan(pickedList.filter(f => f.canPlan).map(f => f.key)) }, t('In den Plan')) : null,
-        writes && pickedList.some(f => f.push) ? h('button', { class: 'btn small-btn primary', onclick: () => toSystem(pickedList.filter(f => f.push).map(f => f.key)) }, t('In {0} schreiben', kind.name)) : null,
-        h('button', { class: 'btn small-btn', onclick: () => leave([...picked]) }, t('So lassen')),
+        pickedList.some(f => f.canPlan) ? h('button', { class: 'btn small-btn primary', title: tipOf(t('In den Plan'), t('Übernimmt bei {0} ausgewählten Befunden den gemeldeten Wert in den Plan – je Befund wie beim Knopf in seiner Zeile beschrieben.', pickedList.filter(f => f.canPlan).length), t('Die Befunde verschwinden; im Zielsystem ändert sich nichts.')), onclick: () => toPlan(pickedList.filter(f => f.canPlan).map(f => f.key)) }, t('In den Plan')) : null,
+        writes && pickedList.some(f => f.push) ? h('button', { class: 'btn small-btn primary', title: [t('In {0} schreiben', kind.name), `${t('Was passiert')}\t${t('Schreibt bei {0} ausgewählten Befunden den Wert aus dem Plan nach {1} (Name bzw. feste IP) – je Befund wie beim Knopf in seiner Zeile beschrieben.', pickedList.filter(f => f.push).length, kind.name)}`, `${t('Rückgängig')}\t${t('nur in {0} selbst – der Netzplan kann das nicht zurücknehmen', kind.name)}`].join('\n'), onclick: () => toSystem(pickedList.filter(f => f.push).map(f => f.key)) }, t('In {0} schreiben', kind.name)) : null,
+        h('button', { class: 'btn small-btn', title: leaveHelp(true, picked.size), onclick: () => leave([...picked]) }, t('So lassen')),
         h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { picked.clear(); render(container); } }, svgIcon('close'))) : null,
       visible.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table sync-table' },
         h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, allBox), ...[t('Befund'), t('Adresse / Netz'), t('Gesehen'), t('Im Plan'), t('Quelle'), ''].map(x => h('th', {}, x)))),
@@ -379,12 +413,12 @@ export function createSyncUI(ctx) {
           h('td', { class: 'small' }, planText(f)),
           h('td', { class: 'small muted' }, [...new Set(f.sources.map(x => shortOf(row.kind, x)))].join(', '), ownerHint(f)),
           h('td', { class: 'sync-acts' },
-            f.canPlan ? h('button', { class: 'btn small-btn', onclick: () => toPlan([f.key]) }, planLabel(f)) : null,
-            f.push && writes ? h('button', { class: 'btn small-btn', title: pushText(f.push), onclick: () => toSystem([f.key]) }, t('In {0} schreiben', kind.name)) : null,
+            f.canPlan ? h('button', { class: 'btn small-btn', title: planHelp(f), onclick: () => toPlan([f.key]) }, planLabel(f)) : null,
+            f.push && writes ? h('button', { class: 'btn small-btn', title: pushHelp(f), onclick: () => toSystem([f.key]) }, t('In {0} schreiben', kind.name)) : null,
             f.push && !writes ? h('span', { class: 'muted small', title: t('In den Einstellungen der Integration das Schreiben erlauben') }, t('Schreiben nicht erlaubt')) : null,
             f.type === 'no_net' ? h('span', { class: 'muted small', title: t('Erst ein passendes Netz anlegen (z. B. über „Netz fehlt im Plan“)') }, t('kein Netz')) : null,
-            h('button', { class: 'btn small-btn', onclick: () => leave([f.key], !f.ignored) }, f.ignored ? t('Wieder zeigen') : t('So lassen')),
-            f.addr_id && !/^(res_|uni_)/.test(f.type) && ctx.canReserve(f.addr_id) ? h('button', { class: 'btn small-btn', title: t('Als DHCP-Reservierung eintragen (IP, MAC, Hostname aus dem Plan)'), onclick: () => ctx.reserve(f.addr_id) }, t('Reservieren')) : null))))))
+            h('button', { class: 'btn small-btn', title: leaveHelp(!f.ignored), onclick: () => leave([f.key], !f.ignored) }, f.ignored ? t('Wieder zeigen') : t('So lassen')),
+            f.addr_id && !/^(res_|uni_)/.test(f.type) && ctx.canReserve(f.addr_id) ? h('button', { class: 'btn small-btn', title: [t('Reservieren'), `${t('Was passiert')}\t${t('Öffnet den Dialog zum Reservieren von {0}. Nach dem Bestätigen steht die Adresse im Plan als DHCP-Reservierung (feste Zuordnung MAC → IP, MAC und Hostname aus dem Plan). Verwaltet der Netzplan Kea, wird sie auch auf die Firewall übertragen.', f.address)}`, `${t('Hinweis')}\t${t('Ohne MAC im Plan nicht möglich.')}`, `${t('Rückgängig')}\t${t('über ↶ bzw. die Zeitmaschine')}`].join('\n'), onclick: () => ctx.reserve(f.addr_id) }, t('Reservieren')) : null))))))
         : h('div', { class: 'ipam-empty muted' }, findings.length ? t('Nichts in dieser Auswahl.') : t('Keine Befunde – Plan und Wirklichkeit stimmen überein.')));
   }
 

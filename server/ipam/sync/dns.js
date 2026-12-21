@@ -6,7 +6,7 @@ import { isIP } from 'node:net';
 export const NAME = 'DNS';
 export const DESCRIPTION = 'Hostnamen per Reverse-Lookup (PTR) von deinen DNS-Servern';
 export const SOURCES = {
-  ptr: { name: 'PTR', label: 'Reverse-Lookup (PTR)', help: 'Für jede eingetragene Adresse des Bereichs den Namen beim DNS-Server nachschlagen', short: 'DNS', type: 'addresses', attrs: ['hostname'], targets: true, exactName: true, defaults: { every: 360, mode: 'auto' } }
+  ptr: { name: 'PTR', label: 'Reverse-Lookup (PTR)', help: 'Für jede eingetragene Adresse des Bereichs den Namen beim DNS-Server nachschlagen', short: 'DNS', type: 'addresses', attrs: ['hostname'], targets: true, defaults: { every: 360, mode: 'auto' } }
 };
 
 export const FIELDS = [

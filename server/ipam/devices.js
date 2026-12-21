@@ -255,11 +255,17 @@ export function createDevices({ db, store, journal, logger = console }) {
     const devMac = new Map();
     for (const d of db.prepare('SELECT id, space_id, macs FROM devices WHERE space_id = ?').all(spaceId)) for (const m of json(d.macs, [])) devMac.set(`${d.space_id}|${hexOf(m)}`, d.id);
     const groups = new Map();
-    for (const a of db.prepare("SELECT id, space_id, family, skey, address, hostname, mac, status, dhcp_res, device_id FROM addresses WHERE space_id = ? AND status IN ('used', 'dhcp')").all(spaceId)) {
+    // Gateways der Netze nie (Router haben in jedem VLAN dieselbe MAC)
+    const gateways = new Set(db.prepare("SELECT gateway FROM nets WHERE space_id = ? AND gateway != ''").all(spaceId).map(n => n.gateway));
+    for (const a of db.prepare("SELECT id, space_id, family, skey, address, hostname, mac, status, dhcp_res, device_id, field_src FROM addresses WHERE space_id = ? AND status IN ('used', 'dhcp')").all(spaceId)) {
+      // Nur Adressen eines Geräts (vom Benutzer angelegt) – gleiche MAC allein heißt nicht „gleiches, umgezogenes Gerät“
+      // (Router, Server mit mehreren VLANs auf einer Netzwerkkarte)
       const h = hexOf(a.mac);
       const dev = a.device_id || (h.length === 12 ? devMac.get(`${a.space_id}|${h}`) : null);
-      const key = dev ? `d|${dev}` : h.length === 12 ? `m|${a.space_id}|${h}` : null;
-      if (!key) continue;
+      if (!dev || gateways.has(a.address)) continue;
+      // Nur dynamisch gelernte Adressen: Status DHCP oder vom Abgleich gesetzt – nie von Hand gepflegte
+      if (a.status !== 'dhcp' && !json(a.field_src, {}).status) continue;
+      const key = `d|${dev}`;
       (groups.get(key) || groups.set(key, []).get(key)).push({ ...a, seen: seenAt.get(`${a.space_id}|${a.family}|${a.skey}`) || '' });
     }
     const out = [];
