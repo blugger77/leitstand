@@ -1268,10 +1268,15 @@ function createView(host, opts) {
     const how = r.fqdn === dnsCleanHost(a.hostname) || a.hostname.trim().endsWith('.')
       ? t('Hostname „{0}“ ist schon ein vollständiger Name', a.hostname)
       : t('Hostname „{0}“{1} + Domain {2} ({3})', a.hostname, r.cleaned ? t(' → {0} (klein, Umlaute umgeschrieben, Leer- und Sonderzeichen → „-“)', dnsCleanHost(a.hostname)) : '', r.d.domain, domainFromText(r.d));
-    const title = [how, fwdText, ST[1], partText, al.length ? t('weitere Namen: {0}', al.join(', ')) : '',
+    // Namen, die auf diese Adresse zeigen (aus dem letzten Abgleich): weitere Namen, freie Einträge, nur auf dem Server
+    const FROM = { alias: t('weiterer Name'), record: t('freier Eintrag'), server: t('nur auf dem Server') };
+    const pointing = (ds?.names?.[a.id] || []);
+    const planned = al.filter(x => !pointing.some(p => p.name.toLowerCase() === x.toLowerCase() || p.name.toLowerCase().startsWith(`${x.toLowerCase()}.`)));
+    const allNames = [...pointing.map(p => `${p.name} (${p.type}, ${FROM[p.from] || p.from}${p.pushed ? '' : `, ${t('noch nicht übertragen')}`})`), ...planned.map(x => `${x} (${t('weiterer Name')})`)];
+    const title = [how, fwdText, ST[1], partText, allNames.length ? t('Zeigen auch hierher: {0}', allNames.join(', ')) : '',
       ds?.at && !['plan', 'unknown'].includes(st) ? t('verglichen {0}', ago(ds.at)) : ''].filter(Boolean).join(' · ');
     return h('td', { class: `mono small dns-name-cell ${st}`, title },
-      h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), al.length ? h('span', { class: 'chip tiny', title: al.join(', ') }, `+${al.length}`) : null,
+      h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), allNames.length ? h('span', { class: `chip tiny${pointing.some(p => p.from === 'server') ? ' dns-srv-names' : ''}`, title: `${t('Zeigen auch hierher')}\n${allNames.join('\n')}` }, `+${allNames.length}`) : null,
       fwd && (fwdBad || !fwd.length) ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, fwd.length ? `→ ${fwd[0]}` : t('nicht auflösbar')) : null,
       fwdErr ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, t('Prüfung ?')) : null);
   }

@@ -806,7 +806,41 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       // Teile nur dort mitgeben, wo sie sich unterscheiden (sonst sagt der Gesamtzustand alles)
       for (const [id, pp] of parts) if (new Set(Object.values(pp)).size > 1) m.set(id, `${m.get(id)}|${Object.entries(pp).map(([k, v]) => `${k}=${v}`).join(';')}`);
       for (const i of p.issues) if (i.code === 'nozone') for (const ref of i.refs || []) if (ref.kind === 'addr') set(ref.id, 'nozone');
-      addrStates.set(sv.id, { at: nowIso(), map: m });
+      // Weitere Namen, die auf eine Adresse zeigen: CNAMEs auf ihren Namen und A/AAAA mit ihrer IP –
+      // aus dem Plan (weitere Namen, freie Einträge) und nur auf dem Server
+      const nameTo = new Map();
+      const ipTo = new Map();
+      for (const r of p.records) {
+        if (r.src.kind !== 'addr' || r.src.ptr || r.src.alias || !['A', 'AAAA'].includes(r.type)) continue;
+        nameTo.set(r.name.toLowerCase(), r.src.id);
+        if (!ipTo.has(r.data)) ipTo.set(r.data, { id: r.src.id, name: r.name.toLowerCase() });
+      }
+      const names = new Map();
+      const seen = new Set();
+      const addName = (id, x) => {
+        const k = `${id}${sep}${x.name}${sep}${x.type}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        if (!names.has(id)) names.set(id, []);
+        names.get(id).push(x);
+      };
+      const consider = (r, from, pushed) => {
+        const nm = r.name.toLowerCase();
+        if (r.type === 'CNAME') {
+          const target = String(r.data).replace(/\.$/, '').toLowerCase();
+          const id = nameTo.get(target);
+          if (id && nm !== target) addName(id, { name: r.name, type: 'CNAME', from, pushed });
+        } else if (r.type === 'A' || r.type === 'AAAA') {
+          const o = ipTo.get(r.data);
+          if (o && nm !== o.name && nameTo.get(nm) !== o.id) addName(o.id, { name: r.name, type: r.type, from, pushed });
+        }
+      };
+      for (const r of p.records) {
+        if (r.blocked || r.src.ptr || (r.src.kind === 'addr' && !r.src.alias)) continue;
+        consider(r, r.src.kind === 'addr' ? 'alias' : 'record', have.has(recKey(r)));
+      }
+      for (const [k, h] of have) if (!want.has(k) && !h.glue) consider(h, 'server', true);
+      addrStates.set(sv.id, { at: nowIso(), map: m, names });
     }
     return {
       at: nowIso(), ops, remote, blocked, issues: p.issues, errors: act.errors,
@@ -1394,7 +1428,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   let recountTimer = null;
   const RECOUNT_DELAY = 5000;
   async function recount() {
-    const sig = () => JSON.stringify(primaries().map(sv => { const st = stateOf(sv); const m = addrStates.get(sv.id)?.map; return [sv.id, st.open, st.issues, st.checkError, m ? [...(m instanceof Map ? m.entries() : Object.entries(m))] : null]; }));
+    const sig = () => JSON.stringify(primaries().map(sv => { const st = stateOf(sv); const e = addrStates.get(sv.id); return [sv.id, st.open, st.issues, st.checkError, e ? [...e.map.entries()] : null, e?.names ? [...e.names.entries()] : null]; }));
     const before = sig();
     for (const sv of primaries()) await computeDiff(sv).catch(() => {});
     if (sig() !== before) onChange();
@@ -1493,11 +1527,13 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   function addrStateMap() {
     const out = {};
     let at = null;
-    for (const { at: a, map } of addrStates.values()) {
+    const names = {};
+    for (const { at: a, map, names: nm } of addrStates.values()) {
       for (const [id, s] of map) out[id] = s;
+      for (const [id, l] of nm || []) names[id] = [...(names[id] || []), ...l];
       if (!at || a < at) at = a;
     }
-    return { states: out, at };
+    return { states: out, names, at };
   }
 
   function dump() {

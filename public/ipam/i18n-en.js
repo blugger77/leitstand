@@ -2666,5 +2666,8 @@ export default {
   'TTL weicht ab': 'TTL differs',
   'noch nicht übertragen': 'not pushed yet',
   'Zone fehlt auf dem Server': 'zone missing on the server',
-  'Zeichen vor dem Namen: ✓ steht so im DNS · ○ (braun) noch nicht übertragen – Netzplan › DNS › Abgleich · ✓ (gedämpft) steht im DNS, nur die TTL weicht ab · ! Fehler – siehe DNS › Prüfung · – keine passende Zone · ? noch nicht verglichen · → IP: löst beim Prüfen auf eine andere IP auf · Details: Maus auf den Namen': 'Mark before the name: ✓ in DNS like this · ○ (brown) not pushed yet – Network plan › DNS › Reconcile · ✓ (dimmed) in DNS, only the TTL differs · ! error – see DNS › Check · – no matching zone · ? not compared yet · → IP: resolves to another IP when checked · details: hover the name'
+  'Zeichen vor dem Namen: ✓ steht so im DNS · ○ (braun) noch nicht übertragen – Netzplan › DNS › Abgleich · ✓ (gedämpft) steht im DNS, nur die TTL weicht ab · ! Fehler – siehe DNS › Prüfung · – keine passende Zone · ? noch nicht verglichen · → IP: löst beim Prüfen auf eine andere IP auf · Details: Maus auf den Namen': 'Mark before the name: ✓ in DNS like this · ○ (brown) not pushed yet – Network plan › DNS › Reconcile · ✓ (dimmed) in DNS, only the TTL differs · ! error – see DNS › Check · – no matching zone · ? not compared yet · → IP: resolves to another IP when checked · details: hover the name',
+  'weiterer Name': 'additional name',
+  'Zeigen auch hierher: {0}': 'Also pointing here: {0}',
+  'Zeigen auch hierher': 'Also pointing here'
 };
