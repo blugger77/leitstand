@@ -475,7 +475,6 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     // Beobachtungen je Adresse zusammenfassen; je Attribut gilt die neueste Beobachtung
     const p = providerOf(row.kind);
     const cfg = configOf(row);
-    const canPush = !!(p.WRITES && cfg.write);
     const newest = (a, b) => (b.last_seen > a.last_seen ? 1 : b.last_seen < a.last_seen ? -1 : 0);
     const ownerKey = tag => (tag ? (tag.i ? `${tag.i}:${tag.s}` : tag.s) : null);
     const usage = src => !!p.SOURCES[src]?.usage;
@@ -584,7 +583,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
         continue;
       }
       // Name in UniFi (Alias) ↔ Name im Plan: ins Zielsystem schreiben, falls erlaubt
-      const uo = canPush ? obs.filter(o => extraOf(o).alias !== undefined && o.mac).sort(newest)[0] : null;
+      // Prüfung läuft immer; ins Zielsystem schreiben nur, wenn in den Einstellungen der Integration erlaubt
+      const uo = p.WRITES ? obs.filter(o => extraOf(o).alias !== undefined && o.mac).sort(newest)[0] : null;
       const want = planName(addr);
       const uniPush = uo && want && lower(extraOf(uo).alias) !== lower(want)
         ? { kind: 'name', mac: uo.mac, uid: extraOf(uo).uid, name: want, now: extraOf(uo).alias } : null;
@@ -593,7 +593,9 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
         const j = judge(src, addr, field, at);
         if (!j.other) add({ ...b, type, key: `${type}|${m.address}${extraKey ? `|${extraKey}` : ''}`, src, owner: j.owner, wins: j.wins, ...extra });
       };
-      if (inUseNow && ['free', 'reserved'].includes(addr.status)) diff('status_free', 'status', stSrc, stObs?.last_seen);
+      // „frei, aber in Benutzung“ nur, wenn die Quelle die Adresse beim letzten Abruf gemeldet hat – ein Gerät,
+      // das gestern noch hier war und jetzt woanders ist, macht die Adresse nicht wieder belegt
+      if (use.some(fetchedNow) && ['free', 'reserved'].includes(addr.status)) diff('status_free', 'status', stSrc, stObs?.last_seen);
       if (mac.value && !addr.mac) add({ ...b, type: 'mac_fill', key: `mac_fill|${m.address}|${mac.value}`, src: mac.src });
       else if (mac.value && addr.mac && mac.value !== addr.mac) diff('mac_diff', 'mac', mac.src, mac.at, mac.value);
       // Gehört die Adresse zu einem Gerät, kommt der Name vom Gerät (Netzplan führend) – keine Hostnamen-Vorschläge
@@ -608,7 +610,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     // Eine MAC gehört je Netz zu einer IP: Gerät hat die Adresse gewechselt (z. B. neue Reservierung) → alter Eintrag ist überholt
     macMoves(row, add, segAt);
     reservationChecks(row, add, { resSrc, resOk, cfg, byAddr, fetchedNow, segAt });
-    if (canPush) fixedIpChecks(row, add, { extraOf });
+    if (p.WRITES) fixedIpChecks(row, add, { extraOf });
     // Netze (Interfaces bzw. UniFi-Netze)
     const netSrc = Object.entries(p.SOURCES).find(([, d]) => d.type === 'nets')?.[0] || 'interfaces';
     for (const on of db.prepare('SELECT * FROM observed_nets WHERE integration_id = ?').all(row.id)) {

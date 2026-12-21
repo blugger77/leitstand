@@ -284,7 +284,7 @@ Der Netzplan ist **führend**. Integrationen zeigen, was im Netz wirklich los is
 | Aufgabe | Befunde | Aktion |
 |---|---|---|
 | **Entdecken** | in Benutzung, nicht im Plan · Netz fehlt im Plan · gesehen, aber kein passendes Netz | in den Plan / so lassen |
-| **Anreichern** | MAC/Hostname fehlt · im Plan frei, aber in Benutzung · Gerät hat jetzt eine andere IP · lange nicht gesehen | in den Plan / so lassen |
+| **Anreichern** | MAC/Hostname fehlt · im Plan frei, aber in Benutzung (nur wenn beim letzten Abruf gemeldet) · Gerät hat jetzt eine andere IP · lange nicht gesehen | in den Plan / so lassen |
 | **Prüfen** | MAC/Hostname weicht ab · VLAN/Gateway des Netzes · anderes Präfix · Reservierung nur im Zielsystem / fehlt dort / andere MAC · Gerät nutzt seine Reservierung nicht · Name und feste IP in UniFi | in den Plan, ins Zielsystem schreiben (UniFi) / so lassen |
 
 - **Neueste Beobachtung gilt:** Liefern mehrere Quellen einen Wert, zählt die jüngste (ARP von vor 2 Minuten schlägt einen Lease von gestern).
@@ -328,7 +328,7 @@ Adresse der UniFi-Konsole (z. B. `https://192.168.1.1`) und **API-Key** (UniFi O
 | Feste IPs | bekannte Clients mit fester IP-Zuweisung, auch wenn offline |
 | Netze | Netze, VLANs und ob UniFi dort DHCP macht |
 
-Mit **„Namen und feste IPs aus dem Netzplan in UniFi schreiben dürfen“** (braucht Administrator-Rechte) bekommen die Befunde **Name in UniFi fehlt/weicht ab** und **Feste IP in UniFi fehlt/weicht ab** den Knopf **In UniFi schreiben**: Der Name kommt aus dem Plan (bei Geräten der Gerätename), die feste IP aus der Reservierung im Plan – nur in UniFi-Netzen, in denen UniFi DHCP macht. **Feste IP nur in UniFi** lässt sich als Reservierung in den Plan übernehmen oder in UniFi entfernen.
+Die Befunde **Name in UniFi fehlt/weicht ab** und **Feste IP in UniFi fehlt/weicht ab** (Gruppe „Prüfen“) zeigen immer, wo UniFi nicht zum Plan passt – taucht ein Gerät dort nicht auf, ist es in UniFi richtig eingetragen. Mit **„Namen und feste IPs aus dem Netzplan in UniFi schreiben dürfen“** (braucht Administrator-Rechte) bekommen sie den Knopf **In UniFi schreiben**: Der Name kommt aus dem Plan (bei Geräten der Gerätename), die feste IP aus der Reservierung im Plan – nur in UniFi-Netzen, in denen UniFi DHCP macht. **Feste IP nur in UniFi** lässt sich als Reservierung in den Plan übernehmen oder in UniFi entfernen.
 
 **Filter** (bei jeder Integration): **Nur private Adressen übernehmen** ignoriert öffentliche IPs; **Diese Netze/Interfaces ignorieren** lässt ganze UniFi-Netze bzw. OPNsense-Interfaces aus.
 

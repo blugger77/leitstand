@@ -286,7 +286,7 @@ The network plan is **leading**. Integrations show what is really going on in th
 | Task | Findings | Action |
 |---|---|---|
 | **Discover** | in use, not in the plan · network missing in the plan · seen, but no matching network | into the plan / leave as is |
-| **Enrich** | MAC/host name missing · free in the plan, but in use · device now has another IP · not seen for a long time | into the plan / leave as is |
+| **Enrich** | MAC/host name missing · free in the plan, but in use (only if reported in the last fetch) · device now has another IP · not seen for a long time | into the plan / leave as is |
 | **Check** | MAC/host name differs · network VLAN/gateway · different prefix · reservation only in the target system / missing there / different MAC · device does not use its reservation · name and fixed IP in UniFi | into the plan, write to the target system (UniFi) / leave as is |
 
 - **The newest observation wins:** if several sources report a value, the most recent counts (ARP from 2 minutes ago beats a lease from yesterday).
@@ -330,7 +330,7 @@ Address of the UniFi console (e.g. `https://192.168.1.1`) and **API key** (UniFi
 | Fixed IPs | known clients with a fixed IP, even when offline |
 | Networks | networks, VLANs and whether UniFi does DHCP there |
 
-With **“Allow writing names and fixed IPs from the network plan to UniFi”** (needs administrator rights) the findings **Name in UniFi missing/different** and **Fixed IP in UniFi missing/different** get the button **Write to UniFi**: the name comes from the plan (for devices the device name), the fixed IP from the reservation in the plan – only in UniFi networks where UniFi does DHCP. **Fixed IP only in UniFi** can be taken into the plan as a reservation or removed in UniFi.
+The findings **Name in UniFi missing/different** and **Fixed IP in UniFi missing/different** (group “Check”) always show where UniFi does not match the plan – if a device does not appear there, it is set up correctly in UniFi. With **“Allow writing names and fixed IPs from the network plan to UniFi”** (needs administrator rights) they get the button **Write to UniFi**: the name comes from the plan (for devices the device name), the fixed IP from the reservation in the plan – only in UniFi networks where UniFi does DHCP. **Fixed IP only in UniFi** can be taken into the plan as a reservation or removed in UniFi.
 
 **Filters** (for every integration): **Only take over private addresses** ignores public IPs; **Ignore these networks/interfaces** skips whole UniFi networks or OPNsense interfaces.
 
