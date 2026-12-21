@@ -3271,5 +3271,18 @@ export default {
   'unbekannte Geräte, erstmals im Zeitraum': 'unknown devices, first seen in this period',
   'ohne Namen': 'no name',
   'zufällig': 'random',
-  'Alle Scopes': 'All scopes'
+  'Alle Scopes': 'All scopes',
+  'Verlauf ab dem nächsten Wert (alle 5 Minuten)': 'History from the next value (every 5 minutes)',
+  'Cache höchstens (MB)': 'Cache at most (MB)',
+  'Ab Agent 1.5 – bitte aktualisieren.': 'From agent 1.5 – please update.',
+  'Obergrenze für zwischengespeicherte Antworten. Ohne Grenze nimmt BIND bis zu 90 % des Arbeitsspeichers – dann fehlt der Platz beim Neuladen der Filterlisten. 256 MB reichen für ein Heimnetz gut.': 'Upper limit for cached answers. Without a limit BIND takes up to 90 % of the memory – then there is no room when the filter lists are reloaded. 256 MB is plenty for a home network.',
+  'Namen, die keine andere Liste enthält – wenige heißt: die Liste bringt kaum etwas, kostet aber Speicher': 'Names no other list contains – few means: the list adds little but costs memory',
+  'nur in dieser': 'only in this one',
+  '{0} % der Namen gibt es nur in dieser Liste': '{0} % of the names exist only in this list',
+  'Sperrliste ca. {0} MB; beim Neuladen kurz doppelt, dazu bis {1} MB Cache': 'Block list approx. {0} MB; briefly twice during reload, plus up to {1} MB cache',
+  'Speicher: Liste ca. {0} MB, beim Neuladen bis ca. {1} MB von {2} MB': 'Memory: list approx. {0} MB, during reload up to approx. {1} MB of {2} MB',
+  'Speicher: {0} MB, frei {1} MB': 'Memory: {0} MB, free {1} MB',
+  'knapp: Container-Speicher erhöhen oder Listen reduzieren': 'tight: increase container memory or reduce lists',
+  'Speicheranzeige ab Agent 1.5 – bitte aktualisieren.': 'Memory display from agent 1.5 – please update.',
+  'Cache: zwischen 32 MB und 16 GB': 'Cache: between 32 MB and 16 GB'
 };

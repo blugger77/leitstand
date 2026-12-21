@@ -8,7 +8,7 @@ Zwei eigene DNS-Server (BIND9) in je einem LXC-Container auf Proxmox, vollständ
 | --- | --- | --- |
 | Beispiel-IP | 192.168.5.53/24 | 192.168.5.54/24 |
 | Aufgabe | bekommt alle Änderungen vom Leitstand | übernimmt alles von ns1 (NOTIFY, Zonentransfer) |
-| Container | Debian 13, 1 CPU, 512 MB, 4 GB | gleich |
+| Container | Debian 13, 2 CPU, 2 GB (mit großen Filterlisten 3 GB), 4 GB Platte | gleich |
 
 Voraussetzungen:
 
@@ -187,7 +187,7 @@ Die DNS-Server laufen unabhängig vom Leitstand weiter. Neu verbinden:
 
 - Einstellen im Leitstand unter **DNS › Filter** – gilt für alle eigenen DNS-Server.
 - Jeder Server lädt die Blocklisten selbst: der Container braucht **Internet-Zugang** (HTTPS) zu den Listen-Adressen. Gespeichert unter `/var/lib/leitstand-dns/blocklists/`, die Sperrzonen unter `/var/lib/bind/leitstand/*.rpz.leitstand.db`.
-- **Arbeitsspeicher:** große Listen (300.000+ Namen) brauchen mehr – `pct set 101 --memory 1024` (und 102).
+- **Arbeitsspeicher:** BIND braucht für die Sperrliste rund 400 Byte je Eintrag; mit „auch Unternamen“ zählt jeder Name doppelt, und beim Neuladen hält BIND die alte und die neue Liste kurz gleichzeitig. Faustregel: bis 200.000 Namen 2 GB, darüber 3 GB – `pct set 101 --memory 3072` (und 102, geht im laufenden Betrieb). Ab Agent 1.5 zeigt der Filter je Server den geschätzten Bedarf; reicht der freie Speicher nicht, baut der Agent die neue Liste nicht ein, behält die alte und meldet es. Der Cache ist auf 256 MB begrenzt (Server › Einstellungen › Speicher).
 - Das Abfrage-Protokoll schreibt BIND nach `/var/log/named/leitstand-queries.log` (3 × 20 MB, rotiert); der Leitstand holt es alle 15 Sekunden ab.
 - Prüfen im Container: `dig @127.0.0.1 doubleclick.net` → `NXDOMAIN` mit `rpz.leitstand` im Abschnitt AUTHORITY heißt: gefiltert. `rndc status` zeigt „query logging is ON“.
 

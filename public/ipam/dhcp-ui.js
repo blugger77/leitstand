@@ -274,7 +274,7 @@ export function createDhcpUI(ctx) {
   // kleine Verlaufskurve (ohne Achsen) wie im DNS-Dashboard
   function line(series, key, max = 100) {
     const pts = series.map(x => x[key]).filter(v => v !== null && v !== undefined);
-    if (pts.length < 2) return h('span', { class: 'dash-spark empty' });
+    if (pts.length < 2) return h('span', { class: 'dash-spark none', title: t('Verlauf ab dem nächsten Wert (alle 5 Minuten)') });
     const W = 120;
     const H = 26;
     const step = W / (series.length - 1 || 1);

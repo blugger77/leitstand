@@ -50,7 +50,7 @@ import urllib.request
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.4.0'
+VERSION = '1.5.0'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -94,6 +94,7 @@ SETTINGS_DEFAULTS = {
     'forward_only': False,
     'forward_zones': [],
     'dnssec_validation': 'auto',
+    'max_cache_mb': 256,      # Obergrenze für den Cache (BIND nimmt sonst bis zu 90 % des Arbeitsspeichers)
     'nameservers': [],        # [{"name": "ns1.my.home.", "ip": "192.168.11.53"}, …] – NS-Einträge neuer Zonen
     'primary': None,          # Secondary: {"ip": "…", "port": 53}
     'secondaries': [],        # Primary: [{"ip": "…", "port": 53}, …] – NOTIFY und Zonentransfer
@@ -246,6 +247,7 @@ def render_files(cfg, st):
          '    allow-recursion { ls-recursion; };',
          '    allow-transfer { none; };',
          f'    dnssec-validation {st["dnssec_validation"]};',
+         f'    max-cache-size {int(st.get("max_cache_mb") or 256)}m;',
          '    zone-statistics yes;',
          '    version "not disclosed";']
     if st['forwarders']:
@@ -679,7 +681,7 @@ def status(cfg, st):
         'forwarders': st['forwarders'], 'forward_zones': st['forward_zones'],
         'primary': st.get('primary'), 'secondaries': st['secondaries'], 'nameservers': st['nameservers'],
         'query_log': bool(st.get('query_log')), 'querylog_active': qlog,
-        'blocking': {'enabled': blocking_cfg(st)['enabled'], 'paused_until': paused_until(st), 'count': BL_STATE['count'], 'last': BL_STATE['last'], 'running': BL_STATE['running'], 'error': BL_STATE['error']},
+        'blocking': {'enabled': blocking_cfg(st)['enabled'], 'paused_until': paused_until(st), 'count': BL_STATE['count'], 'last': BL_STATE['last'], 'running': BL_STATE['running'], 'error': BL_STATE['error'], 'need_mb': BL_STATE.get('need_mb')},
     }
 
 
@@ -860,7 +862,7 @@ def _wait_running(cfg, seconds=20):
 # ---------------------------------------------------------------- Einstellungen ändern
 
 EDITABLE = ('forwarders', 'forward_only', 'forward_zones', 'allow_query', 'allow_recursion', 'recursion',
-            'dnssec_validation', 'nameservers', 'secondaries', 'primary', 'soa', 'default_ttl')
+            'dnssec_validation', 'nameservers', 'secondaries', 'primary', 'soa', 'default_ttl', 'max_cache_mb')
 
 
 def update_settings(cfg, body):
@@ -889,6 +891,9 @@ def update_settings(cfg, body):
         for n in st['nameservers']:
             NAME_RE.match(fqdn(n['name'])) or _bad_name(n['name'])
             n.get('ip') and ip_ok(n['ip'])
+        if not 32 <= int(st.get('max_cache_mb') or 256) <= 16384:
+            raise AgentError('Cache-Größe zwischen 32 MB und 16 GB')
+        st['max_cache_mb'] = int(st.get('max_cache_mb') or 256)
         if st['dnssec_validation'] not in ('auto', 'yes', 'no'):
             raise AgentError('dnssec_validation: auto, yes oder no')
         for k in ('allow_query', 'allow_recursion', 'forwarders', 'forward_zones', 'nameservers', 'secondaries'):
@@ -1232,7 +1237,7 @@ def _load_bl_state():
     """Stand der Listen nach einem Neustart des Agents wieder anzeigen (die Zonen selbst bleiben in BIND)."""
     try:
         saved = load_json(BL_STATE_FILE, {})
-        for k in ('last', 'lists', 'count', 'error'):
+        for k in ('last', 'lists', 'count', 'error', 'need_mb', 'records'):
             if k in saved:
                 BL_STATE[k] = saved[k]
     except Exception:  # noqa: BLE001
@@ -1318,6 +1323,32 @@ def _rev_client(value):
     return f'{n.prefixlen}.{text}.rpz-client-ip'
 
 
+def mem_available_mb():
+    """Freier Arbeitsspeicher (im LXC-Container der des Containers)."""
+    try:
+        for line in open('/proc/meminfo', encoding='utf-8'):
+            if line.startswith('MemAvailable:'):
+                return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
+def mem_total_mb():
+    try:
+        for line in open('/proc/meminfo', encoding='utf-8'):
+            if line.startswith('MemTotal:'):
+                return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
+def estimate_mb(records):
+    """Grobe Schätzung, wie viel Speicher BIND für eine RPZ-Zone braucht (gemessen: rund 400 Byte je Eintrag)."""
+    return int(records * 400 / (1 << 20)) + 1
+
+
 def build_rpz(cfg, st, download=True):
     """Listen laden (oder zwischengespeicherte nehmen), RPZ-Zonen schreiben, in BIND neu laden."""
     b = blocking_cfg(st)
@@ -1326,6 +1357,7 @@ def build_rpz(cfg, st, download=True):
     try:
         names = set()
         lists = {}
+        per_list = {}
         for li in b['lists']:
             if not li.get('enabled', True):
                 continue
@@ -1345,6 +1377,7 @@ def build_rpz(cfg, st, download=True):
             info['count'] = len(got)
             names |= got
             lists[url] = info
+            per_list[url] = got
         deny = {n.strip('.').lower() for n in b['deny'] if DOMAIN_RE.match(n.strip('.').lower())}
         allow = {n.strip('.').lower() for n in b['allow'] if DOMAIN_RE.match(n.strip('.').lower())}
         names |= deny
@@ -1362,6 +1395,24 @@ def build_rpz(cfg, st, download=True):
                 if not any('.'.join(parts[i:]) in names for i in range(1, len(parts) - 1)):
                     pruned.add(n)
             names = pruned
+        # Je Liste: wie viele Namen nur sie beiträgt (zeigt, welche Listen sich kaum lohnen)
+        seen_count = {}
+        for got in per_list.values():
+            for n in got:
+                seen_count[n] = seen_count.get(n, 0) + 1
+        for url, got in per_list.items():
+            lists[url]['unique'] = sum(1 for n in got if seen_count.get(n) == 1)
+        del seen_count, per_list
+        records = len(names) * (2 if sub else 1) * (2 if b['mode'] == 'null' else 1)
+        need = estimate_mb(records)
+        # Beim Neuladen hält BIND die alte und die neue Liste kurz gleichzeitig: genug freier Speicher für die neue?
+        avail = mem_available_mb()
+        if avail is not None and need + 64 > avail:
+            msg = f'zu wenig Arbeitsspeicher: die Sperrliste braucht ca. {need} MB, frei sind {avail} MB – alte Liste bleibt aktiv'
+            with BL_LOCK:
+                BL_STATE.update(error=msg, lists=lists, need_mb=need, records=records)
+            print(f'Filter: {msg}', file=sys.stderr, flush=True)
+            return blocking_status(cfg, st)
         block_path = zone_file(cfg, RPZ_BLOCK)
         with open(block_path + '.tmp', 'w', encoding='utf-8') as f:
             f.write(rpz_header(st, RPZ_BLOCK))
@@ -1386,8 +1437,8 @@ def build_rpz(cfg, st, download=True):
         for rz in (RPZ_ALLOW, RPZ_BLOCK):
             rndc(cfg, 'reload', rz, check=False, timeout=120)
         with BL_LOCK:
-            BL_STATE.update(last=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'), error='', lists=lists, count=len(names))
-            save_json(BL_STATE_FILE, {k: BL_STATE[k] for k in ('last', 'lists', 'count', 'error')})
+            BL_STATE.update(last=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'), error='', lists=lists, count=len(names), need_mb=need, records=records)
+            save_json(BL_STATE_FILE, {k: BL_STATE.get(k) for k in ('last', 'lists', 'count', 'error', 'need_mb', 'records')})
         return blocking_status(cfg, st)
     except Exception as e:  # noqa: BLE001
         with BL_LOCK:
@@ -1404,6 +1455,7 @@ def blocking_status(cfg, st):
         state = json.loads(json.dumps(BL_STATE))
     if state['last'] is None and os.path.exists(zone_file(cfg, RPZ_BLOCK)):
         state['last'] = datetime.datetime.fromtimestamp(os.path.getmtime(zone_file(cfg, RPZ_BLOCK)), datetime.timezone.utc).isoformat(timespec='seconds')
+    state['mem'] = {'total_mb': mem_total_mb(), 'avail_mb': mem_available_mb(), 'cache_mb': int(st.get('max_cache_mb') or 256)}
     return {'config': b, 'state': state, 'query_log': bool(st.get('query_log')), 'paused_until': paused_until(st)}
 
 

@@ -368,6 +368,11 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     if ('allow_query' in body) b.allow_query = nets(body.allow_query, T('Abfragen erlaubt'));
     if ('allow_recursion' in body) b.allow_recursion = nets(body.allow_recursion, T('Rekursion erlaubt'));
     if ('dnssec_validation' in body) b.dnssec_validation = ['auto', 'yes', 'no'].includes(body.dnssec_validation) ? body.dnssec_validation : fail(T('DNSSEC-Prüfung: auto, ja oder nein'));
+    if ('max_cache_mb' in body) {
+      const v = Math.round(Number(body.max_cache_mb));
+      if (!(v >= 32 && v <= 16384)) fail(T('Cache: zwischen 32 MB und 16 GB'));
+      b.max_cache_mb = v;
+    }
     if ('default_ttl' in body) {
       const v = D.parseTtl(body.default_ttl);
       if (!(v >= 60 && v <= 604800)) fail(T('Standard-TTL zwischen 1 Minute und 7 Tagen'));

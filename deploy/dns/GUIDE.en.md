@@ -8,7 +8,7 @@ Two DNS servers of your own (BIND9), each in an LXC container on Proxmox, fully 
 | --- | --- | --- |
 | Example IP | 192.168.5.53/24 | 192.168.5.54/24 |
 | Role | receives all changes from Leitstand | takes over everything from ns1 (NOTIFY, zone transfer) |
-| Container | Debian 13, 1 CPU, 512 MB, 4 GB | same |
+| Container | Debian 13, 2 CPU, 2 GB (3 GB with large filter lists), 4 GB disk | same |
 
 Requirements:
 
@@ -187,7 +187,7 @@ The DNS servers keep running independently of Leitstand. Reconnect:
 
 - Configure in Leitstand under **DNS › Filter** – applies to all own DNS servers.
 - Each server loads the block lists itself: the container needs **internet access** (HTTPS) to the list addresses. Stored under `/var/lib/leitstand-dns/blocklists/`, the block zones under `/var/lib/bind/leitstand/*.rpz.leitstand.db`.
-- **Memory:** large lists (300,000+ names) need more – `pct set 101 --memory 1024` (and 102).
+- **Memory:** BIND needs about 400 bytes per block-list entry; with “subdomains too” every name counts twice, and during a reload BIND briefly holds the old and the new list at the same time. Rule of thumb: up to 200,000 names 2 GB, above that 3 GB – `pct set 101 --memory 3072` (and 102, works while running). From agent 1.5 the filter page shows the estimated need per server; if free memory is not enough, the agent keeps the old list instead of loading the new one and reports it. The cache is limited to 256 MB (Server › Settings › Memory).
 - BIND writes the query log to `/var/log/named/leitstand-queries.log` (3 × 20 MB, rotated); Leitstand fetches it every 15 seconds.
 - Check in the container: `dig @127.0.0.1 doubleclick.net` → `NXDOMAIN` with `rpz.leitstand` in the AUTHORITY section means filtered. `rndc status` shows “query logging is ON”.
 

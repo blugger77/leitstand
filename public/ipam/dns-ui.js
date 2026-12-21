@@ -608,7 +608,7 @@ export function createDnsUI(ctx) {
   // kleine Verlaufskurve (ohne Achsen): Werte über die Zeit, max = obere Grenze (z. B. 100 %)
   function spark(series, key, { max = null, cls = '' } = {}) {
     const pts = series.map(x => x[key]).filter(v => v !== null && v !== undefined);
-    if (pts.length < 2) return h('span', { class: 'dash-spark empty' });
+    if (pts.length < 2) return h('span', { class: 'dash-spark none', title: t('Verlauf ab dem nächsten Wert (alle 5 Minuten)') });
     const top = max ?? Math.max(...pts, 1e-9) * 1.15;
     const W = 120;
     const H = 26;
@@ -648,7 +648,7 @@ export function createDnsUI(ctx) {
       sys ? h('div', { class: 'dash-ms' },
         row(t('CPU'), pctFmt(cpu), meanOf(ser, 'named') !== null ? t('BIND {0}', pctFmt(meanOf(ser, 'named'))) : '', spark(ser, 'cpu', { max: 100 })),
         row(t('Speicher'), pctFmt(mem), sys.namedRss ? t('BIND {0}', bytesText(sys.namedRss)) : '', spark(ser, 'mem', { max: 100 })),
-        row(t('Netz'), `↓ ${bpsText(meanOf(ser, 'rx'))}`, `↑ ${bpsText(meanOf(ser, 'tx'))}`, spark(ser, 'rx')),
+        row(t('Netz'), meanOf(ser, 'rx') === null ? '–' : `↓ ${bpsText(meanOf(ser, 'rx'))}`, meanOf(ser, 'tx') === null ? '' : `↑ ${bpsText(meanOf(ser, 'tx'))}`, spark(ser, 'rx')),
         row(t('Platte'), pctFmt(disk), t('{0} frei', bytesText(sys.diskFree)), spark(ser, 'disk', { max: 100 })),
         h('div', { class: 'muted small dash-sizes', title: t('Platzbedarf: Abfrage-Logs, Zonen und BIND-Daten, Sicherungen auf dem Server') },
           [sizes.logs !== undefined ? t('Logs {0}', bytesText(sizes.logs)) : '', sizes.data !== undefined ? t('Daten {0}', bytesText(sizes.data)) : '', sizes.backups !== undefined ? t('Sicherungen {0}', bytesText(sizes.backups)) : '',
@@ -1368,6 +1368,7 @@ export function createDnsUI(ctx) {
       const ar = h('textarea', { rows: 2, class: 'mono', disabled: ro }, (st.allow_recursion || []).join(', '));
       const dnssec = selectEl([['auto', t('automatisch (empfohlen)')], ['yes', t('ja, mit eigenen Schlüsseln')], ['no', t('aus')]], st.dnssec_validation || 'auto');
       const ttl = input(ttlText(st.default_ttl || 3600), { class: 'mono', disabled: ro });
+      const cache = input(String(st.max_cache_mb ?? 256), { type: 'number', min: 32, max: 16384, class: 'dns-num', disabled: ro || st.max_cache_mb === undefined });
       const fzRows = [];
       const fzList = h('div', { class: 'dns-fz-list' });
       const addFz = (z = { name: '', forwarders: [], mode: 'only' }) => {
@@ -1398,6 +1399,7 @@ export function createDnsUI(ctx) {
       const section = (title, ...kids) => h('div', { class: 'dns-set-sec' }, h('div', { class: 'section-title' }, title), ...kids);
       const save = () => saveSettings(s, {
         forwarders: fw.value, forward_only: fwOnly.checked, recursion: rec.checked, allow_query: aq.value, allow_recursion: ar.value, dnssec_validation: dnssec.value,
+        ...(st.max_cache_mb !== undefined ? { max_cache_mb: cache.value } : {}),
         forward_zones: fzRows.filter(r => r.nm.value.trim()).map(r => ({ name: r.nm.value, forwarders: r.ips.value, mode: r.mode.value })),
         ...(isPrim ? { default_ttl: ttl.value, nameservers: nsRows.filter(r => r.nm.value.trim()).map(r => ({ name: r.nm.value, ip: r.ip.value })), soa: { ...Object.fromEntries(Object.entries(soaIn).map(([k, el]) => [k, el.value])), rname: rname.value } } : {})
       });
@@ -1415,6 +1417,9 @@ export function createDnsUI(ctx) {
           field(t('Abfragen erlaubt von'), aq, t('Netze, die den Server überhaupt fragen dürfen. Standard: private Netze. Nicht ins Internet öffnen!')),
           field(t('Rekursion erlaubt von'), ar, t('Netze, für die der Server fremde Namen auflöst. Meist gleich wie oben.')),
           field(t('DNSSEC-Prüfung'), dnssec, t('Prüft Signaturen der Antworten aus dem Internet. „automatisch“ ist richtig – nur bei Problemen mit sehr alten Forwardern ausschalten.'))),
+        section(t('Speicher'),
+          field(t('Cache höchstens (MB)'), cache, st.max_cache_mb === undefined ? t('Ab Agent 1.5 – bitte aktualisieren.')
+            : t('Obergrenze für zwischengespeicherte Antworten. Ohne Grenze nimmt BIND bis zu 90 % des Arbeitsspeichers – dann fehlt der Platz beim Neuladen der Filterlisten. 256 MB reichen für ein Heimnetz gut.'))),
         isPrim ? section(t('Nameserver der Zonen'),
           h('p', { class: 'muted small' }, t('Stehen als NS-Einträge in jeder Zone. Änderungen übernimmt der Agent sofort in alle Zonen; liegen die Namen in einer eigenen Zone, setzt er auch die passenden A-Einträge.')),
           h('div', { class: 'dns-ns-head muted small' }, h('span', {}, t('Name')), h('span', {}, t('IP-Adresse'))),
@@ -2097,7 +2102,8 @@ export function createDnsUI(ctx) {
     const listBox = h('div', {});
     const stateOfList = url => f.servers.map(sv => ({ sv, info: sv.status?.state?.lists?.[url] })).filter(x => x.info);
     const drawLists = () => put(listBox, lists.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
-      h('thead', {}, h('tr', {}, ...['', t('Liste'), t('Namen'), t('Geladen'), ''].map(x => h('th', {}, x)))),
+      h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Liste')), h('th', { class: 'num' }, t('Namen')),
+        h('th', { class: 'num', title: t('Namen, die keine andere Liste enthält – wenige heißt: die Liste bringt kaum etwas, kostet aber Speicher') }, t('nur in dieser')), h('th', {}, t('Geladen')), h('th', {}))),
       h('tbody', {}, lists.map((li, i) => {
         const st = stateOfList(li.url);
         const info = st[0]?.info;
@@ -2106,6 +2112,8 @@ export function createDnsUI(ctx) {
           h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: li.enabled !== false, disabled: ro, onchange: e => { li.enabled = e.target.checked; drawLists(); } })),
           h('td', {}, h('div', {}, li.name || li.url), h('div', { class: 'muted small mono dns-data' }, li.url), err ? h('div', { class: 'kv-error small' }, err) : null),
           h('td', { class: 'num mono' }, info ? numText(info.count) : '–'),
+          h('td', { class: `num mono${info && info.unique !== undefined && info.count > 1000 && info.unique / info.count < 0.05 ? ' warn-text' : ''}`, title: info && info.unique !== undefined && info.count ? t('{0} % der Namen gibt es nur in dieser Liste', Math.round((info.unique / info.count) * 100)) : '' },
+            info && info.unique !== undefined ? numText(info.unique) : '–'),
           h('td', { class: 'small muted nowrap' }, info?.at ? ago(info.at) : t('noch nicht')),
           h('td', {}, ro ? null : h('button', { class: 'link-btn small danger-text', onclick: () => { lists.splice(i, 1); drawLists(); } }, t('entfernen'))));
       })))) : h('div', { class: 'ipam-empty muted' }, t('Noch keine Liste – unten eine vorgeschlagene wählen oder eine Adresse eintragen.')));
@@ -2130,10 +2138,20 @@ export function createDnsUI(ctx) {
     // Status je Server
     const srv = h('div', { class: 'dns-srv-cards' }, f.servers.map(sv => {
       const s = sv.status?.state;
-      return h('div', { class: 'dhcp-kpi' }, h('span', { class: 'info-key' }, `${sv.name} · ${sv.role === 'primary' ? 'Primary' : 'Secondary'}`),
+      // Speicher: Bedarf der Sperrliste (geschätzt) gegen den Arbeitsspeicher des Servers.
+      // Beim Neuladen braucht BIND sie kurz doppelt – deshalb zählt der doppelte Bedarf plus Cache.
+      const m = s?.mem;
+      const peak = s?.need_mb && m?.total_mb ? s.need_mb * 2 + (m.cache_mb || 256) + 200 : null;
+      const tight = peak && peak > m.total_mb * 0.9;
+      return h('div', { class: `dhcp-kpi${tight || s?.error ? ' warn' : ''}` }, h('span', { class: 'info-key' }, `${sv.name} · ${sv.role === 'primary' ? 'Primary' : 'Secondary'}`),
         !sv.ok ? h('span', { class: 'kv-error small' }, sv.old ? t('Agent zu alt – unter Einrichtung aktualisieren') : sv.error)
           : h('strong', {}, sv.status.config.enabled ? t('{0} gesperrte Namen', numText(s.count)) : t('Filter aus')),
-        sv.ok ? h('span', { class: 'muted small' }, s.running ? t('lädt gerade die Listen …') : s.last ? t('Listen geladen {0}', ago(s.last)) : t('noch nicht geladen'), s.error ? ` · ${s.error}` : '') : null);
+        sv.ok ? h('span', { class: 'muted small' }, s.running ? t('lädt gerade die Listen …') : s.last ? t('Listen geladen {0}', ago(s.last)) : t('noch nicht geladen')) : null,
+        sv.ok && m?.total_mb ? h('span', { class: `small${tight ? ' warn-text' : ' muted'}`, title: t('Sperrliste ca. {0} MB; beim Neuladen kurz doppelt, dazu bis {1} MB Cache', s.need_mb ?? '–', m.cache_mb) },
+          s.need_mb ? t('Speicher: Liste ca. {0} MB, beim Neuladen bis ca. {1} MB von {2} MB', s.need_mb, peak, m.total_mb) : t('Speicher: {0} MB, frei {1} MB', m.total_mb, m.avail_mb),
+          tight ? ` – ${t('knapp: Container-Speicher erhöhen oder Listen reduzieren')}` : '') : null,
+        sv.ok && s.error ? h('span', { class: 'kv-error small' }, s.error) : null,
+        sv.ok && !m && sv.status ? h('span', { class: 'muted small' }, t('Speicheranzeige ab Agent 1.5 – bitte aktualisieren.')) : null);
     }));
     // „Warum geblockt?“
     const whyIn = input('', { placeholder: t('Name prüfen, z. B. ads.example.com'), class: 'mono' });
