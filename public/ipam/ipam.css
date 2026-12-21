@@ -1530,3 +1530,72 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .danger-text { color: #dcaaa2; }
 .dns-top-row .link-btn, .dns-queries tbody .link-btn { opacity: 0; transition: opacity 0.15s; }
 .dns-top-row:hover .link-btn, .dns-queries tbody tr:hover .link-btn { opacity: 1; }
+/* Abfrage-Log: Tabs, Top-DNS, Liste */
+.dns-queries { display: flex; flex-direction: column; }
+.dns-queries > .dns-tabs { align-self: flex-start; }
+.dns-q-body { display: flex; flex-direction: column; gap: 14px; flex: 1 1 auto; min-height: 0; }
+.dns-ranks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.dns-ranks.two, .dns-donuts.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .dns-ranks, .dns-ranks.two, .dns-donuts, .dns-donuts.two { grid-template-columns: 1fr; } }
+.dns-rank { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.16); }
+.dns-rank-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px 8px; border-bottom: 1px solid var(--line); }
+.dns-rank-title { font-weight: 500; }
+.dns-rank-head .muted { margin-left: auto; }
+.dns-rank.k-blocked .dns-rank-head { box-shadow: inset 3px 0 0 color-mix(in srgb, #c48f86 70%, transparent); }
+.dns-rank-list { padding: 4px 6px 6px; }
+.dns-rank-row { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr) minmax(40px, 90px) 74px 52px; gap: 10px; align-items: center; padding: 5px 8px; border-radius: 7px; cursor: pointer; }
+.dns-rank-row.b-row { grid-template-columns: 22px minmax(0, 1fr) minmax(40px, 120px) 74px 52px; }
+.dns-rank-row:hover { background: rgba(255, 255, 255, 0.045); }
+.dns-rank-no { color: var(--muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.dns-rank-k { display: flex; flex-direction: column; min-width: 0; font-size: 12.5px; }
+.dns-rank-k, .dns-rank-k > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dns-rank-bar { display: flex; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.05); overflow: hidden; }
+.dns-rank-bar .ok { background: color-mix(in srgb, var(--accent) 58%, transparent); }
+.dns-rank-bar .bl { background: color-mix(in srgb, #c48f86 72%, transparent); }
+.dns-rank-n { text-align: right; font-size: 12.5px; display: flex; flex-direction: column; align-items: flex-end; }
+.dns-rank-b { font-size: 10.5px; color: #dcaaa2; }
+.dns-rank-p { text-align: right; font-variant-numeric: tabular-nums; }
+.dns-rank-act { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: flex; gap: 8px; padding: 2px 6px; border-radius: 6px; background: rgba(24, 28, 35, 0.92); opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+.dns-rank-row:hover .dns-rank-act { opacity: 1; pointer-events: auto; }
+.dns-rank-act:empty { display: none; }
+.dns-rank-empty { padding: 14px; }
+.dns-rank-foot { padding: 6px 14px 10px; border-top: 1px solid var(--line); }
+.dns-qtable tr.q-ok td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, #7fa68a 60%, transparent); }
+.dns-qtable tr.q-bl td { background: color-mix(in srgb, #c48f86 9%, transparent); }
+.dns-qtable tr.q-bl td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, #c48f86 85%, transparent); }
+.dns-qtable tr.q-bl .dns-data { color: #e2bdb6; }
+.dns-qtable .q-click { cursor: pointer; }
+.dns-qtable .q-click:hover { text-decoration: underline; text-decoration-color: var(--line); }
+.q-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 6px; border-radius: 999px; font-size: 11.5px; }
+.q-chip.ok { color: #a9c7b1; background: color-mix(in srgb, #7fa68a 16%, transparent); }
+.q-chip.bl { color: #e2bdb6; background: color-mix(in srgb, #c48f86 22%, transparent); }
+.dns-qtable .q-act .link-btn { opacity: 0; transition: opacity 0.15s; }
+.dns-qtable tr:hover .q-act .link-btn { opacity: 1; }
+.q-types { display: flex; flex-wrap: wrap; gap: 4px; }
+.q-types .filter-chip { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; font-family: var(--mono, monospace); }
+.q-types .filter-chip.on { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+/* Kopfzeile mit Tabs, Ringdiagramme */
+.dns-qhead { flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.dns-qhead .dns-qtabs { margin: 0; }
+.dns-qtabs button { display: inline-flex; align-items: center; gap: 6px; }
+.dns-donuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.dns-donut { border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.16); }
+.dns-donut-body { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 14px; align-items: center; padding: 12px 14px 14px; }
+.dns-donut-svg { width: 132px; height: 132px; display: block; }
+.dns-donut-bg { stroke: rgba(255, 255, 255, 0.05); }
+.dns-donut-seg { cursor: pointer; transition: opacity 0.15s, stroke-width 0.15s; }
+.dns-donut-svg:hover .dns-donut-seg { opacity: 0.55; }
+.dns-donut-svg .dns-donut-seg:hover { opacity: 1; stroke-width: 19; }
+.dns-donut-c { fill: var(--text); font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.dns-donut-cs { fill: var(--muted); font-size: 10px; letter-spacing: 0.04em; }
+.dns-donut-legend { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.dns-donut-li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12.5px; padding: 1px 4px; border-radius: 5px; }
+.dns-donut-li.pick { cursor: pointer; }
+.dns-donut-li.pick:hover { background: rgba(255, 255, 255, 0.045); }
+.dns-donut-li .sw, .dns-rank-k .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.dns-rank-k .sw { margin-right: 6px; vertical-align: -1px; }
+.dns-donut-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dns-rank-k.mono { display: block; }
+.dns-pause { display: flex; align-items: center; gap: 10px; }
+.dns-pause > span { flex: 1; }
+.dns-pause-ctl { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }

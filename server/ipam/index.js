@@ -396,6 +396,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/dns/queries/stats', read(req => { dnsRead(req); return dns.queries.stats(req.query); }));
   router.get('/dns/filter', slow(req => { dnsRead(req); return dns.queries.status(); }));
   router.put('/dns/filter', slow(req => { dnsWrite(req); return dns.queries.putConfig(body(req)); }));
+  router.post('/dns/filter/pause', slow(req => { dnsWrite(req); return dns.queries.pause(body(req).minutes); }));
   router.post('/dns/filter/update', slow(req => { dnsWrite(req); return dns.queries.updateLists(); }));
   router.post('/dns/filter/quick', slow(req => { dnsWrite(req); return dns.queries.quick(body(req).name, body(req).action); }));
   router.get('/dns/filter/why', slow(req => { dnsRead(req); return dns.queries.why(req.query.name); }));

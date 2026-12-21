@@ -256,7 +256,8 @@ def render_files(cfg, st):
         o.append(f'    transfer-source {ip_ok(st["transfer_source"])};')
         o.append(f'    notify-source {ip_ok(st["transfer_source"])};')
     bl = blocking_cfg(st)
-    if bl['enabled']:
+    active = blocking_active(st)
+    if active:
         o.append(f'    response-policy {{ zone "{RPZ_ALLOW}" policy given; zone "{RPZ_BLOCK}" policy given; }} qname-wait-recurse no break-dnssec yes;')
     if st.get('query_log'):
         o.append('    querylog yes;')
@@ -269,7 +270,7 @@ def render_files(cfg, st):
               '    };']
     o.append('};\n')
     o.append(f'statistics-channels {{ inet 127.0.0.1 port {int(st["stats_port"])} allow {{ 127.0.0.1; }}; }};')
-    if st.get('query_log') or bl['enabled']:
+    if st.get('query_log') or active:
         # Abfragen und Filter-Treffer in eine gemeinsame Datei (zeitlich geordnet), der Agent liest sie aus
         log = os.path.join(cfg['log_dir'], QUERY_LOG)
         o += ['', 'logging {',
@@ -309,13 +310,13 @@ def render_files(cfg, st):
         p = st.get('primary') or {}
         z.append(f'\nzone "{CATALOG}" {{\n    type secondary;\n    file "{zone_file(cfg, CATALOG)}";\n'
                  f'    primaries {{ {endpoint(p)} key "ns-xfer"; }};\n    allow-query {{ localhost; }};\n}};')
-    if bl['enabled']:
+    if active:
         for rz in (RPZ_ALLOW, RPZ_BLOCK):
             z.append(f'\nzone "{rz}" {{\n    type primary;\n    file "{zone_file(cfg, rz)}";\n'
                      f'    allow-query {{ localhost; }};\n    allow-transfer {{ none; }};\n    notify no;\n}};')
     files[os.path.join(ls_etc, 'zones.conf')] = '\n'.join(z) + '\n'
     # RPZ-Zonen müssen existieren, bevor BIND sie lädt (Inhalt baut build_rpz)
-    if bl['enabled']:
+    if active:
         for rz in (RPZ_ALLOW, RPZ_BLOCK):
             if not os.path.exists(zone_file(cfg, rz)):
                 files[zone_file(cfg, rz)] = rpz_header(st, rz)
@@ -556,7 +557,7 @@ def status(cfg, st):
         'forwarders': st['forwarders'], 'forward_zones': st['forward_zones'],
         'primary': st.get('primary'), 'secondaries': st['secondaries'], 'nameservers': st['nameservers'],
         'query_log': bool(st.get('query_log')),
-        'blocking': {'enabled': blocking_cfg(st)['enabled'], 'count': BL_STATE['count'], 'last': BL_STATE['last'], 'running': BL_STATE['running'], 'error': BL_STATE['error']},
+        'blocking': {'enabled': blocking_cfg(st)['enabled'], 'paused_until': paused_until(st), 'count': BL_STATE['count'], 'last': BL_STATE['last'], 'running': BL_STATE['running'], 'error': BL_STATE['error']},
     }
 
 
@@ -1122,6 +1123,23 @@ def blocking_cfg(st):
     return b
 
 
+def paused_until(st):
+    """Filter vorübergehend aus? Liefert das Ende der Pause (ISO) oder None."""
+    p = (st.get('blocking') or {}).get('paused_until')
+    if not p:
+        return None
+    try:
+        if datetime.datetime.fromisoformat(p) > datetime.datetime.now(datetime.timezone.utc):
+            return p
+    except ValueError:
+        pass
+    return None
+
+
+def blocking_active(st):
+    return blocking_cfg(st)['enabled'] and not paused_until(st)
+
+
 def rpz_header(st, zone):
     return (f'$TTL 60\n@ IN SOA localhost. hostmaster.localhost. ( {serial_now()} 3600 600 86400 60 )\n'
             '@ IN NS localhost.\n')
@@ -1264,7 +1282,7 @@ def blocking_status(cfg, st):
         state = json.loads(json.dumps(BL_STATE))
     if state['last'] is None and os.path.exists(zone_file(cfg, RPZ_BLOCK)):
         state['last'] = datetime.datetime.fromtimestamp(os.path.getmtime(zone_file(cfg, RPZ_BLOCK)), datetime.timezone.utc).isoformat(timespec='seconds')
-    return {'config': b, 'state': state, 'query_log': bool(st.get('query_log'))}
+    return {'config': b, 'state': state, 'query_log': bool(st.get('query_log')), 'paused_until': paused_until(st)}
 
 
 def update_blocking(cfg, body):
@@ -1297,6 +1315,11 @@ def update_blocking(cfg, body):
             b[k] = sorted(set(vals))
         b['bypass'] = [str(ipaddress.ip_network(str(x).strip(), strict=False)) for x in b['bypass'] if str(x).strip()]
         b['update_hours'] = max(1, min(168, int(b['update_hours'] or 24)))
+        if 'pause_minutes' in body:
+            m = int(body['pause_minutes'] or 0)
+            if not 0 <= m <= 24 * 60:
+                raise AgentError('Pause: 0 bis 1440 Minuten')
+            b['paused_until'] = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=m)).isoformat(timespec='seconds') if m else None
         b['enabled'] = bool(b['enabled'])
         b['subdomains'] = bool(b['subdomains'])
         st['blocking'] = b
@@ -1310,7 +1333,7 @@ def update_blocking(cfg, body):
             raise
         save_json(SETTINGS_FILE, st)
     lists_changed = old.get('blocking', {}).get('lists') != b['lists']
-    if b['enabled']:
+    if blocking_active(settings()):
         # Listen neu laden, wenn sie sich geändert haben (oder noch nie geladen) – sonst nur Zonen neu schreiben
         build = lambda: build_rpz(cfg, settings(), download=lists_changed or BL_STATE['last'] is None)  # noqa: E731
         threading.Thread(target=lambda: _safe(build), daemon=True).start()
@@ -1324,6 +1347,24 @@ def _safe(fn):
         print(f'Filter: {e}', file=sys.stderr, flush=True)
 
 
+def pause_loop():
+    """Pause des Filters von selbst beenden (Konfiguration mit Filter wieder laden) – auch nach einem Neustart."""
+    while True:
+        time.sleep(15)
+        try:
+            st = settings()
+            if (st.get('blocking') or {}).get('paused_until') and not paused_until(st):
+                with LOCK:
+                    st = settings()
+                    st['blocking']['paused_until'] = None
+                    save_json(SETTINGS_FILE, st)
+                    if blocking_cfg(st)['enabled']:
+                        apply_config(agent_cfg(), st)
+                print('Filter: Pause zu Ende – wieder aktiv', flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f'Filter-Pause: {e}', file=sys.stderr, flush=True)
+
+
 def blocking_loop():
     """Im Hintergrund: Listen nach dem eingestellten Abstand neu laden."""
     while True:
@@ -1331,7 +1372,7 @@ def blocking_loop():
         try:
             st = settings()
             b = blocking_cfg(st)
-            if not b['enabled'] or BL_STATE['running']:
+            if not blocking_active(st) or BL_STATE['running']:
                 continue
             cfg = agent_cfg()
             last = BL_STATE['last']
@@ -1513,6 +1554,7 @@ def serve():
     _load_bl_state()
     upgrade(cfg)
     threading.Thread(target=blocking_loop, daemon=True).start()
+    threading.Thread(target=pause_loop, daemon=True).start()
     srv = ThreadingHTTPServer((cfg['listen'], int(cfg['port'])), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
