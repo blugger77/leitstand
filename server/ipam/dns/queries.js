@@ -123,9 +123,11 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
       // eigene Abfragen der DNS-Server (Seriennummern, Zonentransfers) sind keine Client-Anfragen
       const own = new Set(['127.0.0.1', '::1', ...servers().map(r => { try { return new URL(r.url).hostname.replace(/^\[|\]$/g, ''); } catch { return ''; } })]);
       const internal = e => e.q === 'AXFR' || e.q === 'IXFR' || (e.q === 'SOA' && own.has(e.c));
+      // nach der Einstellung im Leitstand (nicht nach dem zuletzt abgefragten Server-Status – der kann älter sein)
+      const c = config();
+      if (!c.query_log && !c.blocking.enabled) return;
       for (const row of servers()) {
         const st = stateOf(row);
-        if (!st.status?.query_log && !st.status?.blocking?.enabled) continue;
         let cursor = st.qcursor || '';
         for (let round = 0; round < 10; round++) {
           let r;
