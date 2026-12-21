@@ -158,7 +158,7 @@ function build(data) {
   const seen = new Map((data.seen || []).map(x => [`${x.space_id}:${x.family}:${x.address}`, x]));
   CTX = {
     spaces, spaceById, nets, addrs, vlans, vlanGroups: data.vlan_groups || [], asns, asnLinks: data.asn_links || [], adSites,
-    locations, locLinks, vrfs, zones, tenants, tenantById, customFields: data.custom_fields || [], seen,
+    locations, locLinks, vrfs, zones, tenants, tenantById, customFields: data.custom_fields || [], seen, integrationNames: data.integrationNames || {},
     devices: data.devices || [], deviceById: new Map((data.devices || []).map(d => [d.id, d]))
   };
   return CTX;
@@ -1971,16 +1971,33 @@ function createView(host, opts) {
     if (!item?.field_src) return null;
     try { return (typeof item.field_src === 'string' ? JSON.parse(item.field_src) : item.field_src)?.[field] || null; } catch { return null; }
   }
+  // Woher kommt ein Wert und wann? Zeilen „Bezeichnung\tWert“ für die Hinweise (zweispaltig dargestellt)
+  const FIELD_LABEL = () => ({ hostname: t('Hostname'), mac: 'MAC', description: t('Beschreibung'), status: t('Status'), name: t('Name'), vlan_id: t('VLAN-ID'), gateway: t('Gateway') });
+  function originRows(item, field) {
+    const src = fieldSrc(item, field);
+    const empty = item[field] === '' || item[field] === null || item[field] === undefined;
+    if (src && !empty && !(field === 'status' && item[field] === 'free')) {
+      const integ = src.i ? model.integrationNames?.[src.i] : '';
+      return [
+        `${t('Quelle')}\t${[integ, SRC_NAME[src.s] || src.s].filter(Boolean).join(' · ')}`,
+        src.at ? `${t('Übernommen')}\t${when(src.at)} (${ago(src.at)})` : '',
+        `${t('Hinweis')}\t${t('selbst ändern macht den Wert manuell')}`
+      ].filter(Boolean);
+    }
+    if (empty) return item.updated_at ? [`${t('Eintrag geändert')}\t${when(item.updated_at)} (${ago(item.updated_at)})`] : [];
+    return [`${t('Quelle')}\t${t('von Hand')}`, item.updated_at ? `${t('Eintrag geändert')}\t${when(item.updated_at)} (${ago(item.updated_at)})` : ''].filter(Boolean);
+  }
+  const originTitle = (item, field, foot = '') => [FIELD_LABEL()[field] || '', ...originRows(item, field), foot].filter(Boolean).join('\n');
   function srcBadge(item, field) {
     const src = fieldSrc(item, field);
     // Keine Herkunft an leeren Werten bzw. am Status „frei“
     if (!src || item[field] === '' || item[field] === null || item[field] === undefined || (field === 'status' && item[field] === 'free')) return null;
-    return h('span', { class: `src-tag s-${src.s}`, title: t('Aus {0} übernommen{1} – selbst ändern macht den Wert manuell', SRC_NAME[src.s] || src.s, src.at ? t(' am {0}', when(src.at)) : '') }, SRC_TAG[src.s] || src.s);
+    return h('span', { class: `src-tag s-${src.s}`, title: originTitle(item, field) }, SRC_TAG[src.s] || src.s);
   }
 
   function editCell(item, field, kind) {
     return h('td', {
-      class: `ed${GRID[kind].mono.includes(field) ? ' mono' : ''}`, dataset: { field }, title: t('Klicken zum Bearbeiten'),
+      class: `ed${GRID[kind].mono.includes(field) ? ' mono' : ''}`, dataset: { field }, title: originTitle(item, field, t('Klicken zum Bearbeiten')),
       onclick: e => { e.stopPropagation(); startEdit(e.currentTarget, item, field, kind); }
     }, cellText(item, field), field === 'mac' ? vendorTag(item.mac) : null, field === 'hostname' && item.device_id ? deviceTag(item) : null, srcBadge(item, field));
   }
@@ -3186,7 +3203,7 @@ function createView(host, opts) {
       }
     }, Object.entries(statuses).map(([k, v]) => h('option', { value: k }, v)));
     s.value = item.status;
-    return h('td', {}, s, srcBadge(item, 'status'));
+    return h('td', { title: originTitle(item, 'status') }, s, srcBadge(item, 'status'));
   }
 
   // Spaltenköpfe je Tabelle (für „Spalten anpassen“; Reihenfolge = Standard). Dritter Wert true = anfangs ausgeblendet
@@ -3273,7 +3290,8 @@ function createView(host, opts) {
   function pingCell(a) {
     if (!a.ping_at) return h('td', { class: 'muted', title: t('Noch nicht geprüft') }, '–');
     const ok = a.ping_ok === 1;
-    return h('td', { title: t('{0} – geprüft {1} ({2}) vom Leitstand-Server', ok ? t('Erreichbar') : t('Keine Antwort'), ago(a.ping_at), when(a.ping_at)) },
+    return h('td', { title: [t('Ping'), `${t('Ergebnis')}\t${ok ? t('Erreichbar') : t('Keine Antwort')}${ok && a.ping_ms !== null && a.ping_ms !== undefined ? ` · ${a.ping_ms} ms` : ''}`,
+      `${t('Quelle')}\t${t('Leitstand-Server (Erreichbarkeit prüfen, Netz anpingen, Ping, Zeitpläne)')}`, `${t('Stand')}\t${when(a.ping_at)} (${ago(a.ping_at)})`].join('\n') },
       h('span', { class: `ping-dot ${ok ? 'ok' : 'down'}` }),
       h('span', { class: 'mono small' }, ok ? (a.ping_ms !== null && a.ping_ms !== undefined ? `${a.ping_ms} ms` : 'online') : 'offline'));
   }
@@ -3290,12 +3308,105 @@ function createView(host, opts) {
     const pingSeen = a.ping_ok === 1 ? a.ping_at : null;
     const at = [s?.last_seen, pingSeen].filter(Boolean).sort().pop();
     if (!at) return h('td', { class: 'muted', title: t('Noch von keiner Integration und keinem Ping gesehen') }, '–');
-    const src = s && s.last_seen === at ? `${s.integration} (${s.sources.split(',').map(x => ({ leases: 'DHCP', arp: 'ARP', ndp: 'NDP' }[x] || x)).join(', ')})` : t('Ping');
+    const src = s && s.last_seen === at ? `${String(s.integration || '').split(',').join(', ')} (${s.sources.split(',').map(x => SRC_TAG[x] || x).join(', ')})` : t('Ping vom Leitstand-Server');
     const old = Date.now() - Date.parse(at) > 30 * 86400000;
     return h('td', {
       class: `small${old ? ' seen-old' : ''}`,
-      title: t('Zuletzt gesehen {0} über {1}{2}{3}{4}', when(at), src, s?.mac ? t(' · MAC {0}', s.mac) : '', s?.hostname ? ` · ${s.hostname}` : '', a.origin_id ? t(' · von einer Integration angelegt') : '')
+      title: [t('Zuletzt gesehen'), `${t('Stand')}\t${when(at)} (${ago(at)})`, `${t('Quelle')}\t${src}`,
+        s?.mac ? `MAC\t${s.mac}` : '', s?.hostname ? `${t('Hostname')}\t${s.hostname}` : '',
+        a.origin_id ? `${t('Angelegt')}\t${t('von der Integration {0}', model.integrationNames?.[a.origin_id] || `#${a.origin_id}`)}` : ''].filter(Boolean).join('\n')
     }, ago(at), a.origin_id ? h('span', { class: 'chip tiny origin' }, 'auto') : null);
+  }
+
+  // Dauer-Ping aus Sicht des Netzplans (vom Leitstand-Server): Latenz über die Zeit, Paketverlust, Jitter.
+  // Jedes Ergebnis landet auch in der Spalte Ping.
+  function pingDialog(a) {
+    const MAXN = 120;
+    const samples = [];
+    let running = true;
+    let closed = false;
+    let every = 1000;
+    const head = h('div', { class: 'ping-head' });
+    const stats = h('div', { class: 'ping-stats' });
+    const chart = h('div', { class: 'ping-chart' });
+    const pauseBtn = h('button', { class: 'btn small-btn', onclick: () => { running = !running; pauseBtn.textContent = running ? t('Pause') : t('Fortsetzen'); if (running) loop(); } }, t('Pause'));
+    const ivSel = selectEl([['1000', t('jede Sekunde')], ['2000', t('alle 2 Sekunden')], ['5000', t('alle 5 Sekunden')]], '1000');
+    ivSel.addEventListener('change', () => { every = Number(ivSel.value); });
+    const resetBtn = h('button', { class: 'btn small-btn', onclick: () => { samples.length = 0; draw(); } }, t('Zurücksetzen'));
+    const modal = openModal({
+      title: t('Ping {0}', a.address), wide: true,
+      onClose: () => { closed = true; },
+      body: h('div', { class: 'ping-dlg' },
+        h('div', { class: 'ping-bar' }, head, h('span', { class: 'tb-space' }), ivSel, pauseBtn, resetBtn),
+        stats, chart,
+        h('p', { class: 'muted small' }, t('Vom Leitstand-Server aus, ein Paket je Intervall (Zeitlimit 2 s). Jedes Ergebnis steht auch in der Spalte Ping; antwortet die Adresse, zählt das als „zuletzt gesehen“.')))
+    });
+    const fmtMs = v => (v === null || v === undefined || Number.isNaN(v) ? '–' : `${v < 10 ? v.toFixed(2) : v.toFixed(1)} ms`);
+    function draw() {
+      const ok = samples.filter(x => x.ok && x.ms !== null);
+      const ms = ok.map(x => x.ms);
+      const lost = samples.filter(x => !x.ok).length;
+      let jit = null;
+      if (ms.length > 1) { let sum = 0; for (let i = 1; i < ms.length; i++) sum += Math.abs(ms[i] - ms[i - 1]); jit = sum / (ms.length - 1); }
+      const last = samples[samples.length - 1];
+      head.replaceChildren(
+        h('span', { class: `ping-dot ${!last ? '' : last.ok ? 'ok' : 'down'}` }),
+        h('b', {}, a.hostname || a.address), a.hostname ? h('span', { class: 'muted mono small' }, ` ${a.address}`) : null,
+        h('span', { class: 'muted small' }, ` · ${!last ? t('startet …') : last.ok ? t('erreichbar') : t('keine Antwort')}`));
+      const stat = (k, v, cls = '') => h('div', { class: `ping-stat ${cls}` }, h('div', { class: 'muted small' }, k), h('div', { class: 'mono' }, v));
+      stats.replaceChildren(
+        stat(t('Gesendet'), String(samples.length)),
+        stat(t('Empfangen'), String(samples.length - lost)),
+        stat(t('Verlust'), samples.length ? `${((lost / samples.length) * 100).toFixed(1)} %` : '–', lost ? 'bad' : ''),
+        stat(t('Letzte'), last ? (last.ok ? fmtMs(last.ms) : t('keine Antwort')) : '–'),
+        stat(t('Min'), ms.length ? fmtMs(Math.min(...ms)) : '–'),
+        stat(t('Ø'), ms.length ? fmtMs(ms.reduce((x, y) => x + y, 0) / ms.length) : '–'),
+        stat(t('Max'), ms.length ? fmtMs(Math.max(...ms)) : '–'),
+        stat(t('Jitter'), fmtMs(jit)));
+      // Diagramm: Latenz als Linie, verlorene Pakete als rote Markierung
+      const W = Math.max(400, (chart.clientWidth || 912) - 12); const H = 220; const L = 52; const R = 12; const T = 12; const B = 26;
+      const top = Math.max(1, ...ms) * 1.15;
+      const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000].find(s => top / s <= 5) || 2000;
+      const ymax = Math.ceil(top / step) * step;
+      const x = i => L + (W - L - R) * (MAXN === 1 ? 0 : (i + (MAXN - samples.length)) / (MAXN - 1));
+      const y = v => T + (H - T - B) * (1 - v / ymax);
+      let svg = '';
+      for (let v = 0; v <= ymax + 1e-9; v += step) svg += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="pg-grid"/><text x="${L - 6}" y="${y(v) + 4}" class="pg-ylab">${v} ms</text>`;
+      for (let s2 = 0; s2 <= MAXN; s2 += 30) {
+        const i = MAXN - 1 - s2;
+        const xx = L + (W - L - R) * (i / (MAXN - 1));
+        if (xx < L - 1) continue;
+        svg += `<line x1="${xx}" x2="${xx}" y1="${T}" y2="${H - B}" class="pg-grid v"/><text x="${xx}" y="${H - 8}" class="pg-xlab">${s2 === 0 ? t('jetzt') : `−${Math.round((s2 * every) / 1000)} s`}</text>`;
+      }
+      let path = '';
+      samples.forEach((p, i) => {
+        if (p.ok && p.ms !== null) path += `${path && samples[i - 1]?.ok ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.ms).toFixed(1)}`;
+        else svg += `<rect x="${(x(i) - 2).toFixed(1)}" y="${T}" width="4" height="${H - T - B}" class="pg-loss"/>`;
+      });
+      if (path) svg += `<path d="${path}" class="pg-line"/>`;
+      samples.forEach((p, i) => { if (p.ok && p.ms !== null) svg += `<circle cx="${x(i).toFixed(1)}" cy="${y(p.ms).toFixed(1)}" r="2" class="pg-dot"/>`; });
+      chart.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${svg}</svg>`;
+    }
+    let busy = false;
+    async function loop() {
+      if (busy) return;
+      busy = true;
+      while (running && !closed) {
+        const t0 = Date.now();
+        let r;
+        try { r = await api('GET', `${API}/addresses/${a.id}/ping`); } catch (err) { toast(err.message, 'error'); running = false; pauseBtn.textContent = t('Fortsetzen'); break; }
+        if (closed) break;
+        samples.push({ ok: r.ok, ms: r.ms, at: r.at });
+        if (samples.length > MAXN) samples.shift();
+        draw();
+        if (r.changed) reload();
+        await new Promise(res => setTimeout(res, Math.max(0, every - (Date.now() - t0))));
+      }
+      busy = false;
+    }
+    draw();
+    loop();
+    return modal;
   }
 
   async function runCheck(node, ids, btn) {
@@ -3446,6 +3557,7 @@ function createView(host, opts) {
         { label: t('Details bearbeiten …'), icon: 'mdi-pencil-outline', run: () => addressDialog(node, a) },
         { label: t('Adresse kopieren'), icon: 'mdi-content-copy', run: async () => { await copyText(a.address); toast(t('Adresse kopiert')); } },
         { label: t('Jetzt prüfen (Ping + DNS)'), icon: 'mdi-lan-check', run: () => runCheck(null, [a.id]) },
+        { label: t('Ping …'), icon: 'mdi-pulse', run: () => pingDialog(a) },
         ...resMenu(a),
         { label: t('Löschen …'), icon: 'mdi-trash-can-outline', danger: true, run: () => bulkDeleteAddresses([a]) }
       ],

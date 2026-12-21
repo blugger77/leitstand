@@ -1583,3 +1583,19 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .sync-table td.sync-acts { min-width: 200px; max-width: 250px; }
 .sync-table td.sync-acts > * { margin: 0 6px 4px 0; }
 .addr-txt { display: inline-block; }
+/* Dauer-Ping */
+.ping-dlg { display: flex; flex-direction: column; gap: 12px; }
+.ping-bar { display: flex; align-items: center; gap: 8px; }
+.ping-bar select { width: auto; }
+.ping-head { display: flex; align-items: center; gap: 6px; }
+.ping-stats { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+.ping-stat { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, 0.14); }
+.ping-stat.bad .mono { color: #c9776f; }
+.ping-chart { border: 1px solid var(--line); border-radius: 10px; background: rgba(0, 0, 0, 0.14); padding: 6px; }
+.ping-chart svg { display: block; max-width: 100%; }
+.ping-chart .pg-grid { stroke: rgba(255, 255, 255, 0.07); stroke-width: 1; }
+.ping-chart .pg-ylab { fill: var(--muted); font-size: 11px; text-anchor: end; }
+.ping-chart .pg-xlab { fill: var(--muted); font-size: 11px; text-anchor: middle; }
+.ping-chart .pg-line { fill: none; stroke: #8fb39a; stroke-width: 1.8; }
+.ping-chart .pg-dot { fill: #8fb39a; }
+.ping-chart .pg-loss { fill: rgba(201, 119, 111, 0.45); }

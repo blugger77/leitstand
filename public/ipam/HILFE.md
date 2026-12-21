@@ -113,7 +113,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - **Belegung in Prozent:** Über der Liste zeigt eine Leiste, wie viel belegt, DHCP, reserviert und frei ist (in % und Anzahl).
 - **Belegungsraster:** jedes Kästchen ist eine Adresse; Farbe = Status. Die Spaltenzahl passt sich der Bildschirmbreite an. Klick auf ein freies Kästchen öffnet „Adresse anlegen“ mit dieser Adresse, Klick auf ein belegtes bearbeitet sie. Das Raster-Symbol rechts über der Liste blendet es ein bzw. aus.
 - **Netz- und Broadcast-Adresse:** Bei IPv4 bis /30 sind sie normalerweise nicht nutzbar. Sie stehen trotzdem in der Liste (gesperrt). Mit **Nutzbar machen …** (oder Netz bearbeiten → „Netz- und Broadcast-Adresse nutzbar“) werden sie zu normalen Adressen – z. B. für NAT-Pools. **/31** (Punkt-zu-Punkt, RFC 3021) und **/32** nutzen immer alle Adressen.
-- **Web-Link:** Im Dialog einer Adresse (Klick auf die IP) unter „Web-Link neben der IP“ **https** oder **http** wählen, optional mit Port. Neben der IP erscheint dann eine Marke wie `https:8443`; ein Klick öffnet `https://<IP>:8443/` in einem neuen Fenster (IPv6 automatisch in eckigen Klammern).
+- **Web-Link:** Im Dialog einer Adresse (Klick auf die IP) unter „Web-Link neben der IP“ **https** oder **http** wählen, optional mit Port. Neben der IP erscheint dann eine Marke wie `https:8443`; ein Klick öffnet `https://<IP>:8443/` in einem neuen Fenster (IPv6 automatisch in eckigen Klammern). Für mehrere Adressen auf einmal: Zeilen markieren › **Web-Link …**.
 - **Nächste freie Adresse** (Rechtsklick auf ein Netz) legt die erste freie Adresse an.
 - **Adressen löschen …** (Rechtsklick auf ein Netz) entfernt Adress-Einträge, das Netz bleibt: nur leere Einträge (ohne Hostname, MAC, Beschreibung, eigene Felder), nur Einträge mit Status „Frei“ oder alle. Rückgängig machbar.
 - Hostname, MAC und Beschreibung werden wie bei Netzen **direkt in der Zeile** bearbeitet.
@@ -125,6 +125,8 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 - **Erreichbarkeit prüfen** schickt einen Ping und eine DNS-Abfrage (A und PTR) – **immer vom Leitstand-Server aus**, nicht vom eigenen PC.
 - Ergebnis in der Spalte **Ping** (online/offline mit Antwortzeit); die Rückwärtsprüfung (PTR) steht in der Spalte **DNS-Name** – passt der PTR nicht zum Namen, zeigt sie „PTR ≠“. Der Filter **PTR** (mit/ohne Name) grenzt die Liste danach ein.
 - **Netz anpingen** pingt alle Adressen eines Netzes (bis /20). Antwortende Adressen, die nicht im Plan stehen oder dort frei sind, werden zu **Befunden im Abgleich** (Quelle „Ping“); auf Wunsch gleich eintragen.
+- **Ping …** (Rechtsklick auf eine Adresse) öffnet einen Dauer-Ping vom Leitstand-Server: Latenz über die Zeit (die letzten 120 Pakete), Paketverlust, Min/Ø/Max und Jitter; Intervall 1, 2 oder 5 Sekunden, Pause und Zurücksetzen. Jedes Ergebnis steht auch in der Spalte **Ping**; antwortet die Adresse, zählt das als „zuletzt gesehen“.
+- **Woher und wann:** Die Hinweise über Hostname, MAC, Beschreibung, Status, Ping und „Zuletzt gesehen“ zeigen die Quelle (von Hand bzw. Integration und Quelle) und wann der Wert kam.
 
 ## Mehrere Zeilen auf einmal
 

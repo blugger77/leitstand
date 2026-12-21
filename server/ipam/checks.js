@@ -8,9 +8,9 @@ import { T } from './i18n.js';
 const CONCURRENCY = 32;
 const MAX_SCAN = 4096;
 
-function ping(address, v6) {
+function ping(address, v6, wait = 1) {
   return new Promise(resolve => {
-    const args = ['-c', '1', '-W', '1', ...(v6 ? ['-6'] : []), address];
+    const args = ['-c', '1', '-W', String(wait), ...(v6 ? ['-6'] : []), address];
     execFile('ping', args, { timeout: 4000 }, (err, stdout) => {
       const m = /time[=<]\s*([\d.]+)\s*ms/.exec(String(stdout || ''));
       resolve(!err && m ? { ok: true, ms: Number(m[1]) } : { ok: !err, ms: null });
@@ -67,6 +67,23 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
   function saveResult(id, r, at) {
     if (r.ping) db.prepare('UPDATE addresses SET ping_ok = ?, ping_ms = ?, ping_at = ? WHERE id = ?').run(r.ping.ok ? 1 : 0, r.ping.ms, at, id);
     if (r.dns !== null) db.prepare('UPDATE addresses SET dns_name = ?, dns_at = ? WHERE id = ?').run(r.dns, at, id);
+  }
+
+  // Dauer-Ping aus dem Netzplan-Dialog: ein Paket je Aufruf. Ergebnis landet in der Spalte Ping;
+  // „zuletzt gesehen“ (Abgleich, Quelle Ping) höchstens einmal je Minute, damit nicht jede Sekunde etwas geschrieben wird.
+  const probeAt = new Map();
+  async function pingOnce(id) {
+    const a = db.prepare('SELECT * FROM addresses WHERE id = ?').get(Number(id));
+    if (!a) fail(T('Adresse nicht gefunden'));
+    const r = await ping(a.address, a.family === 6, 2);
+    const at = new Date().toISOString();
+    const changed = (a.ping_ok === 1) !== r.ok || a.ping_ok === null;
+    saveResult(a.id, { ping: r, dns: null }, at);
+    if (r.ok && Date.now() - (probeAt.get(a.id) || 0) > 60000) {
+      probeAt.set(a.id, Date.now());
+      try { probeSink(a.space_id, [{ address: a.address, ping: r, dns: '' }]); } catch { /* Abgleich optional */ }
+    }
+    return { ok: r.ok, ms: r.ms, at, changed };
   }
 
   // Eingetragene Adressen prüfen: ids oder alle Adressen eines Netzes
@@ -158,5 +175,5 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
     };
   }
 
-  return { check, scan, recheckForward, setProbeSink };
+  return { check, scan, pingOnce, recheckForward, setProbeSink };
 }

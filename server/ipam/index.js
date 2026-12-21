@@ -304,7 +304,10 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
       }
       dnsState = { servers: dnsD.servers.filter(s => s.role === 'primary').length, ...st };
     }
-    return { ...d, version, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsOpenZones, dnsZoneTenant, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    // Namen der Integrationen (für „woher kommt der Wert“ in den Hinweisen) – nur sichtbare Bereiche
+    const integrationNames = Object.fromEntries(db.prepare('SELECT id, name, space_id FROM integrations').all()
+      .filter(r => acc.superuser || acl.readScope(acc, acl.scopeOfSpace(r.space_id))).map(r => [r.id, r.name]));
+    return { ...d, version, integrationNames, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsOpenZones, dnsZoneTenant, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
   }));
 
   // Standorte, VRFs, eigene Felder
@@ -582,6 +585,21 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     for (const k of keys) need(req, k);
     return checks.check(b);
   }));
+  // Dauer-Ping (Dialog „Ping“): GET, damit nicht jede Sekunde ein Eintrag im Accounting-Log entsteht;
+  // die Tabelle wird nur neu geladen, wenn sich online/offline ändert
+  router.get('/addresses/:id/ping', async (req, res) => {
+    try {
+      needRead(req, acl.scopeOfAddress(req.params.id));
+      const r = await checks.pingOnce(req.params.id);
+      if (r.changed) bump();
+      res.json(r);
+    } catch (err) {
+      if (err instanceof AccessError) return res.status(403).json({ error: translate(err.msg, langOf(req)) });
+      if (isUserError(err)) return res.status(400).json({ error: translate(err.msg ?? err.message, langOf(req)) });
+      logger.error('Netzplan:', err);
+      res.status(500).json({ error: translate('Interner Fehler im Netzplan', langOf(req)) });
+    }
+  });
   router.post('/nets/:id/scan', slow(req => { need(req, acl.scopeOfNet(req.params.id)); return checks.scan(req.params.id, body(req)); }));
   router.get('/templates', read(req => templates.list().filter(tp => acl.canRead(accOf(req), tp.tenant_id ?? null))));
   router.post('/nets/:id/save-template', route(req => templates.saveAsTemplate(req.params.id, body(req))));

@@ -934,7 +934,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
   // „Zuletzt gesehen“ je Adresse für die Adress-Tabelle
   function seen() {
     return db.prepare(`SELECT i.space_id, o.family, o.address, MAX(o.last_seen) AS last_seen, group_concat(DISTINCT o.source) AS sources,
-        max(o.mac) AS mac, max(o.hostname) AS hostname, i.name AS integration
+        max(o.mac) AS mac, max(o.hostname) AS hostname, group_concat(DISTINCT i.name) AS integration
       FROM observations o JOIN integrations i ON i.id = o.integration_id
       WHERE o.source IN (${USAGE_SOURCES.map(() => '?').join(',')}) GROUP BY i.space_id, o.family, o.skey`).all(...USAGE_SOURCES);
   }
