@@ -1290,6 +1290,26 @@ function createView(host, opts) {
     } catch (err) { toast(err.message, 'error'); }
     await reload();
   }
+  // Nach dem Umbenennen: was steht im DNS an? Fragen, ob gleich übertragen werden soll. true = Frage gezeigt
+  async function askDnsAfterRename(a, oldName) {
+    let r;
+    try { r = await api('GET', `${API}/dns/preview-addresses?ids=${a.id}`); } catch { return false; }
+    const ops = (r.ops || []).filter(o => o.allowed);
+    if (!ops.length) return false;
+    if (ops.every(o => o.auto)) { toast(t('DNS wird automatisch angepasst ({0} Änderungen)', ops.length)); return false; }
+    const OP = { create: t('neu'), delete: t('löschen'), ttl: 'TTL' };
+    const rows = ops.map(o => h('div', { class: `dns-ask-row ${o.op}` },
+      h('span', { class: `chip tiny ${o.op === 'delete' ? 'warn' : ''}` }, OP[o.op] || o.op),
+      h('span', { class: 'mono small' }, `${o.name} ${o.type} ${o.data}`)));
+    const body = h('div', {},
+      h('p', { class: 'confirm-text' }, oldName
+        ? t('{0}: Hostname „{1}“ → „{2}“. Im DNS stehen dafür diese Änderungen an:', a.address, oldName, a.hostname || '–')
+        : t('{0}: neuer Hostname „{1}“. Im DNS stehen dafür diese Änderungen an:', a.address, a.hostname || '–')),
+      h('div', { class: 'dns-ask-list' }, rows),
+      h('p', { class: 'muted small' }, t('„Später“ lässt sie offen – ○ in der Spalte DNS-Name, übertragen mit ↑ oder unter Netzplan › DNS › Abgleich.')));
+    if (await confirmDialog({ title: t('DNS anpassen?'), message: body, confirmText: t('Jetzt übertragen'), danger: false, cancelText: t('Später') })) await pushDnsFor([a.id]);
+    return true;
+  }
   const staleOf = a => String(model.dnsState?.states?.[a.id] || '').split('|')[0] === 'stale';
   // Adresse bekommt keinen DNS-Eintrag (mehr) – steht aber evtl. noch einer auf dem Server: anzeigen und entfernen lassen
   function dnsStaleCell(a, nameEl, why) {
@@ -2051,13 +2071,15 @@ function createView(host, opts) {
     inp.focus();
     inp.select();
     let done = false;
-    const finish = async (save, move) => {
+    const finish = async (save, move, byEnter = false) => {
       if (done) return;
       done = true;
       const value = inp.value.trim();
+      let saved = false;
       if (save && value !== old) {
         try {
           applyLocal(kind, [await api('PUT', `${API}/${GRID[kind].endpoint}/${item.id}`, { [field]: value })]);
+          saved = true;
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -2065,13 +2087,17 @@ function createView(host, opts) {
       const fresh = editCell(item, field, kind);
       td.closest('tr')?.classList.remove('editing-row');
       td.replaceWith(fresh);
+      // Hostname mit Enter geändert: gleich nachsehen, was das im DNS ändert, und fragen (statt in die nächste Zeile zu springen)
+      if (saved && byEnter && kind === 'addresses' && (field === 'hostname' || field === 'dns_alias') && model.dnsState?.servers) {
+        if (await askDnsAfterRename(item, old)) return;
+      }
       if (move) moveEdit(fresh, move);
     };
     // Enter/↓ nächste Zeile, ↑ vorherige, Tab/→ (am Textende) nächstes Feld, Umschalt+Tab/← (am Textanfang) vorheriges
     inp.addEventListener('keydown', e => {
       const atStart = inp.selectionStart === 0 && inp.selectionEnd === 0;
       const atEnd = inp.selectionStart === inp.value.length && inp.selectionEnd === inp.value.length;
-      if (e.key === 'Enter') { e.preventDefault(); finish(true, e.shiftKey ? 'up' : 'down'); }
+      if (e.key === 'Enter') { e.preventDefault(); finish(true, e.shiftKey ? 'up' : 'down', true); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); finish(true, 'down'); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); finish(true, 'up'); }
       else if (e.key === 'ArrowRight' && atEnd) { e.preventDefault(); finish(true, 'next'); }

@@ -1054,16 +1054,23 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   }
 
   // Einträge bestimmter Adressen übertragen (A/AAAA, PTR, weitere Namen) – aus der Adress-Tabelle heraus
-  async function pushAddresses(ids, { allowZone = null } = {}) {
+  // dryRun: nur zeigen, was für diese Adressen anstünde (z. B. nach dem Umbenennen fragen, ob gleich übertragen werden soll)
+  async function pushAddresses(ids, { allowZone = null, dryRun = false } = {}) {
     const want = new Set((ids || []).map(Number).filter(Boolean));
     if (!want.size) fail(T('Keine Adressen angegeben'));
     let applied = 0;
     const errors = [];
+    const preview = [];
     for (const sv of primaries()) {
       const d = await computeDiff(sv);
       const delMap = deleteOpsByAddr(d.ops);
       const all = d.ops.filter(o => ((o.op === 'create' || o.op === 'ttl') && o.src?.kind === 'addr' && want.has(o.src.id))
         || (o.op === 'delete' && (delMap.get(o.key) || []).some(id => want.has(id))));
+      if (dryRun) {
+        const auto = autoZones(sv);
+        for (const o of all) preview.push({ op: o.op, zone: o.zone, name: o.name, type: o.type, data: o.data, server: sv.name, auto: auto.has(o.zone), allowed: !allowZone || allowZone(o.zone) });
+        continue;
+      }
       // Einträge in Zonen anderer Mandanten bleiben liegen (melden, nicht übertragen)
       const keys = all.filter(o => !allowZone || allowZone(o.zone)).map(o => o.key);
       for (const z of new Set(all.filter(o => allowZone && !allowZone(o.zone)).map(o => o.zone))) errors.push(T('Keine Schreibrechte für die Zone {0}', raw(z)));
@@ -1072,7 +1079,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       applied += r.applied;
       errors.push(...(r.errors || []));
     }
-    return { applied, errors };
+    return dryRun ? { ops: preview } : { applied, errors };
   }
 
   function ignore(serverId, keys, on = true) {

@@ -3118,5 +3118,12 @@ export default {
   'Für PTR-Einträge fehlt die Reverse-Zone {0} – anlegen darf sie, wer global schreiben darf.': 'The reverse zone {0} for PTR records is missing – only users with global write access may create it.',
   'Pool: größter freier Block des Netzes (danach unter DHCP anpassbar). Auf den DHCP-Server kommt er beim Übertragen.': 'Pool: largest free block of the network (adjustable under DHCP afterwards). It reaches the DHCP server with the next push.',
   'DNS und DHCP': 'DNS and DHCP',
-  'Reverse-Zone {0} angelegt': 'Reverse zone {0} created'
+  'Reverse-Zone {0} angelegt': 'Reverse zone {0} created',
+  'DNS wird automatisch angepasst ({0} Änderungen)': 'DNS is updated automatically ({0} changes)',
+  '{0}: Hostname „{1}“ → „{2}“. Im DNS stehen dafür diese Änderungen an:': '{0}: host name “{1}” → “{2}”. These DNS changes are pending:',
+  '{0}: neuer Hostname „{1}“. Im DNS stehen dafür diese Änderungen an:': '{0}: new host name “{1}”. These DNS changes are pending:',
+  '„Später“ lässt sie offen – ○ in der Spalte DNS-Name, übertragen mit ↑ oder unter Netzplan › DNS › Abgleich.': '“Later” leaves them open – ○ in the DNS name column, push with ↑ or under Network plan › DNS › Sync.',
+  'DNS anpassen?': 'Update DNS?',
+  'Jetzt übertragen': 'Push now',
+  'Später': 'Later'
 };

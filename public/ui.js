@@ -95,14 +95,14 @@ export function openModal({ title, body, footer, wide = false, onClose, seeThrou
 }
 
 // Das eine gemeinsame Bestätigungsfenster für alle Rückfragen
-export function confirmDialog({ title = 'Bitte bestätigen', message, confirmText = 'Löschen', danger = true }) {
+export function confirmDialog({ title = 'Bitte bestätigen', message, confirmText = 'Löschen', danger = true, cancelText = 'Abbrechen' }) {
   return new Promise(resolve => {
     let result = false;
     const modal = openModal({
       title,
       body: h('p', { class: 'confirm-text' }, message),
       footer: [
-        h('button', { class: 'btn', onclick: () => modal.close() }, 'Abbrechen'),
+        h('button', { class: 'btn', onclick: () => modal.close() }, cancelText),
         h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => { result = true; modal.close(); } }, confirmText)
       ],
       onClose: () => resolve(result)

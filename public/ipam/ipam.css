@@ -1606,3 +1606,8 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .rel-box .check-row { align-items: flex-start; }
 .rel-box .check-row input { margin-top: 3px; }
 .rel-box .block { display: block; margin-top: 2px; }
+
+/* Rückfrage nach dem Umbenennen: anstehende DNS-Änderungen */
+.dns-ask-list { display: grid; gap: 4px; margin: 6px 0 10px; }
+.dns-ask-row { display: flex; gap: 8px; align-items: center; }
+.dns-ask-row.delete .mono { color: var(--muted); text-decoration: line-through; }

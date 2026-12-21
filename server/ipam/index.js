@@ -484,6 +484,13 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     for (const sc of new Set(ids.map(id => acl.scopeOfAddress(id)))) need(req, sc);
     return dns.pushAddresses(ids, { allowZone: dnsAllowZone(req) });
   }));
+  // Was stünde für diese Adressen im DNS an? (ändert nichts)
+  router.get('/dns/preview-addresses', slow(req => {
+    dnsAny(req, false);
+    const ids = String(req.query.ids || '').split(',').map(Number).filter(Boolean).slice(0, 500);
+    for (const sc of new Set(ids.map(id => acl.scopeOfAddress(id)))) needRead(req, sc);
+    return dns.pushAddresses(ids, { allowZone: dnsAllowZone(req), dryRun: true });
+  }));
   router.post('/dns/servers/:id/ignore', read(req => { dnsWrite(req); return dns.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
   router.post('/dns/servers/:id/pull', slow(req => { dnsWrite(req); return dns.pull(req.params.id, body(req).keys, inJournal(req, null)); }));
   router.get('/dns/zones/guess-tenant', read(req => { dnsRead(req); return { tenant_id: dns.guessTenant(String(req.query.name || '')) }; }));
