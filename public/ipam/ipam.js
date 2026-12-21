@@ -2790,8 +2790,9 @@ function createView(host, opts) {
     let list = fullList;
     tableCtx = { kind, list, picked, active: activeRow.owner === key ? activeRow.id : null };
     const ctx = tableCtx;
+    // Rechtsklick auf eine markierte Zeile wirkt auf alle markierten
     const fullMenu = item => [
-      ...rowMenu(item),
+      ...rowMenu(item, picked.has(item.id) && picked.size > 1 ? fullList.filter(x => picked.has(x.id)) : [item]),
       { sep: true },
       { label: t('Attribute kopieren'), icon: 'mdi-content-copy', key: t('Strg+C'), run: () => copyAttrs(item, kind) },
       { label: picked.size ? t('Attribute in {0} ausgewählte einfügen …', picked.size) : t('Attribute einfügen …'), icon: 'mdi-content-paste', key: t('Strg+V'), on: clip?.kind === kind, run: () => pasteDialog(kind, picked.size ? fullList.filter(x => picked.has(x.id)) : [item]) }
@@ -3553,7 +3554,12 @@ function createView(host, opts) {
     return gridTable({
       kind: 'addresses', list, ownerKey: node.key, extraRows,
       rowClass: () => 'addr',
-      rowMenu: a => [
+      rowMenu: (a, sel = [a]) => sel.length > 1 ? [
+        { label: t('Adressen kopieren ({0})', sel.length), icon: 'mdi-content-copy', run: async () => { await copyText(sel.map(x => x.address).join('\n')); toast(t('{0} Adressen kopiert', sel.length)); } },
+        { label: t('Jetzt prüfen (Ping + DNS) – {0} Adressen', sel.length), icon: 'mdi-lan-check', run: () => runCheck(null, sel.map(x => x.id)) },
+        { label: t('Web-Link …'), icon: 'mdi-web', on: sel.every(x => writable(x.space)), run: () => webLinkDialog(sel) },
+        { label: t('Löschen ({0}) …', sel.length), icon: 'mdi-trash-can-outline', danger: true, run: () => bulkDeleteAddresses(sel) }
+      ] : [
         { label: t('Details bearbeiten …'), icon: 'mdi-pencil-outline', run: () => addressDialog(node, a) },
         { label: t('Adresse kopieren'), icon: 'mdi-content-copy', run: async () => { await copyText(a.address); toast(t('Adresse kopiert')); } },
         { label: t('Jetzt prüfen (Ping + DNS)'), icon: 'mdi-lan-check', run: () => runCheck(null, [a.id]) },

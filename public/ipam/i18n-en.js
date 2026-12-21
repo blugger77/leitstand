@@ -2994,5 +2994,9 @@ export default {
   'Stand': 'As of',
   'Ping vom Leitstand-Server': 'Ping from the Leitstand server',
   'Angelegt': 'Created',
-  'von der Integration {0}': 'by the integration {0}'
+  'von der Integration {0}': 'by the integration {0}',
+  'Adressen kopieren ({0})': 'Copy addresses ({0})',
+  '{0} Adressen kopiert': '{0} addresses copied',
+  'Jetzt prüfen (Ping + DNS) – {0} Adressen': 'Check now (ping + DNS) – {0} addresses',
+  'Löschen ({0}) …': 'Delete ({0}) …'
 };
