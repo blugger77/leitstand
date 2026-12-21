@@ -1254,9 +1254,14 @@ function createView(host, opts) {
     // Vorwärtsprüfung (beim „Prüfen“): zeigt der Name auf diese IP?
     let fwd = null;
     if (a.dns_fwd && a.dns_fqdn === r.fqdn) { try { fwd = JSON.parse(a.dns_fwd); } catch { /* egal */ } }
+    // Ergebnis ohne Zeitstempel stammt von vor dem Wechsel der Namensauflösung – nicht mehr zeigen
+    if (fwd && !a.dns_fwd_at) fwd = null;
+    const fwdErr = fwd && !Array.isArray(fwd) ? (fwd.error || 'ERROR') : '';
+    if (fwdErr) fwd = null;
     const fwdBad = fwd && !fwd.includes(a.address);
-    const when = a.dns_fwd_at || a.dns_at ? t(' (geprüft {0})', ago(a.dns_fwd_at || a.dns_at)) : '';
-    const fwdText = !fwd ? '' : !fwd.length ? t('beim Prüfen nicht auflösbar ({0})', resolverText()) + when : fwdBad ? t('löst beim Prüfen auf {0} auf, nicht auf {1} ({2})', fwd.join(', '), a.address, resolverText()) + when : t('löst beim Prüfen richtig auf') + when;
+    const when = a.dns_fwd_at ? t(' (geprüft {0})', ago(a.dns_fwd_at)) : '';
+    const FWD_ERR = { ETIMEOUT: t('keine Antwort'), ECONNREFUSED: t('keine Antwort'), EREFUSED: t('Anfrage abgelehnt'), ESERVFAIL: t('Serverfehler (SERVFAIL)') };
+    const fwdText = fwdErr ? t('Vorwärtsprüfung nicht möglich: {0} ({1}){2} – darf der Leitstand den DNS-Server fragen?', FWD_ERR[fwdErr] || fwdErr, resolverText(), when) : !fwd ? '' : !fwd.length ? t('beim Prüfen nicht auflösbar ({0})', resolverText()) + when : fwdBad ? t('löst beim Prüfen auf {0} auf, nicht auf {1} ({2})', fwd.join(', '), a.address, resolverText()) + when : t('löst beim Prüfen richtig auf') + when;
     // So entsteht der Name: Hostname (angepasst) + Domain (und woher sie kommt)
     const how = r.fqdn === dnsCleanHost(a.hostname) || a.hostname.trim().endsWith('.')
       ? t('Hostname „{0}“ ist schon ein vollständiger Name', a.hostname)
@@ -1265,7 +1270,8 @@ function createView(host, opts) {
       ds?.at && !['plan', 'unknown'].includes(st) ? t('verglichen {0}', ago(ds.at)) : ''].filter(Boolean).join(' · ');
     return h('td', { class: `mono small dns-name-cell ${st}`, title },
       h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), al.length ? h('span', { class: 'chip tiny', title: al.join(', ') }, `+${al.length}`) : null,
-      fwd && (fwdBad || !fwd.length) ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, fwd.length ? `→ ${fwd[0]}` : t('nicht auflösbar')) : null);
+      fwd && (fwdBad || !fwd.length) ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, fwd.length ? `→ ${fwd[0]}` : t('nicht auflösbar')) : null,
+      fwdErr ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, t('Prüfung ?')) : null);
   }
   function dnsDomCell(n) {
     const td = editCell(n, 'dns_domain', 'nets');

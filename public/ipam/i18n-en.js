@@ -2656,5 +2656,10 @@ export default {
   'Anfragen je {0}': 'Queries per {0}',
   'Uhrzeit': 'Time',
   'steht im DNS, nur die TTL weicht ab – Netzplan › DNS › Abgleich': 'in DNS, only the TTL differs – Network plan › DNS › Reconcile',
-  ' (geprüft {0})': ' (checked {0})'
+  ' (geprüft {0})': ' (checked {0})',
+  'keine Antwort': 'no answer',
+  'Anfrage abgelehnt': 'query refused',
+  'Serverfehler (SERVFAIL)': 'server error (SERVFAIL)',
+  'Vorwärtsprüfung nicht möglich: {0} ({1}){2} – darf der Leitstand den DNS-Server fragen?': 'Forward check not possible: {0} ({1}){2} – is Leitstand allowed to query the DNS server?',
+  'Prüfung ?': 'check ?'
 };

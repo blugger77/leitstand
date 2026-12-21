@@ -36,7 +36,8 @@ async function forward(name, v6, servers) {
   try {
     return await (v6 ? resolver.resolve6(name) : resolver.resolve4(name));
   } catch (err) {
-    return ['ENOTFOUND', 'ENODATA', 'NXDOMAIN', 'NOTFOUND'].includes(err.code) ? [] : null;
+    // kein Eintrag = [] · sonst konnte nicht geprüft werden (Zeitüberschreitung, abgelehnt …) → { error }
+    return ['ENOTFOUND', 'ENODATA', 'NXDOMAIN', 'NOTFOUND'].includes(err.code) ? [] : { error: err.code || 'ERROR' };
   }
 }
 
@@ -96,7 +97,8 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
     const fwd = await pool(named, async ({ r, name }) => ({ r, name, ips: await forward(name, r.family === 6, servers) }));
     const upd = db.prepare('UPDATE addresses SET dns_fwd = ?, dns_fqdn = ?, dns_fwd_at = ? WHERE id = ?');
     const at = new Date().toISOString();
-    for (const { r, name, ips } of fwd) if (ips) upd.run(JSON.stringify(ips), name, at, r.id);
+    // auch ein Fehlschlag wird gespeichert – sonst bliebe das alte (falsche) Ergebnis stehen
+    for (const { r, name, ips } of fwd) upd.run(JSON.stringify(ips), name, at, r.id);
     return fwd.length;
   }
   // Nur die Vorwärtsprüfung neu (nach dem Übertragen oder wenn sich die Namensauflösung ändert).
