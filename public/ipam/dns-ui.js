@@ -1294,8 +1294,10 @@ export function createDnsUI(ctx) {
       };
       const hit = S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, class: 'hit' });
       hit.addEventListener('pointermove', e => {
+        // Textgröße der Ansicht (CSS-zoom): Bildschirm-Pixel in Layout-Pixel umrechnen
         const r = box.getBoundingClientRect();
-        const i = Math.floor((e.clientX - r.left - pad.l) / bw);
+        const zoom = (r.width / (box.offsetWidth || r.width)) || 1;
+        const i = Math.floor(((e.clientX - r.left) / zoom - pad.l) / bw);
         const it = i >= 0 && i < n ? by.get(first + i) : null;
         if (!it) return setHover(-1);
         setHover(i);
@@ -1308,9 +1310,10 @@ export function createDnsUI(ctx) {
           h('div', {}, t('{0} Anfragen', numText(it.requests))),
           ...KINDS.map(([k, l]) => h('div', { class: 'dns-tip-row' }, h('span', { class: `sw ${k}` }), h('span', {}, l), h('span', { class: 'num' }, numText(pt[k])))));
         const wr = wrap.getBoundingClientRect();
+        const ww = wrap.offsetWidth;
         const tw = tip.offsetWidth || 200;
-        const px = e.clientX - wr.left;
-        tip.style.left = `${px + 14 + tw > wr.width ? px - tw - 14 : px + 14}px`;
+        const px = (e.clientX - wr.left) / zoom;
+        tip.style.left = `${Math.max(4, px + 14 + tw > ww - 4 ? px - tw - 14 : px + 14)}px`;
         tip.style.top = `${box.offsetTop + 8}px`;
       });
       hit.addEventListener('pointerleave', () => setHover(-1));

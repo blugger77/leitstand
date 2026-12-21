@@ -39,6 +39,10 @@ const S = (tag, attrs = {}, ...kids) => {
 };
 
 export function createDhcpUI(ctx) {
+  // Maus-x in Layout-Pixeln des Elements (die Ansicht kann per CSS-zoom vergrößert sein)
+  const zoomOf = el => { const r = el.getBoundingClientRect(); const w = Number(el.getAttribute?.('width')) || el.clientWidth || r.width; return (r.width / w) || 1; };
+  const localX = (e, el) => (e.clientX - el.getBoundingClientRect().left) / zoomOf(el);
+
   const { h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, footer, field, input, selectEl, goToNet, when, ago } = ctx;
   const model = () => ctx.model();
   let data = { scopes: [], servers: [] };
@@ -360,7 +364,7 @@ export function createDhcpUI(ctx) {
       paintTools();
 
       // Maus: Hinweis, Zoom, Verschieben, Bereich wählen
-      const atOf = e => view.from + ((e.clientX - svg.getBoundingClientRect().left - pad.l) / iw) * (view.to - view.from);
+      const atOf = e => view.from + ((localX(e, svg) - pad.l) / iw) * (view.to - view.from);
       svg.onmousemove = e => {
         if (drag) return;
         const at = atOf(e);
@@ -382,20 +386,21 @@ export function createDhcpUI(ctx) {
       let drag = null;
       svg.onmousedown = e => {
         e.preventDefault();
-        drag = { x: e.clientX, from: view.from, to: view.to, at: atOf(e), select: e.shiftKey };
+        drag = { x: localX(e, svg), from: view.from, to: view.to, at: atOf(e), select: e.shiftKey };
         const move = ev => {
           if (drag.select) {
-            const a = Math.min(drag.x, ev.clientX) - svg.getBoundingClientRect().left;
-            sel.setAttribute('x', Math.max(pad.l, a)); sel.setAttribute('width', Math.abs(ev.clientX - drag.x)); sel.setAttribute('visibility', 'visible');
+            const lx = localX(ev, svg);
+            const a = Math.min(drag.x, lx);
+            sel.setAttribute('x', Math.max(pad.l, a)); sel.setAttribute('width', Math.abs(lx - drag.x)); sel.setAttribute('visibility', 'visible');
           } else {
-            const dt = ((ev.clientX - drag.x) / iw) * (drag.to - drag.from);
+            const dt = ((localX(ev, svg) - drag.x) / iw) * (drag.to - drag.from);
             setView(drag.from - dt, drag.to - dt, false);
           }
         };
         const up = ev => {
           document.removeEventListener('mousemove', move);
           document.removeEventListener('mouseup', up);
-          if (drag.select && Math.abs(ev.clientX - drag.x) > 6) { const b = atOf(ev); setView(Math.min(drag.at, b), Math.max(drag.at, b)); }
+          if (drag.select && Math.abs(localX(ev, svg) - drag.x) > 6) { const b = atOf(ev); setView(Math.min(drag.at, b), Math.max(drag.at, b)); }
           drag = null;
           draw();
         };
@@ -527,13 +532,13 @@ export function createDhcpUI(ctx) {
         if (hr > 0) kids.push(S('rect', { x: bx, width: bwid, y: (pad.t + ih - hr).toFixed(1), height: hr.toFixed(1), class: 'b res' }));
       }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
-      const dayAt = e => { const i = Math.floor((e.clientX - svg.getBoundingClientRect().left - pad.l) / bw); return i >= 0 && i < 365 ? first + i * DAY : null; };
+      const dayAt = e => { const i = Math.floor((localX(e, svg) - pad.l) / bw); return i >= 0 && i < 365 ? first + i * DAY : null; };
       svg.onmousemove = e => {
         const k = dayAt(e);
         const v = k !== null ? days.get(dayKey(k + DAY / 2)) : null;
         if (k === null) { tip.hidden = true; return; }
         tip.hidden = false;
-        tip.style.left = `${Math.min(W - 140, Math.max(90, e.clientX - svg.getBoundingClientRect().left))}px`;
+        tip.style.left = `${Math.min(W - 140, Math.max(90, localX(e, svg)))}px`;
         tip.textContent = `${new Date(k).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })} · ${v ? `${t('max. {0} von {1}', v.used, v.size)}${v.res ? t(' (davon {0} reserviert)', v.res) : ''} · ${pctText(v.pct)}` : t('keine Werte')}`;
       };
       svg.onmouseleave = () => { tip.hidden = true; };
