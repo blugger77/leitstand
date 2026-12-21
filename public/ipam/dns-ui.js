@@ -57,12 +57,26 @@ export function createDnsUI(ctx) {
   let importState = null;
   let statsHours = 24;
 
-  const canWrite = () => { const a = model()?.access; return !a || a.superuser || a.global === 'rw'; };
+  // Rechte: Server/Einrichtung/Filter = Infrastruktur (global); Zonen und ihre Einträge gehören einem Mandanten oder sind global
+  const acc = () => model()?.access;
+  const canWrite = () => { const a = acc(); return !a || a.superuser || a.global === 'rw'; };
+  const infra = () => { const a = acc(); return !a || a.superuser || !!a.global; };
+  const canZone = z => {
+    const a = acc();
+    if (!a || a.superuser) return true;
+    if (!z) return false;
+    return z.tenant_id ? ['rw', 'admin'].includes(a.tenants?.[z.tenant_id]) : a.global === 'rw';
+  };
+  const zoneByName = n => data.zones.find(x => x.name === n && x.server_id === current()?.id) || data.zones.find(x => x.name === n);
+  const canZoneName = n => canZone(zoneByName(n));
+  const tenantList = () => model()?.tenants || [];
+  const tenantName = id => (id ? tenantList().find(x => x.id === id)?.name || `#${id}` : t('global'));
   const setSection = s => { section = s; diffCache = null; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
   const primaries = () => data.servers.filter(s => s.role === 'primary');
   const current = () => primaries().find(s => s.id === prim) || primaries()[0] || null;
   const secondariesOf = p => data.servers.filter(s => s.role === 'secondary' && s.primary_id === p?.id);
-  const zonesOf = p => data.zones.filter(z => z.server_id === p?.id);
+  // folgt der Mandantenauswahl oben im Netzplan
+  const zonesOf = p => data.zones.filter(z => z.server_id === p?.id && (!ctx.visibleTenant || ctx.visibleTenant(z.tenant_id ?? null)));
   const modal = (title, body, okLabel, onOk, opts = {}) => {
     const m = openModal({ title, body, wide: opts.wide });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, okLabel, () => onOk(m), opts.extra || [])));
@@ -672,7 +686,7 @@ export function createDnsUI(ctx) {
     const srvText = p.auto ? t('automatisch') : t('bei Bedarf');
     const set = v => run(() => api('PUT', `${API}/dns/zones/${z.id}`, { auto: v === 'server' ? null : v === 'auto' }),
       v === 'server' ? t('{0}: wie der Server ({1})', z.name, srvText) : v === 'auto' ? t('{0}: Änderungen gehen ab jetzt sofort zu {1}', z.name, p.name) : t('{0}: übertragen nur noch bei Bedarf', z.name), after);
-    const btn = (v, label) => h('button', { class: cur === v ? 'on' : '', disabled: !canWrite(), onclick: () => { if (cur !== v) set(v); } }, label);
+    const btn = (v, label) => h('button', { class: cur === v ? 'on' : '', disabled: !canZone(z), onclick: () => { if (cur !== v) set(v); } }, label);
     return h('div', { class: 'seg dns-mode', title: t('Gilt nur für diese Zone. „Wie Server“ folgt dem Schalter im Abgleich (jetzt: {0}). Automatisch: neue und geänderte Einträge gehen wenige Sekunden nach dem Speichern zu {1}; gelöscht wird dabei nur, was der Leitstand selbst angelegt hat.', srvText, p.name) },
       h('span', { class: 'muted small dns-mode-lbl' }, t('Übertragen')),
       btn('server', t('wie Server ({0})', srvText)), btn('manual', t('bei Bedarf')), btn('auto', t('automatisch')));
@@ -715,10 +729,13 @@ export function createDnsUI(ctx) {
       h('button', { class: 'btn small-btn', disabled: pg >= pages - 1, onclick: () => onPage(pg + 1) }, '›'));
   }
 
-  function syncBody(p, d, zone) {
+  function syncBody(p, dAll, zone) {
+    // folgt der Mandantenauswahl oben: nur Änderungen in Zonen des gewählten Mandanten (und globalen)
+    const selZ = o => !ctx.visibleTenant || ctx.visibleTenant(zoneByName(o.zone)?.tenant_id ?? null);
+    dAll._picked ||= new Set(dAll.ops.filter(selZ).map(o => o.key));
+    dAll._choice ||= new Map(dAll.remote.map(o => [o.key, o.ignored ? 'keep' : 'open']));
+    const d = { ...dAll, ops: dAll.ops.filter(selZ), remote: dAll.remote.filter(selZ), _picked: dAll._picked, _choice: dAll._choice };
     const ops = d.ops;
-    d._picked ||= new Set(ops.map(o => o.key));
-    d._choice ||= new Map(d.remote.map(o => [o.key, o.ignored ? 'keep' : 'open']));
     const picked = d._picked;
     const choice = d._choice;
     const opChip = o => h('span', { class: `dns-op ${o.op}` }, OPS()[o.op]);
@@ -798,7 +815,7 @@ export function createDnsUI(ctx) {
         list.length !== ops.length ? h('span', { class: 'muted small' }, t('{0} gefiltert', list.length)) : null,
         h('span', { class: 'tb-space' }),
         ops.length ? h('span', { class: 'muted small' }, t('{0} ausgewählt', nSel)) : null,
-        ops.length && canWrite() ? h('button', { class: 'btn small-btn primary', disabled: !nSel, onclick: () => doPush(ops.filter(o => picked.has(o.key)).map(o => o.key)) }, t('Ausgewählte übertragen …')) : null);
+        ops.some(o => canZoneName(o.zone)) ? h('button', { class: 'btn small-btn primary', disabled: !nSel, onclick: () => doPush(ops.filter(o => picked.has(o.key) && canZoneName(o.zone)).map(o => o.key)) }, t('Ausgewählte übertragen …')) : null);
       if (!ops.length) return put(opsBox, h('div', { class: 'ipam-empty muted' }, t('Alles übertragen – Plan und Server stimmen überein.')));
       if (!list.length) return put(opsBox, h('div', { class: 'ipam-empty muted' }, t('Nichts in dieser Auswahl.')));
       const head = h('input', { type: 'checkbox', checked: allShownPicked, title: t('Alle gefilterten aus- oder abwählen (auf allen Seiten)'),
@@ -811,7 +828,7 @@ export function createDnsUI(ctx) {
           h('td', { class: 'mono' }, o.name), h('td', { class: 'mono' }, o.type), h('td', { class: 'mono dns-data', title: o.data }, o.data),
           h('td', { class: 'mono small num' }, o.op === 'ttl' ? `${ttlText(o.oldTtl)} → ${ttlText(o.ttl)}` : ttlText(o.ttl)),
           h('td', { class: 'small muted' }, o.op === 'delete' ? REASON()[o.reason] : srcText(o.src)),
-          h('td', { class: 'nowrap' }, canWrite() ? pushOneBtn(p, o) : null)))))),
+          h('td', { class: 'nowrap' }, canZoneName(o.zone) ? pushOneBtn(p, o) : null)))))),
         pager(list.length, syncF.page, pg => { syncF.page = pg; drawOps(); }));
     }
 
@@ -878,6 +895,7 @@ export function createDnsUI(ctx) {
     const counts = new Map();
     const tbody = h('tbody', {}, zones.map(z => h('tr', { class: `row${z.present ? '' : ' muted'}`, onclick: () => setSection(`z:${z.id}`) },
       h('td', { class: 'mono net-link' }, z.name), h('td', {}, z.reverse ? t('Reverse') : t('Vorwärts')),
+      tenantList().length ? h('td', { class: 'small' }, z.tenant_id ? h('span', { class: 'chip tiny' }, tenantName(z.tenant_id)) : h('span', { class: 'muted' }, t('global'))) : null,
       h('td', { class: 'num mono', dataset: { zone: z.name } }, '…'),
       h('td', { class: 'num mono' }, String(data.records.filter(r => r.zone_id === z.id).length)),
       h('td', { class: 'mono small' }, z.ttl ? ttlText(z.ttl) : t('Standard')),
@@ -887,9 +905,9 @@ export function createDnsUI(ctx) {
     wrap.append(
       helpBox(t('Vorwärts-Zonen (my.home) beantworten „Name → IP“, Reverse-Zonen (1.168.192.in-addr.arpa) „IP → Name“. Ist eine Zone „nur angezeigt“, lässt der Netzplan ihre Einträge in Ruhe.')),
       zones.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
-        h('thead', {}, h('tr', {}, ...[t('Zone'), t('Art'), t('Einträge aus dem Plan'), t('Freie Einträge'), 'TTL', t('Status'), t('Übertragen'), t('Seriennummer')].map(x => h('th', {}, x)))), tbody))
+        h('thead', {}, h('tr', {}, ...[t('Zone'), t('Art'), ...(tenantList().length ? [t('Mandant')] : []), t('Einträge aus dem Plan'), t('Freie Einträge'), 'TTL', t('Status'), t('Übertragen'), t('Seriennummer')].map(x => h('th', {}, x)))), tbody))
         : h('div', { class: 'ipam-empty muted' }, t('Noch keine Zonen.')),
-      h('div', { class: 'section-title dns-gap' }, t('Vorschläge')), zoneSuggest(p));
+      canWrite() ? h('div', { class: 'section-title dns-gap' }, t('Vorschläge')) : null, canWrite() ? zoneSuggest(p) : null);
     plan().then(pl => {
       for (const r of pl.records) counts.set(r.zone, (counts.get(r.zone) || 0) + (r.src.kind === 'rec' ? 0 : 1));
       tbody.querySelectorAll('td[data-zone]').forEach(td => { td.textContent = String(counts.get(td.dataset.zone) || 0); });
@@ -902,18 +920,38 @@ export function createDnsUI(ctx) {
     const ttl = input(z?.ttl ? ttlText(z.ttl) : '', { class: 'mono', placeholder: t('Standard ({0})', ttlText(p.settings?.default_ttl || 3600)) });
     const managed = h('input', { type: 'checkbox', checked: z ? z.managed : true });
     const note = input(z?.note || '', { placeholder: t('optional') });
+    managed.disabled = !canWrite();
+    // Mandant der Zone: nur die Infrastruktur legt ihn fest; neue Reverse-Zonen bekommen einen Vorschlag aus den Netzen
+    const tenant = selectEl([['', t('global (alle mit globalen Rechten)')], ...tenantList().map(x => [String(x.id), x.name])], z?.tenant_id ? String(z.tenant_id) : '');
+    tenant.disabled = !canWrite();
+    let tenantTouched = !!z;
+    tenant.addEventListener('change', () => { tenantTouched = true; });
+    let gDeb = null;
+    const guess = () => {
+      clearTimeout(gDeb);
+      gDeb = setTimeout(async () => {
+        if (tenantTouched || !name.value.trim()) return;
+        try { const g = await api('GET', `${API}/dns/zones/guess-tenant?name=${encodeURIComponent(name.value.trim())}`); if (!tenantTouched) tenant.value = g.tenant_id ? String(g.tenant_id) : ''; } catch { /* egal */ }
+      }, 300);
+    };
+    if (!z) name.addEventListener('input', guess);
     const revHint = h('div', { class: 'help' });
     name.addEventListener('input', () => {
       const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})(\.0)?(\/24)?$/.exec(name.value.trim());
       revHint.textContent = m ? t('Für das Netz {0}.{1}.{2}.0/24 heißt die Reverse-Zone {3}', m[1], m[2], m[3], `${m[3]}.${m[2]}.${m[1]}.in-addr.arpa`) : '';
-      if (m) revHint.append(' ', h('button', { class: 'link-btn', onclick: () => { name.value = `${m[3]}.${m[2]}.${m[1]}.in-addr.arpa`; revHint.textContent = ''; } }, t('übernehmen')));
+      if (m) revHint.append(' ', h('button', { class: 'link-btn', onclick: () => { name.value = `${m[3]}.${m[2]}.${m[1]}.in-addr.arpa`; revHint.textContent = ''; guess(); } }, t('übernehmen')));
     });
     modal(z ? t('Zone {0}', z.name) : t('Zone anlegen'), h('div', {},
       field(t('Name'), name, z ? null : t('z. B. my.home oder für 192.168.1.x: 1.168.192.in-addr.arpa')), revHint,
       field(t('TTL der Einträge'), ttl, t('Wie lange Clients einen Eintrag zwischenspeichern: 5m, 1h, 1d … Leer = Standard des Servers. Kurz = Änderungen wirken schnell, lang = weniger Anfragen.')),
       h('label', { class: 'check-row' }, managed, h('span', {}, t('Vom Netzplan verwalten'), h('span', { class: 'muted small' }, ' – ', t('aus: Einträge der Zone werden nur angezeigt, nicht abgeglichen')))),
+      tenantList().length ? field(t('Mandant'), tenant, t('Wer die Zone sehen und ihre Einträge pflegen und übertragen darf. Global: alle mit globalen Rechten.')) : null,
       field(t('Notiz'), note)), t('Speichern'), m => run(
-      () => (z ? api('PUT', `${API}/dns/zones/${z.id}`, { ttl: ttl.value, managed: managed.checked, note: note.value }) : api('POST', `${API}/dns/servers/${p.id}/zones`, { name: name.value, ttl: ttl.value, note: note.value })),
+      () => {
+        const infraPart = canWrite() ? { managed: managed.checked, ...(tenantList().length ? { tenant_id: tenant.value || null } : {}) } : {};
+        return z ? api('PUT', `${API}/dns/zones/${z.id}`, { ttl: ttl.value, note: note.value, ...infraPart })
+          : api('POST', `${API}/dns/servers/${p.id}/zones`, { name: name.value, ttl: ttl.value, note: note.value, ...(tenantTouched && tenantList().length ? { tenant_id: tenant.value || null } : {}) });
+      },
       z ? t('Zone gespeichert') : t('Zone {0} angelegt', name.value), async r => { m.close(); await after(); if (!z && r?.id) setSection(`z:${r.id}`); }));
   }
 
@@ -942,8 +980,8 @@ export function createDnsUI(ctx) {
           h('span', { class: 'dt-name' }, [z.reverse ? t('Reverse-Zone') : t('Vorwärts-Zone'), z.serial ? t('Seriennummer {0}', z.serial) : '', z.ttl ? `TTL ${ttlText(z.ttl)}` : ''].filter(Boolean).join(' · '))),
         h('div', { class: 'net-chips' },
           p && z.managed ? zoneModeSwitch(p, z) : null,
-          canWrite() && z.present ? h('button', { class: 'btn small-btn primary', onclick: () => recordDialog(z) }, t('Eintrag hinzufügen …')) : null,
-          canWrite() ? h('button', { class: 'btn small-btn', onclick: () => zoneDialog(p, z) }, t('Einstellungen …')) : null,
+          canZone(z) && z.present ? h('button', { class: 'btn small-btn primary', onclick: () => recordDialog(z) }, t('Eintrag hinzufügen …')) : null,
+          canZone(z) ? h('button', { class: 'btn small-btn', onclick: () => zoneDialog(p, z) }, t('Einstellungen …')) : null,
           canWrite() ? h('button', { class: 'btn small-btn danger', onclick: () => removeZoneDialog(z) }, t('Löschen …')) : null)),
       !z.present ? h('div', { class: 'dhcp-msg warn' }, t('Die Zone gibt es auf {0} nicht (mehr).', p?.name || 'ns1'), ' ',
         canWrite() ? busyBtn(t('Wieder anlegen'), () => run(() => api('POST', `${API}/dns/servers/${p.id}/zones`, { name: z.name }), t('Zone {0} angelegt', z.name), after)) : null) : null,
@@ -995,13 +1033,13 @@ export function createDnsUI(ctx) {
     };
     const tbody = h('tbody', {}, shown.slice(0, 2000).map(r => {
       const rec = r.src?.kind === 'rec' ? recs.get(r.src.id) : null;
-      return h('tr', { class: `row dns-st-${r.state}`, onclick: () => { if (rec && canWrite()) recordDialog(z, rec); } },
+      return h('tr', { class: `row dns-st-${r.state}`, onclick: () => { if (rec && canZone(z)) recordDialog(z, rec); } },
         h('td', { class: 'mono' }, rel(r.name)), h('td', { class: 'mono' }, r.type), h('td', { class: 'mono dns-data', title: r.data }, r.data),
         h('td', { class: 'mono small num' }, r.state === 'ttl' ? `${ttlText(r.op.oldTtl)} → ${ttlText(r.ttl)}` : ttlText(r.ttl)),
         srcCell(r),
         h('td', {}, h('span', { class: `dns-state ${r.state}`, title: r.blocked && r.state === 'err' ? t('Siehe Prüfung') : '' }, STATE[r.state])),
-        h('td', { class: 'nowrap' }, canWrite() && ['new', 'ttl', 'del'].includes(r.state) ? pushOneBtn(p, r.state === 'del' ? r : r.op) : null,
-          rec && canWrite() ? h('button', { class: 'icon-btn', title: t('Löschen'), onclick: async e => {
+        h('td', { class: 'nowrap' }, canZone(z) && ['new', 'ttl', 'del'].includes(r.state) ? pushOneBtn(p, r.state === 'del' ? r : r.op) : null,
+          rec && canZone(z) ? h('button', { class: 'icon-btn', title: t('Löschen'), onclick: async e => {
           e.stopPropagation();
           if (!await confirmDialog({ message: t('Freien Eintrag {0} {1} {2} löschen?', rel(r.name), r.type, r.data), danger: true })) return;
           run(() => api('POST', `${API}/dns/records/delete`, { ids: [rec.id] }), t('Eintrag gelöscht'), after);
@@ -1011,7 +1049,7 @@ export function createDnsUI(ctx) {
     return [
       h('div', { class: 'ipam-tabbar dns-filterbar' }, search, typeSel, stateSel, h('span', { class: 'tb-space' }),
         h('span', { class: 'muted small' }, t('{0} von {1}', shown.length, rows.length)),
-        open && canWrite() ? busyBtn(t('{0} Änderungen übertragen', open), async () => {
+        open && canZone(z) ? busyBtn(t('{0} Änderungen übertragen', open), async () => {
           if (!await confirmDialog({ title: t('Zone {0} übertragen', z.name), message: t('{0} Änderungen dieser Zone auf {1} ausführen?', open, p.name), confirmText: t('Übertragen'), danger: d.ops.some(o => o.op === 'delete') })) return;
           await run(() => api('POST', `${API}/dns/servers/${p.id}/push`, { keys: d.ops.map(o => o.key) }), r => t('{0} übertragen', r.applied), after);
         }, 'btn small-btn primary') : null),
@@ -1899,6 +1937,8 @@ export function createDnsUI(ctx) {
     const need = steps.filter(s => !s.optional);
     const setupDone = need.every(s => s.done);
     if (!section) section = setupDone ? 'overview' : 'setup';
+    // Mandanten ohne globale Rechte: nur ihre Zonen und deren Abgleich
+    if (!infra() && !['sync', 'zones', 'guide'].includes(section) && !section.startsWith('z:')) section = 'zones';
     if (section.startsWith('z:') && !data.zones.some(z => `z:${z.id}` === section)) section = 'zones';
     if (section.startsWith('srv:') && !data.servers.some(s => `srv:${s.id}` === section)) section = 'overview';
     const item = (id, label, sub, iconName, badge = null, cls = '') => h('div', {
@@ -1916,20 +1956,20 @@ export function createDnsUI(ctx) {
     const side = h('div', { class: 'ipam-side' },
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, 'DNS'), primSel),
       h('div', { class: 'ipam-tree' },
-        item('setup', t('Einrichtung'), null, 'mdi-format-list-checks', setupDone ? null : h('span', { class: 'mode-badge', title: t('{0} von {1} Schritten erledigt', need.filter(s => s.done).length, need.length) }, `${need.filter(s => s.done).length}/${need.length}`)),
-        item('overview', t('Übersicht'), null, 'mdi-view-dashboard-outline'),
-        item('check', t('Prüfung'), null, 'mdi-clipboard-check-outline', iss.error ? h('span', { class: 'mode-badge err', title: t('{0} Fehler', iss.error) }, String(iss.error)) : iss.warn ? h('span', { class: 'mode-badge muted', title: t('{0} Warnungen', iss.warn) }, String(iss.warn)) : null),
+        !infra() ? null : item('setup', t('Einrichtung'), null, 'mdi-format-list-checks', setupDone ? null : h('span', { class: 'mode-badge', title: t('{0} von {1} Schritten erledigt', need.filter(s => s.done).length, need.length) }, `${need.filter(s => s.done).length}/${need.length}`)),
+        infra() ? item('overview', t('Übersicht'), null, 'mdi-view-dashboard-outline') : null,
+        !infra() ? null : item('check', t('Prüfung'), null, 'mdi-clipboard-check-outline', iss.error ? h('span', { class: 'mode-badge err', title: t('{0} Fehler', iss.error) }, String(iss.error)) : iss.warn ? h('span', { class: 'mode-badge muted', title: t('{0} Warnungen', iss.warn) }, String(iss.warn)) : null),
         item('sync', t('Abgleich'), null, 'mdi-sync', p?.open ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen', p.open) }, String(p.open)) : null),
         canWrite() ? item('queries', t('Abfrage-Log'), null, 'mdi-format-list-text') : null,
         !canWrite() ? null : item('filter', t('Filter'), null, 'mdi-shield-outline', data.servers.some(sv => sv.status?.blocking?.paused_until && new Date(sv.status.blocking.paused_until) > new Date()) ? h('span', { class: 'mode-badge muted', title: t('Filter pausiert') }, t('Pause')) : null),
         item('zones', t('Zonen'), zones.length, 'mdi-folder-network-outline'),
         fwd.length ? h('div', { class: 'dhcp-side-group muted small' }, t('Vorwärts')) : null, ...fwd.map(zItem),
         rev.length ? h('div', { class: 'dhcp-side-group muted small' }, t('Reverse')) : null, ...rev.map(zItem),
-        data.servers.length ? h('div', { class: 'dhcp-side-group muted small' }, t('Server')) : null,
-        ...data.servers.map(s => h('div', { class: `ipam-row k-space${section === `srv:${s.id}` ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(`srv:${s.id}`), title: `${roleText(s.role)} · ${s.url}` },
+        data.servers.length && infra() ? h('div', { class: 'dhcp-side-group muted small' }, t('Server')) : null,
+        ...data.servers.filter(infra).map(s => h('div', { class: `ipam-row k-space${section === `srv:${s.id}` ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(`srv:${s.id}`), title: `${roleText(s.role)} · ${s.url}` },
           h('span', { class: 'caret none' }), dot(s), h('span', { class: 'ipam-label' }, s.name), h('span', { class: 'ipam-sub' }, s.role === 'primary' ? 'P' : 'S'),
           s.agentOld ? h('span', { class: 'mode-badge muted', title: t('Agent-Update verfügbar') }, '↑') : null)),
-        item('import', t('Zonendateien übernehmen'), null, 'mdi-file-import-outline'),
+        canWrite() ? item('import', t('Zonendateien übernehmen'), null, 'mdi-file-import-outline') : null,
         item('guide', t('Anleitung'), null, 'mdi-book-open-variant')),
       h('div', { class: 'muted small reg-hint' }, p?.auto ? t('Änderungen gehen sofort zu {0}.', p.name) : t('Übertragen wird nur über den Abgleich – immer mit Vorschau.')));
     let main;

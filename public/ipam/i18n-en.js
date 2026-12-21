@@ -2914,5 +2914,8 @@ export default {
   'DNS (A und PTR) → Spalte „DNS-Name“.': 'DNS (A and PTR) → “DNS name” column.',
   'Bei schon eingetragenen Adressen werden wie bei „Prüfen“ die Spalten „Ping“ und „DNS-Name“ aktualisiert; sonst ändert sich nichts.': 'For addresses already in the plan, the “Ping” and “DNS name” columns are updated as with “Check”; nothing else changes.',
   'Eingetragene Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – füllt die Spalten Ping und DNS-Name, ändert keine Werte': 'Ping the addresses in the plan and look them up via reverse DNS (from the Leitstand server) – fills the Ping and DNS name columns, changes no values',
-  'Die Spalte „DNS-Name“ zeigt, was ein DNS-Server zu jeder IP wirklich liefert (A und PTR) – beim Prüfen und Scannen eines Netzes. Zum Vergleich mit dem alten Server dessen IP eintragen, nach dem Umstieg ns1/ns2.': 'The “DNS name” column shows what a DNS server really returns for each IP (A and PTR) – when checking and scanning a network. To compare with the old server enter its IP, after switching ns1/ns2.'
+  'Die Spalte „DNS-Name“ zeigt, was ein DNS-Server zu jeder IP wirklich liefert (A und PTR) – beim Prüfen und Scannen eines Netzes. Zum Vergleich mit dem alten Server dessen IP eintragen, nach dem Umstieg ns1/ns2.': 'The “DNS name” column shows what a DNS server really returns for each IP (A and PTR) – when checking and scanning a network. To compare with the old server enter its IP, after switching ns1/ns2.',
+  'global (alle mit globalen Rechten)': 'global (everyone with global rights)',
+  'Wer die Zone sehen und ihre Einträge pflegen und übertragen darf. Global: alle mit globalen Rechten.': 'Who may see the zone and maintain and push its records. Global: everyone with global rights.',
+  'Keine Schreibrechte für die Zone {0}': 'No write permission for zone {0}'
 };

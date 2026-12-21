@@ -464,6 +464,16 @@ Two DNS servers of your own (BIND9, each in an LXC container on Proxmox), fully 
 - The zone shows all records with origin (address, additional name, free record, delegation, server) and state (pushed, new, TTL differs, will be deleted, only on the server, error).
 - **Free records** for everything without an address: MX, TXT (SPF, DKIM), SRV, CAA, wildcards (`*`), NS delegations … Name relative to the zone (`@` = the zone itself).
 
+### Zones and tenants
+
+Every zone belongs to a **tenant** or is **global** (Zone › Settings › Tenant; only administrators with global write access set this).
+
+- **Seeing:** a tenant's zones and their records are only visible to users with rights in that tenant; global zones to everyone who may read global entries. Zones, reconciliation and the DNS states in the IP list follow the tenant selection at the top.
+- **Maintaining and pushing:** whoever may write in the tenant creates free records, sets TTL, note and “Push” of the zone and pushes its changes – in reconciliation or with “Push DNS” directly from the IP list. Records in zones of other tenants are left alone and reported.
+- **New reverse zones** get the tenant of the addresses whose PTR falls into them – if all belong to the same tenant, otherwise they stay global. The suggestion is shown in the dialog and can be changed.
+- **Infrastructure stays global:** servers, setup, creating and deleting zones, “managed”, importing zone files, taking over or ignoring “only on the server”, query log and filter.
+- Every change appears in the accounting log under the zone's tenant.
+
 ### Check
 
 Shows dependencies and contradictions before anything is pushed: CNAME next to other records, several CNAMEs, CNAME on the zone, targets (CNAME/MX/SRV/NS) without a record or pointing to a CNAME, names without a zone, addresses without a reverse zone, duplicate names and PTRs, several SPF records, adjusted hostnames. **Errors** block the affected records, warnings and notes do not. Where it fits there is a “Create zone” button.

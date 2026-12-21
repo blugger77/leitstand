@@ -16,6 +16,7 @@ import { call, rawRequest, cmpVersion, normFp, fpText } from './agent.js';
 import { parseZone, zoneFromFilename } from './zonefile.js';
 import { createDnsQueries } from './queries.js';
 import { T, raw } from '../i18n.js';
+import { AccessError } from '../access.js';
 
 export const DNS_SCHEMA = `
   CREATE TABLE IF NOT EXISTS dns_servers (
@@ -80,7 +81,7 @@ export const DNS_SCHEMA = `
 export const DNS_COLUMNS = {
   spaces: { dns_domain: "TEXT NOT NULL DEFAULT ''" },
   // auto: sofort übertragen je Zone – NULL = wie der Server, 0 = bei Bedarf, 1 = automatisch
-  dns_zones: { auto: 'INTEGER' },
+  dns_zones: { auto: 'INTEGER', tenant_id: 'INTEGER' },
   nets: { dns_domain: "TEXT NOT NULL DEFAULT ''" },
   // dns_fwd: Vorwärtsauflösung beim Prüfen (JSON-Liste der IPs, [] = keine Antwort), dns_fqdn: der dabei gefragte Name
   addresses: { dns_domain: "TEXT NOT NULL DEFAULT ''", dns_alias: "TEXT NOT NULL DEFAULT ''", dns_fwd: 'TEXT', dns_fqdn: 'TEXT', dns_fwd_at: 'TEXT' }
@@ -417,7 +418,28 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
 
   const zoneRow = id => db.prepare('SELECT * FROM dns_zones WHERE id = ?').get(Number(id)) || fail(T('Zone nicht gefunden'));
   const zonesOf = sid => db.prepare('SELECT * FROM dns_zones WHERE server_id = ? ORDER BY name').all(sid);
-  const publicZone = z => ({ id: z.id, server_id: z.server_id, name: z.name, managed: !!z.managed, ttl: z.ttl, note: z.note, present: !!z.present, serial: z.serial, reverse: D.isReverse(z.name), auto: z.auto === null || z.auto === undefined ? null : !!z.auto });
+  const publicZone = z => ({ id: z.id, server_id: z.server_id, name: z.name, managed: !!z.managed, ttl: z.ttl, note: z.note, present: !!z.present, serial: z.serial, reverse: D.isReverse(z.name), auto: z.auto === null || z.auto === undefined ? null : !!z.auto, tenant_id: z.tenant_id ?? null });
+
+  // Mandant einer Zone vorschlagen: alle Adressen mit Hostname, deren Namen (bzw. PTR) in die Zone fallen –
+  // gehören sie alle zu Bereichen desselben Mandanten, bekommt die Zone diesen Mandanten, sonst bleibt sie global
+  function guessTenant(zoneName) {
+    const zn = String(zoneName).toLowerCase();
+    const reverse = D.isReverse(zn);
+    const tenants = new Set();
+    const rows = db.prepare(`SELECT a.*, s.tenant_id AS s_tenant FROM addresses a JOIN spaces s ON s.id = a.space_id
+      WHERE s.is_template = 0 AND a.status != 'free' AND a.hostname != ''`).all();
+    const fq = fqdnResolver();
+    for (const a of rows) {
+      let name;
+      if (reverse) { const pa = parseAddr(a.address); if (!pa) continue; name = D.reverseName(pa.fam.v, pa.value).toLowerCase(); }
+      else name = String(fq(a) || '').toLowerCase();
+      if (!name || (name !== zn && !name.endsWith(`.${zn}`))) continue;
+      tenants.add(a.s_tenant ?? 0);
+      if (tenants.size > 1) return null;
+    }
+    const [t1] = [...tenants];
+    return t1 ? t1 : null;
+  }
 
   async function createZone(serverId, body) {
     const row = requirePrimary(serverId);
@@ -431,13 +453,22 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     const ex = db.prepare('SELECT * FROM dns_zones WHERE server_id = ? AND name = ?').get(row.id, n.value);
     if (ex?.present) fail(T('Zone {0} gibt es schon', raw(n.value)));
     try { await agent(row, 'POST', '/api/zones', { name: n.value, ttl: ttl || undefined }, { timeout: 60000 }); } catch (err) { userErr(err); }
-    if (ex) db.prepare('UPDATE dns_zones SET present = 1, ttl = COALESCE(?, ttl), managed = 1 WHERE id = ?').run(ttl, ex.id);
-    else db.prepare('INSERT INTO dns_zones (server_id, name, managed, ttl, note, present) VALUES (?, ?, 1, ?, ?, 1)').run(row.id, n.value, ttl, String(body.note || '').slice(0, 200));
+    // Mandant: angegeben, sonst bei Reverse-Zonen aus den Netzen (wenn eindeutig), sonst global
+    const tenant = 'tenant_id' in body ? tenantIdOf(body.tenant_id) : ex ? ex.tenant_id : D.isReverse(n.value) ? guessTenant(n.value) : null;
+    if (ex) db.prepare('UPDATE dns_zones SET present = 1, ttl = COALESCE(?, ttl), managed = 1, tenant_id = ? WHERE id = ?').run(ttl, tenant, ex.id);
+    else db.prepare('INSERT INTO dns_zones (server_id, name, managed, ttl, note, present, tenant_id) VALUES (?, ?, 1, ?, ?, 1, ?)').run(row.id, n.value, ttl, String(body.note || '').slice(0, 200), tenant);
     note('DNS-Zone angelegt', `${n.value} auf ${row.name}`);
     await refresh(row.id).catch(() => {});
     scheduleAuto();
     return publicZone(db.prepare('SELECT * FROM dns_zones WHERE server_id = ? AND name = ?').get(row.id, n.value));
   }
+
+  const tenantIdOf = v => {
+    if (v === null || v === undefined || v === '' || v === 'g') return null;
+    const id = Number(v);
+    if (!db.prepare('SELECT 1 FROM tenants WHERE id = ?').get(id)) fail(T('Mandant nicht gefunden'));
+    return id;
+  };
 
   async function createZones(serverId, names) {
     const out = { created: [], errors: [] };
@@ -453,8 +484,9 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     if (ttl !== null && !(ttl >= 60 && ttl <= 604800)) fail(T('TTL zwischen 1 Minute und 7 Tagen'));
     const managed = 'managed' in body ? (body.managed ? 1 : 0) : z.managed;
     const auto = 'auto' in body ? (body.auto === null || body.auto === '' || body.auto === 'server' ? null : body.auto ? 1 : 0) : z.auto;
-    db.prepare('UPDATE dns_zones SET ttl = ?, managed = ?, note = ?, auto = ? WHERE id = ?').run(ttl, managed, 'note' in body ? String(body.note || '').slice(0, 200) : z.note, auto, z.id);
-    note('DNS-Zone geändert', z.name);
+    const tenant = 'tenant_id' in body ? tenantIdOf(body.tenant_id) : z.tenant_id;
+    db.prepare('UPDATE dns_zones SET ttl = ?, managed = ?, note = ?, auto = ?, tenant_id = ? WHERE id = ?').run(ttl, managed, 'note' in body ? String(body.note || '').slice(0, 200) : z.note, auto, tenant, z.id);
+    note('DNS-Zone geändert', tenant !== z.tenant_id ? `${z.name} (Mandant: ${tenant ? db.prepare('SELECT name FROM tenants WHERE id = ?').get(tenant)?.name : 'global'})` : z.name);
     scheduleAuto();
     onChange();
     return publicZone(zoneRow(id));
@@ -725,11 +757,19 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
 
   const issueCounts = list => ({ error: list.filter(i => i.level === 'error').length, warn: list.filter(i => i.level === 'warn').length, info: list.filter(i => i.level === 'info').length });
 
-  function planView(serverId) {
+  // Sicht eines Benutzers: welche Zonen und Bereiche darf er sehen (null = alles)
+  // view = { zone: name => bool, space: id => bool }
+  const zoneOk = (view, name) => !view || view.zone(name);
+  const issueOk = (view, i) => !view || (i.refs?.length ? i.refs.some(r => r.space_id && view.space(r.space_id)) : (i.fix?.zone ? false : view.infra));
+  function planView(serverId, view = null) {
     const sv = requirePrimary(serverId);
     const p = plan(sv);
     setState(sv.id, { issues: issueCounts(p.issues) });
-    return { records: p.records, issues: p.issues, zones: p.zones.map(publicZone), defaultTtl: p.defaultTtl };
+    return {
+      records: p.records.filter(r => zoneOk(view, r.zone)),
+      issues: view ? p.issues.filter(i => issueOk(view, i)).map(i => (i.refs ? { ...i, refs: i.refs.filter(r => view.space(r.space_id)) } : i)) : p.issues,
+      zones: p.zones.filter(z => zoneOk(view, z.name)).map(publicZone), defaultTtl: p.defaultTtl
+    };
   }
 
   // ---------- Ist-Stand vom Server ----------
@@ -900,12 +940,23 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     };
   }
 
-  async function diff(serverId, zone = null) {
+  async function diff(serverId, zone = null, view = null) {
     const sv = requirePrimary(serverId);
+    if (zone && !zoneOk(view, zone)) throw new AccessError(T('Keine Leserechte'));
     const d = await computeDiff(sv, zone ? [zone] : null);
     onChange();
     const { plan: _p, actual: _a, ...rest } = d;
-    return rest;
+    if (!view) return rest;
+    const ops = rest.ops.filter(o => zoneOk(view, o.zone));
+    const remote = rest.remote.filter(o => zoneOk(view, o.zone));
+    return {
+      ...rest, ops, remote,
+      blocked: (rest.blocked || []).filter(o => zoneOk(view, o.zone)),
+      issues: rest.issues.filter(i => issueOk(view, i)),
+      errors: (rest.errors || []).filter(e => [...String(e).split(':').slice(0, 1)].every(z => zoneOk(view, z))),
+      zones: rest.zones.filter(z => zoneOk(view, z.name)),
+      open: ops.length
+    };
   }
 
   // Übertragen: ausgewählte Änderungen (Plan → Server) und Löschungen von „nur auf dem Server“
@@ -915,12 +966,19 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     const items = list.map(o => `${verb[o.op] || ''}${o.name} ${o.type}`);
     return items.length > 12 ? `${items.slice(0, 12).join(', ')} … (+${items.length - 12})` : items.join(', ');
   }
-  async function push(serverId, keys, { auto = false } = {}) {
+  // allowZone: nur Zonen, in die der Benutzer schreiben darf (Mandant der Zone); null = System/Admin
+  async function push(serverId, keys, { auto = false, allowZone = null } = {}) {
     const sv = requirePrimary(serverId);
     const d = await computeDiff(sv);
     const zoneSet = keys && keys.zones instanceof Set ? keys.zones : null;
     const pick = keys === 'all' || zoneSet ? null : new Set(keys || []);
     const chosen = [...d.ops, ...d.remote].filter(o => (pick ? pick.has(o.key) : o.op !== 'remote' && (!zoneSet || zoneSet.has(o.zone))));
+    if (allowZone && pick) {
+      const bad = chosen.find(o => !allowZone(o.zone));
+      if (bad) throw new AccessError(T('Keine Schreibrechte für die Zone {0}', raw(bad.zone)));
+    }
+    // „alle“ bzw. ganze Zonen: nur die Zonen, in die der Benutzer schreiben darf
+    if (allowZone && !pick) chosen.splice(0, chosen.length, ...chosen.filter(o => allowZone(o.zone)));
     if (!chosen.length) return { applied: 0, open: d.open };
     const byZone = new Map();
     for (const o of chosen) {
@@ -965,7 +1023,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   }
 
   // Einträge bestimmter Adressen übertragen (A/AAAA, PTR, weitere Namen) – aus der Adress-Tabelle heraus
-  async function pushAddresses(ids) {
+  async function pushAddresses(ids, { allowZone = null } = {}) {
     const want = new Set((ids || []).map(Number).filter(Boolean));
     if (!want.size) fail(T('Keine Adressen angegeben'));
     let applied = 0;
@@ -973,10 +1031,13 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     for (const sv of primaries()) {
       const d = await computeDiff(sv);
       const delMap = deleteOpsByAddr(d.ops);
-      const keys = d.ops.filter(o => ((o.op === 'create' || o.op === 'ttl') && o.src?.kind === 'addr' && want.has(o.src.id))
-        || (o.op === 'delete' && (delMap.get(o.key) || []).some(id => want.has(id)))).map(o => o.key);
+      const all = d.ops.filter(o => ((o.op === 'create' || o.op === 'ttl') && o.src?.kind === 'addr' && want.has(o.src.id))
+        || (o.op === 'delete' && (delMap.get(o.key) || []).some(id => want.has(id))));
+      // Einträge in Zonen anderer Mandanten bleiben liegen (melden, nicht übertragen)
+      const keys = all.filter(o => !allowZone || allowZone(o.zone)).map(o => o.key);
+      for (const z of new Set(all.filter(o => allowZone && !allowZone(o.zone)).map(o => o.zone))) errors.push(T('Keine Schreibrechte für die Zone {0}', raw(z)));
       if (!keys.length) continue;
-      const r = await push(sv.id, keys);
+      const r = await push(sv.id, keys, { allowZone });
       applied += r.applied;
       errors.push(...(r.errors || []));
     }
@@ -1621,11 +1682,15 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
     return { states: out, names, at };
   }
 
-  function dump() {
+  // Mandanten ohne Infrastruktur-Rechte sehen von den Servern nur das Nötigste (Name, Rolle, Erreichbarkeit)
+  const slimServer = s => ({ id: s.id, name: s.name, role: s.role, primary_id: s.primary_id, auto: s.auto, error: s.error ? T('nicht erreichbar') : '', status: s.status ? { ok: true } : null, open: null, slim: true });
+  function dump(view = null) {
+    const zones = db.prepare('SELECT * FROM dns_zones ORDER BY name').all().filter(z => zoneOk(view, z.name));
+    const zoneIds = new Set(zones.map(z => z.id));
     return {
-      servers: list(),
-      zones: db.prepare('SELECT * FROM dns_zones ORDER BY name').all().map(publicZone),
-      records: db.prepare('SELECT * FROM dns_records ORDER BY zone_id, name, type').all(),
+      servers: view && !view.infra ? list().map(slimServer) : list(),
+      zones: zones.map(publicZone),
+      records: db.prepare('SELECT * FROM dns_records ORDER BY zone_id, name, type').all().filter(r => zoneIds.has(r.zone_id)),
       agentLatest: bundledAgent().version,
       open: db.prepare("SELECT state FROM dns_servers WHERE role = 'primary'").all().reduce((n, r) => n + (json(r.state, {}).open || 0), 0)
     };
@@ -1636,6 +1701,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
     createZone, createZones, updateZone, zoneUsage, removeZone, createRecord, updateRecord, removeRecords,
     planView, diff, push, pushAddresses, ignore, queries, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
     updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats,
-    serverOf: id => rowOf(id), zoneOf: id => zoneRow(id), recordOf: id => recRow(id)
+    serverOf: id => rowOf(id), zoneOf: id => zoneRow(id), recordOf: id => recRow(id), guessTenant,
+    zoneTenant: name => db.prepare('SELECT tenant_id FROM dns_zones WHERE name = ? ORDER BY tenant_id IS NULL LIMIT 1').get(String(name))?.tenant_id ?? null
   };
 }

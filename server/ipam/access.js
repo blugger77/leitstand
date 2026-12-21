@@ -73,7 +73,8 @@ export function createAccess(db) {
           case 'nets': case 'addresses': case 'devices': keys.add(holderScope(v)); break;
           case 'tpl_links': { const s = ownerScope('net', v.net_id); if (s) keys.add(s); break; }
           case 'dhcp_scopes': { const s = ownerScope('net', v.net_id); keys.add(s || 'g'); break; }
-          case 'dns_records': keys.add('g'); break;
+          // Einträge gehören dem Mandanten ihrer Zone
+          case 'dns_records': keys.add(tScope(db.prepare('SELECT tenant_id FROM dns_zones WHERE id = ?').get(v.zone_id)?.tenant_id ?? null)); break;
           case 'loc_links': { const s = ownerScope(v.kind, v.ref_id); keys.add(s || 'g'); break; }
           case 'asn_links': {
             const ts = [v.asn_id, v.upstream_id].map(id => db.prepare('SELECT tenant_id FROM asns WHERE id = ?').get(id)?.tenant_id ?? null).filter(Boolean);
@@ -108,6 +109,7 @@ export function createAccess(db) {
   // Bereich eines Bereichs/Netzes/einer Adresse (für Aufrufe ohne Journal: Ping, Scan, Integrationen)
   const scopeOfSpace = id => { const sp = spaceRow(Number(id)); return sp ? (sp.is_template ? 'g' : tScope(sp.tenant_id)) : 'g'; };
   const scopeOfNet = id => { const n = db.prepare('SELECT space_id FROM nets WHERE id = ?').get(Number(id)); return n ? scopeOfSpace(n.space_id) : 'g'; };
+  const scopeOfZone = id => tScope(db.prepare('SELECT tenant_id FROM dns_zones WHERE id = ?').get(Number(id))?.tenant_id ?? null);
   const scopeOfAddress = id => { const a = db.prepare('SELECT space_id FROM addresses WHERE id = ?').get(Number(id)); return a ? scopeOfSpace(a.space_id) : 'g'; };
   const tenantOfScope = key => (key.startsWith('t:') ? Number(key.slice(2)) : null);
   const readScope = (acc, key) => canRead(acc, tenantOfScope(key));
@@ -161,5 +163,5 @@ export function createAccess(db) {
     return !!r && !!key && key >= r.skey && key <= r.ekey;
   }
 
-  return { canRead, canWrite, roleIn, scopesOfBatch, checkScopes, describe, need, needRead, readScope, filterDump, scopeOfSpace, scopeOfNet, scopeOfAddress, tenantOfScope };
+  return { canRead, canWrite, roleIn, scopesOfBatch, checkScopes, describe, need, needRead, readScope, filterDump, scopeOfSpace, scopeOfNet, scopeOfAddress, scopeOfZone, tenantOfScope };
 }

@@ -1249,7 +1249,7 @@ function createView(host, opts) {
   let dnsUI = null;
   const getDnsUI = () => dnsUI || (dnsUI = import('./dns-ui.js').then(m => m.createDnsUI({
     h, api, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago, reload,
-    model: () => model, spaceVisible: id => spaceVisible(model.spaceById.get(id)),
+    model: () => model, spaceVisible: id => spaceVisible(model.spaceById.get(id)), visibleTenant,
     openAddress: id => {
       const a = model.addrs.get(id);
       if (!a) return toast(t('Adresse nicht gefunden'), 'error');

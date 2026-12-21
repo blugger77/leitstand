@@ -469,6 +469,16 @@ Zwei eigene DNS-Server (BIND9 in je einem LXC-Container auf Proxmox), die der Ne
 - In der Zone stehen alle Einträge mit Herkunft (Adresse, weiterer Name, freier Eintrag, Delegation, Server) und Zustand (übertragen, neu, TTL anders, wird gelöscht, nur auf dem Server, Fehler).
 - **Freie Einträge** für alles ohne Adresse: MX, TXT (SPF, DKIM), SRV, CAA, Wildcards (`*`), NS-Delegationen … Name relativ zur Zone (`@` = die Zone selbst).
 
+### Zonen und Mandanten
+
+Jede Zone gehört einem **Mandanten** oder ist **global** (Zone › Einstellungen › Mandant; nur Administratoren mit globalen Schreibrechten legen das fest).
+
+- **Sehen:** Zonen eines Mandanten und ihre Einträge sehen nur Benutzer mit Rechten in diesem Mandanten; globale Zonen alle, die globale Einträge lesen dürfen. Zonen, Abgleich und die DNS-Zustände in der IP-Liste folgen der Mandantenauswahl oben.
+- **Pflegen und übertragen:** Wer im Mandanten schreiben darf, legt freie Einträge an, stellt TTL, Notiz und „Übertragen“ der Zone ein und überträgt deren Änderungen – im Abgleich oder mit „DNS übertragen“ direkt aus der IP-Liste. Einträge in Zonen anderer Mandanten bleiben dabei liegen und werden gemeldet.
+- **Neue Reverse-Zonen** bekommen den Mandanten der Adressen, deren PTR hineinfällt – wenn alle zum selben Mandanten gehören, sonst bleiben sie global. Der Vorschlag steht im Dialog und lässt sich ändern.
+- **Infrastruktur bleibt global:** Server, Einrichtung, Zonen anlegen und löschen, „verwaltet“, Zonendateien übernehmen, „nur auf dem Server“ übernehmen oder ignorieren, Abfrage-Log und Filter.
+- Jede Änderung steht im Accounting-Log beim Mandanten der Zone.
+
 ### Prüfung
 
 Zeigt Abhängigkeiten und Widersprüche, bevor etwas übertragen wird: CNAME neben anderen Einträgen, mehrere CNAMEs, CNAME auf der Zone, Ziele (CNAME/MX/SRV/NS) ohne Eintrag oder auf einen CNAME, Namen ohne Zone, Adressen ohne Reverse-Zone, doppelte Namen und PTR, mehrere SPF-Einträge, angepasste Hostnamen. **Fehler** sperren die betroffenen Einträge, Warnungen und Hinweise nicht. Wo es passt, gibt es einen Knopf „Zone anlegen“.
