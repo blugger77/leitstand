@@ -1064,3 +1064,4 @@ body.list-dividers .ts-list .tile-list:not(.row) { gap: 5px; }
 .ls-tip-line + .ls-tip-line, .ls-tip-head + .ls-tip-line { margin-top: 0.15em; }
 .ls-tip-head ~ .ls-tip-line { color: #b9c1cc; }
 @keyframes ls-tip-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
+body.ipam-opening, body.ipam-opening * { cursor: progress !important; }

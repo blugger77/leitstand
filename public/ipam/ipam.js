@@ -45,15 +45,34 @@ export function openIpam(host, opts = {}) {
     if (opts.query) instance.search(opts.query);
     return instance;
   }
-  if (!document.getElementById('ipam-css')) {
-    document.head.append(Object.assign(document.createElement('link'), {
-      id: 'ipam-css', rel: 'stylesheet', href: new URL('./ipam.css', import.meta.url).href
-    }));
+  // Erst zeigen, wenn das Stylesheet geladen ist – sonst blitzt beim ersten Öffnen die ungestaltete Ansicht auf
+  if (!cssReady) {
+    let link = document.getElementById('ipam-css');
+    if (!link) {
+      link = Object.assign(document.createElement('link'), { id: 'ipam-css', rel: 'stylesheet', href: new URL('./ipam.css', import.meta.url).href });
+      document.head.append(link);
+    }
+    cssReady = new Promise(res => {
+      if (link.sheet) return res();
+      link.addEventListener('load', () => res(), { once: true });
+      link.addEventListener('error', () => res(), { once: true });
+      setTimeout(res, 4000);
+    });
   }
-  setNumberLocale(locale());
-  instance = createView(host, opts);
-  return instance;
+  if (opening) return opening;
+  document.body.classList.add('ipam-opening');
+  opening = cssReady.then(() => {
+    opening = null;
+    document.body.classList.remove('ipam-opening');
+    if (instance) { if (opts.query) instance.search(opts.query); return instance; }
+    setNumberLocale(locale());
+    instance = createView(host, opts);
+    return instance;
+  });
+  return opening;
 }
+let cssReady = null;
+let opening = null;
 
 // ====================================================================
 // Datenmodell: Baum aus dem Enthaltensein der Netze
@@ -496,7 +515,10 @@ function createView(host, opts) {
       mainOther));
   document.body.append(overlay);
   queueMicrotask(() => applyTheme()); // nach dem Aufbau (Konstanten weiter unten)
-  requestAnimationFrame(() => overlay.classList.add('show'));
+  // Einblenden erst, wenn die Daten da sind und die Ansicht gezeichnet ist (höchstens 2 s warten)
+  let shown = false;
+  const showNow = () => { if (shown) return; shown = true; requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add('show'))); };
+  setTimeout(showNow, 2000);
 
   // ---------- Laden ----------
 
@@ -5521,6 +5543,6 @@ function createView(host, opts) {
     restoreScroll(scrolls);
   }, 3000);
 
-  reload().then(() => { if (query) search(query); tree.focus(); });
+  reload().then(() => { if (query) search(query); tree.focus(); }).finally(showNow);
   return { search, close };
 }
