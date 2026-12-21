@@ -981,8 +981,8 @@ tr:hover .res-add { visibility: visible; }
 .dhcp-side-scope.over .ipam-sub { color: #c48f86; }
 /* Grafik */
 .dhcp-chart-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-.dhcp-chart-box { position: relative; width: 100%; height: 240px; }
-.dhcp-chart { display: block; width: auto; height: 240px; cursor: grab; user-select: none; }
+.dhcp-chart-box { position: relative; width: 100%; height: 256px; }
+.dhcp-chart { display: block; width: auto; height: 256px; cursor: grab; user-select: none; }
 .dhcp-chart:active { cursor: grabbing; }
 .dhcp-chart .grid.v { opacity: 0.5; }
 .dhcp-chart .lbl.faint { fill: var(--muted); opacity: 0.6; font-size: 10px; }
@@ -1640,3 +1640,5 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dhcp-chart rect.b.full-ok { fill: color-mix(in srgb, var(--a-dhcp) 80%, transparent); }
 .dhcp-chart rect.b.res { fill: color-mix(in srgb, var(--a-reserved) 70%, transparent); }
 .dhcp-chart rect.b.on { fill: var(--text); }
+.dhcp-chart .tick { stroke: var(--muted); stroke-width: 1; opacity: 0.6; vector-effect: non-scaling-stroke; }
+.dhcp-chart .lbl.hr { font-size: 10px; opacity: 0.55; }

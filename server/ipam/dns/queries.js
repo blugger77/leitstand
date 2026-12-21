@@ -247,7 +247,8 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
       servers: servers().map(row => {
         const stt = stateOf(row);
         const n = one(`SELECT COUNT(*) AS n FROM queries ${sql} AND server_id = ?`, ...args, row.id)?.n || 0;
-        return { id: row.id, name: row.name, role: row.role, n, at: stt.qAt || null, error: stt.qError || null };
+        // logging: schreibt BIND wirklich mit? (null = unbekannt, ältere Agenten melden das nicht)
+        return { id: row.id, name: row.name, role: row.role, n, at: stt.qAt || null, error: stt.qError || null, logging: stt.status?.querylog_active ?? null };
       })
     };
   }

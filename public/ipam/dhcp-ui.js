@@ -269,8 +269,8 @@ export function createDhcpUI(ctx) {
   // Y-Achse passt sich an (oder fest 0–100 %), Zoom: Mausrad, Ziehen verschiebt, Umschalt+Ziehen wählt einen Bereich,
   // Doppelklick setzt zurück
   function chart(points, s, hours) {
-    const H = 240;
-    const pad = { l: 46, r: 14, t: 14, b: 28 };
+    const H = 256;
+    const pad = { l: 46, r: 14, t: 14, b: 40 };
     const now = Date.now();
     const full = { from: now - hours * 3600000, to: now };
     let view = { ...full };
@@ -293,11 +293,14 @@ export function createDhcpUI(ctx) {
     wrap.append(tools, svgBox, tip);
     const firstAt = pts.length ? pts[0].at : null;
 
-    const fmtTick = (at, span) => {
+    // Beschriftung: Uhrzeit; bei Mitternacht bzw. ab mehreren Tagen Wochentag + Datum (zweite Zeile)
+    const fmtTick = (at, span, tstep) => {
       const d = new Date(at);
-      if (span <= 2 * 86400000) return d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
-      if (span <= 120 * 86400000) return d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' });
-      return d.toLocaleDateString(locale(), { month: 'short', year: '2-digit' });
+      const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+      const day = d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' });
+      if (tstep < 86400000) return d.getHours() === 0 && d.getMinutes() === 0 ? [hm, day] : [hm, ''];
+      if (span <= 120 * 86400000) return [day, ''];
+      return [d.toLocaleDateString(locale(), { month: 'short', year: '2-digit' }), ''];
     };
     // „Runde“ Abstände für die Zeitachse
     const TICKS = [HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, 86400000, 2 * 86400000, 7 * 86400000, 14 * 86400000, 30 * 86400000, 91 * 86400000];
@@ -326,11 +329,24 @@ export function createDhcpUI(ctx) {
       }
       // Zeitachse
       const span = view.to - view.from;
-      const tstep = TICKS.find(c => span / c <= Math.max(3, Math.floor(iw / 90))) || TICKS[TICKS.length - 1];
+      // so fein, wie Platz ist (Beschriftungen mindestens ~80 px auseinander), dazu feine Striche dazwischen
+      const tstep = TICKS.find(c => span / c <= Math.max(3, Math.floor(iw / 80))) || TICKS[TICKS.length - 1];
       const off = new Date().getTimezoneOffset() * 60000;
+      const minor = [HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, 86400000].filter(m => m < tstep && tstep % m === 0).find(m => (m / span) * iw >= 12) || 0;
+      // bei Tages-Beschriftung: Stunden (06, 12, 18) als Ziffern zwischen den Tagen, wenn Platz ist
+      const hourNums = minor && minor < 86400000 && tstep >= 86400000 && (minor / span) * iw >= 22;
+      if (minor) for (let at = Math.ceil((view.from - off) / minor) * minor + off; at <= view.to; at += minor) {
+        kids.push(S('line', { x1: x(at), x2: x(at), y1: H - pad.b, y2: H - pad.b + 3, class: 'tick' }));
+        const hh = new Date(at).getHours();
+        if (hourNums && hh) kids.push(S('text', { x: x(at), y: H - pad.b + 14, class: 'lbl hr', 'text-anchor': 'middle' }, String(hh).padStart(2, '0')));
+      }
       for (let at = Math.ceil((view.from - off) / tstep) * tstep + off; at <= view.to; at += tstep) {
+        const [l1, l2] = fmtTick(at, span, tstep);
         kids.push(S('line', { x1: x(at), x2: x(at), y1: pad.t, y2: H - pad.b, class: 'grid v' }));
-        kids.push(S('text', { x: x(at), y: H - 9, class: 'lbl', 'text-anchor': 'middle' }, fmtTick(at, span)));
+        kids.push(S('line', { x1: x(at), x2: x(at), y1: H - pad.b, y2: H - pad.b + 5, class: 'tick' }));
+        kids.push(S('text', { x: x(at), y: H - pad.b + (hourNums ? 28 : 16), class: 'lbl', 'text-anchor': 'middle' }, l1));
+        if (l2) kids.push(S('text', { x: x(at), y: H - pad.b + 29, class: 'lbl faint', 'text-anchor': 'middle' }, l2));
+        if (hourNums) kids.push(S('text', { x: x(at), y: H - pad.b + 14, class: 'lbl hr', 'text-anchor': 'middle' }, '00'));
       }
       // Warnschwelle (nur wenn sichtbar)
       if (!s.full_ok && s.warn_pct <= ymax) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(s.warn_pct), y2: y(s.warn_pct), class: 'warn-line' }));
@@ -445,7 +461,7 @@ export function createDhcpUI(ctx) {
     // Warnschwelle geändert: Grafiken einmal neu aufbauen (Linie und Farben hängen davon ab)
     if (g && g.warn !== `${s.warn_pct}|${s.full_ok}`) { graphs.delete(s.id); g = null; }
     if (!g) {
-      const hourTitle = h('span', { class: 'section-title' }, t('Letzte 30 Tage – höchste Belegung je Stunde'));
+      const hourTitle = h('span', { class: 'section-title' }, t('Letzte 15 Tage – höchste Belegung je Stunde'));
       g = { at: 0, sig: '', loading: false, chart: null, days: null, hourTitle, warn: `${s.warn_pct}|${s.full_ok}`,
         chartBox: h('div', { class: 'dhcp-graph-slot hours' }), daysBox: h('div', { class: 'dhcp-graph-slot days' }) };
       graphs.set(s.id, g);
@@ -456,8 +472,8 @@ export function createDhcpUI(ctx) {
         const last = r.points[r.points.length - 1];
         const sig = `${r.points.length}|${last?.hour}|${last?.used}|${s.warn_pct}|${s.full_ok}`;
         if (!g.chart) {
-          g.chart = chart(r.points, s, 30 * 24);
-          g.chart.onView = zoomed => { if (!zoomed) g.hourTitle.textContent = t('Letzte 30 Tage – höchste Belegung je Stunde'); };
+          g.chart = chart(r.points, s, 15 * 24);
+          g.chart.onView = zoomed => { if (!zoomed) g.hourTitle.textContent = t('Letzte 15 Tage – höchste Belegung je Stunde'); };
           g.days = dailyBars(r.points, s, (from, to, label) => {
             g.chart.zoomTo(from, to);
             g.hourTitle.textContent = t('{0} – höchste Belegung je Stunde', label);

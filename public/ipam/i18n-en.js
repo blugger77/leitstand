@@ -1640,7 +1640,7 @@ export default {
   'Zoom zurücksetzen': 'Reset zoom',
   'Achse 0–100 %': 'Axis 0–100 %',
   'keine Werte': 'no values',
-  'Letzte 30 Tage – höchste Belegung je Stunde': 'Last 30 days – highest utilization per hour',
+  'Letzte 15 Tage – höchste Belegung je Stunde': 'Last 15 days – highest utilization per hour',
   'Klick auf einen Tag zeigt ihn oben stündlich': 'Click a day to show it hourly above',
   '{0} – höchste Belegung je Stunde': '{0} – highest utilization per hour',
   'Klicken zum Ändern': 'Click to change',
@@ -3153,5 +3153,7 @@ export default {
   '{0} Adressen mit derselben MAC:': '{0} addresses with the same MAC:',
   'Konfiguration': 'Configuration',
   'Klick auf einen Wert ändert ihn': 'Click a value to change it',
-  'Klick auf einen Tag zeigt ihn darunter stündlich': 'Click a day to show it hourly below'
+  'Klick auf einen Tag zeigt ihn darunter stündlich': 'Click a day to show it hourly below',
+  'BIND schreibt auf diesem Server keine Abfragen mit („query logging is OFF“). Der Agent schaltet es beim nächsten Statusabruf wieder ein; sonst auf dem Server: rndc querylog on': 'BIND is not logging queries on this server (“query logging is OFF”). The agent switches it back on at the next status check; otherwise on the server: rndc querylog on',
+  'Mitschreiben aus': 'logging off'
 };

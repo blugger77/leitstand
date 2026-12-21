@@ -49,7 +49,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.3.1'
+VERSION = '1.3.2'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -549,6 +549,15 @@ def status(cfg, st):
         except OSError:
             pass
         zone_names = sorted(set(zone_names))
+    # Läuft das Mitschreiben der Abfragen wirklich? („querylog“ geht z. B. nach einem Neustart oder einem
+    # fehlgeschlagenen rndc verloren) – wenn eingeschaltet, aber aus: gleich wieder einschalten
+    qlog = None
+    if running:
+        m = re.search(r'query logging is (ON|OFF)', out)
+        qlog = (m.group(1) == 'ON') if m else None
+        if st.get('query_log') and qlog is False:
+            if rndc(cfg, 'querylog', 'on', check=False)[0] == 0:
+                qlog = True
     _, named_v = run(['named', '-v'], check=False)
     return {
         'agent': VERSION, 'role': st['role'], 'hostname': st['hostname'] or socket.gethostname(),
@@ -556,7 +565,7 @@ def status(cfg, st):
         'zones': [{'name': z, 'serial': soa_serial(st, z) if running else None} for z in zone_names],
         'forwarders': st['forwarders'], 'forward_zones': st['forward_zones'],
         'primary': st.get('primary'), 'secondaries': st['secondaries'], 'nameservers': st['nameservers'],
-        'query_log': bool(st.get('query_log')),
+        'query_log': bool(st.get('query_log')), 'querylog_active': qlog,
         'blocking': {'enabled': blocking_cfg(st)['enabled'], 'paused_until': paused_until(st), 'count': BL_STATE['count'], 'last': BL_STATE['last'], 'running': BL_STATE['running'], 'error': BL_STATE['error']},
     }
 
