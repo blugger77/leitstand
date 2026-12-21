@@ -78,6 +78,8 @@ export const DNS_SCHEMA = `
 `;
 export const DNS_COLUMNS = {
   spaces: { dns_domain: "TEXT NOT NULL DEFAULT ''" },
+  // auto: sofort übertragen je Zone – NULL = wie der Server, 0 = bei Bedarf, 1 = automatisch
+  dns_zones: { auto: 'INTEGER' },
   nets: { dns_domain: "TEXT NOT NULL DEFAULT ''" },
   // dns_fwd: Vorwärtsauflösung beim Prüfen (JSON-Liste der IPs, [] = keine Antwort), dns_fqdn: der dabei gefragte Name
   addresses: { dns_domain: "TEXT NOT NULL DEFAULT ''", dns_alias: "TEXT NOT NULL DEFAULT ''", dns_fwd: 'TEXT', dns_fqdn: 'TEXT', dns_fwd_at: 'TEXT' }
@@ -399,7 +401,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
 
   const zoneRow = id => db.prepare('SELECT * FROM dns_zones WHERE id = ?').get(Number(id)) || fail(T('Zone nicht gefunden'));
   const zonesOf = sid => db.prepare('SELECT * FROM dns_zones WHERE server_id = ? ORDER BY name').all(sid);
-  const publicZone = z => ({ id: z.id, server_id: z.server_id, name: z.name, managed: !!z.managed, ttl: z.ttl, note: z.note, present: !!z.present, serial: z.serial, reverse: D.isReverse(z.name) });
+  const publicZone = z => ({ id: z.id, server_id: z.server_id, name: z.name, managed: !!z.managed, ttl: z.ttl, note: z.note, present: !!z.present, serial: z.serial, reverse: D.isReverse(z.name), auto: z.auto === null || z.auto === undefined ? null : !!z.auto });
 
   async function createZone(serverId, body) {
     const row = requirePrimary(serverId);
@@ -434,7 +436,8 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     const ttl = 'ttl' in body ? (body.ttl === '' || body.ttl === null ? null : D.parseTtl(body.ttl)) : z.ttl;
     if (ttl !== null && !(ttl >= 60 && ttl <= 604800)) fail(T('TTL zwischen 1 Minute und 7 Tagen'));
     const managed = 'managed' in body ? (body.managed ? 1 : 0) : z.managed;
-    db.prepare('UPDATE dns_zones SET ttl = ?, managed = ?, note = ? WHERE id = ?').run(ttl, managed, 'note' in body ? String(body.note || '').slice(0, 200) : z.note, z.id);
+    const auto = 'auto' in body ? (body.auto === null || body.auto === '' || body.auto === 'server' ? null : body.auto ? 1 : 0) : z.auto;
+    db.prepare('UPDATE dns_zones SET ttl = ?, managed = ?, note = ?, auto = ? WHERE id = ?').run(ttl, managed, 'note' in body ? String(body.note || '').slice(0, 200) : z.note, auto, z.id);
     note('DNS-Zone geändert', z.name);
     scheduleAuto();
     onChange();
@@ -749,6 +752,37 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   const ownedSet = sid => new Set(db.prepare('SELECT key FROM dns_owned WHERE server_id = ?').all(sid).map(r => r.key));
   const ignoredSet = sid => new Set(db.prepare('SELECT key FROM dns_ignores WHERE server_id = ?').all(sid).map(r => r.key));
 
+  // Zu löschende Einträge (nicht mehr im Plan) einer Adresse zuordnen: A/AAAA über die IP, PTR über den Reverse-Namen
+  function deleteOpsByAddr(ops) {
+    const dels = ops.filter(o => o.op === 'delete' && ['A', 'AAAA', 'PTR'].includes(o.type));
+    const out = new Map(); // op.key → [Adress-IDs]
+    if (!dels.length) return out;
+    const byIp = new Map();
+    const byRev = new Map();
+    for (const a of db.prepare('SELECT id, family, address FROM addresses').all()) {
+      const pa = parseAddr(a.address);
+      if (!pa) continue;
+      const k = String(a.address).toLowerCase();
+      if (!byIp.has(k)) byIp.set(k, []); byIp.get(k).push(a.id);
+      const rn = D.reverseName(a.family, pa.value).toLowerCase();
+      if (!byRev.has(rn)) byRev.set(rn, []); byRev.get(rn).push(a.id);
+    }
+    for (const o of dels) {
+      let ids = null;
+      if (o.type === 'PTR') ids = byRev.get(String(o.name).replace(/\.$/, '').toLowerCase());
+      else ids = byIp.get(String(o.data).toLowerCase());
+      if (ids?.length) out.set(o.key, ids);
+    }
+    // weitere Namen (CNAME) auf einen Namen, dessen A/AAAA ebenfalls wegkommt, gehören zur selben Adresse
+    const nameIds = new Map(dels.filter(o => o.type !== 'PTR' && out.has(o.key)).map(o => [String(o.name).toLowerCase(), out.get(o.key)]));
+    for (const o of ops) {
+      if (o.op !== 'delete' || o.type !== 'CNAME') continue;
+      const ids = nameIds.get(String(o.data).replace(/\.$/, '').toLowerCase());
+      if (ids) out.set(o.key, ids);
+    }
+    return out;
+  }
+
   async function computeDiff(sv, zoneFilter = null) {
     const p = plan(sv);
     const managed = p.zones.filter(z => z.managed && (!zoneFilter || zoneFilter.includes(z.name))).map(z => z.name);
@@ -787,7 +821,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     if (!zoneFilter) {
       setState(sv.id, { open, checkedAt: nowIso(), checkError: act.errors.join('; '), issues: issueCounts(p.issues) });
       // Zustand je Adresse für die Spalte „DNS-Name“: steht im DNS / noch nicht übertragen / Fehler / keine Zone
-      const rank = { ok: 0, ttl: 1, unknown: 2, pending: 3, nozone: 4, error: 5 };
+      const rank = { ok: 0, ttl: 1, unknown: 2, stale: 3, pending: 4, nozone: 5, error: 6 };
       const m = new Map();
       const parts = new Map(); // Adresse → { 'A': 'ok', 'PTR': 'pending', 'CNAME x': … } (welcher Teil fehlt)
       const set = (id, s, part) => {
@@ -803,6 +837,8 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
         const h = have.get(recKey(r));
         set(r.src.id, !h ? 'pending' : h.ttl === r.ttl ? 'ok' : 'ttl', part);
       }
+      // Einträge, die noch im DNS stehen, obwohl die Adresse keinen mehr bekommt (Status Frei, Hostname leer …)
+      for (const [, ids] of deleteOpsByAddr(ops)) for (const id of ids) if (!m.has(id)) set(id, 'stale');
       // Teile nur dort mitgeben, wo sie sich unterscheiden (sonst sagt der Gesamtzustand alles)
       for (const [id, pp] of parts) if (new Set(Object.values(pp)).size > 1) m.set(id, `${m.get(id)}|${Object.entries(pp).map(([k, v]) => `${k}=${v}`).join(';')}`);
       for (const i of p.issues) if (i.code === 'nozone') for (const ref of i.refs || []) if (ref.kind === 'addr') set(ref.id, 'nozone');
@@ -860,8 +896,9 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   async function push(serverId, keys, { auto = false } = {}) {
     const sv = requirePrimary(serverId);
     const d = await computeDiff(sv);
-    const pick = keys === 'all' ? null : new Set(keys || []);
-    const chosen = [...d.ops, ...d.remote].filter(o => (pick ? pick.has(o.key) : o.op !== 'remote'));
+    const zoneSet = keys && keys.zones instanceof Set ? keys.zones : null;
+    const pick = keys === 'all' || zoneSet ? null : new Set(keys || []);
+    const chosen = [...d.ops, ...d.remote].filter(o => (pick ? pick.has(o.key) : o.op !== 'remote' && (!zoneSet || zoneSet.has(o.zone))));
     if (!chosen.length) return { applied: 0, open: d.open };
     const byZone = new Map();
     for (const o of chosen) {
@@ -912,7 +949,9 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     const errors = [];
     for (const sv of primaries()) {
       const d = await computeDiff(sv);
-      const keys = d.ops.filter(o => (o.op === 'create' || o.op === 'ttl') && o.src?.kind === 'addr' && want.has(o.src.id)).map(o => o.key);
+      const delMap = deleteOpsByAddr(d.ops);
+      const keys = d.ops.filter(o => ((o.op === 'create' || o.op === 'ttl') && o.src?.kind === 'addr' && want.has(o.src.id))
+        || (o.op === 'delete' && (delMap.get(o.key) || []).some(id => want.has(id)))).map(o => o.key);
       if (!keys.length) continue;
       const r = await push(sv.id, keys);
       applied += r.applied;
@@ -1436,8 +1475,12 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
 
   let autoTimer = null;
   let autoRunning = false;
+  // Zonen, die sofort übertragen werden: Einstellung der Zone, sonst die des Servers
+  const autoZones = sv => new Set(db.prepare('SELECT name, auto FROM dns_zones WHERE server_id = ?').all(sv.id)
+    .filter(z => (z.auto === null ? !!sv.auto : !!z.auto)).map(z => z.name));
+  const anyAuto = () => db.prepare("SELECT 1 FROM dns_servers s WHERE s.role = 'primary' AND (s.auto = 1 OR EXISTS (SELECT 1 FROM dns_zones z WHERE z.server_id = s.id AND z.auto = 1))").get();
   function scheduleAuto() {
-    if (!db.prepare("SELECT 1 FROM dns_servers WHERE auto = 1 AND role = 'primary'").get()) return;
+    if (!anyAuto()) return;
     clearTimeout(autoTimer);
     autoTimer = setTimeout(runAuto, AUTO_DELAY);
   }
@@ -1461,9 +1504,11 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
     if (autoRunning) { scheduleAuto(); return; }
     autoRunning = true;
     try {
-      for (const sv of db.prepare("SELECT * FROM dns_servers WHERE auto = 1 AND role = 'primary'").all()) {
+      for (const sv of db.prepare("SELECT * FROM dns_servers WHERE role = 'primary'").all()) {
+        const zones = autoZones(sv);
+        if (!zones.size) continue;
         try {
-          const r = await push(sv.id, 'all', { auto: true });
+          const r = await push(sv.id, sv.auto && zones.size === db.prepare('SELECT COUNT(*) AS n FROM dns_zones WHERE server_id = ?').get(sv.id).n ? 'all' : { zones }, { auto: true });
           setState(sv.id, { autoState: { at: nowIso(), ok: !r.errors?.length, applied: r.applied, error: r.errors?.join('; ') || '' } });
         } catch (err) { setState(sv.id, { autoState: { at: nowIso(), ok: false, applied: 0, error: err.msg ?? err.message } }); }
       }

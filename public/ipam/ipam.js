@@ -1263,14 +1263,27 @@ function createView(host, opts) {
     } catch (err) { toast(err.message, 'error'); }
     await reload();
   }
+  const staleOf = a => String(model.dnsState?.states?.[a.id] || '').split('|')[0] === 'stale';
+  // Adresse bekommt keinen DNS-Eintrag (mehr) – steht aber evtl. noch einer auf dem Server: anzeigen und entfernen lassen
+  function dnsStaleCell(a, nameEl, why) {
+    const stale = staleOf(a);
+    return h('td', { class: `mono small dns-name-cell ${stale ? 'stale' : 'free'}`, title: [why, stale ? t('Steht aber noch im DNS (A/AAAA, PTR, weitere Namen vom Leitstand) – ✕ entfernt die Einträge, oder Netzplan › DNS › Abgleich.') : ''].filter(Boolean).join(' · ') },
+      h('span', { class: `dns-st-mark ${stale ? 'stale' : 'free'}` }, stale ? '!' : '–'), nameEl,
+      stale ? h('span', { class: 'chip tiny warn' }, t('noch im DNS')) : null,
+      stale && resCanWriteNow() ? h('button', { class: 'dns-push-one', title: t('Einträge dieser Adresse jetzt vom DNS-Server entfernen'),
+        onclick: async e => {
+          e.stopPropagation();
+          if (!await confirmDialog({ title: t('Aus dem DNS entfernen'), danger: true, confirmText: t('Entfernen'), message: t('Die DNS-Einträge von {0} (A/AAAA, PTR, weitere Namen) vom DNS-Server löschen?', a.address) })) return;
+          await pushDnsFor([a.id]);
+        } }, '✕') : null);
+  }
   function dnsCellName(a) {
-    if (!a.hostname) return h('td', { class: 'muted' }, '–');
+    if (!a.hostname) return staleOf(a) ? dnsStaleCell(a, h('span', { class: 'dns-name-txt muted' }, t('ohne Hostname')), t('Kein Hostname – bekommt keinen DNS-Eintrag.')) : h('td', { class: 'muted' }, '–');
     const r = dnsNameOf(a);
     if (r.skip === 'off') return h('td', { class: 'muted small', title: t('DNS ist hier ausgeschaltet ({0})', domainFromText(r.d)) }, t('kein DNS'));
     if (r.skip) return h('td', { class: 'muted small', title: t('Keine Domain – am Bereich oder Netz eine DNS-Domain eintragen') }, t('keine Domain'));
     // Adressen mit Status „Frei“ kommen nicht ins DNS (der Plan führt nur belegte/reservierte)
-    if (a.status === 'free') return h('td', { class: 'mono small dns-name-cell free', title: t('Status „Frei“ – bekommt keinen DNS-Eintrag. Status auf „Belegt“ (oder z. B. „Reserviert“) setzen, dann entstehen A/AAAA und PTR.') },
-      h('span', { class: 'dns-st-mark free' }, '–'), h('span', { class: 'dns-name-txt muted' }, r.fqdn));
+    if (a.status === 'free') return dnsStaleCell(a, h('span', { class: 'dns-name-txt muted' }, r.fqdn), t('Status „Frei“ – bekommt keinen DNS-Eintrag. Status auf „Belegt“ (oder z. B. „Reserviert“) setzen, dann entstehen A/AAAA und PTR.'));
     const al = dnsAliasList(a.dns_alias);
     // Zustand aus dem letzten Abgleich: steht der Name schon auf dem DNS-Server?
     const ds = model.dnsState;
@@ -2129,9 +2142,9 @@ function createView(host, opts) {
       ? h('button', { class: 'btn small-btn', title: t('Markierte Adressen anpingen und per Reverse-DNS nachschlagen (vom Leitstand-Server aus) – ändert keine Werte'), onclick: () => checkDialog(null, chosen.map(a => a.id)) }, t('Prüfen'))
       : null;
     // DNS-Einträge (A/AAAA, PTR, weitere Namen) der markierten Adressen gleich übertragen
-    const dnsOpenOf = a => ['pending', 'ttl'].includes(String(model.dnsState?.states?.[a.id] || '').split('|')[0]);
+    const dnsOpenOf = a => ['pending', 'ttl', 'stale'].includes(String(model.dnsState?.states?.[a.id] || '').split('|')[0]);
     const dnsBtn = kind === 'addresses' && resCanWriteNow() && chosen.some(dnsOpenOf)
-      ? h('button', { class: 'btn small-btn', title: t('A/AAAA, PTR und weitere Namen der markierten Adressen jetzt zum DNS-Server übertragen'),
+      ? h('button', { class: 'btn small-btn', title: t('DNS-Einträge der markierten Adressen jetzt abgleichen: fehlende anlegen, nicht mehr gewollte entfernen (A/AAAA, PTR, weitere Namen)'),
         onclick: () => pushDnsFor(chosen.filter(dnsOpenOf).map(a => a.id)) }, t('DNS übertragen ({0})', chosen.filter(dnsOpenOf).length))
       : null;
     const resBtn = kind === 'addresses' && chosen.some(a => scopeOfAddr(a))

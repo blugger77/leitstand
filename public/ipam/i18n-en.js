@@ -2675,5 +2675,19 @@ export default {
   'A/AAAA, PTR und weitere Namen der markierten Adressen jetzt zum DNS-Server übertragen': 'Push A/AAAA, PTR and additional names of the selected addresses to the DNS server now',
   'DNS übertragen ({0})': 'Push DNS ({0})',
   'noch nicht übertragen – ↑ in der Zeile, „DNS übertragen“ bei markierten Adressen oder Netzplan › DNS › Abgleich': 'not pushed yet – ↑ in the row, “Push DNS” for selected addresses or Network plan › DNS › Reconcile',
-  'Status „Frei“ – bekommt keinen DNS-Eintrag. Status auf „Belegt“ (oder z. B. „Reserviert“) setzen, dann entstehen A/AAAA und PTR.': 'Status “Free” – gets no DNS record. Set the status to “Used” (or e.g. “Reserved”) to create A/AAAA and PTR.'
+  'Status „Frei“ – bekommt keinen DNS-Eintrag. Status auf „Belegt“ (oder z. B. „Reserviert“) setzen, dann entstehen A/AAAA und PTR.': 'Status “Free” – gets no DNS record. Set the status to “Used” (or e.g. “Reserved”) to create A/AAAA and PTR.',
+  'Steht aber noch im DNS (A/AAAA, PTR, weitere Namen vom Leitstand) – ✕ entfernt die Einträge, oder Netzplan › DNS › Abgleich.': 'Still in DNS though (A/AAAA, PTR, additional names from Leitstand) – ✕ removes the records, or Network plan › DNS › Reconcile.',
+  'noch im DNS': 'still in DNS',
+  'Einträge dieser Adresse jetzt vom DNS-Server entfernen': 'Remove this address\'s records from the DNS server now',
+  'Aus dem DNS entfernen': 'Remove from DNS',
+  'Die DNS-Einträge von {0} (A/AAAA, PTR, weitere Namen) vom DNS-Server löschen?': 'Delete the DNS records of {0} (A/AAAA, PTR, additional names) from the DNS server?',
+  'Kein Hostname – bekommt keinen DNS-Eintrag.': 'No host name – gets no DNS record.',
+  'DNS-Einträge der markierten Adressen jetzt abgleichen: fehlende anlegen, nicht mehr gewollte entfernen (A/AAAA, PTR, weitere Namen)': 'Reconcile the DNS records of the selected addresses now: create missing ones, remove unwanted ones (A/AAAA, PTR, additional names)',
+  'Bei Bedarf: du überträgst selbst – alles oder einzelne Änderungen. Automatisch: neue und geänderte Einträge gehen wenige Sekunden nach dem Speichern zu {0}; gelöscht wird dabei nur, was der Leitstand selbst angelegt hat. Gilt für alle Zonen, die nichts Eigenes eingestellt haben (Zone öffnen › Übertragen).': 'On demand: you push yourself – everything or single changes. Automatic: new and changed records go to {0} a few seconds after saving; only what Leitstand created itself is deleted. Applies to all zones without their own setting (open zone › Push).',
+  '{0}: wie der Server ({1})': '{0}: like the server ({1})',
+  '{0}: Änderungen gehen ab jetzt sofort zu {1}': '{0}: changes now go to {1} immediately',
+  '{0}: übertragen nur noch bei Bedarf': '{0}: push on demand only',
+  'Gilt nur für diese Zone. „Wie Server“ folgt dem Schalter im Abgleich (jetzt: {0}). Automatisch: neue und geänderte Einträge gehen wenige Sekunden nach dem Speichern zu {1}; gelöscht wird dabei nur, was der Leitstand selbst angelegt hat.': 'Applies to this zone only. “Like server” follows the switch in reconciliation (now: {0}). Automatic: new and changed records go to {1} a few seconds after saving; only what Leitstand created itself is deleted.',
+  'wie Server ({0})': 'like server ({0})',
+  'wie Server': 'like server'
 };

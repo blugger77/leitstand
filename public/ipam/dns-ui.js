@@ -661,10 +661,21 @@ export function createDnsUI(ctx) {
   function modeSwitch(p) {
     const set = auto => run(() => api('PUT', `${API}/dns/servers/${p.id}`, { auto }),
       auto ? t('Automatisch: Änderungen gehen ab jetzt sofort zu {0}', p.name) : t('Bei Bedarf: übertragen wird nur noch über den Abgleich'), after);
-    return h('div', { class: 'seg dns-mode', title: t('Bei Bedarf: du überträgst selbst – alles oder einzelne Änderungen. Automatisch: neue und geänderte Einträge gehen wenige Sekunden nach dem Speichern zu {0}; gelöscht wird dabei nur, was der Leitstand selbst angelegt hat.', p.name) },
+    return h('div', { class: 'seg dns-mode', title: t('Bei Bedarf: du überträgst selbst – alles oder einzelne Änderungen. Automatisch: neue und geänderte Einträge gehen wenige Sekunden nach dem Speichern zu {0}; gelöscht wird dabei nur, was der Leitstand selbst angelegt hat. Gilt für alle Zonen, die nichts Eigenes eingestellt haben (Zone öffnen › Übertragen).', p.name) },
       h('span', { class: 'muted small dns-mode-lbl' }, t('Übertragen')),
       h('button', { class: p.auto ? '' : 'on', disabled: !canWrite(), onclick: () => { if (p.auto) set(false); } }, t('bei Bedarf')),
       h('button', { class: p.auto ? 'on' : '', disabled: !canWrite(), onclick: () => { if (!p.auto) set(true); } }, t('automatisch')));
+  }
+  // Je Zone: wie der Server (Standard) oder abweichend bei Bedarf / automatisch
+  function zoneModeSwitch(p, z) {
+    const cur = z.auto === null || z.auto === undefined ? 'server' : z.auto ? 'auto' : 'manual';
+    const srvText = p.auto ? t('automatisch') : t('bei Bedarf');
+    const set = v => run(() => api('PUT', `${API}/dns/zones/${z.id}`, { auto: v === 'server' ? null : v === 'auto' }),
+      v === 'server' ? t('{0}: wie der Server ({1})', z.name, srvText) : v === 'auto' ? t('{0}: Änderungen gehen ab jetzt sofort zu {1}', z.name, p.name) : t('{0}: übertragen nur noch bei Bedarf', z.name), after);
+    const btn = (v, label) => h('button', { class: cur === v ? 'on' : '', disabled: !canWrite(), onclick: () => { if (cur !== v) set(v); } }, label);
+    return h('div', { class: 'seg dns-mode', title: t('Gilt nur für diese Zone. „Wie Server“ folgt dem Schalter im Abgleich (jetzt: {0}). Automatisch: neue und geänderte Einträge gehen wenige Sekunden nach dem Speichern zu {1}; gelöscht wird dabei nur, was der Leitstand selbst angelegt hat.', srvText, p.name) },
+      h('span', { class: 'muted small dns-mode-lbl' }, t('Übertragen')),
+      btn('server', t('wie Server ({0})', srvText)), btn('manual', t('bei Bedarf')), btn('auto', t('automatisch')));
   }
   // Eine einzelne Änderung übertragen (Löschen mit Rückfrage)
   function pushOneBtn(p, o) {
@@ -871,11 +882,12 @@ export function createDnsUI(ctx) {
       h('td', { class: 'num mono' }, String(data.records.filter(r => r.zone_id === z.id).length)),
       h('td', { class: 'mono small' }, z.ttl ? ttlText(z.ttl) : t('Standard')),
       h('td', {}, !z.present ? h('span', { class: 'chip tiny warn' }, t('fehlt auf dem Server')) : z.managed ? h('span', { class: 'chip tiny ok' }, t('verwaltet')) : h('span', { class: 'chip tiny' }, t('nur angezeigt'))),
+      h('td', { class: 'small' }, !z.managed ? '–' : z.auto === null || z.auto === undefined ? h('span', { class: 'muted' }, t('wie Server')) : z.auto ? h('span', { class: 'chip tiny ok' }, t('automatisch')) : h('span', { class: 'chip tiny' }, t('bei Bedarf'))),
       h('td', { class: 'mono num small' }, z.serial ?? '–'))));
     wrap.append(
       helpBox(t('Vorwärts-Zonen (my.home) beantworten „Name → IP“, Reverse-Zonen (1.168.192.in-addr.arpa) „IP → Name“. Ist eine Zone „nur angezeigt“, lässt der Netzplan ihre Einträge in Ruhe.')),
       zones.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
-        h('thead', {}, h('tr', {}, ...[t('Zone'), t('Art'), t('Einträge aus dem Plan'), t('Freie Einträge'), 'TTL', t('Status'), t('Seriennummer')].map(x => h('th', {}, x)))), tbody))
+        h('thead', {}, h('tr', {}, ...[t('Zone'), t('Art'), t('Einträge aus dem Plan'), t('Freie Einträge'), 'TTL', t('Status'), t('Übertragen'), t('Seriennummer')].map(x => h('th', {}, x)))), tbody))
         : h('div', { class: 'ipam-empty muted' }, t('Noch keine Zonen.')),
       h('div', { class: 'section-title dns-gap' }, t('Vorschläge')), zoneSuggest(p));
     plan().then(pl => {
@@ -929,7 +941,7 @@ export function createDnsUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon(z.reverse ? 'mdi-swap-horizontal' : 'mdi-web', '', 'sm'), h('span', { class: 'dt-net mono' }, z.name),
           h('span', { class: 'dt-name' }, [z.reverse ? t('Reverse-Zone') : t('Vorwärts-Zone'), z.serial ? t('Seriennummer {0}', z.serial) : '', z.ttl ? `TTL ${ttlText(z.ttl)}` : ''].filter(Boolean).join(' · '))),
         h('div', { class: 'net-chips' },
-          p && z.managed ? modeSwitch(p) : null,
+          p && z.managed ? zoneModeSwitch(p, z) : null,
           canWrite() && z.present ? h('button', { class: 'btn small-btn primary', onclick: () => recordDialog(z) }, t('Eintrag hinzufügen …')) : null,
           canWrite() ? h('button', { class: 'btn small-btn', onclick: () => zoneDialog(p, z) }, t('Einstellungen …')) : null,
           canWrite() ? h('button', { class: 'btn small-btn danger', onclick: () => removeZoneDialog(z) }, t('Löschen …')) : null)),
