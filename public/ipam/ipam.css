@@ -975,7 +975,6 @@ tr:hover .res-add { visibility: visible; }
 .dhcp-spark rect.b.near { fill: #c2ad83; }
 .dhcp-spark rect.b.warn { fill: #c48f86; }
 .dhcp-spark rect.b.full-ok { fill: color-mix(in srgb, var(--a-dhcp) 80%, transparent); }
-.dhcp-peaks { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 /* Seitenleiste: Scopes direkt anwählbar */
 .dhcp-side-scope .ipam-label { flex: none; }
 .dhcp-side-scope .dhcp-side-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; margin-left: 8px; }
@@ -1621,3 +1620,15 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .fields-table .pick-cell { width: 28px; }
 .fields-bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 .fields-bulk select { width: auto; min-width: 130px; }
+
+/* Scope-Seite oben: Konfiguration links, Auslastung rechts – Verläufe darunter über die ganze Breite */
+.dhcp-top { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 12px; margin: 4px 0 14px; align-items: stretch; }
+.dhcp-conf { border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); padding: 10px 14px; background: rgba(0, 0, 0, 0.12); }
+.dhcp-conf-head { display: flex; align-items: center; margin-bottom: 8px; }
+.dhcp-conf-head .section-title { margin: 0; }
+.dhcp-conf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; }
+.dhcp-conf-grid .info-item { min-width: 0; }
+.dhcp-top .dhcp-peaks { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; align-content: stretch; }
+.dhcp-top .dhcp-peak.now { grid-column: 1 / -1; }
+.dhcp-top .dhcp-peak.now .dhcp-peak-val strong { font-size: 22px; }
+@media (max-width: 900px) { .dhcp-top { grid-template-columns: minmax(0, 1fr); } }

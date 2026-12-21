@@ -3150,5 +3150,7 @@ export default {
   'Alle markieren': 'Select all',
   'MAC gehört zum Gerät „{0}“': 'MAC belongs to the device “{0}”',
   '{0} Adressen heißen „{1}“:': '{0} addresses are named “{1}”:',
-  '{0} Adressen mit derselben MAC:': '{0} addresses with the same MAC:'
+  '{0} Adressen mit derselben MAC:': '{0} addresses with the same MAC:',
+  'Konfiguration': 'Configuration',
+  'Klick auf einen Wert ändert ihn': 'Click a value to change it'
 };
