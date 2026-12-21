@@ -3147,5 +3147,8 @@ export default {
   '{0} Felder löschen? (Rückgängig möglich)': 'Delete {0} fields? (Can be undone)',
   ', {0} Werte bereinigt': ', {0} values cleared',
   '{0} Felder gelöscht{1}': '{0} fields deleted{1}',
-  'Alle markieren': 'Select all'
+  'Alle markieren': 'Select all',
+  'MAC gehört zum Gerät „{0}“': 'MAC belongs to the device “{0}”',
+  '{0} Adressen heißen „{1}“:': '{0} addresses are named “{1}”:',
+  '{0} Adressen mit derselben MAC:': '{0} addresses with the same MAC:'
 };

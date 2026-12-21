@@ -141,6 +141,9 @@ export function createDevicesUI(ctx) {
     draw(box, data);
   }
 
+  // Adressen als Links: Klick zeigt sie im IPAM (Netz, Reiter Adressen)
+  const ipLinks = addrs => addrs.flatMap((a, i) => [i ? ', ' : '',
+    h('button', { class: 'link-btn mono', title: t('Im IPAM zeigen'), onclick: () => ctx.openAddress(a.id) }, a.address), a.hostname ? ` (${a.hostname})` : '']);
   // Vorschläge: gleiche Namen/MAC an mehreren Adressen → zusammenfassen; MAC gehört schon zu einem Gerät → zuordnen
   function drawSuggestions(box, list) {
     // nur Bereiche des gewählten Mandanten
@@ -148,16 +151,15 @@ export function createDevicesUI(ctx) {
     if (!list.length) return;
     const rows = list.slice(0, 30).map(sg => {
       const w = ctx.canWriteSpace(sg.space_id ?? model().deviceById.get(sg.device_id)?.space_id);
-      const ips = sg.addresses.map(a => `${a.address}${a.hostname ? ` (${a.hostname})` : ''}`).join(', ');
       if (sg.kind === 'link') {
         return h('div', { class: 'dev-sug' }, icon('mdi-link-variant', '', 'sm'),
-          h('span', {}, t('{0}: MAC gehört zum Gerät „{1}“', ips, sg.device)),
+          h('span', {}, ...ipLinks(sg.addresses), ': ', t('MAC gehört zum Gerät „{0}“', sg.device)),
           w ? h('button', { class: 'btn small-btn', onclick: () => run(() => api('POST', `${API}/devices/from-addresses`, { device_id: sg.device_id, address_ids: sg.addresses.map(a => a.id) }), t('Zugeordnet')) }, t('Zuordnen')) : null);
       }
       // Adressen ohne Netz (z. B. Netz entfernt): markieren und zum Aufräumen anbieten
       const orphans = sg.addresses.filter(a => ctx.hasNet && !ctx.hasNet(a.id));
       return h('div', { class: 'dev-sug' }, icon('mdi-merge', '', 'sm'),
-        h('span', {}, sg.by === 'name' ? t('{0} Adressen heißen „{1}“: {2}', sg.addresses.length, sg.name, ips) : t('{0} Adressen mit derselben MAC: {1}', sg.addresses.length, ips),
+        h('span', {}, sg.by === 'name' ? t('{0} Adressen heißen „{1}“:', sg.addresses.length, sg.name) : t('{0} Adressen mit derselben MAC:', sg.addresses.length), ' ', ...ipLinks(sg.addresses),
           orphans.length ? h('span', { class: 'chip tiny warn', title: t('Liegt in keinem Netz mehr – vermutlich ist das Netz entfernt worden') }, t('{0} ohne Netz', orphans.map(a => a.address).join(', '))) : null),
         orphans.length ? h('button', { class: 'btn small-btn', onclick: () => ctx.orphanDialog() }, t('Adressen ohne Netz …')) : null,
         w ? h('button', { class: 'btn small-btn', onclick: () => deviceDialog(null, { name: sg.name, space_id: sg.space_id, address_ids: sg.addresses.map(a => a.id) }) }, t('Zu einem Gerät …')) : null);
