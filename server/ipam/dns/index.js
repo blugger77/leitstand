@@ -1480,12 +1480,17 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       const series = [...buckets].sort((x, y) => x[0] - y[0]).map(([t, v]) => ({ t: new Date(t).toISOString(), ...Object.fromEntries(Object.entries(v).map(([k, l]) => [k, avg(l)])) }));
       const last = samples[samples.length - 1] || null;
       const sys = last?.sys || null;
-      // Platte: grobe Vorhersage aus dem Verlauf (belegt jetzt vs. vor dem Zeitraum)
+      // Platte: Vorhersage aus dem Trend (lineare Regression über alle Werte). Erst ab einem Tag Verlauf –
+      // ein einmaliger Sprung (z. B. Filterlisten heruntergeladen, Update) würde sonst hochgerechnet.
+      // Gezeigt wird sie nur, wenn die Platte in absehbarer Zeit (unter 60 Tagen) voll wäre.
       let diskDays = null;
-      const firstSys = samples.find(x => x.sys?.disk_total)?.sys;
-      if (sys?.disk_total && firstSys && samples.length > 2) {
-        const grow = (firstSys.disk_free - sys.disk_free) / (Math.max(1, Date.parse(last.at) - Date.parse(samples.find(x => x.sys?.disk_total).at)) / 86400000);
-        if (grow > 1e6) diskDays = sys.disk_free / grow;
+      const pts = samples.filter(x => x.sys?.disk_total).map(x => [Date.parse(x.at) / 86400000, x.sys.disk_total - x.sys.disk_free]);
+      if (sys?.disk_total && pts.length >= 12 && pts[pts.length - 1][0] - pts[0][0] >= 1) {
+        const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+        const my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+        const sxx = pts.reduce((a, p) => a + (p[0] - mx) ** 2, 0);
+        const grow = sxx ? pts.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0) / sxx : 0; // Byte je Tag
+        if (grow > 1e6 && sys.disk_free / grow < 60) diskDays = sys.disk_free / grow;
       }
       const probes = samples.map(x => x.probe).filter(Boolean);
       const pStat = k => { const l = probes.map(p => p[k]).filter(Boolean); const ok = l.filter(p => p.ok); return l.length ? { avg: avg(ok.map(p => p.ms)), last: l[l.length - 1], fail: l.length - ok.length, n: l.length } : null; };

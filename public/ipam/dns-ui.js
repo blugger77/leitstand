@@ -652,7 +652,7 @@ export function createDnsUI(ctx) {
         row(t('Platte'), pctFmt(disk), t('{0} frei', bytesText(sys.diskFree)), spark(ser, 'disk', { max: 100 })),
         h('div', { class: 'muted small dash-sizes', title: t('Platzbedarf: Abfrage-Logs, Zonen und BIND-Daten, Sicherungen auf dem Server') },
           [sizes.logs !== undefined ? t('Logs {0}', bytesText(sizes.logs)) : '', sizes.data !== undefined ? t('Daten {0}', bytesText(sizes.data)) : '', sizes.backups !== undefined ? t('Sicherungen {0}', bytesText(sizes.backups)) : '',
-            sys.diskDays ? t('voll in ca. {0} Tagen', Math.round(sys.diskDays)) : ''].filter(Boolean).join(' · ')))
+            ].filter(Boolean).join(' · '), sys.diskDays ? h('span', { class: 'warn-text', title: t('Hochgerechnet aus dem Verlauf der belegten Platte (mindestens ein Tag)') }, ` · ${t('Platte voll in ca. {0} Tagen', Math.max(1, Math.round(sys.diskDays)))}`) : null))
         : h('div', { class: 'muted small' }, s.agentOld ? t('Systemwerte ab Agent 1.4 – bitte aktualisieren.') : t('Noch keine Werte – sie kommen mit der nächsten Statistik (alle 5 Minuten).')));
   }
   const durText = ms => { const m = Math.floor(ms / 60000); const dd = Math.floor(m / 1440); const hh = Math.floor((m % 1440) / 60); return dd ? t('{0} T {1} h', dd, hh) : hh ? t('{0} h {1} min', hh, m % 60) : t('{0} min', m % 60); };

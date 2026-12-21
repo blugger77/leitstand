@@ -3187,7 +3187,6 @@ export default {
   'Logs {0}': 'Logs {0}',
   'Daten {0}': 'Data {0}',
   'Sicherungen {0}': 'Backups {0}',
-  'voll in ca. {0} Tagen': 'full in about {0} days',
   'Systemwerte ab Agent 1.4 – bitte aktualisieren.': 'System values from agent 1.4 – please update.',
   'Noch keine Werte – sie kommen mit der nächsten Statistik (alle 5 Minuten).': 'No values yet – they arrive with the next statistics run (every 5 minutes).',
   '{0} T {1} h': '{0} d {1} h',
@@ -3284,5 +3283,7 @@ export default {
   'Speicher: {0} MB, frei {1} MB': 'Memory: {0} MB, free {1} MB',
   'knapp: Container-Speicher erhöhen oder Listen reduzieren': 'tight: increase container memory or reduce lists',
   'Speicheranzeige ab Agent 1.5 – bitte aktualisieren.': 'Memory display from agent 1.5 – please update.',
-  'Cache: zwischen 32 MB und 16 GB': 'Cache: between 32 MB and 16 GB'
+  'Cache: zwischen 32 MB und 16 GB': 'Cache: between 32 MB and 16 GB',
+  'Hochgerechnet aus dem Verlauf der belegten Platte (mindestens ein Tag)': 'Extrapolated from the trend of used disk space (at least one day)',
+  'Platte voll in ca. {0} Tagen': 'Disk full in approx. {0} days'
 };
