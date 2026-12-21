@@ -1241,7 +1241,9 @@ function createView(host, opts) {
     const al = dnsAliasList(a.dns_alias);
     // Zustand aus dem letzten Abgleich: steht der Name schon auf dem DNS-Server?
     const ds = model.dnsState;
-    const st = !ds?.servers ? 'plan' : ds.states?.[a.id] || 'unknown';
+    const [st, partStr] = (!ds?.servers ? 'plan' : ds.states?.[a.id] || 'unknown').split('|');
+    const PART = { ok: t('steht im DNS'), ttl: t('TTL weicht ab'), pending: t('noch nicht übertragen'), error: t('Fehler'), unknown: t('Zone fehlt auf dem Server'), nozone: t('keine Zone') };
+    const partText = partStr ? partStr.split(';').map(x => { const [k, v] = x.split('='); return `${k}: ${PART[v] || v}`; }).join(', ') : '';
     const ST = {
       plan: ['○', t('geplant – noch kein DNS-Server im Leitstand verbunden (Netzplan › DNS › Einrichtung)')],
       ok: ['✓', t('steht so im DNS')],
@@ -1266,7 +1268,7 @@ function createView(host, opts) {
     const how = r.fqdn === dnsCleanHost(a.hostname) || a.hostname.trim().endsWith('.')
       ? t('Hostname „{0}“ ist schon ein vollständiger Name', a.hostname)
       : t('Hostname „{0}“{1} + Domain {2} ({3})', a.hostname, r.cleaned ? t(' → {0} (klein, Umlaute umgeschrieben, Leer- und Sonderzeichen → „-“)', dnsCleanHost(a.hostname)) : '', r.d.domain, domainFromText(r.d));
-    const title = [how, fwdText, ST[1], al.length ? t('weitere Namen: {0}', al.join(', ')) : '',
+    const title = [how, fwdText, ST[1], partText, al.length ? t('weitere Namen: {0}', al.join(', ')) : '',
       ds?.at && !['plan', 'unknown'].includes(st) ? t('verglichen {0}', ago(ds.at)) : ''].filter(Boolean).join(' · ');
     return h('td', { class: `mono small dns-name-cell ${st}`, title },
       h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), al.length ? h('span', { class: 'chip tiny', title: al.join(', ') }, `+${al.length}`) : null,
@@ -2782,7 +2784,7 @@ function createView(host, opts) {
               class: `${c.cls || ''} movable sortable${view.sort?.col === c.col ? ' sorted' : ''}${c.stub ? ' grp-stub-head' : ''}${c.group ? ' in-group' : ''}${manual[c.col] ? ' manual-w' : ''}`, draggable: 'true',
               style: !lockW && !fixW && keepW?.[c.col] ? { minWidth: `${keepW[c.col]}px` } : {},
               title: c.stub ? t('Zugeklappte Gruppe „{0}“: {1} – Rechtsklick für Gruppen und Breiten', c.head, c.group.cols.map(id => cols.find(x => x.col === id)?.head).filter(Boolean).join(', '))
-                : t('Klick: sortieren (auf-/absteigend) · Ziehen: Spalte verschieben · Rand ziehen: Breite · Rechtsklick: Gruppe, Breite'),
+                : [c.hint, t('Klick: sortieren (auf-/absteigend) · Ziehen: Spalte verschieben · Rand ziehen: Breite · Rechtsklick: Gruppe, Breite')].filter(Boolean).join(' · '),
               oncontextmenu: e => { e.preventDefault(); showMenu(e.clientX, e.clientY, colMenu(kind, c, cols, allCols)); },
               onclick: () => {
                 if (resizing) return;
@@ -3310,7 +3312,7 @@ function createView(host, opts) {
         { head: t('DNS (aufgelöst)'), col: 'dns', cell: a => dnsCell(a) },
         { head: t('Zuletzt gesehen'), col: 'seen', cell: a => seenCell(a) },
         { head: t('Standort'), col: 'aloc', cell: a => locCell(a, 'addresses') },
-        { head: t('DNS-Name'), col: 'dnsname', cell: a => dnsCellName(a) },
+        { head: t('DNS-Name'), col: 'dnsname', cell: a => dnsCellName(a), hint: t('Zeichen vor dem Namen: ✓ steht so im DNS · ○ (braun) noch nicht übertragen – Netzplan › DNS › Abgleich · ✓ (gedämpft) steht im DNS, nur die TTL weicht ab · ! Fehler – siehe DNS › Prüfung · – keine passende Zone · ? noch nicht verglichen · → IP: löst beim Prüfen auf eine andere IP auf · Details: Maus auf den Namen') },
         { head: t('Weitere Namen'), col: 'dnsalias', cell: a => editCell(a, 'dns_alias', 'addresses') },
         ...cfFor('addresses').map(f => ({ head: f.name, col: `cf-${f.key}`, cell: a => cfCell(a, f, 'addresses') }))
       ]

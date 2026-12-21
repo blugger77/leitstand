@@ -789,15 +789,22 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       // Zustand je Adresse für die Spalte „DNS-Name“: steht im DNS / noch nicht übertragen / Fehler / keine Zone
       const rank = { ok: 0, ttl: 1, unknown: 2, pending: 3, nozone: 4, error: 5 };
       const m = new Map();
-      const set = (id, s) => { const cur = m.get(id); if (!cur || rank[s] > rank[cur]) m.set(id, s); };
+      const parts = new Map(); // Adresse → { 'A': 'ok', 'PTR': 'pending', 'CNAME x': … } (welcher Teil fehlt)
+      const set = (id, s, part) => {
+        const cur = m.get(id); if (!cur || rank[s] > rank[cur]) m.set(id, s);
+        if (part) { if (!parts.has(id)) parts.set(id, {}); const pp = parts.get(id); if (!pp[part] || rank[s] > rank[pp[part]]) pp[part] = s; }
+      };
       for (const r of p.records) {
         if (r.src.kind !== 'addr') continue;
-        if (r.blocked && !['dup', 'ptr_multi'].includes(r.blocked)) { set(r.src.id, 'error'); continue; }
+        const part = r.src.ptr ? 'PTR' : r.src.alias ? `CNAME ${r.name}` : r.type;
+        if (r.blocked && !['dup', 'ptr_multi'].includes(r.blocked)) { set(r.src.id, 'error', part); continue; }
         if (r.blocked) continue;
-        if (!act.zones.has(r.zone)) { set(r.src.id, 'unknown'); continue; }
+        if (!act.zones.has(r.zone)) { set(r.src.id, 'unknown', part); continue; }
         const h = have.get(recKey(r));
-        set(r.src.id, !h ? 'pending' : h.ttl === r.ttl ? 'ok' : 'ttl');
+        set(r.src.id, !h ? 'pending' : h.ttl === r.ttl ? 'ok' : 'ttl', part);
       }
+      // Teile nur dort mitgeben, wo sie sich unterscheiden (sonst sagt der Gesamtzustand alles)
+      for (const [id, pp] of parts) if (new Set(Object.values(pp)).size > 1) m.set(id, `${m.get(id)}|${Object.entries(pp).map(([k, v]) => `${k}=${v}`).join(';')}`);
       for (const i of p.issues) if (i.code === 'nozone') for (const ref of i.refs || []) if (ref.kind === 'addr') set(ref.id, 'nozone');
       addrStates.set(sv.id, { at: nowIso(), map: m });
     }

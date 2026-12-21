@@ -2661,5 +2661,10 @@ export default {
   'Anfrage abgelehnt': 'query refused',
   'Serverfehler (SERVFAIL)': 'server error (SERVFAIL)',
   'Vorwärtsprüfung nicht möglich: {0} ({1}){2} – darf der Leitstand den DNS-Server fragen?': 'Forward check not possible: {0} ({1}){2} – is Leitstand allowed to query the DNS server?',
-  'Prüfung ?': 'check ?'
+  'Prüfung ?': 'check ?',
+  'steht im DNS': 'in DNS',
+  'TTL weicht ab': 'TTL differs',
+  'noch nicht übertragen': 'not pushed yet',
+  'Zone fehlt auf dem Server': 'zone missing on the server',
+  'Zeichen vor dem Namen: ✓ steht so im DNS · ○ (braun) noch nicht übertragen – Netzplan › DNS › Abgleich · ✓ (gedämpft) steht im DNS, nur die TTL weicht ab · ! Fehler – siehe DNS › Prüfung · – keine passende Zone · ? noch nicht verglichen · → IP: löst beim Prüfen auf eine andere IP auf · Details: Maus auf den Namen': 'Mark before the name: ✓ in DNS like this · ○ (brown) not pushed yet – Network plan › DNS › Reconcile · ✓ (dimmed) in DNS, only the TTL differs · ! error – see DNS › Check · – no matching zone · ? not compared yet · → IP: resolves to another IP when checked · details: hover the name'
 };
