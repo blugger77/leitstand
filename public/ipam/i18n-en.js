@@ -2674,5 +2674,6 @@ export default {
   'Jetzt zum DNS-Server übertragen (A/AAAA, PTR, weitere Namen)': 'Push to the DNS server now (A/AAAA, PTR, additional names)',
   'A/AAAA, PTR und weitere Namen der markierten Adressen jetzt zum DNS-Server übertragen': 'Push A/AAAA, PTR and additional names of the selected addresses to the DNS server now',
   'DNS übertragen ({0})': 'Push DNS ({0})',
-  'noch nicht übertragen – ↑ in der Zeile, „DNS übertragen“ bei markierten Adressen oder Netzplan › DNS › Abgleich': 'not pushed yet – ↑ in the row, “Push DNS” for selected addresses or Network plan › DNS › Reconcile'
+  'noch nicht übertragen – ↑ in der Zeile, „DNS übertragen“ bei markierten Adressen oder Netzplan › DNS › Abgleich': 'not pushed yet – ↑ in the row, “Push DNS” for selected addresses or Network plan › DNS › Reconcile',
+  'Status „Frei“ – bekommt keinen DNS-Eintrag. Status auf „Belegt“ (oder z. B. „Reserviert“) setzen, dann entstehen A/AAAA und PTR.': 'Status “Free” – gets no DNS record. Set the status to “Used” (or e.g. “Reserved”) to create A/AAAA and PTR.'
 };

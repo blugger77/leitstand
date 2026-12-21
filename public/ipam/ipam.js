@@ -1246,6 +1246,9 @@ function createView(host, opts) {
     const r = dnsNameOf(a);
     if (r.skip === 'off') return h('td', { class: 'muted small', title: t('DNS ist hier ausgeschaltet ({0})', domainFromText(r.d)) }, t('kein DNS'));
     if (r.skip) return h('td', { class: 'muted small', title: t('Keine Domain – am Bereich oder Netz eine DNS-Domain eintragen') }, t('keine Domain'));
+    // Adressen mit Status „Frei“ kommen nicht ins DNS (der Plan führt nur belegte/reservierte)
+    if (a.status === 'free') return h('td', { class: 'mono small dns-name-cell free', title: t('Status „Frei“ – bekommt keinen DNS-Eintrag. Status auf „Belegt“ (oder z. B. „Reserviert“) setzen, dann entstehen A/AAAA und PTR.') },
+      h('span', { class: 'dns-st-mark free' }, '–'), h('span', { class: 'dns-name-txt muted' }, r.fqdn));
     const al = dnsAliasList(a.dns_alias);
     // Zustand aus dem letzten Abgleich: steht der Name schon auf dem DNS-Server?
     const ds = model.dnsState;
