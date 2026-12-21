@@ -1582,3 +1582,4 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .sync-table td:nth-child(2), .sync-table td:nth-child(4), .sync-table td:nth-child(5) { max-width: 240px; overflow-wrap: anywhere; }
 .sync-table td.sync-acts { min-width: 200px; max-width: 250px; }
 .sync-table td.sync-acts > * { margin: 0 6px 4px 0; }
+.addr-txt { display: inline-block; }

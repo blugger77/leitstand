@@ -3425,6 +3425,8 @@ function createView(host, opts) {
     const list = addrsIn(node);
     const extraRows = node.fam.v === 4 ? edgeRows(node) : [];
     if (!list.length && !extraRows.length) return h('div', { class: 'ipam-empty muted' }, t('Noch keine Adressen eingetragen.'));
+    // Marken (POOL, RES, Gateway, Web) in der ganzen Liste im gleichen Abstand: Adresse auf die längste Adresse auffüllen
+    const addrCh = Math.max(7, ...list.map(x => x.address.length));
     return gridTable({
       kind: 'addresses', list, ownerKey: node.key, extraRows,
       rowClass: () => 'addr',
@@ -3437,7 +3439,7 @@ function createView(host, opts) {
       ],
       cols: [
         { head: t('Adresse'), col: 'addr', cell: a => h('td', { class: 'open-net', title: t('Details öffnen'), onclick: () => addressDialog(node, a) },
-          h('span', { class: 'mono net-link' }, a.address), webTag(a), a.address === node.gateway ? h('span', { class: 'chip tiny' }, t('Gateway')) : null, resTag(a)) },
+          h('span', { class: 'mono net-link addr-txt', style: `min-width:${addrCh}ch` }, a.address), resTag(a), a.address === node.gateway ? h('span', { class: 'chip tiny' }, t('Gateway')) : null, webTag(a)) },
         { head: t('Hostname'), col: 'host', cell: a => editCell(a, 'hostname', 'addresses') },
         { head: 'MAC', col: 'mac', cell: a => editCell(a, 'mac', 'addresses') },
         { head: t('Beschreibung'), col: 'desc', cell: a => editCell(a, 'description', 'addresses') },
