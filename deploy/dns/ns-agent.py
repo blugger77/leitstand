@@ -49,7 +49,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.2.1'
+VERSION = '1.3.0'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -76,6 +76,8 @@ AGENT_DEFAULTS = {
     'dig': ['dig'],
     'nsupdate': ['nsupdate'],
     'agent_restart': ['systemctl', 'restart', 'leitstand-dns-agent'],
+    'log_dir': '/var/log/named',                       # Abfrage-Log (BIND schreibt, Agent liest)
+    'blocklist_dir': '/var/lib/leitstand-dns/blocklists',  # heruntergeladene Listen
 }
 
 SETTINGS_DEFAULTS = {
@@ -102,6 +104,18 @@ SETTINGS_DEFAULTS = {
     'controls': None,         # {"ip": "127.0.0.1", "port": 953}
     'pid_file': None,
     'transfer_source': None,
+    # Abfrage-Log (wer hat was gefragt) und Filter (Blocklisten über RPZ)
+    'query_log': False,
+    'blocking': {
+        'enabled': False,
+        'mode': 'nxdomain',       # nxdomain (Name gibt es nicht) | null (0.0.0.0 / ::)
+        'subdomains': True,       # auch alle Unternamen sperren
+        'lists': [],              # [{"url": "https://…", "name": "…", "enabled": true}]
+        'deny': [],               # eigene gesperrte Namen
+        'allow': [],              # immer erlaubt (auch wenn eine Liste sie sperrt)
+        'bypass': [],             # Clients (IP/Netz) ohne Filter
+        'update_hours': 24,
+    },
 }
 
 
@@ -241,6 +255,11 @@ def render_files(cfg, st):
     if st.get('transfer_source'):
         o.append(f'    transfer-source {ip_ok(st["transfer_source"])};')
         o.append(f'    notify-source {ip_ok(st["transfer_source"])};')
+    bl = blocking_cfg(st)
+    if bl['enabled']:
+        o.append(f'    response-policy {{ zone "{RPZ_ALLOW}" policy given; zone "{RPZ_BLOCK}" policy given; }} qname-wait-recurse no break-dnssec yes;')
+    if st.get('query_log'):
+        o.append('    querylog yes;')
     if st['role'] == 'secondary':
         p = st.get('primary') or {}
         o += ['    allow-new-zones yes;',
@@ -250,6 +269,17 @@ def render_files(cfg, st):
               '    };']
     o.append('};\n')
     o.append(f'statistics-channels {{ inet 127.0.0.1 port {int(st["stats_port"])} allow {{ 127.0.0.1; }}; }};')
+    if st.get('query_log') or bl['enabled']:
+        # Abfragen und Filter-Treffer in eine gemeinsame Datei (zeitlich geordnet), der Agent liest sie aus
+        log = os.path.join(cfg['log_dir'], QUERY_LOG)
+        o += ['', 'logging {',
+              f'    channel ls_queries {{ file "{log}" versions 3 size 20m; print-time iso8601-utc; severity info; }};',
+              '    channel ls_default { syslog daemon; severity info; };',
+              '    category default { ls_default; };',
+              f'    category queries {{ {"ls_queries" if st.get("query_log") else "null"}; }};',
+              '    category rpz { ls_queries; };',
+              '    category lame-servers { null; };',
+              '};']
     if st.get('controls'):
         c = st['controls']
         o.append(f'\ninclude "{os.path.join(etc, "rndc.key")}";')
@@ -279,7 +309,16 @@ def render_files(cfg, st):
         p = st.get('primary') or {}
         z.append(f'\nzone "{CATALOG}" {{\n    type secondary;\n    file "{zone_file(cfg, CATALOG)}";\n'
                  f'    primaries {{ {endpoint(p)} key "ns-xfer"; }};\n    allow-query {{ localhost; }};\n}};')
+    if bl['enabled']:
+        for rz in (RPZ_ALLOW, RPZ_BLOCK):
+            z.append(f'\nzone "{rz}" {{\n    type primary;\n    file "{zone_file(cfg, rz)}";\n'
+                     f'    allow-query {{ localhost; }};\n    allow-transfer {{ none; }};\n    notify no;\n}};')
     files[os.path.join(ls_etc, 'zones.conf')] = '\n'.join(z) + '\n'
+    # RPZ-Zonen müssen existieren, bevor BIND sie lädt (Inhalt baut build_rpz)
+    if bl['enabled']:
+        for rz in (RPZ_ALLOW, RPZ_BLOCK):
+            if not os.path.exists(zone_file(cfg, rz)):
+                files[zone_file(cfg, rz)] = rpz_header(st, rz)
     return files
 
 
@@ -375,6 +414,8 @@ def apply_config(cfg, st, reload=True, new_zones=()):
             raise AgentError(f'BIND hat die Konfiguration abgelehnt – zurückgesetzt: {out}')
         if st['role'] == 'primary':
             rndc(cfg, 'reload', CATALOG, check=False)
+        # „querylog“ übernimmt BIND bei reconfig nicht – ausdrücklich schalten
+        rndc(cfg, 'querylog', 'on' if st.get('query_log') else 'off', check=False)
     return {'written': sorted(files), 'created_zones': created}
 
 
@@ -473,7 +514,7 @@ def stats_summary(raw):
     zones = {}
     for view in (raw.get('views') or {}).values():
         for z in view.get('zones') or []:
-            if z.get('type') == 'builtin' or z.get('name') in ('.', 'localhost', '0.in-addr.arpa', '127.in-addr.arpa', '255.in-addr.arpa', '_bind'):
+            if z.get('type') == 'builtin' or z.get('name') in ('.', 'localhost', '0.in-addr.arpa', '127.in-addr.arpa', '255.in-addr.arpa', '_bind') or str(z.get('name', '')).endswith('rpz.leitstand'):
                 continue
             rc = z.get('rcodes') or {}
             zones[z['name']] = {'type': z.get('type'), 'serial': z.get('serial'), 'queries': sum(int(v) for v in (z.get('qtypes') or {}).values()) or sum(int(v) for v in rc.values()),
@@ -514,6 +555,8 @@ def status(cfg, st):
         'zones': [{'name': z, 'serial': soa_serial(st, z) if running else None} for z in zone_names],
         'forwarders': st['forwarders'], 'forward_zones': st['forward_zones'],
         'primary': st.get('primary'), 'secondaries': st['secondaries'], 'nameservers': st['nameservers'],
+        'query_log': bool(st.get('query_log')),
+        'blocking': {'enabled': blocking_cfg(st)['enabled'], 'count': BL_STATE['count'], 'last': BL_STATE['last'], 'running': BL_STATE['running'], 'error': BL_STATE['error']},
     }
 
 
@@ -971,6 +1014,361 @@ def self_update(cfg, data):
 
 # ---------------------------------------------------------------- HTTPS-API
 
+# ---------------------------------------------------------------- Abfrage-Log
+
+QUERY_LOG = 'leitstand-queries.log'
+# 2026-12-21T08:00:00.123Z client @0x7f… 192.168.2.11#53211 (name): query: name IN A +E(0)K (192.168.5.53)
+QUERY_RE = re.compile(r'^(\S+) client (?:@\S+ )?([0-9a-fA-F.:]+)#\d+ \(([^)]*)\): (?:view \S+: )?query: (\S+) IN (\S+) ')
+# … client @0x… 192.168.2.11#53211 (ads.example.com): rpz QNAME NXDOMAIN rewrite ads.example.com/A/IN via ads.example.com.block.rpz.leitstand
+RPZ_RE = re.compile(r'^(\S+) client (?:@\S+ )?([0-9a-fA-F.:]+)#\d+ \(([^)]*)\): (?:view \S+: )?rpz (\S+) (\S+) rewrite (\S+?)/(\S+?)/\S+ via (\S+)')
+
+
+def _log_path(cfg):
+    return os.path.join(cfg['log_dir'], QUERY_LOG)
+
+
+def ensure_log_dir(cfg):
+    d = cfg['log_dir']
+    os.makedirs(d, exist_ok=True)
+    try:
+        import pwd
+        import grp
+        os.chown(d, pwd.getpwnam('bind').pw_uid, grp.getgrnam('bind').gr_gid)
+    except (KeyError, PermissionError, ImportError):
+        pass
+
+
+def read_querylog(cfg, cursor='', limit=20000):
+    """Neue Zeilen seit cursor ("inode:offset"). Rotiert BIND die Datei, wird die alte (.0) zu Ende gelesen."""
+    path = _log_path(cfg)
+    limit = max(100, min(int(limit or 20000), 50000))
+    try:
+        ino_s, off_s = (cursor or '').split(':', 1)
+        ino, off = int(ino_s), int(off_s)
+    except ValueError:
+        ino, off = 0, -1
+    entries = []
+    cur_ino = os.stat(path).st_ino if os.path.exists(path) else 0
+    files = []
+    if ino and ino != cur_ino:
+        old = path + '.0'
+        if os.path.exists(old) and os.stat(old).st_ino == ino:
+            files.append((old, off))
+        files.append((path, 0))
+    else:
+        # erster Abruf: die ganze aktuelle Datei (höchstens 20 MB), sonst ab dem Versatz
+        files.append((path, max(off, 0)))
+    new_cursor = f'{cur_ino}:{off if off >= 0 else 0}'
+    more = False
+    for fpath, start in files:
+        if not os.path.exists(fpath):
+            continue
+        size = os.path.getsize(fpath)
+        if start > size:
+            start = 0
+        with open(fpath, 'rb') as f:
+            f.seek(start)
+            pos = start
+            for raw in f:
+                if not raw.endswith(b'\n'):
+                    break  # halbe Zeile – beim nächsten Mal
+                pos += len(raw)
+                line = raw.decode('utf-8', 'replace').rstrip('\n')
+                m = QUERY_RE.match(line)
+                if m:
+                    entries.append({'t': m.group(1), 'c': m.group(2), 'n': m.group(4).rstrip('.').lower(), 'q': m.group(5)})
+                else:
+                    m = RPZ_RE.match(line)
+                    if m and not m.group(8).lower().rstrip('.').endswith(RPZ_ALLOW):
+                        if m.group(5) not in ('PASSTHRU',):
+                            entries.append({'t': m.group(1), 'c': m.group(2), 'n': m.group(6).rstrip('.').lower(), 'q': m.group(7), 'b': 1, 'via': m.group(8).rstrip('.')})
+                if len(entries) >= limit:
+                    more = True
+                    break
+        if fpath == path:
+            new_cursor = f'{os.stat(fpath).st_ino}:{pos}'
+        if more:
+            if fpath != path:
+                new_cursor = f'{ino}:{pos}'
+            break
+    return {'cursor': new_cursor, 'entries': entries, 'more': more, 'enabled': bool(settings().get('query_log'))}
+
+
+# ---------------------------------------------------------------- Filter (Blocklisten über RPZ)
+
+RPZ_ALLOW = 'allow.rpz.leitstand'
+RPZ_BLOCK = 'block.rpz.leitstand'
+DOMAIN_RE = re.compile(r'^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+SKIP_NAMES = {'localhost', 'localhost.localdomain', 'local', 'broadcasthost', 'ip6-localhost', 'ip6-loopback', '0.0.0.0'}
+BL_STATE = {'running': False, 'last': None, 'error': '', 'lists': {}, 'count': 0}
+BL_LOCK = threading.Lock()
+BL_STATE_FILE = os.path.join(CONF_DIR, 'blocking-state.json')
+
+
+def _load_bl_state():
+    """Stand der Listen nach einem Neustart des Agents wieder anzeigen (die Zonen selbst bleiben in BIND)."""
+    try:
+        saved = load_json(BL_STATE_FILE, {})
+        for k in ('last', 'lists', 'count', 'error'):
+            if k in saved:
+                BL_STATE[k] = saved[k]
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def blocking_cfg(st):
+    b = dict(SETTINGS_DEFAULTS['blocking'])
+    b.update(st.get('blocking') or {})
+    return b
+
+
+def rpz_header(st, zone):
+    return (f'$TTL 60\n@ IN SOA localhost. hostmaster.localhost. ( {serial_now()} 3600 600 86400 60 )\n'
+            '@ IN NS localhost.\n')
+
+
+def parse_list(text):
+    """hosts-Datei, reine Domainliste oder Adblock-Syntax (||name^) → Menge von Namen."""
+    out = set()
+    for raw in text.splitlines():
+        line = raw.split('#', 1)[0].strip()
+        if not line or line.startswith('!') or line.startswith('['):
+            continue
+        if line.startswith('||'):
+            name = line[2:].split('^', 1)[0]
+            if '/' in name or '*' in name:
+                continue
+        else:
+            parts = line.split()
+            name = parts[1] if len(parts) >= 2 and (parts[0][0].isdigit() or ':' in parts[0]) else parts[0]
+        name = name.strip().strip('.').lower()
+        if name.startswith('*.'):
+            name = name[2:]
+        if name in SKIP_NAMES or not DOMAIN_RE.match(name):
+            continue
+        out.add(name)
+    return out
+
+
+def _list_file(cfg, url):
+    return os.path.join(cfg['blocklist_dir'], hashlib.sha256(url.encode()).hexdigest()[:24] + '.txt')
+
+
+def download_list(cfg, url):
+    req = urllib.request.Request(url, headers={'User-Agent': f'leitstand-dns/{VERSION}'})
+    with urllib.request.urlopen(req, timeout=90) as r:  # noqa: S310 – Adressen kommen vom Leitstand (Admin)
+        data = r.read(80 << 20)
+    path = _list_file(cfg, url)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.tmp', 'wb') as f:
+        f.write(data)
+    os.replace(path + '.tmp', path)
+    return data.decode('utf-8', 'replace')
+
+
+def _rev_client(value):
+    """IP/Netz → RPZ-Client-Trigger (z. B. 32.11.2.168.192.rpz-client-ip)."""
+    n = ipaddress.ip_network(value, strict=False)
+    if n.version == 4:
+        return f'{n.prefixlen}.' + '.'.join(reversed(str(n.network_address).split('.'))) + '.rpz-client-ip'
+    full = n.network_address.exploded.split(':')
+    groups = list(reversed(full))
+    # :: für lange Nullfolgen (RPZ-Schreibweise)
+    text = '.'.join(g.lstrip('0') or '0' for g in groups)
+    return f'{n.prefixlen}.{text}.rpz-client-ip'
+
+
+def build_rpz(cfg, st, download=True):
+    """Listen laden (oder zwischengespeicherte nehmen), RPZ-Zonen schreiben, in BIND neu laden."""
+    b = blocking_cfg(st)
+    with BL_LOCK:
+        BL_STATE['running'] = True
+    try:
+        names = set()
+        lists = {}
+        for li in b['lists']:
+            if not li.get('enabled', True):
+                continue
+            url = li['url']
+            info = {'name': li.get('name') or url, 'count': 0, 'error': '', 'at': None}
+            text = None
+            if download:
+                try:
+                    text = download_list(cfg, url)
+                    info['at'] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
+                except Exception as e:  # noqa: BLE001 – Liste nicht erreichbar: alten Stand nehmen
+                    info['error'] = str(e)[:200]
+            if text is None and os.path.exists(_list_file(cfg, url)):
+                text = open(_list_file(cfg, url), encoding='utf-8', errors='replace').read()
+                info['at'] = info['at'] or datetime.datetime.fromtimestamp(os.path.getmtime(_list_file(cfg, url)), datetime.timezone.utc).isoformat(timespec='seconds')
+            got = parse_list(text) if text else set()
+            info['count'] = len(got)
+            names |= got
+            lists[url] = info
+        deny = {n.strip('.').lower() for n in b['deny'] if DOMAIN_RE.match(n.strip('.').lower())}
+        allow = {n.strip('.').lower() for n in b['allow'] if DOMAIN_RE.match(n.strip('.').lower())}
+        names |= deny
+        names -= allow
+        sub = b['subdomains']
+        if b['mode'] == 'null':
+            target = lambda n: f'{n} A 0.0.0.0\n{n} AAAA ::\n'  # noqa: E731
+        else:
+            target = lambda n: f'{n} CNAME .\n'  # noqa: E731
+        # Sperrliste: ohne Namen, deren übergeordneter Name schon (mit Unternamen) gesperrt ist
+        if sub:
+            pruned = set()
+            for n in names:
+                parts = n.split('.')
+                if not any('.'.join(parts[i:]) in names for i in range(1, len(parts) - 1)):
+                    pruned.add(n)
+            names = pruned
+        block_path = zone_file(cfg, RPZ_BLOCK)
+        with open(block_path + '.tmp', 'w', encoding='utf-8') as f:
+            f.write(rpz_header(st, RPZ_BLOCK))
+            for n in sorted(names):
+                f.write(target(n))
+                if sub:
+                    f.write(target('*.' + n))
+        allow_path = zone_file(cfg, RPZ_ALLOW)
+        with open(allow_path + '.tmp', 'w', encoding='utf-8') as f:
+            f.write(rpz_header(st, RPZ_ALLOW))
+            for n in sorted(allow):
+                f.write(f'{n} CNAME rpz-passthru.\n')
+                if sub:
+                    f.write(f'*.{n} CNAME rpz-passthru.\n')
+            for c in b['bypass']:
+                f.write(f'{_rev_client(c)} CNAME rpz-passthru.\n')
+        os.makedirs(os.path.dirname(block_path), exist_ok=True)
+        os.replace(block_path + '.tmp', block_path)
+        os.replace(allow_path + '.tmp', allow_path)
+        _bind_owned(block_path)
+        _bind_owned(allow_path)
+        for rz in (RPZ_ALLOW, RPZ_BLOCK):
+            rndc(cfg, 'reload', rz, check=False, timeout=120)
+        with BL_LOCK:
+            BL_STATE.update(last=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'), error='', lists=lists, count=len(names))
+            save_json(BL_STATE_FILE, {k: BL_STATE[k] for k in ('last', 'lists', 'count', 'error')})
+        return blocking_status(cfg, st)
+    except Exception as e:  # noqa: BLE001
+        with BL_LOCK:
+            BL_STATE['error'] = str(e)[:300]
+        raise
+    finally:
+        with BL_LOCK:
+            BL_STATE['running'] = False
+
+
+def blocking_status(cfg, st):
+    b = blocking_cfg(st)
+    with BL_LOCK:
+        state = json.loads(json.dumps(BL_STATE))
+    if state['last'] is None and os.path.exists(zone_file(cfg, RPZ_BLOCK)):
+        state['last'] = datetime.datetime.fromtimestamp(os.path.getmtime(zone_file(cfg, RPZ_BLOCK)), datetime.timezone.utc).isoformat(timespec='seconds')
+    return {'config': b, 'state': state, 'query_log': bool(st.get('query_log'))}
+
+
+def update_blocking(cfg, body):
+    with LOCK:
+        st = settings()
+        old = json.loads(json.dumps(st))
+        b = blocking_cfg(st)
+        for k in ('enabled', 'mode', 'subdomains', 'lists', 'deny', 'allow', 'bypass', 'update_hours'):
+            if k in body:
+                b[k] = body[k]
+        if b['mode'] not in ('nxdomain', 'null'):
+            raise AgentError('Modus: nxdomain oder null')
+        if not isinstance(b['lists'], list) or len(b['lists']) > 50:
+            raise AgentError('Höchstens 50 Listen')
+        clean = []
+        for li in b['lists']:
+            url = str(li.get('url') or '').strip()
+            if not re.match(r'^https?://[^\s]+$', url):
+                raise AgentError(f'Ungültige Listen-Adresse: {url}')
+            clean.append({'url': url, 'name': str(li.get('name') or '')[:80], 'enabled': li.get('enabled', True) is not False})
+        b['lists'] = clean
+        for k in ('deny', 'allow'):
+            vals = []
+            for n in b[k]:
+                n = str(n).strip().strip('.').lower()
+                if n and not DOMAIN_RE.match(n):
+                    raise AgentError(f'Ungültiger Name: {n}')
+                if n:
+                    vals.append(n)
+            b[k] = sorted(set(vals))
+        b['bypass'] = [str(ipaddress.ip_network(str(x).strip(), strict=False)) for x in b['bypass'] if str(x).strip()]
+        b['update_hours'] = max(1, min(168, int(b['update_hours'] or 24)))
+        b['enabled'] = bool(b['enabled'])
+        b['subdomains'] = bool(b['subdomains'])
+        st['blocking'] = b
+        if 'query_log' in body:
+            st['query_log'] = bool(body['query_log'])
+        ensure_log_dir(cfg)
+        try:
+            apply_config(cfg, st)
+        except Exception:
+            apply_config(cfg, old, reload=False)
+            raise
+        save_json(SETTINGS_FILE, st)
+    lists_changed = old.get('blocking', {}).get('lists') != b['lists']
+    if b['enabled']:
+        # Listen neu laden, wenn sie sich geändert haben (oder noch nie geladen) – sonst nur Zonen neu schreiben
+        build = lambda: build_rpz(cfg, settings(), download=lists_changed or BL_STATE['last'] is None)  # noqa: E731
+        threading.Thread(target=lambda: _safe(build), daemon=True).start()
+    return blocking_status(cfg, settings())
+
+
+def _safe(fn):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001
+        print(f'Filter: {e}', file=sys.stderr, flush=True)
+
+
+def blocking_loop():
+    """Im Hintergrund: Listen nach dem eingestellten Abstand neu laden."""
+    while True:
+        time.sleep(600)
+        try:
+            st = settings()
+            b = blocking_cfg(st)
+            if not b['enabled'] or BL_STATE['running']:
+                continue
+            cfg = agent_cfg()
+            last = BL_STATE['last']
+            if last is None and os.path.exists(zone_file(cfg, RPZ_BLOCK)):
+                last = datetime.datetime.fromtimestamp(os.path.getmtime(zone_file(cfg, RPZ_BLOCK)), datetime.timezone.utc).isoformat()
+            due = last is None or (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(last)).total_seconds() >= b['update_hours'] * 3600
+            if due:
+                build_rpz(cfg, st, download=True)
+        except Exception as e:  # noqa: BLE001
+            print(f'Filter: {e}', file=sys.stderr, flush=True)
+
+
+# ---------------------------------------------------------------- Prüfen, ob ein Name gesperrt ist
+
+def blocked_by(cfg, st, name):
+    """Welche Liste/Regel sperrt name? (für „Warum geblockt?“ im Leitstand)"""
+    name = name.strip('.').lower()
+    b = blocking_cfg(st)
+    parts = name.split('.')
+    cands = ['.'.join(parts[i:]) for i in range(len(parts) - 1)] if b['subdomains'] else [name]
+    if any(c in b['allow'] for c in cands):
+        return {'blocked': False, 'by': ['erlaubt (eigene Liste)']}
+    hits = []
+    if any(c in b['deny'] for c in cands):
+        hits.append('eigene Sperrliste')
+    for li in b['lists']:
+        if not li.get('enabled', True):
+            continue
+        path = _list_file(cfg, li['url'])
+        if not os.path.exists(path):
+            continue
+        got = parse_list(open(path, encoding='utf-8', errors='replace').read())
+        if any(c in got for c in cands):
+            hits.append(li.get('name') or li['url'])
+    return {'blocked': bool(hits) and b['enabled'], 'by': hits}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = f'leitstand-dns/{VERSION}'
     protocol_version = 'HTTP/1.1'
@@ -1042,6 +1440,20 @@ class Handler(BaseHTTPRequestHandler):
         if method == 'GET' and path == '/api/stats':
             raw = bind_stats(st)
             return self._send(200, raw if query.get('raw') == '1' else stats_summary(raw))
+        if method == 'GET' and path == '/api/querylog':
+            return self._send(200, read_querylog(cfg, query.get('cursor', ''), query.get('limit', 20000)))
+        if method == 'GET' and path == '/api/blocking':
+            return self._send(200, blocking_status(cfg, st))
+        if method == 'PUT' and path == '/api/blocking':
+            return self._send(200, update_blocking(cfg, self._json()))
+        if method == 'POST' and path == '/api/blocking/update':
+            if BL_STATE['running']:
+                raise AgentError('Listen werden gerade geladen', 409)
+            threading.Thread(target=lambda: _safe(lambda: build_rpz(cfg, settings(), download=True)), daemon=True).start()
+            return self._send(202, blocking_status(cfg, st))
+        if method == 'GET' and path == '/api/blocking/check':
+            import urllib.parse
+            return self._send(200, blocked_by(cfg, st, urllib.parse.unquote(query.get('name', ''))))
         if method == 'GET' and path == '/api/check':
             code, out = checkconf(cfg, zones=True)
             return self._send(200, {'ok': code == 0, 'output': out})
@@ -1097,7 +1509,10 @@ def upgrade(cfg):
 
 def serve():
     cfg = agent_cfg()
+    ensure_log_dir(cfg)
+    _load_bl_state()
     upgrade(cfg)
+    threading.Thread(target=blocking_loop, daemon=True).start()
     srv = ThreadingHTTPServer((cfg['listen'], int(cfg['port'])), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2

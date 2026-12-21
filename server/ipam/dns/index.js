@@ -14,6 +14,7 @@ import { parseAddr, fmt, keyOf } from '../../../public/ipcore.js';
 import * as D from '../../../public/ipam/dnsname.js';
 import { call, rawRequest, cmpVersion, normFp, fpText } from './agent.js';
 import { parseZone, zoneFromFilename } from './zonefile.js';
+import { createDnsQueries } from './queries.js';
 import { T, raw } from '../i18n.js';
 
 export const DNS_SCHEMA = `
@@ -146,6 +147,13 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   }
   const list = () => db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, name").all().map(publicServer);
 
+  // Abfragen und Filter (Blocklisten) – gelten für alle eigenen DNS-Server
+  const queries = createDnsQueries({
+    db, dataDir, agent, fail, logger, onChange: () => onChange(),
+    servers: () => db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, id").all(),
+    stateOf, setState: (id, patch) => setState(id, patch), note: (a, d) => note(a, d)
+  });
+
   // Erstverbindung prüfen: Fingerabdruck zeigen, Token testen, Rolle und Name lesen
   async function test(body, current = null) {
     const url = String(body.url || current?.url || '').trim().replace(/\/+$/, '');
@@ -277,6 +285,14 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       (({ running, zones, forwarders, primary, secondaries }) => [running, (zones || []).map(z => `${z.name}:${z.serial}`), forwarders, primary, secondaries])(stateOf(rowOf(id)).status || {})]);
     const before = sig();
     setState(row.id, { status, settings, hostname: status.hostname, agent: status.agent, statusAt: nowIso(), error: '' });
+    // Filter/Abfrage-Log wie im Leitstand eingestellt? (neuer Server, Agent gerade aktualisiert) – sonst angleichen
+    if (status.blocking) {
+      const fc = queries.config();
+      if (!!status.query_log !== fc.query_log || !!status.blocking.enabled !== !!fc.blocking.enabled) {
+        agent(row, 'PUT', '/api/blocking', { ...fc.blocking, query_log: fc.query_log }, { timeout: 120000 })
+          .catch(err => logger.warn?.('DNS-Filter angleichen:', err.message));
+      }
+    }
     if (status.role !== row.role) db.prepare('UPDATE dns_servers SET role = ? WHERE id = ?').run(status.role, row.id);
     if (status.role === 'secondary' && !row.primary_id) {
       const pid = pairOf(status);
@@ -1618,7 +1634,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   return {
     list, dump, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
     createZone, createZones, updateZone, zoneUsage, removeZone, createRecord, updateRecord, removeRecords,
-    planView, diff, push, pushAddresses, ignore, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
+    planView, diff, push, pushAddresses, ignore, queries, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
     updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats,
     serverOf: id => rowOf(id), zoneOf: id => zoneRow(id), recordOf: id => recRow(id)
   };

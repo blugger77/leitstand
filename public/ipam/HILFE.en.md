@@ -12,7 +12,7 @@ The views:
 | --- | --- |
 | **IPAM** | Tree of all networks on the left, details and tables on the right – most work happens here |
 | **DHCP** | Scopes, pools, reservations, utilisation and comparison with Kea |
-| **DNS** | Your own BIND servers (ns1/ns2): setup, zones, records, check, reconciliation, statistics, backup |
+| **DNS** | Your own BIND servers (ns1/ns2): setup, zones, records, check, reconciliation, queries, filter (block lists), statistics, backup |
 | **Locations** | Locations with address/contact; they bundle VLAN group, ASN and AD site |
 | **VLANs** | VLAN groups and VLAN IDs, with their usage in networks |
 | **ASNs** | Autonomous systems with upstreams, peerings and a graphical plan |
@@ -420,6 +420,13 @@ Two DNS servers of your own (BIND9, each in an LXC container on Proxmox), fully 
 - The **DNS name** column shows the state: ✓ in DNS like this, ○ (brown ring) not pushed yet – push in reconciliation, ✓ dimmed: in DNS, only the TTL differs, ! error (see check), – no zone or status “Free” (free addresses get no DNS record), ? not compared yet. If only one part is missing (e.g. the PTR), the hint says so. The column header shows the legend too. You can also push right here: **↑** in the row (appears on hover) or **Push DNS** for selected addresses – this writes A/AAAA, PTR and additional names of these addresses. If an address no longer gets a record (status “Free”, host name removed) but one is still in DNS, the column shows **! still in DNS** – **✕** removes it (also via “Push DNS” for selected ones). **Push on demand or automatically** is set in reconciliation for all zones; per zone (open the zone) you can deviate: “like server”, “on demand” or “automatic”. **+N** next to the name: that many other names point to this address – additional names (CNAME), free records (CNAME to the name or A/AAAA with the IP) and records that exist only on the server; the hint lists them. After “Check”, a note like `→ 192.168.5.2` shows when the name resolves to another IP via the chosen DNS server (e.g. because of a wildcard record).
 - **Name resolution** (settings or DNS › Overview): which DNS server “Check” and “Scan network” use – container DNS, own ns1/ns2 or entered IPs (also `IP:port`).
 - Every address with a hostname gets an **A/AAAA** record and – if the reverse zone exists – a **PTR**. The **DNS name** column in the address table shows the name as it is in DNS; the **DNS domain** column in the network table (can be shown) the domain per network.
+
+### Queries and filter (like Pi-hole)
+
+- **DNS › Filter:** block lists (ads, trackers, malicious sites) directly in ns1/ns2 – no Pi-hole needed. Suggested lists (StevenBlack, HaGeZi, OISD) or your own addresses (hosts format, plain domain lists or Adblock `||name^`). Blocked names answer “does not exist” (NXDOMAIN, recommended) or 0.0.0.0. Plus an **own block list**, **always allowed** (applies before all lists) and **clients without filter** (IPs/networks). Each server loads the lists itself (daily or as set; needs internet access from the container). “Why blocked?” shows which list blocks a name. Technically: BIND Response Policy Zones (RPZ).
+- **DNS › Query log:** which device asked for which name and when, and what was blocked – history, top clients (with names from IPAM), top and blocked names, latest queries with filters; allow or block a name with one click. First turn on “Record queries” under Filter (personal data – retention 1–90 days, default 7).
+- **Requirement:** devices use ns1/ns2 as DNS server (e.g. via DHCP option “DNS server”), and ns1/ns2 may resolve for their networks (Server › Settings › “Recursion allowed for”). Large lists need memory: give the container 1 GB for 300,000+ names.
+- **Fallback IP for unknown names** (e.g. everything under my.home that does not exist, to the reverse proxy): add a free record `*` type A with the IP in the zone.
 
 ### Zones and free records
 

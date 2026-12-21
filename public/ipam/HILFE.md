@@ -12,7 +12,7 @@ Die Ansichten:
 | --- | --- |
 | **IPAM** | Baum aller Netze links, Details und Tabellen rechts – hier passiert das meiste |
 | **DHCP** | Scopes, Pools, Reservierungen, Auslastung und Abgleich mit Kea |
-| **DNS** | Eigene BIND-Server (ns1/ns2): Einrichtung, Zonen, Einträge, Prüfung, Abgleich, Statistik, Sicherung |
+| **DNS** | Eigene BIND-Server (ns1/ns2): Einrichtung, Zonen, Einträge, Prüfung, Abgleich, Abfragen, Filter (Blocklisten), Statistik, Sicherung |
 | **Standorte** | Standorte mit Adresse/Kontakt; bündeln VLAN-Gruppe, ASN und AD-Site |
 | **VLANs** | VLAN-Gruppen und VLAN-IDs, mit Verwendung in den Netzen |
 | **ASNs** | Autonome Systeme mit Upstreams, Peerings und grafischem Plan |
@@ -425,6 +425,13 @@ Zwei eigene DNS-Server (BIND9 in je einem LXC-Container auf Proxmox), die der Ne
 - Spalte **DNS-Name** zeigt den Zustand: ✓ steht so im DNS, ○ (brauner Ring) noch nicht übertragen – übertragen im Abgleich, ✓ gedämpft: steht im DNS, nur die TTL weicht ab, ! Fehler (siehe Prüfung), – keine Zone oder Status „Frei“ (freie Adressen bekommen keinen DNS-Eintrag), ? noch nicht verglichen. Fehlt nur ein Teil (z. B. der PTR), steht das im Hinweis. Die Legende zeigt auch der Spaltenkopf. Übertragen geht auch direkt hier: **↑** in der Zeile (erscheint beim Darüberfahren) oder **DNS übertragen** bei markierten Adressen – das schreibt A/AAAA, PTR und weitere Namen dieser Adressen. Bekommt eine Adresse keinen Eintrag mehr (Status „Frei“, Hostname gelöscht), steht aber noch einer im DNS, zeigt die Spalte **! noch im DNS** – **✕** entfernt ihn (auch über „DNS übertragen“ bei markierten). **Übertragen bei Bedarf oder automatisch** stellst du im Abgleich für alle Zonen ein; je Zone (Zone öffnen) kannst du davon abweichen: „wie Server“, „bei Bedarf“ oder „automatisch“. **+N** neben dem Namen: so viele weitere Namen zeigen auf diese Adresse – weitere Namen (CNAME), freie Einträge (CNAME auf den Namen oder A/AAAA mit der IP) und Einträge, die nur auf dem Server stehen; die Liste steht im Hinweis. Nach „Prüfen“ zeigt ein Hinweis wie `→ 192.168.5.2`, wenn der Name über den gewählten DNS-Server auf eine andere IP auflöst (z. B. durch einen Wildcard-Eintrag).
 - **Namensauflösung** (Einstellungen oder DNS › Übersicht): gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ auflösen – Container-DNS, eigene ns1/ns2 oder eingetragene IPs (auch `IP:Port`).
 - Aus jeder Adresse mit Hostname entsteht ein **A/AAAA**-Eintrag und – wenn es die Reverse-Zone gibt – ein **PTR**. Spalte **DNS-Name** in der Adress-Tabelle zeigt den Namen, wie er im DNS steht; Spalte **DNS-Domain** in der Netz-Tabelle (einblendbar) die Domain je Netz.
+
+### Abfragen und Filter (wie Pi-hole)
+
+- **DNS › Filter:** Blocklisten (Werbung, Tracker, Schadseiten) direkt in ns1/ns2 – du brauchst kein Pi-hole mehr. Vorgeschlagene Listen (StevenBlack, HaGeZi, OISD) oder eigene Adressen (hosts-Format, reine Domainlisten oder Adblock `||name^`). Gesperrte Namen antworten mit „gibt es nicht“ (NXDOMAIN, empfohlen) oder 0.0.0.0. Dazu **eigene Sperrliste**, **immer erlaubt** (gilt vor allen Listen) und **Clients ohne Filter** (IPs/Netze). Jeder Server lädt die Listen selbst (täglich oder wie eingestellt; braucht Internet-Zugang aus dem Container). „Warum gesperrt?“ zeigt, welche Liste einen Namen sperrt. Technisch: BIND Response Policy Zones (RPZ).
+- **DNS › Abfrage-Log:** welches Gerät wann welchen Namen gefragt hat und was geblockt wurde – Verlauf, häufigste Clients (mit Namen aus dem IPAM), häufigste und geblockte Namen, letzte Abfragen mit Filtern; per Klick einen Namen erlauben oder sperren. Erst unter Filter „Abfragen aufzeichnen“ einschalten (persönliche Daten – Aufbewahrung 1–90 Tage, Standard 7).
+- **Voraussetzung:** Die Geräte benutzen ns1/ns2 als DNS-Server (z. B. per DHCP-Option „DNS-Server“), und ns1/ns2 dürfen für ihre Netze auflösen (Server › Einstellungen › „Rekursion erlaubt für“). Große Listen brauchen Arbeitsspeicher: für 300.000+ Namen dem Container 1 GB geben.
+- **Ausweich-IP für unbekannte Namen** (z. B. alles unter my.home, was es nicht gibt, zum Reverse-Proxy): in der Zone einen freien Eintrag `*` Typ A mit der IP anlegen.
 
 ### Zonen und freie Einträge
 

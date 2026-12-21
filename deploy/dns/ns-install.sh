@@ -9,7 +9,7 @@
 #
 # Optionen (alle optional, sonst Abfrage):
 #   --ctid 153 --hostname ns1 --ip 192.168.5.53/24 --gw 192.168.5.1 --bridge vmbr0 --vlan 5
-#   --storage local-lvm --tpl-storage local --disk 4 --cores 1 --memory 512 --debian 13
+#   --storage local-lvm --tpl-storage local --disk 4 --cores 1 --memory 1024 --debian 13
 #   --forwarders 192.168.11.91 --allowed-clients 192.168.21.5 --agent-port 9053
 #   --secondaries 192.168.5.54 (Primary)   --primary-ip 192.168.5.53 (Secondary)
 #   --xfer-from 101   Secondary: Schlüssel ns-xfer aus dem Primary-Container auf diesem Host holen
@@ -95,7 +95,7 @@ ask STORAGE "Storage für den Container" "local-lvm"
 ask TPL_STORAGE "Storage für Vorlagen" "local"
 ask DISK "Plattengröße in GB" "4"
 ask CORES "CPU-Kerne" "1"
-ask MEMORY "Arbeitsspeicher in MB" "512"
+ask MEMORY "Arbeitsspeicher in MB" "1024"
 ask DEBIAN "Debian-Version (13 empfohlen, 12 möglich)" "13"
 ask NAMESERVER "DNS-Server für den Container selbst (Paketinstallation)" "$GW"
 ask FORWARDERS "Weiterleitung für Internet-Namen (Forwarder, leer = Root-Server)" "192.168.11.91"

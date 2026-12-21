@@ -391,6 +391,14 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/dns/servers/:id/suggest', read(req => { dnsRead(req); return dns.suggest(req.params.id); }));
   router.get('/dns/servers/:id/diff', slow(req => { dnsRead(req); return dns.diff(req.params.id, req.query.zone || null); }));
   router.post('/dns/servers/:id/push', slow(req => { dnsWrite(req); return dns.push(req.params.id, body(req).keys); }));
+  // Abfragen und Filter (Blocklisten)
+  router.get('/dns/queries', read(req => { dnsRead(req); return dns.queries.list(req.query); }));
+  router.get('/dns/queries/stats', read(req => { dnsRead(req); return dns.queries.stats(req.query); }));
+  router.get('/dns/filter', slow(req => { dnsRead(req); return dns.queries.status(); }));
+  router.put('/dns/filter', slow(req => { dnsWrite(req); return dns.queries.putConfig(body(req)); }));
+  router.post('/dns/filter/update', slow(req => { dnsWrite(req); return dns.queries.updateLists(); }));
+  router.post('/dns/filter/quick', slow(req => { dnsWrite(req); return dns.queries.quick(body(req).name, body(req).action); }));
+  router.get('/dns/filter/why', slow(req => { dnsRead(req); return dns.queries.why(req.query.name); }));
   router.post('/dns/push-addresses', slow(req => { dnsWrite(req); return dns.pushAddresses(body(req).ids); }));
   router.post('/dns/servers/:id/ignore', read(req => { dnsWrite(req); return dns.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
   router.post('/dns/servers/:id/pull', slow(req => { dnsWrite(req); return dns.pull(req.params.id, body(req).keys, inJournal(req, null)); }));

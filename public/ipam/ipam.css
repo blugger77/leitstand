@@ -1513,3 +1513,20 @@ input.dns-num { width: 80px; flex: none; }
 tr:hover .dns-push-one, .dns-push-one:focus-visible { opacity: 1; }
 .dns-push-one:hover { color: var(--text); border-color: var(--accent); }
 .dns-st-mark.stale { color: #c48f86; }
+/* DNS: Abfragen und Filter */
+.dns-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 10px 0 14px; }
+@media (max-width: 1100px) { .dns-three { grid-template-columns: 1fr; } }
+.dns-top .dns-bars { margin-top: 6px; }
+.dns-top-row { grid-template-columns: minmax(0, 1.3fr) minmax(60px, 1fr) auto auto; cursor: pointer; border-radius: 6px; padding: 2px 4px; }
+.dns-top-row:hover { background: rgba(255, 255, 255, 0.04); }
+.dns-top-k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
+.dns-srv-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 10px 0; }
+.dns-filter textarea { width: 100%; min-height: 110px; resize: vertical; font-size: 12px; }
+.dns-num { width: 110px; }
+.dns-add-list { flex-wrap: wrap; }
+.dns-add-list select { width: auto; max-width: 340px; }
+.dns-add-list input { flex: 1 1 260px; }
+.danger-text { color: #dcaaa2; }
+.dns-top-row .link-btn, .dns-queries tbody .link-btn { opacity: 0; transition: opacity 0.15s; }
+.dns-top-row:hover .link-btn, .dns-queries tbody tr:hover .link-btn { opacity: 1; }

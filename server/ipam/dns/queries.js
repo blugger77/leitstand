@@ -1,0 +1,211 @@
+// DNS-Abfragen (wer hat was gefragt, was wurde geblockt) und Filter (Blocklisten) – ähnlich Pi-hole.
+// Die Agents schreiben das BIND-Abfrage-Log; der Leitstand holt es regelmäßig ab und wertet es aus.
+// Eigene Datenbank (dns-queries.db), damit das Netzplan-Backup klein bleibt.
+import { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
+import { T, raw } from '../i18n.js';
+
+export const BLOCKLIST_PRESETS = [
+  { name: 'StevenBlack Unified (Werbung, Malware)', url: 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts' },
+  { name: 'HaGeZi Multi NORMAL', url: 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/multi.txt' },
+  { name: 'HaGeZi Pro', url: 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/pro.txt' },
+  { name: 'OISD small', url: 'https://small.oisd.nl/domainswild2' },
+  { name: 'OISD big', url: 'https://big.oisd.nl/domainswild2' },
+  { name: 'HaGeZi Threat Intelligence (Malware, Phishing)', url: 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/domains/tif.txt' }
+];
+
+const BLOCKING_DEFAULTS = {
+  enabled: false, mode: 'nxdomain', subdomains: true, lists: [], deny: [], allow: [], bypass: [], update_hours: 24
+};
+
+export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setState, fail, note, logger = console, onChange = () => {} }) {
+  const qdb = new DatabaseSync(path.join(dataDir, 'dns-queries.db'));
+  qdb.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS queries (
+      id        INTEGER PRIMARY KEY AUTOINCREMENT,
+      at        TEXT NOT NULL,
+      server_id INTEGER NOT NULL,
+      client    TEXT NOT NULL,
+      name      TEXT NOT NULL,
+      qtype     TEXT NOT NULL DEFAULT '',
+      blocked   INTEGER NOT NULL DEFAULT 0,
+      via       TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS q_at ON queries (at);
+    CREATE INDEX IF NOT EXISTS q_client ON queries (client, at);
+    CREATE INDEX IF NOT EXISTS q_name ON queries (name, at);
+  `);
+  const getSetting = (k, d) => { const r = db.prepare('SELECT value FROM ipam_settings WHERE key = ?').get(k); return r ? JSON.parse(r.value) : d; };
+  const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO ipam_settings (key, value) VALUES (?, ?)').run(k, JSON.stringify(v));
+
+  // ---------- Einstellungen (gelten für alle eigenen DNS-Server) ----------
+
+  const config = () => {
+    const c = getSetting('dns_filter', {});
+    return {
+      query_log: !!c.query_log,
+      retention_days: Math.min(90, Math.max(1, Number(c.retention_days) || 7)),
+      blocking: { ...BLOCKING_DEFAULTS, ...(c.blocking || {}) }
+    };
+  };
+
+  async function eachServer(fn) {
+    const out = [];
+    for (const row of servers()) {
+      try { out.push({ id: row.id, name: row.name, role: row.role, ok: true, ...(await fn(row)) }); } catch (err) {
+        out.push({ id: row.id, name: row.name, role: row.role, ok: false, error: T(err.message), old: err.status === 404 });
+      }
+    }
+    return out;
+  }
+
+  async function putConfig(body) {
+    const cur = config();
+    const next = {
+      query_log: 'query_log' in body ? !!body.query_log : cur.query_log,
+      retention_days: 'retention_days' in body ? Number(body.retention_days) : cur.retention_days,
+      blocking: { ...cur.blocking, ...(body.blocking || {}) }
+    };
+    if (!(next.retention_days >= 1 && next.retention_days <= 90)) fail(T('Aufbewahrung 1 bis 90 Tage'));
+    if (!servers().length) fail(T('Noch kein eigener DNS-Server verbunden'));
+    // erst an alle Server – lehnt einer ab (z. B. ungültige Liste), bleibt die Einstellung wie sie war
+    const res = await eachServer(async row => ({ status: await agent(row, 'PUT', '/api/blocking', { ...next.blocking, query_log: next.query_log }, { timeout: 120000 }) }));
+    const bad = res.filter(r => !r.ok);
+    if (bad.length === res.length) fail(T('Nicht übernommen: {0}', raw(bad.map(b => `${b.name}: ${b.old ? T('Agent zu alt – bitte aktualisieren') : b.error}`).join('; '))));
+    // was der Agent bereinigt hat (Namen klein, Netze normalisiert …) übernehmen
+    const clean = res.find(r => r.ok)?.status?.config;
+    if (clean) next.blocking = { ...next.blocking, ...clean };
+    setSetting('dns_filter', next);
+    note('DNS-Filter geändert', `${next.blocking.enabled ? 'Filter an' : 'Filter aus'}, ${next.blocking.lists.filter(l => l.enabled !== false).length} Listen, Abfrage-Log ${next.query_log ? 'an' : 'aus'}`);
+    onChange();
+    return { config: next, servers: res };
+  }
+
+  async function status() {
+    const c = config();
+    const res = await eachServer(async row => ({ status: await agent(row, 'GET', '/api/blocking', undefined, { timeout: 15000 }) }));
+    return { config: c, presets: BLOCKLIST_PRESETS, servers: res };
+  }
+  async function updateLists() {
+    const res = await eachServer(async row => ({ status: await agent(row, 'POST', '/api/blocking/update', {}, { timeout: 30000 }) }));
+    note('DNS-Filter: Listen neu laden', res.map(r => `${r.name}: ${r.ok ? 'gestartet' : r.error}`).join(', '));
+    return { servers: res };
+  }
+  async function why(name) {
+    const row = servers().find(r => r.role === 'primary') || servers()[0];
+    if (!row) fail(T('Noch kein eigener DNS-Server verbunden'));
+    return agent(row, 'GET', `/api/blocking/check?name=${encodeURIComponent(String(name || ''))}`, undefined, { timeout: 60000 });
+  }
+  // Schnell: Name erlauben oder sperren (aus der Abfrageliste)
+  async function quick(name, action) {
+    const n = String(name || '').trim().replace(/\.$/, '').toLowerCase();
+    if (!n) fail(T('Kein Name angegeben'));
+    const b = { ...config().blocking };
+    const del = (list, x) => list.filter(y => y !== x);
+    if (action === 'allow') { b.allow = [...new Set([...b.allow, n])]; b.deny = del(b.deny, n); }
+    else if (action === 'deny') { b.deny = [...new Set([...b.deny, n])]; b.allow = del(b.allow, n); }
+    else if (action === 'reset') { b.allow = del(b.allow, n); b.deny = del(b.deny, n); }
+    else fail(T('Unbekannte Aktion'));
+    return putConfig({ blocking: b });
+  }
+
+  // ---------- Abholen ----------
+
+  const ins = qdb.prepare('INSERT INTO queries (at, server_id, client, name, qtype, blocked, via) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const markBlocked = qdb.prepare(`UPDATE queries SET blocked = 1, via = ? WHERE id = (
+    SELECT id FROM queries WHERE server_id = ? AND client = ? AND name = ? AND at >= ? AND at <= ? AND blocked = 0 ORDER BY id DESC LIMIT 1)`);
+  let collecting = false;
+  async function collect() {
+    if (collecting) return;
+    collecting = true;
+    try {
+      // eigene Abfragen der DNS-Server (Seriennummern, Zonentransfers) sind keine Client-Anfragen
+      const own = new Set(['127.0.0.1', '::1', ...servers().map(r => { try { return new URL(r.url).hostname.replace(/^\[|\]$/g, ''); } catch { return ''; } })]);
+      const internal = e => e.q === 'AXFR' || e.q === 'IXFR' || (e.q === 'SOA' && own.has(e.c));
+      for (const row of servers()) {
+        const st = stateOf(row);
+        if (!st.status?.query_log && !st.status?.blocking?.enabled) continue;
+        let cursor = st.qcursor || '';
+        for (let round = 0; round < 10; round++) {
+          let r;
+          try { r = await agent(row, 'GET', `/api/querylog?cursor=${encodeURIComponent(cursor)}&limit=20000`, undefined, { timeout: 60000 }); } catch { break; }
+          qdb.exec('BEGIN');
+          try {
+            for (const e of r.entries || []) {
+              if (internal(e)) continue;
+              if (e.b) {
+                const t = Date.parse(e.t);
+                const lo = new Date(t - 5000).toISOString();
+                const hi = new Date(t + 2000).toISOString();
+                if (!markBlocked.run(e.via || '', row.id, e.c, e.n, lo, hi).changes) ins.run(e.t, row.id, e.c, e.n, e.q || '', 1, e.via || '');
+              } else ins.run(e.t, row.id, e.c, e.n, e.q || '', 0, '');
+            }
+            qdb.exec('COMMIT');
+          } catch (err) { qdb.exec('ROLLBACK'); throw err; }
+          cursor = r.cursor;
+          setState(row.id, { qcursor: cursor, qAt: new Date().toISOString() });
+          if (!r.more) break;
+        }
+      }
+    } catch (err) { logger.warn?.('DNS-Abfragen:', err.message); } finally { collecting = false; }
+  }
+  function trim() {
+    const cut = new Date(Date.now() - config().retention_days * 86400000).toISOString();
+    try { qdb.prepare('DELETE FROM queries WHERE at < ?').run(cut); } catch (err) { logger.warn?.('DNS-Abfragen:', err.message); }
+  }
+  setInterval(() => { collect(); }, 15000).unref?.();
+  setInterval(trim, 3600000).unref?.();
+  setTimeout(trim, 20000).unref?.();
+
+  // ---------- Auswerten ----------
+
+  // IP → Hostname aus dem Netzplan (für „wer“)
+  function clientNames() {
+    const m = new Map();
+    for (const a of db.prepare("SELECT address, hostname FROM addresses WHERE hostname != ''").all()) if (!m.has(a.address)) m.set(a.address, a.hostname);
+    return m;
+  }
+  function where(q) {
+    const w = [];
+    const args = [];
+    const hours = Math.min(24 * 90, Math.max(1, Number(q.hours) || 24));
+    w.push('at >= ?'); args.push(new Date(Date.now() - hours * 3600000).toISOString());
+    if (q.client) { w.push('client = ?'); args.push(String(q.client)); }
+    if (q.name) { w.push('name LIKE ?'); args.push(`%${String(q.name).toLowerCase()}%`); }
+    if (q.blocked === '1' || q.blocked === '0') { w.push('blocked = ?'); args.push(Number(q.blocked)); }
+    if (q.qtype) { w.push('qtype = ?'); args.push(String(q.qtype)); }
+    if (q.server) { w.push('server_id = ?'); args.push(Number(q.server)); }
+    return { sql: `WHERE ${w.join(' AND ')}`, args, hours };
+  }
+  function list(q = {}) {
+    const { sql, args } = where(q);
+    const limit = Math.min(5000, Math.max(1, Number(q.limit) || 500));
+    const names = clientNames();
+    const srv = new Map(servers().map(r => [r.id, r.name]));
+    return qdb.prepare(`SELECT * FROM queries ${sql} ORDER BY at DESC, id DESC LIMIT ?`).all(...args, limit)
+      .map(r => ({ ...r, host: names.get(r.client) || '', server: srv.get(r.server_id) || '' }));
+  }
+  function stats(q = {}) {
+    const { sql, args, hours } = where(q);
+    const one = (s, ...a) => qdb.prepare(s).get(...a);
+    const tot = one(`SELECT COUNT(*) AS n, SUM(blocked) AS b, COUNT(DISTINCT client) AS c, COUNT(DISTINCT name) AS d FROM queries ${sql}`, ...args);
+    const names = clientNames();
+    const top = (col, extra = '', n = 15) => qdb.prepare(`SELECT ${col} AS k, COUNT(*) AS n, SUM(blocked) AS b FROM queries ${sql}${extra} GROUP BY ${col} ORDER BY n DESC LIMIT ${n}`).all(...args);
+    const bucket = hours <= 24 ? 900000 : hours <= 72 ? 3600000 : hours <= 24 * 7 ? 3 * 3600000 : 86400000;
+    const series = qdb.prepare(`SELECT CAST(strftime('%s', at) AS INTEGER) * 1000 / ${bucket} AS k, COUNT(*) AS n, SUM(blocked) AS b FROM queries ${sql} GROUP BY k ORDER BY k`).all(...args)
+      .map(r => ({ t: new Date(r.k * bucket).toISOString(), n: r.n, b: r.b || 0 }));
+    const types = top('qtype', '', 10);
+    return {
+      hours, bucketMs: bucket,
+      totals: { queries: tot.n || 0, blocked: tot.b || 0, clients: tot.c || 0, domains: tot.d || 0 },
+      clients: top('client').map(r => ({ ...r, host: names.get(r.k) || '' })),
+      domains: top('name'),
+      blockedDomains: top('name', ' AND blocked = 1'),
+      types, series,
+      since: one('SELECT MIN(at) AS at FROM queries')?.at || null
+    };
+  }
+
+  return { config, putConfig, status, updateLists, why, quick, collect, list, stats, presets: BLOCKLIST_PRESETS };
+}

@@ -183,6 +183,14 @@ Die DNS-Server laufen unabhängig vom Leitstand weiter. Neu verbinden:
 2. Im Leitstand **DNS › Einrichtung** ns1 und ns2 verbinden.
 3. Die Zonen erscheinen automatisch. Freie Einträge (MX, TXT …) stehen auf dem Server und lassen sich im Abgleich unter „Nur auf dem Server“ wieder in den Plan übernehmen.
 
+## Filter und Abfrage-Protokoll (ab Agent 1.3)
+
+- Einstellen im Leitstand unter **DNS › Filter** – gilt für alle eigenen DNS-Server.
+- Jeder Server lädt die Blocklisten selbst: der Container braucht **Internet-Zugang** (HTTPS) zu den Listen-Adressen. Gespeichert unter `/var/lib/leitstand-dns/blocklists/`, die Sperrzonen unter `/var/lib/bind/leitstand/*.rpz.leitstand.db`.
+- **Arbeitsspeicher:** große Listen (300.000+ Namen) brauchen mehr – `pct set 101 --memory 1024` (und 102).
+- Das Abfrage-Protokoll schreibt BIND nach `/var/log/named/leitstand-queries.log` (3 × 20 MB, rotiert); der Leitstand holt es alle 15 Sekunden ab.
+- Prüfen im Container: `dig @127.0.0.1 doubleclick.net` → `NXDOMAIN` mit `rpz.leitstand` im Abschnitt AUTHORITY heißt: gefiltert. `rndc status` zeigt „query logging is ON“.
+
 ## Server umziehen oder entfernen
 
 - **Auf einen anderen Proxmox-Host:** `pct migrate 102 proxmox2` (Cluster) – IP, Token und Zertifikat bleiben gleich.

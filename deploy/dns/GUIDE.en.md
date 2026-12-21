@@ -183,6 +183,14 @@ The DNS servers keep running independently of Leitstand. Reconnect:
 2. In Leitstand **DNS › Setup** connect ns1 and ns2.
 3. The zones appear automatically. Free records (MX, TXT …) are on the server and can be taken back into the plan in reconciliation under “Only on the server”.
 
+## Filter and query log (agent 1.3 and later)
+
+- Configure in Leitstand under **DNS › Filter** – applies to all own DNS servers.
+- Each server loads the block lists itself: the container needs **internet access** (HTTPS) to the list addresses. Stored under `/var/lib/leitstand-dns/blocklists/`, the block zones under `/var/lib/bind/leitstand/*.rpz.leitstand.db`.
+- **Memory:** large lists (300,000+ names) need more – `pct set 101 --memory 1024` (and 102).
+- BIND writes the query log to `/var/log/named/leitstand-queries.log` (3 × 20 MB, rotated); Leitstand fetches it every 15 seconds.
+- Check in the container: `dig @127.0.0.1 doubleclick.net` → `NXDOMAIN` with `rpz.leitstand` in the AUTHORITY section means filtered. `rndc status` shows “query logging is ON”.
+
 ## Move or remove a server
 
 - **To another Proxmox host:** `pct migrate 102 proxmox2` (cluster) – IP, token and certificate stay the same.
