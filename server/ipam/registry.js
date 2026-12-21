@@ -627,6 +627,38 @@ export function createRegistry(db, store) {
     return { cleared: used };
   }
 
+  // Mehrere Felder auf einmal: set = { tenant_id?, target?, inherit?, visible? } – alles oder nichts
+  function bulkFields(ids, set = {}) {
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine Felder ausgewählt'));
+    const list = ids.map(requireField);
+    const body = Object.fromEntries(['tenant_id', 'target', 'inherit', 'visible'].filter(k => k in set).map(k => [k, set[k]]));
+    if (!Object.keys(body).length) fail(T('Nichts zu ändern'));
+    transaction(db, () => { for (const f of list) updateFieldQuiet(f, body); });
+    log('Eigene Felder geändert', `${list.length}: ${list.slice(0, 5).map(f => f.name).join(', ')}${list.length > 5 ? ' …' : ''}`);
+    return { updated: list.length };
+  }
+  function updateFieldQuiet(f, body) {
+    const a = fieldAttrs(body, f);
+    db.prepare('UPDATE custom_fields SET target = ?, inherit = ?, visible = ? WHERE id = ?').run(a.target, a.inherit, a.visible, f.id);
+    if ('tenant_id' in body) tenancy.setTenant('custom_fields', f, a.tenant_id);
+  }
+  // Mehrere Felder löschen; cleanup: befüllte Felder samt Werten (sonst nur unbenutzte)
+  function bulkRemoveFields(ids, cleanup = false) {
+    if (!Array.isArray(ids) || !ids.length) fail(T('Keine Felder ausgewählt'));
+    const list = ids.map(requireField);
+    let cleared = 0;
+    const usedOnes = list.filter(f => { const u = fieldUsage(f); return u.nets + u.addresses > 0; });
+    if (usedOnes.length && !cleanup) fail(T('{0} der Felder sind noch befüllt – nur mit Bereinigung löschen', usedOnes.length));
+    transaction(db, () => {
+      for (const f of list) {
+        cleared += clearValues(f);
+        db.prepare('DELETE FROM custom_fields WHERE id = ?').run(f.id);
+      }
+    });
+    log('Eigene Felder gelöscht', `${list.length}: ${list.slice(0, 5).map(f => f.name).join(', ')}${list.length > 5 ? ' …' : ''}${cleared ? ` (${cleared} Werte bereinigt)` : ''}`);
+    return { deleted: list.length, cleared };
+  }
+
   // ---------- Mandanten ----------
 
   const requireTenant = id => db.prepare('SELECT * FROM tenants WHERE id = ?').get(Number(id)) || fail(T('Mandant nicht gefunden'));
@@ -889,7 +921,7 @@ export function createRegistry(db, store) {
     createSite, updateSite, updateSites, removeSites,
     createLocation, updateLocation, updateLocations, removeLocations,
     createVrf, updateVrf, updateVrfs, removeVrfs,
-    createField, updateField, removeField, clearField,
+    createField, updateField, bulkFields, bulkRemoveFields, removeField, clearField,
     createTenant, updateTenant, removeTenant, assignTenants,
     createZone, updateZone, updateZones, removeZones,
     setLinks

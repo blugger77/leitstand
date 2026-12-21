@@ -1307,8 +1307,12 @@ export function createRegistryUI(ctx) {
 
   // Attribut-Verwaltung: eigene Felder mit Verwendung. Ein befülltes Feld lässt sich nur zusammen mit einer
   // Bereinigung aller Werte löschen.
+  // Mehrfachauswahl in der Attribut-Liste (bleibt über Neuzeichnen erhalten)
+  const fieldPick = new Set();
   function renderFields(container) {
     const list = vis(model().customFields);
+    for (const id of [...fieldPick]) if (!list.some(f => f.id === id)) fieldPick.delete(id);
+    const repaint = () => renderFields(container);
     const hasTenants = model().tenants.length > 0;
     const used = f => (f.usage?.nets || 0) + (f.usage?.addresses || 0);
     const clearDialog = f => modal(t('Werte von „{0}“ bereinigen', f.name),
@@ -1336,9 +1340,43 @@ export function createRegistryUI(ctx) {
       setTimeout(() => confirmIn.focus(), 50);
       return m;
     };
+    // Sammelaktionen für markierte Felder
+    const chosen = list.filter(f => fieldPick.has(f.id));
+    const bulkSet = (set, msg) => act(() => api('POST', `${API}/fields/bulk`, { ids: chosen.map(f => f.id), set }), msg);
+    const bulkBar = () => {
+      if (!chosen.length) return null;
+      const nUsed = chosen.filter(f => used(f)).length;
+      const pick = (opts, label, apply) => {
+        const sel = selectEl([['', label], ...opts], '');
+        sel.addEventListener('change', () => { if (sel.value !== '') apply(sel.value); });
+        return sel;
+      };
+      return h('div', { class: 'bulk-bar fields-bulk' },
+        h('span', { class: 'bulk-count' }, t('{0} ausgewählt', chosen.length)),
+        hasTenants ? pick(tenantOptions().map(([v, l]) => [v === '' ? 'g' : v, l]), t('Mandant …'), v => bulkSet({ tenant_id: v === 'g' ? null : Number(v) }, t('Mandant geändert'))) : null,
+        pick(Object.entries(FIELD_TARGETS), t('Gilt für …'), v => bulkSet({ target: v }, t('Gespeichert'))),
+        pick([['1', t('sichtbar')], ['0', t('einblendbar')]], t('Spalte …'), v => bulkSet({ visible: v === '1' }, t('Gespeichert'))),
+        pick([['1', t('ja')], ['0', t('nein')]], t('Vererbt …'), v => bulkSet({ inherit: v === '1' }, t('Gespeichert'))),
+        h('span', { class: 'tb-space' }),
+        nUsed ? h('button', { class: 'btn small-btn', onclick: async () => {
+          if (!await confirmDialog({ message: t('Alle Werte der {0} markierten Felder entfernen? Die Felder bleiben. (Rückgängig möglich)', chosen.length), confirmText: t('Bereinigen') })) return;
+          act(async () => { let n = 0; for (const f of chosen.filter(x => used(x))) n += (await api('POST', `${API}/fields/${f.id}/clear`)).cleared || 0; return { cleared: n }; }, r => t('{0} Werte entfernt', r.cleared));
+        } }, t('Bereinigen …')) : null,
+        h('button', { class: 'btn small-btn danger', onclick: async () => {
+          const ok = await confirmDialog({ message: nUsed
+            ? t('{0} Felder löschen? {1} davon sind noch befüllt – ihre Werte werden dabei entfernt. (Rückgängig möglich)', chosen.length, nUsed)
+            : t('{0} Felder löschen? (Rückgängig möglich)', chosen.length), confirmText: t('Löschen') });
+          if (!ok) return;
+          act(() => api('POST', `${API}/fields/bulk-delete`, { ids: chosen.map(f => f.id), cleanup: true }), r => t('{0} Felder gelöscht{1}', r.deleted, r.cleared ? t(', {0} Werte bereinigt', r.cleared) : ''));
+        } }, t('Löschen …')),
+        h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { fieldPick.clear(); repaint(); } }, '✕'));
+    };
+    const allBox = h('input', { type: 'checkbox', checked: list.length > 0 && chosen.length === list.length, title: t('Alle markieren'),
+      onchange: e => { if (e.target.checked) list.forEach(f => fieldPick.add(f.id)); else fieldPick.clear(); repaint(); } });
     const rows = list.map(f => {
       const n = used(f);
-      return h('tr', { class: 'row' },
+      return h('tr', { class: `row${fieldPick.has(f.id) ? ' picked' : ''}` },
+        h('td', { class: 'pick-cell' }, h('input', { type: 'checkbox', checked: fieldPick.has(f.id), onchange: e => { if (e.target.checked) fieldPick.add(f.id); else fieldPick.delete(f.id); repaint(); } })),
         h('td', {}, h('b', {}, f.name)),
         h('td', { class: 'mono muted' }, f.key),
         h('td', {}, FIELD_TYPES[f.type]),
@@ -1364,9 +1402,10 @@ export function createRegistryUI(ctx) {
         h('span', { class: 'muted small' }, t('Eigene Felder für Netze und Adressen. Sie erscheinen als Spalten, in den Dialogen, der Sammelleiste und beim Kopieren/Einfügen. Befüllte Felder lassen sich nur mit Bereinigung löschen.')),
         h('span', { class: 'tb-space' }),
         h('button', { class: 'btn small-btn', onclick: () => fieldEditDialog() }, t('Feld anlegen …'))),
+      bulkBar(),
       list.length
         ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table fields-table' },
-          h('thead', {}, h('tr', {}, [t('Name'), t('Schlüssel (API)'), t('Typ'), t('Gilt für'), ...(hasTenants ? [t('Mandant')] : []), t('Vererbt'), t('Spalte'), t('Auswahlwerte'), t('Verwendung'), ''].map(x => h('th', {}, x)))),
+          h('thead', {}, h('tr', {}, h('th', { class: 'pick-cell' }, allBox), [t('Name'), t('Schlüssel (API)'), t('Typ'), t('Gilt für'), ...(hasTenants ? [t('Mandant')] : []), t('Vererbt'), t('Spalte'), t('Auswahlwerte'), t('Verwendung'), ''].map(x => h('th', {}, x)))),
           h('tbody', {}, rows)))
         : h('div', { class: 'ipam-empty muted' }, t('Noch keine eigenen Felder – „Feld anlegen …“, z. B. Verantwortlich, Ticket oder Kostenstelle.'))));
   }

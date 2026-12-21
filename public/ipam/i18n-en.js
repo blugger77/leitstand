@@ -3137,5 +3137,15 @@ export default {
   'Achtung: {0} Adressen liegen direkt in diesem Netz und danach in keinem Netz mehr – im Baum sind sie dann nicht mehr zu sehen (wiederzufinden unter Daten › Adressen ohne Netz). Besser „samt Adressen löschen“.': 'Caution: {0} addresses sit directly in this network and will be in no network afterwards – they will no longer show in the tree (find them under Data › Addresses without a network). Better “delete including addresses”.',
   'Liegt in keinem Netz mehr – vermutlich ist das Netz entfernt worden': 'No longer inside any network – the network was probably removed',
   '{0} ohne Netz': '{0} without network',
-  'Adressen ohne Netz …': 'Addresses without a network …'
+  'Adressen ohne Netz …': 'Addresses without a network …',
+  'Mandant …': 'Tenant …',
+  'Gilt für …': 'Applies to …',
+  'Spalte …': 'Column …',
+  'Vererbt …': 'Inherited …',
+  'Alle Werte der {0} markierten Felder entfernen? Die Felder bleiben. (Rückgängig möglich)': 'Remove all values of the {0} selected fields? The fields stay. (Can be undone)',
+  '{0} Felder löschen? {1} davon sind noch befüllt – ihre Werte werden dabei entfernt. (Rückgängig möglich)': 'Delete {0} fields? {1} of them still have values – these are removed. (Can be undone)',
+  '{0} Felder löschen? (Rückgängig möglich)': 'Delete {0} fields? (Can be undone)',
+  ', {0} Werte bereinigt': ', {0} values cleared',
+  '{0} Felder gelöscht{1}': '{0} fields deleted{1}',
+  'Alle markieren': 'Select all'
 };

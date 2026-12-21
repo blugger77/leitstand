@@ -217,6 +217,7 @@ Networks do not have to belong to a location. For each network (and each address
 The **Attributes** view (also **Data → Attributes …**) manages additional fields, e.g. owner, ticket, cost centre. The table shows each field's type, scope, API key and **how often it has a value**.
 
 - Type: text, number, date, **date + time** (YYYY-MM-DD HH:MM:SS) or choice (fixed values).
+- **Several fields at once:** tick them on the left (all at the top). The bar above changes tenant, “applies to”, column and inheritance for all selected ones, clears or deletes them – fields with values including their values. Undoable in one step.
 - Applies to networks, addresses or both – and globally or to one tenant (column **Tenant**). Fields created by an import belong to the tenant of the target space.
 - **Inherit:** subnets and addresses take over the value as long as they have none of their own (faded with ↑).
 - **Column visible / on demand:** visible fields appear as a table column by default, on-demand fields only via “Choose columns” (e.g. rarely used Micetro attributes).

@@ -220,6 +220,7 @@ In der Ansicht **Attribute** (auch über **Daten → Attribute …**) werden zus
 - **Spalte sichtbar / einblendbar:** sichtbare Felder erscheinen standardmäßig als Tabellenspalte, einblendbare erst über „Spalten wählen“ (z. B. selten gebrauchte Micetro-Attribute).
 - Eigene Felder erscheinen als Spalten (ein-/ausblendbar), in den Dialogen, in der Bearbeitungszeile, beim Kopieren/Einfügen und in der Suche.
 - **Bereinigen …** entfernt alle Werte eines Felds, das Feld bleibt.
+- **Mehrere Felder auf einmal:** links Häkchen setzen (oben alle). Die Leiste darüber ändert Mandant, „Gilt für“, Spalte und Vererbung für alle markierten, bereinigt oder löscht sie – befüllte Felder samt Werten. Alles in einem Schritt rückgängig machbar.
 - **Löschen:** Ein Feld, das noch irgendwo befüllt ist, lässt sich nicht einfach löschen. Es geht nur zusammen mit einer vollständigen Bereinigung – zur Bestätigung wird der Feldname eingegeben. Alles ist rückgängig machbar.
 
 ## Vorlagen und Variablen
