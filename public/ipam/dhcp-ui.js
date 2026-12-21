@@ -334,28 +334,24 @@ export function createDhcpUI(ctx) {
       }
       // Warnschwelle (nur wenn sichtbar)
       if (!s.full_ok && s.warn_pct <= ymax) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(s.warn_pct), y2: y(s.warn_pct), class: 'warn-line' }));
-      // Stufen: jede Stunde (bzw. jeder Tag) ein waagrechtes Stück; Lücken bleiben offen
+      // Balken: je Stunde (bzw. je Tag) einer, Farbe nach Warnschwelle wie beim Jahresverlauf;
+      // gestapelt: unten Reservierungen im Pool (immer gesperrt), darüber dynamisch vergeben. Lücken bleiben offen.
       const st = step();
-      // Gestapelt: unten Reservierungen im Pool (immer gesperrt), darüber dynamisch vergeben; Linie = gesamt
-      let line = '';
-      let area = '';
-      let resArea = '';
-      let prevEnd = null;
+      const lvl = v => (s.full_ok ? 'full-ok' : v >= s.warn_pct ? 'warn' : v >= s.warn_pct * 0.8 ? 'near' : 'ok');
+      const bwPx = (st / (view.to - view.from)) * iw;
+      const gap = bwPx > 6 ? Math.min(2, bwPx * 0.18) : bwPx > 2.5 ? 0.5 : 0;
       for (const p of vis) {
-        const x0 = clip(x(p.at));
-        const x1 = clip(x(p.at + st));
-        const yy = y(p.pct).toFixed(1);
-        const yr = y(Math.min(p.resPct, p.pct)).toFixed(1);
-        if (prevEnd !== null && Math.abs(p.at - prevEnd) < 1000) line += ` L${x0.toFixed(1)},${yy}`;
-        else { line += ` M${x0.toFixed(1)},${yy}`; }
-        line += ` L${x1.toFixed(1)},${yy}`;
-        area += ` M${x0.toFixed(1)},${yr} L${x0.toFixed(1)},${yy} L${x1.toFixed(1)},${yy} L${x1.toFixed(1)},${yr} Z`;
-        if (p.resPct > 0) resArea += ` M${x0.toFixed(1)},${y(0)} L${x0.toFixed(1)},${yr} L${x1.toFixed(1)},${yr} L${x1.toFixed(1)},${y(0)} Z`;
-        prevEnd = p.at + st;
+        const x0 = clip(x(p.at) + gap / 2);
+        const x1 = clip(x(p.at + st) - gap / 2);
+        if (x1 - x0 < 0.3) continue;
+        const yTop = y(p.pct);
+        const yRes = y(Math.min(p.resPct, p.pct));
+        const base = y(0);
+        const hTot = Math.max(1, base - yTop);
+        const hRes = Math.max(0, base - yRes);
+        kids.push(S('rect', { x: x0.toFixed(1), width: (x1 - x0).toFixed(1), y: (base - hTot).toFixed(1), height: Math.max(0, hTot - hRes).toFixed(1), class: `b ${lvl(p.pct)}`, 'data-at': p.at }));
+        if (hRes > 0) kids.push(S('rect', { x: x0.toFixed(1), width: (x1 - x0).toFixed(1), y: (base - hRes).toFixed(1), height: hRes.toFixed(1), class: 'b res' }));
       }
-      if (resArea) kids.push(S('path', { d: resArea, class: 'area res' }));
-      if (area) kids.push(S('path', { d: area, class: 'area' }));
-      if (line) kids.push(S('path', { d: line, class: 'line' }));
       const sel = S('rect', { class: 'sel', x: 0, y: pad.t, width: 0, height: ih, visibility: 'hidden' });
       const hover = S('line', { class: 'hover', x1: 0, x2: 0, y1: pad.t, y2: H - pad.b, visibility: 'hidden' });
       kids.push(sel, hover);
@@ -369,14 +365,15 @@ export function createDhcpUI(ctx) {
         if (drag) return;
         const at = atOf(e);
         const p = vis.find(q => at >= q.at && at < q.at + st);
-        if (!p) { tip.hidden = true; hover.setAttribute('visibility', 'hidden'); return; }
-        hover.setAttribute('x1', x(at)); hover.setAttribute('x2', x(at)); hover.setAttribute('visibility', 'visible');
+        if (!p) { tip.hidden = true; hover.setAttribute('visibility', 'hidden'); svg.querySelector('rect.b.on')?.classList.remove('on'); return; }
+        svg.querySelector('rect.b.on')?.classList.remove('on');
+        svg.querySelector(`rect.b[data-at="${p.at}"]`)?.classList.add('on');
         tip.hidden = false;
         tip.style.left = `${Math.min(W - 160, Math.max(100, x(at)))}px`;
         const from = new Date(p.at);
         tip.textContent = `${st === HOUR ? `${from.toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })}–${new Date(p.at + st).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}` : from.toLocaleDateString(locale(), { dateStyle: 'medium' })} · ${t('max. {0} von {1}', p.used, p.size)}${p.res ? t(' (davon {0} reserviert)', p.res) : ''} · ${pctText(p.pct)}`;
       };
-      svg.onmouseleave = () => { tip.hidden = true; hover.setAttribute('visibility', 'hidden'); };
+      svg.onmouseleave = () => { tip.hidden = true; hover.setAttribute('visibility', 'hidden'); svg.querySelector('rect.b.on')?.classList.remove('on'); };
       svg.onwheel = e => {
         e.preventDefault();
         const at = Math.max(view.from, Math.min(view.to, atOf(e)));
@@ -448,7 +445,7 @@ export function createDhcpUI(ctx) {
     // Warnschwelle geändert: Grafiken einmal neu aufbauen (Linie und Farben hängen davon ab)
     if (g && g.warn !== `${s.warn_pct}|${s.full_ok}`) { graphs.delete(s.id); g = null; }
     if (!g) {
-      const hourTitle = h('span', { class: 'section-title' }, t('Letzte 48 Stunden – höchste Belegung je Stunde'));
+      const hourTitle = h('span', { class: 'section-title' }, t('Letzte 30 Tage – höchste Belegung je Stunde'));
       g = { at: 0, sig: '', loading: false, chart: null, days: null, hourTitle, warn: `${s.warn_pct}|${s.full_ok}`,
         chartBox: h('div', { class: 'dhcp-graph-slot hours' }), daysBox: h('div', { class: 'dhcp-graph-slot days' }) };
       graphs.set(s.id, g);
@@ -459,8 +456,8 @@ export function createDhcpUI(ctx) {
         const last = r.points[r.points.length - 1];
         const sig = `${r.points.length}|${last?.hour}|${last?.used}|${s.warn_pct}|${s.full_ok}`;
         if (!g.chart) {
-          g.chart = chart(r.points, s, 48);
-          g.chart.onView = zoomed => { if (!zoomed) g.hourTitle.textContent = t('Letzte 48 Stunden – höchste Belegung je Stunde'); };
+          g.chart = chart(r.points, s, 30 * 24);
+          g.chart.onView = zoomed => { if (!zoomed) g.hourTitle.textContent = t('Letzte 30 Tage – höchste Belegung je Stunde'); };
           g.days = dailyBars(r.points, s, (from, to, label) => {
             g.chart.zoomTo(from, to);
             g.hourTitle.textContent = t('{0} – höchste Belegung je Stunde', label);
@@ -662,12 +659,12 @@ export function createDhcpUI(ctx) {
           h('span', { class: 'info-key' }, label, note ? h('span', { class: 'muted' }, ` · ${note}`) : null),
           u ? h('span', { class: 'dhcp-peak-val' }, h('strong', {}, pctText(u.pct)), h('span', { class: 'muted small' }, ` ${u.used}/${u.size}`)) : h('span', { class: 'muted' }, '–'),
           u ? bar(u.pct, s) : null)))),
-      // Jahresüberblick gleich unter dem Kopfblock, darunter der stündliche Verlauf (Klick auf einen Tag zeigt ihn dort)
-      h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Letzte 365 Tage – höchste Belegung je Tag')), h('span', { class: 'tb-space' }),
-        h('span', { class: 'muted small' }, t('Klick auf einen Tag zeigt ihn darunter stündlich'))),
-      daysBox,
+      // unter dem Kopfblock: die letzten 30 Tage stündlich (zoombar), darunter das Jahr je Tag (Klick zeigt den Tag oben)
       h('div', { class: 'ipam-tabbar' }, hourTitle),
       chartBox,
+      h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Letzte 365 Tage – höchste Belegung je Tag')), h('span', { class: 'tb-space' }),
+        h('span', { class: 'muted small' }, t('Klick auf einen Tag zeigt ihn oben stündlich'))),
+      daysBox,
       h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Reservierungen ({0})', res.length)), h('span', { class: 'tb-space' }),
         res.length && canWrite(s) ? h('span', { class: 'muted small' }, pingInfo(s)) : null,
         res.length && canWrite(s) ? h('label', { class: 'check-row small', title: t('Beim Öffnen eines Scopes und danach alle 30 s die Reservierungen vom Leitstand-Server anpingen. Das Ergebnis steht auch bei den Netzen in der Spalte „Ping“.') },

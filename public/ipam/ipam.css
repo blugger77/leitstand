@@ -1632,3 +1632,11 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dhcp-top .dhcp-peak.now { grid-column: 1 / -1; }
 .dhcp-top .dhcp-peak.now .dhcp-peak-val strong { font-size: 22px; }
 @media (max-width: 900px) { .dhcp-top { grid-template-columns: minmax(0, 1fr); } }
+
+/* Stundenverlauf als Balken (Farben wie im Jahresverlauf) */
+.dhcp-chart rect.b { fill: color-mix(in srgb, var(--a-used) 75%, transparent); }
+.dhcp-chart rect.b.near { fill: #c2ad83; }
+.dhcp-chart rect.b.warn { fill: #c48f86; }
+.dhcp-chart rect.b.full-ok { fill: color-mix(in srgb, var(--a-dhcp) 80%, transparent); }
+.dhcp-chart rect.b.res { fill: color-mix(in srgb, var(--a-reserved) 70%, transparent); }
+.dhcp-chart rect.b.on { fill: var(--text); }
