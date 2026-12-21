@@ -694,13 +694,40 @@ export function createDnsUI(ctx) {
       btn('server', t('wie Server ({0})', srvText)), btn('manual', t('bei Bedarf')), btn('auto', t('automatisch')));
   }
   // Eine einzelne Änderung übertragen (Löschen mit Rückfrage)
+  // Hinweise an den Knöpfen: Titel, dann Zeilen „Schlüssel\tText“ (zweispaltig im Tooltip)
+  const tipLines = (title, rows) => [title, ...rows.filter(r => r[1]).map(([k, v]) => `${k}\t${v}`)].join('\n');
+  const recText = o => `${o.name} ${o.type} ${o.data}`;
+  const secNote = p => (secondariesOf(p).length ? t('Der Secondary holt die Änderung danach selbst (NOTIFY/Zonenübertragung).') : '');
+  function opHelp(p, o) {
+    const src = srcText(o.src);
+    if (o.op === 'create') return tipLines(t('Übertragen'), [
+      [t('Was passiert'), t('Legt auf {0} in der Zone {1} den Eintrag „{2}“ an (TTL {3}).', p.name, o.zone, recText(o), ttlText(o.ttl))],
+      [t('Warum'), src ? t('Der Plan führt ihn: {0}.', src) : t('Der Plan führt ihn, auf dem Server fehlt er.')],
+      [t('Danach'), [t('Die Zeile verschwindet aus dem Abgleich.'), secNote(p)].filter(Boolean).join(' ')],
+      [t('Rückgängig'), t('Im Netzplan ändern bzw. entfernen und wieder übertragen – dann löscht der Abgleich ihn.')]]);
+    if (o.op === 'ttl') return tipLines(t('Übertragen'), [
+      [t('Was passiert'), t('Ändert auf {0} bei „{1}“ nur die TTL: {2} → {3}. Der Inhalt bleibt.', p.name, recText(o), ttlText(o.oldTtl), ttlText(o.ttl))],
+      [t('Danach'), [t('Die Zeile verschwindet aus dem Abgleich.'), secNote(p)].filter(Boolean).join(' ')],
+      [t('Rückgängig'), t('TTL im Netzplan zurückstellen und wieder übertragen.')]]);
+    const why = { replaced: t('Der Plan führt für {0} {1} einen anderen Inhalt – der neue Eintrag steht als „neu“ in der Liste.', o.name, o.type),
+      gone: t('Der Leitstand hat ihn angelegt, im Plan gibt es ihn nicht mehr (Adresse frei, Hostname geändert oder entfernt).'),
+      conflict: t('Neben einem CNAME darf derselbe Name keine anderen Einträge haben.') }[o.reason] || '';
+    return tipLines(t('Löschen'), [
+      [t('Was passiert'), t('Löscht auf {0} in der Zone {1} den Eintrag „{2}“. Vorher wird nachgefragt.', p.name, o.zone, recText(o))],
+      [t('Warum'), [why, src ? t('Bezug: {0}.', src) : ''].filter(Boolean).join(' ')],
+      [t('Danach'), [t('Der Name löst danach nicht mehr auf diesen Inhalt auf.'), secNote(p)].filter(Boolean).join(' ')],
+      [t('Rückgängig'), t('Kommt der Eintrag wieder in den Plan, legt ihn das nächste Übertragen neu an. Sonst nur über eine Sicherung (Server › Sicherung).')],
+      [t('Achtung'), o.reason === 'gone' ? t('Wurde die Adresse versehentlich frei (z. B. durch eine Bereinigung), erst im Netzplan wiederherstellen und dann neu vergleichen.') : '']]);
+  }
   function pushOneBtn(p, o) {
     const del = o.op === 'delete' || o.op === 'remote';
-    return busyBtn(del ? t('Löschen …') : t('Übertragen'), async () => {
+    const b = busyBtn(del ? t('Löschen …') : t('Übertragen'), async () => {
       if (del && !await confirmDialog({ message: t('{0} {1} {2} auf {3} löschen?', o.name, o.type, o.data, p.name), danger: true, confirmText: t('Löschen') })) return;
       await run(() => api('POST', `${API}/dns/servers/${p.id}/push`, { keys: [o.key] }),
         r => (r.errors?.length ? t('Fehler: {0}', r.errors.join('; ')) : del ? t('{0} {1} gelöscht', o.name, o.type) : t('{0} {1} übertragen', o.name, o.type)), after);
     }, `btn small-btn${del ? ' danger' : ''}`);
+    b.title = opHelp(p, o);
+    return b;
   }
 
   function syncView() {
@@ -708,7 +735,7 @@ export function createDnsUI(ctx) {
     const wrap = h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-sync', '', 'sm'), h('span', { class: 'dt-net' }, t('Abgleich')), h('span', { class: 'dt-name' }, p ? t('Netzplan → {0}', p.name) : '')),
-        h('div', { class: 'net-chips' }, p ? modeSwitch(p) : null, h('button', { class: 'btn small-btn', onclick: () => { diffCache = null; paint(); } }, t('Neu vergleichen')))),
+        h('div', { class: 'net-chips' }, p ? modeSwitch(p) : null, h('button', { class: 'btn small-btn', title: tipLines(t('Neu vergleichen'), [[t('Was passiert'), t('Liest die Zonen von {0} neu ein und vergleicht sie mit dem aktuellen Plan. Am Server ändert sich nichts.', p?.name || 'ns1')]]), onclick: () => { diffCache = null; paint(); } }, t('Neu vergleichen')))),
       h('div', { class: 'muted dns-loading' }, t('Vergleiche Plan und Server …')));
     if (!p) { wrap.lastChild.textContent = t('Zuerst ns1 verbinden.'); return wrap; }
     const show = d => { if (wrap.isConnected) put(wrap, wrap.firstChild, ...syncBody(p, d, null)); };
@@ -812,12 +839,21 @@ export function createDnsUI(ctx) {
       syncF.page = Math.min(syncF.page, pages - 1);
       const pageList = list.slice(syncF.page * SYNC_PAGE, (syncF.page + 1) * SYNC_PAGE);
       const nSel = ops.filter(o => picked.has(o.key)).length;
+      const bulkHelp = () => {
+        const sel = ops.filter(o => picked.has(o.key) && canZoneName(o.zone));
+        const n = op => sel.filter(o => o.op === op).length;
+        return tipLines(t('Ausgewählte übertragen'), [
+          [t('Was passiert'), t('Führt die {0} angehakten Änderungen auf {1} aus: {2} neu, {3} TTL, {4} löschen. Vorher zeigt ein Dialog die Liste zur Bestätigung.', sel.length, p.name, n('create'), n('ttl'), n('delete'))],
+          [t('Danach'), [t('Die übertragenen Zeilen verschwinden aus dem Abgleich.'), secNote(p)].filter(Boolean).join(' ')],
+          [t('Rückgängig'), t('Neue Einträge: im Plan entfernen und wieder übertragen. Gelöschte: nur, wenn sie wieder in den Plan kommen, oder über eine Sicherung (Server › Sicherung).')],
+          [t('Achtung'), n('delete') ? t('Löschungen sind mit angehakt – bei Zweifel nur „neu“ filtern (Aktion) und diese übertragen.') : '']]);
+      };
       const allShownPicked = list.length > 0 && list.every(o => picked.has(o.key));
       put(opsHead, h('span', { class: 'section-title' }, t('Plan → Server ({0})', ops.length)),
         list.length !== ops.length ? h('span', { class: 'muted small' }, t('{0} gefiltert', list.length)) : null,
         h('span', { class: 'tb-space' }),
         ops.length ? h('span', { class: 'muted small' }, t('{0} ausgewählt', nSel)) : null,
-        ops.some(o => canZoneName(o.zone)) ? h('button', { class: 'btn small-btn primary', disabled: !nSel, onclick: () => doPush(ops.filter(o => picked.has(o.key) && canZoneName(o.zone)).map(o => o.key)) }, t('Ausgewählte übertragen …')) : null);
+        ops.some(o => canZoneName(o.zone)) ? h('button', { class: 'btn small-btn primary', disabled: !nSel, title: bulkHelp(), onclick: () => doPush(ops.filter(o => picked.has(o.key) && canZoneName(o.zone)).map(o => o.key)) }, t('Ausgewählte übertragen …')) : null);
       if (!ops.length) return put(opsBox, h('div', { class: 'ipam-empty muted' }, t('Alles übertragen – Plan und Server stimmen überein.')));
       if (!list.length) return put(opsBox, h('div', { class: 'ipam-empty muted' }, t('Nichts in dieser Auswahl.')));
       const head = h('input', { type: 'checkbox', checked: allShownPicked, title: t('Alle gefilterten aus- oder abwählen (auf allen Seiten)'),
@@ -834,6 +870,12 @@ export function createDnsUI(ctx) {
         pager(list.length, syncF.page, pg => { syncF.page = pg; drawOps(); }));
     }
 
+    const remoteHelp = o => tipLines(t('Nur auf dem Server: {0}', recText(o)), [
+      [t('offen'), t('Nichts passiert – der Eintrag bleibt hier zur Entscheidung stehen.')],
+      [t('so lassen'), t('Bleibt auf {0} unverändert und wird künftig nicht mehr als offen gezählt. Wieder zeigen: Auswahl auf „offen“.', p.name)],
+      [t('in den Plan'), t('Übernimmt ihn in den Netzplan – A/AAAA als Adresse mit Hostname, sonst als weiterer Name oder freier Eintrag. Am Server ändert sich nichts. Rückgängig: ↶ bzw. Zeitmaschine.')],
+      [t('löschen'), t('Löscht ihn auf {0} (mit Nachfrage). Rückgängig nur über eine Sicherung (Server › Sicherung).', p.name)],
+      [t('Ausführen'), t('Die Wahl gilt erst nach „Auswahl ausführen“.')]]);
     function drawRemote() {
       const list = shownRemote();
       const pages = Math.max(1, Math.ceil(list.length / SYNC_PAGE));
@@ -850,13 +892,14 @@ export function createDnsUI(ctx) {
         h('span', { class: 'tb-space' }),
         d.remote.length ? rs : null,
         d.remote.length && canWrite() ? bulk : null,
-        d.remote.length && canWrite() ? h('button', { class: 'btn small-btn', disabled: !changed, onclick: runChoices }, changed ? t('Auswahl ausführen ({0}) …', changed) : t('Auswahl ausführen …')) : null);
+        d.remote.length && canWrite() ? h('button', { class: 'btn small-btn', disabled: !changed, title: tipLines(t('Auswahl ausführen'), [[t('Was passiert'), t('Führt die geänderten Entscheidungen aus: „so lassen“ und „offen“ werden gemerkt, „in den Plan“ wird übernommen, „löschen“ geht nach einer Bestätigung an {0}.', p.name)]]), onclick: runChoices }, changed ? t('Auswahl ausführen ({0}) …', changed) : t('Auswahl ausführen …')) : null);
       if (!d.remote.length) return put(remBox, h('div', { class: 'ipam-empty muted' }, t('Nichts, was nur auf dem Server steht.')));
       if (!list.length) return put(remBox, h('div', { class: 'ipam-empty muted' }, t('Nichts in dieser Auswahl.')));
       put(remBox, h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table sync-table' },
         h('thead', {}, h('tr', {}, ...[t('Aktion'), ...(zone ? [] : [t('Zone')]), t('Name'), t('Typ'), t('Inhalt'), 'TTL', ''].map(x => h('th', {}, x)))),
         h('tbody', {}, pageList.map(o => {
           const sel = selectEl([['open', t('offen – noch entscheiden')], ['keep', t('so lassen (merken)')], ['pull', t('in den Plan übernehmen')], ['delete', t('auf dem Server löschen')]], choice.get(o.key));
+          sel.title = remoteHelp(o);
           sel.addEventListener('change', () => { choice.set(o.key, sel.value); drawRemote(); });
           return h('tr', { class: `row${o.ignored ? ' muted' : ' dhcp-open-row'}` }, h('td', { class: 'nowrap' }, sel),
             zone ? null : h('td', { class: 'mono small' }, o.zone), h('td', { class: 'mono' }, o.name), h('td', { class: 'mono' }, o.type), h('td', { class: 'mono dns-data', title: o.data }, o.data),
