@@ -1197,61 +1197,130 @@ export function createDnsUI(ctx) {
     return box;
   }
 
-  // Balken je Zeitabschnitt: beantwortet / unbekannt / Fehler (gestapelt), Tooltip mit Werten
+  // Verlauf: gestapelte Balken je Zeitabschnitt (beantwortet / unbekannt / Fehler), echte Pixelbreite
+  // (keine verzerrte Schrift), runde Achsenwerte, Raster, Achsenbeschriftung, Legende, Tooltip mit Werten
   function chart(st) {
-    const W = 900;
-    const H = 180;
-    const pad = { l: 44, r: 10, t: 10, b: 22 };
+    const H = 240;
+    const pad = { l: 52, r: 16, t: 12, b: 44 };
     const series = st.series;
     const wrap = h('div', { class: 'dhcp-chart-wrap dns-chart-wrap' });
-    if (!series.length) { wrap.append(h('div', { class: 'muted small' }, t('Noch kein Verlauf.'))); return wrap; }
+    const KINDS = [['ok', t('beantwortet')], ['nx', t('Name unbekannt')], ['fail', t('Fehler / abgelehnt')]];
+    const mins = Math.round(st.bucketMs / 60000);
+    const bucketText = mins >= 60 ? t('{0} h', mins / 60) : t('{0} min', mins);
+    wrap.append(h('div', { class: 'dns-chart-head' },
+      h('span', { class: 'section-title' }, t('Anfragen je {0}', bucketText)), h('span', { class: 'tb-space' }),
+      h('div', { class: 'dns-legend small' }, KINDS.map(([k, l]) => h('span', { class: 'dns-leg' }, h('span', { class: `sw ${k}` }), l)))));
+    if (!series.length) { wrap.append(h('div', { class: 'dns-chart-box dns-chart-empty muted small' }, t('Noch kein Verlauf.'))); return wrap; }
+    const box = h('div', { class: 'dns-chart-box' });
+    const tip = h('div', { class: 'map-tip dns-chart-tip', hidden: true });
+    wrap.append(box, tip);
     const end = Date.now();
     const start = end - st.hours * 3600000;
-    const n = Math.ceil((end - start) / st.bucketMs);
-    const by = new Map(series.map(x => [Math.floor(new Date(x.t).getTime() / st.bucketMs), x]));
     const first = Math.floor(start / st.bucketMs);
-    const max = Math.max(1, ...series.map(x => x.requests));
-    const iw = W - pad.l - pad.r;
-    const ih = H - pad.t - pad.b;
-    const bw = iw / n;
-    const y = v => pad.t + ih - (v / max) * ih;
-    const svg = S('svg', { viewBox: `0 0 ${W} ${H}`, class: 'dhcp-chart dns-chart', preserveAspectRatio: 'none' });
-    for (const f of [0, 0.5, 1]) {
-      svg.append(S('line', { x1: pad.l, x2: W - pad.r, y1: y(max * f), y2: y(max * f), class: 'grid' }));
-      svg.append(S('text', { x: pad.l - 6, y: y(max * f) + 4, 'text-anchor': 'end', class: 'lbl' }, numText(Math.round(max * f))));
-    }
-    const tip = h('div', { class: 'map-tip dns-chart-tip', hidden: true });
-    for (let i = 0; i < n; i++) {
-      const x = by.get(first + i);
-      if (!x) continue;
-      const x0 = pad.l + i * bw;
-      const ok = Math.max(0, x.requests - x.nxdomain - x.servfail - x.refused);
-      let base = 0;
-      const g = S('g', { class: 'dns-col' });
-      for (const [v, cls] of [[ok, 'ok'], [x.nxdomain, 'nx'], [x.servfail + x.refused, 'fail']]) {
-        if (v <= 0) continue;
-        g.append(S('rect', { x: x0 + bw * 0.12, width: Math.max(1, bw * 0.76), y: y(base + v), height: Math.max(0.5, y(base) - y(base + v)), class: `bar ${cls}` }));
-        base += v;
+    const n = Math.floor(end / st.bucketMs) - first + 1;
+    const by = new Map(series.map(x => [Math.floor(new Date(x.t).getTime() / st.bucketMs), x]));
+    const parts = x => { const fail = x.servfail + x.refused; return { ok: Math.max(0, x.requests - x.nxdomain - fail), nx: x.nxdomain, fail }; };
+    // runde Skala: 1/2/2,5/5 × 10^n, 4–5 Teilstriche
+    const niceStep = m => { const raw = m / 4; const p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map(f => f * p).find(v => v >= raw); };
+    const peak = Math.max(1, ...series.map(x => x.requests));
+    const ystep = Math.max(1, niceStep(peak));
+    const ymax = Math.ceil(peak / ystep) * ystep;
+    const HOUR = 3600000;
+    const off = new Date().getTimezoneOffset() * 60000;
+    const tickStep = st.hours <= 24 ? 3 * HOUR : st.hours <= 72 ? 12 * HOUR : 24 * HOUR;
+    const fmt = at => {
+      const d = new Date(at);
+      const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+      if (st.hours <= 24) return [hm, d.getHours() === 0 ? d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }) : ''];
+      return [d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' }), d.getHours() ? hm : ''];
+    };
+    let hoverI = -1;
+    function draw() {
+      const W = Math.max(360, Math.floor(box.clientWidth || 900));
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+      const bw = iw / n;
+      const x = i => pad.l + i * bw;
+      const xt = at => pad.l + ((at - first * st.bucketMs) / (n * st.bucketMs)) * iw;
+      const y = v => Math.round(pad.t + ih - (v / ymax) * ih) + 0.5;
+      const svg = S('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'dns-chart' });
+      // waagrechtes Raster + Werte
+      for (let v = 0; v <= ymax + 1e-9; v += ystep) {
+        svg.append(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v ? 'grid' : 'axis' }));
+        svg.append(S('text', { x: pad.l - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'lbl' }, numText(v)));
       }
-      g.append(S('rect', { x: x0, width: bw, y: pad.t, height: ih, class: 'hit' }));
-      g.addEventListener('pointerenter', e => {
+      // senkrechtes Raster + Zeitachse
+      for (let at = Math.ceil((start - off) / tickStep) * tickStep + off; at <= end; at += tickStep) {
+        const xx = Math.round(xt(at)) + 0.5;
+        if (xx < pad.l || xx > W - pad.r) continue;
+        svg.append(S('line', { x1: xx, x2: xx, y1: pad.t, y2: pad.t + ih, class: 'grid v' }));
+        svg.append(S('line', { x1: xx, x2: xx, y1: pad.t + ih, y2: pad.t + ih + 4, class: 'axis' }));
+        const [l1, l2] = fmt(at);
+        svg.append(S('text', { x: xx, y: pad.t + ih + 17, 'text-anchor': 'middle', class: 'lbl' }, l1));
+        if (l2) svg.append(S('text', { x: xx, y: pad.t + ih + 30, 'text-anchor': 'middle', class: 'lbl faint' }, l2));
+      }
+      // Achsentitel
+      svg.append(S('text', { x: W - pad.r, y: H - 4, 'text-anchor': 'end', class: 'lbl title' }, st.hours <= 24 ? t('Uhrzeit') : t('Datum')));
+      // Balken (je Abschnitt eine Gruppe, damit Hervorheben ohne Neuzeichnen geht)
+      const gap = bw > 6 ? Math.min(3, bw * 0.18) : bw > 2.5 ? 0.6 : 0;
+      const cols = new Map();
+      for (let i = 0; i < n; i++) {
+        const it = by.get(first + i);
+        if (!it) continue;
+        const pt = parts(it);
+        const g = S('g', { class: 'dns-col' });
+        let base = 0;
+        for (const [k] of KINDS) {
+          const v = pt[k];
+          if (v <= 0) continue;
+          const y1 = pad.t + ih - ((base + v) / ymax) * ih;
+          const y0 = pad.t + ih - (base / ymax) * ih;
+          g.append(S('rect', { x: x(i) + gap / 2, width: Math.max(1, bw - gap), y: y1, height: Math.max(1, y0 - y1), class: `bar ${k}`, rx: bw > 8 ? 1.5 : 0 }));
+          base += v;
+        }
+        cols.set(i, g);
+        svg.append(g);
+      }
+      const hover = S('line', { x1: 0, x2: 0, y1: pad.t, y2: pad.t + ih, class: 'hover', visibility: 'hidden' });
+      svg.append(hover);
+      const setHover = i => {
+        if (i === hoverI) return;
+        cols.get(hoverI)?.classList.remove('hot');
+        hoverI = i;
+        if (i < 0) { hover.setAttribute('visibility', 'hidden'); tip.hidden = true; return; }
+        cols.get(i)?.classList.add('hot');
+        const xx = Math.round(x(i) + bw / 2) + 0.5;
+        hover.setAttribute('x1', xx); hover.setAttribute('x2', xx); hover.setAttribute('visibility', 'visible');
+      };
+      const hit = S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, class: 'hit' });
+      hit.addEventListener('pointermove', e => {
+        const r = box.getBoundingClientRect();
+        const i = Math.floor((e.clientX - r.left - pad.l) / bw);
+        const it = i >= 0 && i < n ? by.get(first + i) : null;
+        if (!it) return setHover(-1);
+        setHover(i);
+        const pt = parts(it);
+        const from = new Date((first + i) * st.bucketMs);
+        const to = new Date((first + i + 1) * st.bucketMs);
+        const hm = d => d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
         tip.hidden = false;
-        put(tip, h('strong', {}, when(x.t)), h('div', {}, t('{0} Anfragen', numText(x.requests))), h('div', { class: 'muted' }, t('{0} unbekannt, {1} Fehler/abgelehnt', numText(x.nxdomain), numText(x.servfail + x.refused))));
-        const r = wrap.getBoundingClientRect();
-        tip.style.left = `${Math.min(r.width - 180, e.clientX - r.left + 10)}px`;
-        tip.style.top = '8px';
+        put(tip, h('strong', {}, `${from.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm(from)}–${hm(to)}`),
+          h('div', {}, t('{0} Anfragen', numText(it.requests))),
+          ...KINDS.map(([k, l]) => h('div', { class: 'dns-tip-row' }, h('span', { class: `sw ${k}` }), h('span', {}, l), h('span', { class: 'num' }, numText(pt[k])))));
+        const wr = wrap.getBoundingClientRect();
+        const tw = tip.offsetWidth || 200;
+        const px = e.clientX - wr.left;
+        tip.style.left = `${px + 14 + tw > wr.width ? px - tw - 14 : px + 14}px`;
+        tip.style.top = `${box.offsetTop + 8}px`;
       });
-      g.addEventListener('pointerleave', () => { tip.hidden = true; });
-      svg.append(g);
+      hit.addEventListener('pointerleave', () => setHover(-1));
+      svg.append(hit);
+      box.replaceChildren(svg);
     }
-    // Zeitachse: 4–6 Marken
-    const step = st.hours <= 24 ? 4 : st.hours <= 72 ? 12 : 24;
-    for (let tt = Math.ceil(start / (step * 3600000)) * step * 3600000; tt < end; tt += step * 3600000) {
-      const x = pad.l + ((tt - start) / (end - start)) * iw;
-      const d = new Date(tt);
-      svg.append(S('text', { x, y: H - 6, 'text-anchor': 'middle', class: 'lbl' }, st.hours <= 24 ? `${String(d.getHours()).padStart(2, '0')}:00` : d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric' })));
-    }
-    wrap.append(svg, tip, h('div', { class: 'dns-legend small muted' }, h('span', { class: 'sw ok' }), t('beantwortet'), h('span', { class: 'sw nx' }), t('Name unbekannt'), h('span', { class: 'sw fail' }), t('Fehler / abgelehnt')));
+    let lastW = 0;
+    const ro = new ResizeObserver(() => { const w = Math.floor(box.clientWidth); if (w && w !== lastW) { lastW = w; draw(); } });
+    ro.observe(box);
+    requestAnimationFrame(() => { if (!lastW) draw(); });
     return wrap;
   }
 

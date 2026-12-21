@@ -2650,5 +2650,9 @@ export default {
   'so gelassene': 'kept',
   'alle': 'all',
   'Auswahl ausführen ({0}) …': 'Run selection ({0}) …',
-  'Den Namen „{0}“ hat schon ein anderer Server': 'Another server already has the name “{0}”'
+  'Den Namen „{0}“ hat schon ein anderer Server': 'Another server already has the name “{0}”',
+  '{0} h': '{0} h',
+  '{0} min': '{0} min',
+  'Anfragen je {0}': 'Queries per {0}',
+  'Uhrzeit': 'Time'
 };
