@@ -1,4 +1,5 @@
 import { t, locale, lang } from './i18n.js';
+import { ensureBarFade } from './barfade.js';
 import { RECORD_TYPES, ttlText, parseTtl, checkData } from './dnsname.js';
 import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
 
@@ -42,6 +43,7 @@ const TYPE_HELP = () => ({
 });
 
 export function createDnsUI(ctx) {
+  ensureBarFade();
   const { h, api, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago } = ctx;
   const model = () => ctx.model();
   let data = { servers: [], zones: [], records: [], agentLatest: null, open: 0 };
@@ -1564,7 +1566,7 @@ export function createDnsUI(ctx) {
           if (v <= 0) continue;
           const y1 = pad.t + ih - ((base + v) / ymax) * ih;
           const y0 = pad.t + ih - (base / ymax) * ih;
-          g.append(S('rect', { x: x(i) + gap / 2, width: Math.max(1, bw - gap), y: y1, height: Math.max(1, y0 - y1), class: `bar ${col ? '' : k}`, style: col ? `fill:${col}` : null, rx: bw > 8 ? 1.5 : 0 }));
+          g.append(S('rect', { x: x(i) + gap / 2, width: Math.max(1, bw - gap), y: y1, height: Math.max(1, y0 - y1), class: `bar ${col ? '' : k}`, style: col ? `--c:${col}` : null, rx: bw > 8 ? 1.5 : 0 }));
           base += v;
         }
         cols.set(i, g);

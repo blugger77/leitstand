@@ -1403,9 +1403,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
 .dns-chart .lbl.faint { opacity: 0.65; font-size: 10px; }
 .dns-chart .lbl.title { font-size: 10.5px; letter-spacing: 0.04em; opacity: 0.8; }
 .dns-chart .bar { shape-rendering: geometricPrecision; transition: opacity 0.1s; }
-.dns-chart .bar.ok { fill: color-mix(in srgb, var(--accent) 58%, transparent); }
-.dns-chart .bar.nx { fill: color-mix(in srgb, #c9b07e 62%, transparent); }
-.dns-chart .bar.fail { fill: color-mix(in srgb, #c48f86 72%, transparent); }
+.dns-chart .bar.ok { --c: var(--accent); }
+.dns-chart .bar.nx { --c: #c9b07e; }
+.dns-chart .bar.fail { --c: #c48f86; }
 .dns-chart .dns-col.hot .bar { filter: brightness(1.3); }
 .dns-chart .hover { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; shape-rendering: crispEdges; pointer-events: none; }
 .dns-chart .hit { fill: transparent; cursor: crosshair; }
@@ -1688,3 +1688,17 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dash-ms.dash-ms3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 1300px) { .dash-ms.dash-ms3 { grid-template-columns: 1fr; } }
 .dash-top-row .dhcp-bar { width: 100%; }
+
+/* Balken einheitlich „gläsern“: oben kräftig, nach unten durchscheinend (Maske #ls-bar-fade, einmal im Dokument) */
+.dns-chart .bar, .dhcp-days-svg rect.b, .dhcp-chart rect.b {
+  --c: var(--a-used);
+  fill: color-mix(in srgb, var(--c) 85%, transparent);
+  mask: url(#ls-bar-fade);
+}
+.dhcp-days-svg rect.b.near, .dhcp-chart rect.b.near { --c: #c2ad83; }
+.dhcp-days-svg rect.b.warn, .dhcp-chart rect.b.warn { --c: #c48f86; }
+.dhcp-days-svg rect.b.full-ok, .dhcp-chart rect.b.full-ok { --c: var(--a-dhcp); }
+.dhcp-days-svg rect.b.res, .dhcp-chart rect.b.res { --c: var(--a-reserved); }
+.dhcp-days-svg rect.b.picked, .dhcp-chart rect.b.on { --c: var(--accent); fill: var(--c); }
+.dhcp-days-svg rect.b:hover { --c: var(--text); }
+.dhcp-days-svg rect.b, .dhcp-chart rect.b, .dns-chart .bar { fill: color-mix(in srgb, var(--c) 85%, transparent); }

@@ -1,4 +1,5 @@
 import { t, locale } from './i18n.js';
+import { ensureBarFade } from './barfade.js';
 
 // DHCP im Netzplan: Übersicht aller Scopes (Auslastung, Spitzen, Verlauf), Scope-Details mit Grafik,
 // Scopes anlegen/bearbeiten, Reservierungen, Abgleich mit DHCP-Servern (Kea …) und Import aus ISC (config.xml).
@@ -39,6 +40,7 @@ const S = (tag, attrs = {}, ...kids) => {
 };
 
 export function createDhcpUI(ctx) {
+  ensureBarFade();
   // Maus-x in Layout-Pixeln des Elements (die Ansicht kann per CSS-zoom vergrößert sein)
   const zoomOf = el => { const r = el.getBoundingClientRect(); const w = Number(el.getAttribute?.('width')) || el.clientWidth || r.width; return (r.width / w) || 1; };
   const localX = (e, el) => (e.clientX - el.getBoundingClientRect().left) / zoomOf(el);
@@ -730,7 +732,7 @@ export function createDhcpUI(ctx) {
         kids.push(S('rect', { x: bx, width: bwid, y: (pad.t + ih - hh).toFixed(1), height: (hh - hr).toFixed(1), class: `b ${lvl(v.pct)}${picked === k ? ' picked' : ''}` }));
         if (hr > 0) kids.push(S('rect', { x: bx, width: bwid, y: (pad.t + ih - hr).toFixed(1), height: hr.toFixed(1), class: 'b res' }));
       }
-      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      const svg = S('svg', { class: 'dhcp-days-svg days365', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       const dayAt = e => { const i = Math.floor((localX(e, svg) - pad.l) / bw); return i >= 0 && i < 365 ? first + i * DAY : null; };
       svg.onmousemove = e => {
         const k = dayAt(e);
