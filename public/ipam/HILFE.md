@@ -422,6 +422,8 @@ Zwei eigene DNS-Server (BIND9 in je einem LXC-Container auf Proxmox), die der Ne
 - **Vererbung:** Bereich → Netz (gilt auch für alle Unternetze) → Adresse; die genaueste Angabe gewinnt. Am Bereich z. B. `my.home`, am Netz 192.168.13.0/24 `k8s.my.home`, an einer Adresse eine ganz andere Domain. `-` heißt: ab hier keine DNS-Einträge.
 - **Name:** Hostname + Domain, z. B. `nas` → `nas.my.home`. Großbuchstaben, Umlaute und Leerzeichen werden angepasst („Mein PC“ → `mein-pc`). Ein Hostname mit Punkt am Ende ist schon vollständig.
 - **Weitere Namen** (Adresse bearbeiten oder Spalte „Weitere Namen“): werden zu CNAMEs auf den Namen der Adresse, z. B. `portainer, kestra` an docker1.
+- Spalte **DNS-Name** zeigt den Zustand: ✓ steht so im DNS, ○ noch nicht übertragen, ! Fehler (siehe Prüfung), – keine Zone. Nach „Prüfen“ zeigt ein Hinweis wie `→ 192.168.5.2`, wenn der Name über den gewählten DNS-Server auf eine andere IP auflöst (z. B. durch einen Wildcard-Eintrag).
+- **Namensauflösung** (Einstellungen oder DNS › Übersicht): gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ auflösen – Container-DNS, eigene ns1/ns2 oder eingetragene IPs (auch `IP:Port`).
 - Aus jeder Adresse mit Hostname entsteht ein **A/AAAA**-Eintrag und – wenn es die Reverse-Zone gibt – ein **PTR**. Spalte **DNS-Name** in der Adress-Tabelle zeigt den Namen, wie er im DNS steht; Spalte **DNS-Domain** in der Netz-Tabelle (einblendbar) die Domain je Netz.
 
 ### Zonen und freie Einträge

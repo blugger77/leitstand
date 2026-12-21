@@ -65,6 +65,10 @@ export const DNS_SCHEMA = `
     at        TEXT NOT NULL,
     PRIMARY KEY (server_id, key)
   );
+  CREATE TABLE IF NOT EXISTS ipam_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS dns_stats (
     server_id INTEGER NOT NULL,
     at        TEXT NOT NULL,
@@ -75,7 +79,8 @@ export const DNS_SCHEMA = `
 export const DNS_COLUMNS = {
   spaces: { dns_domain: "TEXT NOT NULL DEFAULT ''" },
   nets: { dns_domain: "TEXT NOT NULL DEFAULT ''" },
-  addresses: { dns_domain: "TEXT NOT NULL DEFAULT ''", dns_alias: "TEXT NOT NULL DEFAULT ''" }
+  // dns_fwd: Vorwärtsauflösung beim Prüfen (JSON-Liste der IPs, [] = keine Antwort), dns_fqdn: der dabei gefragte Name
+  addresses: { dns_domain: "TEXT NOT NULL DEFAULT ''", dns_alias: "TEXT NOT NULL DEFAULT ''", dns_fwd: 'TEXT', dns_fqdn: 'TEXT' }
 };
 
 const AGENT_PATH = fileURLToPath(new URL('../../../deploy/dns/ns-agent.py', import.meta.url));
@@ -104,6 +109,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   const { fail } = store.internal;
   const note = (a, d) => store.note(a, d);
   const backupRoot = path.join(dataDir, 'dns-backups');
+  const addrStates = new Map(); // Primary-ID → { at, map: Adresse-ID → Zustand }
 
   // ---------- Server ----------
 
@@ -654,6 +660,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
         issues.push(issue('warn', 'ptr_multi', '{0}: mehrere PTR ({1}) – meist dieselbe IP in mehreren Bereichen; übertragen wird nur der erste', [name, ptr.map(r => r.data).join(', ')], { refs: refsOf(ptr) }));
         block(ptr.slice(1), 'ptr_multi');
       }
+      if (name.startsWith('*.') && list.length) issues.push(issue('info', 'wildcard', '{0} beantwortet jeden unbekannten Namen unter {1} ({2}) – Tippfehler und fehlende Einträge fallen dann nicht auf', [name, name.slice(2), list.map(r => `${r.type} ${r.data}`).join(', ')], { refs: refsOf(list) }));
       const spf = list.filter(r => r.type === 'TXT' && /^"v=spf1[ "]/i.test(r.data));
       if (spf.length > 1) issues.push(issue('warn', 'spf_multi', '{0}: {1} SPF-Einträge (TXT „v=spf1 …“) – erlaubt ist nur einer, sonst werten Mailserver SPF als Fehler', [name, spf.length], { refs: refsOf(spf) }));
       const a = list.filter(r => (r.type === 'A' || r.type === 'AAAA') && r.src.kind === 'addr');
@@ -764,7 +771,23 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     remote.sort((a, b) => a.zone.localeCompare(b.zone) || a.name.localeCompare(b.name));
     const blocked = p.records.filter(r => r.blocked && !['dup', 'ptr_multi'].includes(r.blocked) && managed.includes(r.zone));
     const open = ops.length + remote.filter(r => !r.ignored).length;
-    if (!zoneFilter) setState(sv.id, { open, checkedAt: nowIso(), checkError: act.errors.join('; '), issues: issueCounts(p.issues) });
+    if (!zoneFilter) {
+      setState(sv.id, { open, checkedAt: nowIso(), checkError: act.errors.join('; '), issues: issueCounts(p.issues) });
+      // Zustand je Adresse für die Spalte „DNS-Name“: steht im DNS / noch nicht übertragen / Fehler / keine Zone
+      const rank = { ok: 0, unknown: 1, pending: 2, nozone: 3, error: 4 };
+      const m = new Map();
+      const set = (id, s) => { const cur = m.get(id); if (!cur || rank[s] > rank[cur]) m.set(id, s); };
+      for (const r of p.records) {
+        if (r.src.kind !== 'addr') continue;
+        if (r.blocked && !['dup', 'ptr_multi'].includes(r.blocked)) { set(r.src.id, 'error'); continue; }
+        if (r.blocked) continue;
+        if (!act.zones.has(r.zone)) { set(r.src.id, 'unknown'); continue; }
+        const h = have.get(recKey(r));
+        set(r.src.id, h && h.ttl === r.ttl ? 'ok' : 'pending');
+      }
+      for (const i of p.issues) if (i.code === 'nozone') for (const ref of i.refs || []) if (ref.kind === 'addr') set(ref.id, 'nozone');
+      addrStates.set(sv.id, { at: nowIso(), map: m });
+    }
     return {
       at: nowIso(), ops, remote, blocked, issues: p.issues, errors: act.errors,
       zones: [...act.zones].map(([name, z]) => ({ name, serial: z.serial, records: z.records.length })), open, plan: p, actual: act
@@ -1395,6 +1418,60 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   }
 
   // Für die Übersicht des Netzplans: Server, Zonen, freie Einträge, Agent-Version
+  // ---------- Namensauflösung für die Spalte „DNS (aufgelöst)“ (Prüfen/Scannen im Netzplan) ----------
+  // system = DNS-Server des Leitstand-Containers, leitstand = eigene DNS-Server (ns1/ns2), custom = eingetragene IPs
+  function getResolver() {
+    const row = db.prepare("SELECT value FROM ipam_settings WHERE key = 'resolver'").get();
+    const r = json(row?.value, {}) || {};
+    const mode = ['system', 'leitstand', 'custom'].includes(r.mode) ? r.mode : 'system';
+    return { mode, servers: Array.isArray(r.servers) ? r.servers : [], effective: resolverServers({ mode, servers: r.servers || [] }) };
+  }
+  function ownServerIps() {
+    const ips = [];
+    for (const s of db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, id").all()) {
+      let ip = '';
+      try { ip = new URL(s.url).hostname.replace(/^\[|\]$/g, ''); } catch { /* egal */ }
+      if (ip && parseAddr(ip) && !ips.includes(ip)) ips.push(ip);
+    }
+    return ips;
+  }
+  function resolverServers(r = null) {
+    const cfg = r || getResolver();
+    if (cfg.mode === 'leitstand') return ownServerIps();
+    if (cfg.mode === 'custom') return (cfg.servers || []).filter(Boolean);
+    return [];
+  }
+  function setResolver(body) {
+    const mode = ['system', 'leitstand', 'custom'].includes(body.mode) ? body.mode : fail(T('Unbekannte Auswahl'));
+    // IP oder IP:Port bzw. [IPv6]:Port
+    const ipPort = x => { const m = /^\[([^\]]+)\]:(\d+)$/.exec(x) || /^([\d.]+):(\d+)$/.exec(x); return m ? parseAddr(m[1]) && Number(m[2]) > 0 && Number(m[2]) < 65536 : !!parseAddr(x); };
+    const servers = D.aliasList(body.servers).map(x => { if (!ipPort(x)) fail(T('„{0}“ ist keine IP-Adresse', raw(x))); return x; });
+    if (mode === 'custom' && !servers.length) fail(T('Mindestens einen DNS-Server angeben'));
+    if (mode === 'leitstand' && !ownServerIps().length) fail(T('Noch kein eigener DNS-Server verbunden'));
+    db.prepare("INSERT OR REPLACE INTO ipam_settings (key, value) VALUES ('resolver', ?)").run(JSON.stringify({ mode, servers }));
+    note('Namensauflösung geändert', mode === 'custom' ? servers.join(', ') : mode);
+    onChange();
+    return getResolver();
+  }
+
+  // Name einer Adresse, wie der Plan ihn bildet (für die Vorwärtsprüfung beim „Prüfen“)
+  function fqdnResolver() {
+    const resolve = domainResolver(new Set(db.prepare('SELECT id FROM spaces').all().map(s => s.id)));
+    const zones = db.prepare('SELECT name FROM dns_zones WHERE present = 1').all().map(z => z.name);
+    return a => (a.hostname ? D.fqdnOf(a.hostname, resolve(a).domain, zones).fqdn || null : null);
+  }
+
+  // Zustand je Adresse aus dem letzten Abgleich aller Primaries
+  function addrStateMap() {
+    const out = {};
+    let at = null;
+    for (const { at: a, map } of addrStates.values()) {
+      for (const [id, s] of map) out[id] = s;
+      if (!at || a < at) at = a;
+    }
+    return { states: out, at };
+  }
+
   function dump() {
     return {
       servers: list(),
@@ -1406,7 +1483,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   }
 
   return {
-    list, dump, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
+    list, dump, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
     createZone, createZones, updateZone, zoneUsage, removeZone, createRecord, updateRecord, removeRecords,
     planView, diff, push, ignore, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
     updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats,

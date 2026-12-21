@@ -512,6 +512,8 @@ function createView(host, opts) {
       model.dhcpOpen = data.dhcpOpen || 0;
       model.dnsOpen = data.dnsOpen || 0;
       model.dnsZones = data.dnsZones || [];
+      model.dnsState = data.dnsState || null;
+      model.resolver = data.resolver || null;
       seenVersion = data.version ?? seenVersion;
       // Offene Abweichungen für die Marke am „Abgleich“ (nebenbei, blockiert nichts)
       api('GET', `${API}/sync`).then(r => { syncOpen = r.integrations.filter(i => spaceVisible(model.spaceById.get(i.space_id))).reduce((n, i) => n + i.open, 0); paintModes(); }).catch(() => {});
@@ -1236,8 +1238,27 @@ function createView(host, opts) {
     if (r.skip === 'off') return h('td', { class: 'muted small', title: t('DNS ist hier ausgeschaltet ({0})', domainFromText(r.d)) }, t('kein DNS'));
     if (r.skip) return h('td', { class: 'muted small', title: t('Keine Domain – am Bereich oder Netz eine DNS-Domain eintragen') }, t('keine Domain'));
     const al = dnsAliasList(a.dns_alias);
-    return h('td', { class: 'mono small', title: `${t('Domain {0}', domainFromText(r.d))}${r.cleaned ? ` · ${t('Hostname angepasst')}` : ''}${al.length ? ` · ${t('weitere Namen: {0}', al.join(', '))}` : ''}` },
-      r.fqdn, al.length ? h('span', { class: 'chip tiny', title: al.join(', ') }, `+${al.length}`) : null);
+    // Zustand aus dem letzten Abgleich: steht der Name schon auf dem DNS-Server?
+    const ds = model.dnsState;
+    const st = !ds?.servers ? 'plan' : ds.states?.[a.id] || 'unknown';
+    const ST = {
+      plan: ['○', t('geplant – noch kein DNS-Server im Leitstand verbunden (Netzplan › DNS › Einrichtung)')],
+      ok: ['✓', t('steht so im DNS')],
+      pending: ['○', t('noch nicht übertragen – Netzplan › DNS › Abgleich')],
+      error: ['!', t('wird nicht übertragen: Fehler – siehe Netzplan › DNS › Prüfung')],
+      nozone: ['–', t('keine passende Zone – Netzplan › DNS › Zonen')],
+      unknown: ['?', t('noch nicht mit dem DNS-Server verglichen')]
+    }[st];
+    // Vorwärtsprüfung (beim „Prüfen“): zeigt der Name auf diese IP?
+    let fwd = null;
+    if (a.dns_fwd && a.dns_fqdn === r.fqdn) { try { fwd = JSON.parse(a.dns_fwd); } catch { /* egal */ } }
+    const fwdBad = fwd && !fwd.includes(a.address);
+    const fwdText = !fwd ? '' : !fwd.length ? t('beim Prüfen nicht auflösbar ({0})', resolverText()) : fwdBad ? t('löst beim Prüfen auf {0} auf, nicht auf {1} ({2})', fwd.join(', '), a.address, resolverText()) : t('löst beim Prüfen richtig auf');
+    const title = [fwdText, ST[1], t('Domain {0}', domainFromText(r.d)), r.cleaned ? t('Hostname angepasst') : '', al.length ? t('weitere Namen: {0}', al.join(', ')) : '',
+      ds?.at && st !== 'plan' ? t('verglichen {0}', ago(ds.at)) : ''].filter(Boolean).join(' · ');
+    return h('td', { class: `mono small dns-name-cell ${st}`, title },
+      h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), al.length ? h('span', { class: 'chip tiny', title: al.join(', ') }, `+${al.length}`) : null,
+      fwd && (fwdBad || !fwd.length) ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, fwd.length ? `→ ${fwd[0]}` : t('nicht auflösbar')) : null);
   }
   function dnsDomCell(n) {
     const td = editCell(n, 'dns_domain', 'nets');
@@ -2849,6 +2870,16 @@ function createView(host, opts) {
     const mapStyleBefore = loadPref(MAPSTYLE_KEY, 'band');
     const mapStyle = selectEl([['band', t('Pool als gelbes Band, Reservierung als oranger Rahmen')], ['classic', t('Pool schraffiert, Reservierung als ockerfarbener Rahmen (bisher)')]], mapStyleBefore);
     mapStyle.addEventListener('change', () => { try { localStorage.setItem(MAPSTYLE_KEY, mapStyle.value); } catch { /* egal */ } applyTheme(); });
+    // Namensauflösung (gilt für alle, gespeichert im Netzplan)
+    const res = model.resolver || { mode: 'system', servers: [] };
+    const resMode = selectEl([['system', t('DNS-Server des Leitstand-Containers')], ['leitstand', t('Eigene DNS-Server (ns1/ns2 aus Netzplan › DNS)')], ['custom', t('Diese DNS-Server …')]], res.mode);
+    const resIps = input((res.servers || []).join(', '), { class: 'mono', placeholder: '192.168.5.53, 192.168.5.54' });
+    const resCanWrite = !model.access || model.access.superuser || model.access.global === 'rw';
+    resMode.disabled = !resCanWrite;
+    resIps.disabled = !resCanWrite;
+    const resShow = () => { resIps.closest('.field')?.toggleAttribute('hidden', resMode.value !== 'custom'); };
+    resMode.addEventListener('change', resShow);
+    setTimeout(resShow, 0);
     const addMode = selectEl([['all', t('Alle Adressen, die noch nicht eingetragen sind')], ['range', t('Einen Bereich eintragen')], ['list', t('Einzelne Adressen')]], loadPref(ADDMODE_KEY, 'all'));
     const size = selectEl(PAGE_SIZES.map(n => [String(n), t('{0} Zeilen ({1})', num(n), `/${32 - Math.log2(n)}`)]), String(pageSize()));
     const before = loadPref(THEME_KEY, '');
@@ -2936,10 +2967,18 @@ function createView(host, opts) {
           field(t('Seitenweise ab'), size, t('Tabellen mit mehr Einträgen werden auf Seiten verteilt. Filter und Suche wirken immer auf alle Einträge.')),
           field(t('Netze je Zeile in Übersichten'), chips, t('Zonen, Standorte, VRFs, AD-Sites, ASNs: so viele Netze direkt, der Rest über „+ weitere“ in einer durchsuchbaren Liste.'))),
         field(t('Belegungsraster: DHCP-Darstellung'), mapStyle, t('Wie DHCP-Pool und DHCP-Reservierungen im Raster markiert werden. Die Füllung zeigt immer den Status.')),
-        field(t('„Adressen hinzufügen“: Vorauswahl'), addMode, t('Was beim Öffnen des Dialogs ausgewählt ist (geht es bei einem sehr großen Netz nicht, das Nächstpassende).')))
+        field(t('„Adressen hinzufügen“: Vorauswahl'), addMode, t('Was beim Öffnen des Dialogs ausgewählt ist (geht es bei einem sehr großen Netz nicht, das Nächstpassende).')),
+        h('div', { class: 'section-title ipam-set-title' }, t('Namensauflösung (für alle)')),
+        field(t('Spalte „DNS (aufgelöst)“ fragt'), resMode, t('Gegen welchen DNS-Server „Prüfen“ und „Netz scannen“ die Namen der Adressen auflösen (PTR). So siehst du, was ein bestimmter Server wirklich liefert – z. B. den alten DNS-Server oder ns1/ns2.')),
+        field(t('DNS-Server'), resIps, t('Eine oder mehrere IPs, Komma-getrennt; der erste wird zuerst gefragt.')))
     });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), () => {
       saved = true;
+      if (resCanWrite && (resMode.value !== res.mode || (resMode.value === 'custom' && resIps.value.trim() !== (res.servers || []).join(', ')))) {
+        api('PUT', `${API}/resolver`, { mode: resMode.value, servers: resIps.value })
+          .then(r => { model.resolver = r; toast(t('Namensauflösung gespeichert – wirkt beim nächsten Prüfen')); })
+          .catch(err => toast(err.message, 'error'));
+      }
       try { localStorage.setItem(PAGE_KEY, size.value); localStorage.setItem(CHIPS_KEY, chips.value); localStorage.setItem(ADDMODE_KEY, addMode.value); localStorage.setItem(DENSE_KEY, dense.checked ? '1' : '0'); } catch { /* egal */ }
       applyTheme();
       m.close();
@@ -3062,10 +3101,16 @@ function createView(host, opts) {
       h('span', { class: 'mono small' }, ok ? (a.ping_ms !== null && a.ping_ms !== undefined ? `${a.ping_ms} ms` : 'online') : 'offline'));
   }
 
+  // Welche DNS-Server „Prüfen“ und „Scannen“ für die Rückwärtsauflösung fragen
+  const resolverText = () => {
+    const r = model.resolver;
+    if (!r || r.mode === 'system' || !r.effective?.length) return t('gefragt: DNS-Server des Leitstand-Containers');
+    return t('gefragt: {0}', r.effective.join(', '));
+  };
   function dnsCell(a) {
     if (!a.dns_at) return h('td', { class: 'faint', title: t('Noch nicht geprüft') }, '–');
     const differs = a.dns_name && a.hostname && !a.dns_name.toLowerCase().startsWith(a.hostname.toLowerCase());
-    return h('td', { class: `mono${differs ? ' dns-diff' : ''}`, title: t('{0} – aufgelöst {1} ({2}){3}', a.dns_name ? t('Reverse-DNS: {0}', a.dns_name) : t('Kein PTR-Eintrag'), ago(a.dns_at), when(a.dns_at), differs ? t(' · weicht vom Hostnamen ab') : '') },
+    return h('td', { class: `mono${differs ? ' dns-diff' : ''}`, title: `${t('{0} – aufgelöst {1} ({2}){3}', a.dns_name ? t('Reverse-DNS: {0}', a.dns_name) : t('Kein PTR-Eintrag'), ago(a.dns_at), when(a.dns_at), differs ? t(' · weicht vom Hostnamen ab') : '')} · ${resolverText()}` },
       a.dns_name || h('span', { class: 'faint' }, t('kein Name')));
   }
 

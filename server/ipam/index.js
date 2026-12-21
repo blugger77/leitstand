@@ -155,7 +155,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES, 'dhcp_scopes', 'dns_records']);
   const store = createStore(db, { onLog: (action, detail) => journal.setLabel(`${action}: ${detail}`), user: () => journal.currentUser() });
   const templates = createTemplates(db, store);
-  const checks = createChecks(db, store, journal);
+  // Rückwärtsauflösung über die im Netzplan gewählten DNS-Server (dns wird weiter unten angelegt)
+  const checks = createChecks(db, store, journal, () => dns.resolverServers(), () => dns.fqdnResolver());
   const registry = createRegistry(db, store);
   // Änderungszähler: die Oberfläche fragt ihn regelmäßig ab und lädt neu, wenn sich etwas getan hat
   // (eigene Änderungen, andere Benutzer, Abgleich im Hintergrund, DHCP-Übertragung)
@@ -259,7 +260,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const dnsD = acl.readScope(acc, 'g') ? dns.dump() : null;
     const dnsOpen = dnsD?.open || 0;
     const dnsZones = dnsD ? dnsD.zones.filter(z => z.present).map(z => z.name) : [];
-    return { ...d, version, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsZones, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    const resolver = dns.getResolver();
+    const dnsState = dnsD ? { servers: dnsD.servers.filter(s => s.role === 'primary').length, ...dns.addrStateMap() } : null;
+    return { ...d, version, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
   }));
 
   // Standorte, VRFs, eigene Felder
@@ -403,6 +406,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     return Buffer.isBuffer(req.body) && req.body.length ? dns.restore(req.params.id, { data: req.body }) : dns.restore(req.params.id, { file: req.query.file });
   }));
   router.post('/dns/servers/:id/agent-update', slow(req => { dnsWrite(req); return dns.updateAgent(req.params.id); }));
+  router.get('/resolver', read(req => dns.getResolver()));
+  router.put('/resolver', route(req => { need(req, 'g'); return dns.setResolver(body(req)); }));
   router.post('/dns/install-link', read(req => { dnsWrite(req); return dns.createInstallLink(); }));
   router.get('/dns/guide', (req, res) => {
     try { dnsRead(req); res.type('text/markdown; charset=utf-8').sendFile(dns.deployFile(req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md')); } catch (err) { res.status(err instanceof AccessError ? 403 : 404).json({ error: translate(err.msg ?? err.message, langOf(req)) }); }

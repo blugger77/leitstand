@@ -18,13 +18,25 @@ function ping(address, v6) {
   });
 }
 
-async function reverse(address) {
+async function reverse(address, servers) {
   const resolver = new dns.promises.Resolver({ timeout: 2000, tries: 1 });
+  if (servers?.length) resolver.setServers(servers);
   try {
     const names = await resolver.reverse(address);
     return names[0] || '';
   } catch {
     return '';
+  }
+}
+
+// Name → IPs (folgt CNAMEs); [] = Name unbekannt, null = Server nicht erreichbar
+async function forward(name, v6, servers) {
+  const resolver = new dns.promises.Resolver({ timeout: 2000, tries: 1 });
+  if (servers?.length) resolver.setServers(servers);
+  try {
+    return await (v6 ? resolver.resolve6(name) : resolver.resolve4(name));
+  } catch (err) {
+    return ['ENOTFOUND', 'ENODATA', 'NXDOMAIN', 'NOTFOUND'].includes(err.code) ? [] : null;
   }
 }
 
@@ -36,12 +48,14 @@ async function pool(items, worker) {
   return out;
 }
 
-export function createChecks(db, store, journal) {
+// resolvers(): DNS-Server für die Rückwärtsauflösung (leer = die des Leitstand-Containers)
+export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = () => () => null) {
   const { fail, requireNet, famOf, bigOf } = store.internal;
 
   async function probe(addresses, v6, what) {
+    const servers = what.dns ? resolvers() : [];
     return pool(addresses, async address => {
-      const [p, name] = await Promise.all([what.ping ? ping(address, v6) : null, what.dns ? reverse(address) : null]);
+      const [p, name] = await Promise.all([what.ping ? ping(address, v6) : null, what.dns ? reverse(address, servers) : null]);
       return { address, ping: p, dns: name };
     });
   }
@@ -70,6 +84,15 @@ export function createChecks(db, store, journal) {
       if (!subset.length) continue;
       const res = await probe(subset.map(r => r.address), fam === 6, what);
       subset.forEach((r, i) => { saveResult(r.id, res[i], at); results.push(res[i]); });
+    }
+    // Vorwärts: löst der Name der Adresse (Hostname + Domain) auf genau diese IP auf?
+    if (what.dns) {
+      const nameOf = fqdnOf();
+      const servers = resolvers();
+      const named = rows.map(r => ({ r, name: nameOf(r) })).filter(x => x.name);
+      const fwd = await pool(named, async ({ r, name }) => ({ r, name, ips: await forward(name, r.family === 6, servers) }));
+      const upd = db.prepare('UPDATE addresses SET dns_fwd = ?, dns_fqdn = ? WHERE id = ?');
+      for (const { r, name, ips } of fwd) if (ips) upd.run(JSON.stringify(ips), name, r.id);
     }
     return summary(results, 0);
   }

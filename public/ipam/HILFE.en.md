@@ -417,6 +417,8 @@ Two DNS servers of your own (BIND9, each in an LXC container on Proxmox), fully 
 - **Inheritance:** space → network (also applies to all subnets) → address; the most specific entry wins. E.g. `my.home` on the space, `k8s.my.home` on the network 192.168.13.0/24, a completely different domain on a single address. `-` means: no DNS records from here on.
 - **Name:** hostname + domain, e.g. `nas` → `nas.my.home`. Capitals, umlauts and spaces are adjusted (“Mein PC” → `mein-pc`). A hostname with a trailing dot is already complete.
 - **Additional names** (edit address or column “Additional names”): become CNAMEs pointing to the address's name, e.g. `portainer, kestra` on docker1.
+- The **DNS name** column shows the state: ✓ in DNS like this, ○ not pushed yet, ! error (see check), – no zone. After “Check”, a note like `→ 192.168.5.2` shows when the name resolves to another IP via the chosen DNS server (e.g. because of a wildcard record).
+- **Name resolution** (settings or DNS › Overview): which DNS server “Check” and “Scan network” use – container DNS, own ns1/ns2 or entered IPs (also `IP:port`).
 - Every address with a hostname gets an **A/AAAA** record and – if the reverse zone exists – a **PTR**. The **DNS name** column in the address table shows the name as it is in DNS; the **DNS domain** column in the network table (can be shown) the domain per network.
 
 ### Zones and free records

@@ -1476,3 +1476,16 @@ input.dns-num { width: 80px; flex: none; }
 .dns-guide .dns-code-wrap { margin: 6px 0 10px; }
 .dns-guide table { margin: 8px 0 12px; }
 .help-code { margin: 6px 0 10px; padding: 10px 12px; border-radius: 8px; background: rgba(0, 0, 0, 0.32); border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; overflow-x: auto; }
+/* Spalte DNS-Name: Zustand auf dem DNS-Server */
+.dns-st-mark { display: inline-block; width: 1.1em; margin-right: 4px; text-align: center; font-family: inherit; }
+.dns-st-mark.ok { color: var(--a-used); }
+.dns-st-mark.pending { color: #c9b07e; }
+.dns-st-mark.error { color: #d29a90; font-weight: 600; }
+.dns-st-mark.plan, .dns-st-mark.unknown, .dns-st-mark.nozone { color: var(--muted); }
+.dns-name-cell.plan .dns-name-txt, .dns-name-cell.unknown .dns-name-txt, .dns-name-cell.nozone .dns-name-txt { color: var(--muted); }
+.dns-name-cell.pending .dns-name-txt { color: color-mix(in srgb, #c9b07e 70%, var(--text)); }
+.dns-name-cell.nozone .dns-name-txt { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent); }
+.dns-resolver { margin: 0 0 18px; max-width: 980px; }
+.dns-resolver select { width: auto; min-width: 300px; }
+.dns-resolver input { width: 300px; }
+.dns-resolver p { margin: 0 0 4px; }

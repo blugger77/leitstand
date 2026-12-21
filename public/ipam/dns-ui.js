@@ -549,6 +549,7 @@ export function createDnsUI(ctx) {
       kpi(t('Fehler'), String(iss.error ?? '–'), t('werden nicht übertragen'), () => { checkFilter = 'error'; setSection('check'); }, iss.error ? ' warn' : ''),
       kpi(t('Warnungen'), String(iss.warn ?? '–'), t('{0} Hinweise', iss.info ?? 0), () => { checkFilter = 'warn'; setSection('check'); })));
     wrap.append(h('div', { class: 'dns-cards' }, data.servers.map(serverCard)));
+    wrap.append(resolverBox());
     // Gleichstand der Zonen ns1 ↔ ns2
     if (p) {
       const sync = h('div', {}, h('div', { class: 'muted small' }, t('Vergleiche Seriennummern …')));
@@ -565,6 +566,22 @@ export function createDnsUI(ctx) {
       }).catch(err => put(sync, h('div', { class: 'kv-error' }, err.message)));
     }
     return wrap;
+  }
+
+  // Gegen welchen Server die Spalte „DNS (aufgelöst)“ im Netzplan prüft
+  function resolverBox() {
+    const r = model().resolver || { mode: 'system', servers: [] };
+    const mode = selectEl([['system', t('DNS-Server des Leitstand-Containers')], ['leitstand', t('Eigene DNS-Server (ns1/ns2 aus Netzplan › DNS)')], ['custom', t('Diese DNS-Server …')]], r.mode);
+    const ips = input((r.servers || []).join(', '), { class: 'mono', placeholder: '192.168.11.11' });
+    const show = () => { ips.hidden = mode.value !== 'custom'; };
+    mode.addEventListener('change', show);
+    show();
+    return h('div', { class: 'dns-resolver' },
+      h('div', { class: 'section-title' }, t('Namensauflösung im Netzplan')),
+      h('p', { class: 'muted small' }, t('Die Spalte „DNS (aufgelöst)“ zeigt, was ein DNS-Server zu jeder IP wirklich liefert (PTR) – beim Prüfen und Scannen eines Netzes. Zum Vergleich mit dem alten Server dessen IP eintragen, nach dem Umstieg ns1/ns2.')),
+      h('div', { class: 'dns-row' }, mode, ips,
+        canWrite() ? busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/resolver`, { mode: mode.value, servers: ips.value }), t('Namensauflösung gespeichert – wirkt beim nächsten Prüfen'), () => ctx.reload())) : null,
+        r.effective?.length ? h('span', { class: 'muted small' }, t('gefragt: {0}', r.effective.join(', '))) : null));
   }
 
   function serverCard(s) {
