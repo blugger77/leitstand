@@ -220,7 +220,7 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     const names = clientNames();
     const topN = Math.min(100, Math.max(5, Number(q.top) || 15));
     const top = (col, extra = '', n = topN) => qdb.prepare(`SELECT ${col} AS k, COUNT(*) AS n, SUM(blocked) AS b FROM queries ${sql}${extra} GROUP BY ${col} ORDER BY n DESC LIMIT ${n}`).all(...args);
-    const bucket = hours <= 24 ? 900000 : hours <= 72 ? 3600000 : hours <= 24 * 7 ? 3 * 3600000 : 86400000;
+    const bucket = hours <= 1 ? 60000 : hours <= 6 ? 300000 : hours <= 24 ? 900000 : hours <= 24 * 7 ? 3600000 : 86400000;
     const series = qdb.prepare(`SELECT CAST(strftime('%s', at) AS INTEGER) * 1000 / ${bucket} AS k, COUNT(*) AS n, SUM(blocked) AS b FROM queries ${sql} GROUP BY k ORDER BY k`).all(...args)
       .map(r => ({ t: new Date(r.k * bucket).toISOString(), n: r.n, b: r.b || 0 }));
     const types = top('qtype', '', 12);

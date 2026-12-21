@@ -1357,12 +1357,15 @@ export function createDnsUI(ctx) {
     const ymax = Math.ceil(peak / ystep) * ystep;
     const HOUR = 3600000;
     const off = new Date().getTimezoneOffset() * 60000;
-    const tickStep = st.hours <= 24 ? 3 * HOUR : st.hours <= 72 ? 12 * HOUR : 24 * HOUR;
+    // Zeitachse: so fein beschriften, wie die Breite hergibt (Beschriftungen mindestens ~70 px auseinander)
+    const MIN = 60000;
+    const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440].map(m => m * MIN);
+    const tickStepFor = iw => STEPS.find(sv => sv >= Math.min(st.bucketMs, HOUR) && (sv / (st.hours * HOUR)) * iw >= 70) || 24 * HOUR;
     const fmt = at => {
       const d = new Date(at);
       const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
       if (st.hours <= 24) return [hm, d.getHours() === 0 ? d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }) : ''];
-      return [d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' }), d.getHours() ? hm : ''];
+      return d.getHours() || d.getMinutes() ? [hm, ''] : [d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' }), ''];
     };
     let hoverI = -1;
     function draw() {
@@ -1373,6 +1376,9 @@ export function createDnsUI(ctx) {
       const x = i => pad.l + i * bw;
       const xt = at => pad.l + ((at - first * st.bucketMs) / (n * st.bucketMs)) * iw;
       const y = v => Math.round(pad.t + ih - (v / ymax) * ih) + 0.5;
+      const tickStep = tickStepFor(iw);
+      // feine Zwischenstriche (ohne Beschriftung) je halbem bzw. Viertel-Abstand
+      const minor = [4, 3, 2].map(k => tickStep / k).find(m => STEPS.includes(m) && (m / (st.hours * HOUR)) * iw >= 14) || 0;
       const svg = S('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, class: 'dns-chart' });
       // waagrechtes Raster + Werte
       for (let v = 0; v <= ymax + 1e-9; v += ystep) {
@@ -1380,6 +1386,11 @@ export function createDnsUI(ctx) {
         svg.append(S('text', { x: pad.l - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'lbl' }, numText(v)));
       }
       // senkrechtes Raster + Zeitachse
+      if (minor) for (let at = Math.ceil((start - off) / minor) * minor + off; at <= end; at += minor) {
+        const xx = Math.round(xt(at)) + 0.5;
+        if (xx < pad.l || xx > W - pad.r) continue;
+        svg.append(S('line', { x1: xx, x2: xx, y1: pad.t + ih, y2: pad.t + ih + 3, class: 'axis faint' }));
+      }
       for (let at = Math.ceil((start - off) / tickStep) * tickStep + off; at <= end; at += tickStep) {
         const xx = Math.round(xt(at)) + 0.5;
         if (xx < pad.l || xx > W - pad.r) continue;
