@@ -1063,6 +1063,10 @@ body.list-dividers .ts-list .tile-list:not(.row) { gap: 5px; }
 .ls-tip-head { font-weight: 600; margin-bottom: 0.3em; }
 .ls-tip-line + .ls-tip-line, .ls-tip-head + .ls-tip-line { margin-top: 0.15em; }
 .ls-tip-head ~ .ls-tip-line { color: #b9c1cc; }
+.ls-tip-grid { display: grid; grid-template-columns: max-content 1fr; gap: 0.25em 0.9em; margin-top: 0.2em; }
+.ls-tip-k { color: #8e98a6; white-space: nowrap; }
+.ls-tip-v { color: #d6dce4; }
+.ls-tip-grid + .ls-tip-line { margin-top: 0.4em; }
 @keyframes ls-tip-in { from { opacity: 0; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
 body.ipam-opening, body.ipam-opening * { cursor: progress !important; }
 /* Accounting-Log */

@@ -1334,13 +1334,7 @@ function createView(host, opts) {
     const fwdErr = fwd && !Array.isArray(fwd) ? (fwd.error || 'ERROR') : '';
     if (fwdErr) fwd = null;
     const fwdBad = fwd && !fwd.includes(a.address);
-    const when = a.dns_fwd_at ? t(' (geprüft {0})', ago(a.dns_fwd_at)) : '';
     const FWD_ERR = { ETIMEOUT: t('keine Antwort'), ECONNREFUSED: t('keine Antwort'), EREFUSED: t('Anfrage abgelehnt'), ESERVFAIL: t('Serverfehler (SERVFAIL)') };
-    const fwdText = fwdErr ? t('Vorwärtsprüfung nicht möglich: {0} ({1}){2} – darf der Leitstand den DNS-Server fragen?', FWD_ERR[fwdErr] || fwdErr, resolverText(), when) : !fwd ? '' : !fwd.length ? t('beim Prüfen nicht auflösbar ({0})', resolverText()) + when : fwdBad ? t('löst beim Prüfen auf {0} auf, nicht auf {1} ({2})', fwd.join(', '), a.address, resolverText()) + when : t('löst beim Prüfen richtig auf') + when;
-    // So entsteht der Name: Hostname (angepasst) + Domain (und woher sie kommt)
-    const how = r.fqdn === dnsCleanHost(a.hostname) || a.hostname.trim().endsWith('.')
-      ? t('Hostname „{0}“ ist schon ein vollständiger Name', a.hostname)
-      : t('Hostname „{0}“{1} + Domain {2} ({3})', a.hostname, r.cleaned ? t(' → {0} (klein, Umlaute umgeschrieben, Leer- und Sonderzeichen → „-“)', dnsCleanHost(a.hostname)) : '', r.d.domain, domainFromText(r.d));
     // Namen, die auf diese Adresse zeigen (aus dem letzten Abgleich): weitere Namen, freie Einträge, nur auf dem Server
     const FROM = { alias: t('weiterer Name'), record: t('freier Eintrag'), server: t('nur auf dem Server') };
     const pointing = (ds?.names?.[a.id] || []);
@@ -1350,8 +1344,22 @@ function createView(host, opts) {
     const ptr = String(a.dns_name || '').replace(/\.$/, '').toLowerCase();
     const ptrBad = !!(a.dns_at && ptr && ptr !== r.fqdn.toLowerCase());
     const ptrText = !a.dns_at ? '' : !ptr ? t('PTR beim Prüfen: kein Name') : ptrBad ? t('PTR beim Prüfen: {0} – passt nicht zum Namen', ptr) : t('PTR beim Prüfen: passt');
-    const title = [how, fwdText, ptrText, ST[1], partText, allNames.length ? t('Zeigen auch hierher: {0}', allNames.join(', ')) : '',
-      ds?.at && !['plan', 'unknown'].includes(st) ? t('verglichen {0}', ago(ds.at)) : ''].filter(Boolean).join(' · ');
+    // Übersicht im Hinweis: Name als Überschrift, darunter Bezeichnung → Wert
+    const fwdVal = fwdErr ? t('nicht möglich: {0} – darf der Leitstand den DNS-Server fragen?', FWD_ERR[fwdErr] || fwdErr)
+      : !fwd ? t('noch nicht geprüft („Erreichbarkeit prüfen“)') : !fwd.length ? t('nicht auflösbar') : fwdBad ? t('zeigt auf {0} statt {1}', fwd.join(', '), a.address) : t('passt');
+    const ptrVal = !a.dns_at ? t('noch nicht geprüft („Erreichbarkeit prüfen“)') : !ptr ? t('kein Name') : ptrBad ? t('{0} – passt nicht zum Namen', ptr) : t('passt');
+    const full = r.fqdn === dnsCleanHost(a.hostname) || a.hostname.trim().endsWith('.');
+    const title = [
+      r.fqdn,
+      `${t('Name')}\t${full ? t('Hostname „{0}“ ist schon ein vollständiger Name', a.hostname) : t('Hostname „{0}“ + Domain {1} ({2})', a.hostname, r.d.domain, domainFromText(r.d))}`,
+      r.cleaned && !full ? `${t('Angepasst')}\t${t('{0} (klein, Umlaute umgeschrieben, Leer- und Sonderzeichen → „-“)', dnsCleanHost(a.hostname))}` : '',
+      `${t('DNS-Server')}\t${ST[1]}${partText ? ` (${partText})` : ''}`,
+      `${t('Vorwärts (A)')}\t${fwdVal}`,
+      `${t('Rückwärts (PTR)')}\t${ptrVal}`,
+      a.dns_fwd_at || a.dns_at ? `${t('Geprüft')}\t${t('{0} · {1}', ago(a.dns_fwd_at || a.dns_at), resolverText())}` : '',
+      allNames.length ? `${t('Zeigen auch hierher')}\t${allNames.join(', ')}` : '',
+      ds?.at && !['plan', 'unknown'].includes(st) ? `${t('Verglichen')}\t${ago(ds.at)}` : ''
+    ].filter(Boolean).join('\n');
     return h('td', { class: `mono small dns-name-cell ${st}`, title },
       h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), allNames.length ? h('span', { class: `chip tiny${pointing.some(p => p.from === 'server') ? ' dns-srv-names' : ''}`, title: `${t('Zeigen auch hierher')}\n${allNames.join('\n')}` }, `+${allNames.length}`) : null,
       fwd && (fwdBad || !fwd.length) ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, fwd.length ? `→ ${fwd[0]}` : t('nicht auflösbar')) : null,
@@ -2223,6 +2231,9 @@ function createView(host, opts) {
     const unlinkBtn = kind === 'addresses' && chosen.some(a => a.device_id)
       ? h('button', { class: 'btn small-btn', title: t('Markierte Adressen vom Gerät lösen (der Name bleibt)'), onclick: () => act(() => api('POST', `${API}/devices/unlink`, { address_ids: chosen.filter(a => a.device_id).map(a => a.id) }), r => t('{0} Adressen vom Gerät gelöst', r.unlinked)) }, t('Vom Gerät lösen'))
       : null;
+    const webBtn = kind === 'addresses' && chosen.length && chosen.every(a => writable(a.space))
+      ? h('button', { class: 'btn small-btn', title: t('Web-Link neben der IP für alle markierten Adressen setzen oder entfernen'), onclick: () => webLinkDialog(chosen) }, t('Web-Link …'))
+      : null;
     const resBtn = kind === 'addresses' && chosen.some(a => scopeOfAddr(a))
       ? h('button', { class: 'btn small-btn', title: t('Markierte als DHCP-Reservierung eintragen (nur mit MAC, in Netzen mit Scope)'), onclick: () => reserveAddrs(chosen) }, t('Reservieren …'))
       : null;
@@ -2249,6 +2260,7 @@ function createView(host, opts) {
       checkBtn,
       devBtn,
       unlinkBtn,
+      webBtn,
       dnsBtn,
       resBtn,
       delBtn,
@@ -3686,16 +3698,16 @@ function createView(host, opts) {
       grid.replaceChildren(...rows);
     };
     const wrap = h('div', { class: 'addr-map' }, grid);
-    // Infofenster: immer nur eines; verschwindet, sobald die Maus nicht mehr auf einem Kästchen ist,
-    // beim Scrollen, Klicken oder wenn das Raster neu aufgebaut wird
+    // Infofenster: immer nur eines; verschwindet, sobald die Maus auf kein Kästchen mehr zeigt, beim Klicken
+    // oder Mausrad. Wird das Raster neu aufgebaut, während die Maus ruht, bleibt es stehen (siehe renderDetail).
     let tip = null;
     let shownFor = null;
-    const onMove = e => { if (!e.target?.closest?.('.addr-map .cell[data-v]') || !wrap.isConnected) hideTip(); };
+    const onMove = e => { if (!e.target?.closest?.('.addr-map .cell[data-v]')) hideTip(); };
     const hideTip = () => {
       document.querySelectorAll('.map-tip').forEach(x => x.remove());
       tip = null; shownFor = null;
       document.removeEventListener('pointermove', onMove, true);
-      window.removeEventListener('scroll', hideTip, true);
+      window.removeEventListener('wheel', hideTip, true);
       window.removeEventListener('blur', hideTip);
     };
     wrap.addEventListener('mouseover', e => {
@@ -3707,7 +3719,7 @@ function createView(host, opts) {
       tip = h('div', { class: 'map-tip' }, tipFor(BigInt(c.dataset.v)));
       document.body.append(tip);
       document.addEventListener('pointermove', onMove, true);
-      window.addEventListener('scroll', hideTip, true);
+      window.addEventListener('wheel', hideTip, true);
       window.addEventListener('blur', hideTip);
       const r = c.getBoundingClientRect();
       const tw = tip.offsetWidth;
@@ -3718,13 +3730,20 @@ function createView(host, opts) {
       if (top + th > window.innerHeight - 8) top = window.innerHeight - th - 8;
       Object.assign(tip.style, { left: `${Math.max(8, left)}px`, top: `${Math.max(8, top)}px` });
     });
-    wrap.addEventListener('mouseleave', hideTip);
-    wrap.addEventListener('mouseout', e => { if (!e.relatedTarget?.closest?.('.cell[data-v]')) hideTip(); });
+    // beim Neuzeichnen gibt es mouseout ohne Bewegung – nur echtes Verlassen zählt
+    const left = e => wrap.isConnected && e.relatedTarget?.isConnected !== false && !e.relatedTarget?.closest?.('.cell[data-v]');
+    wrap.addEventListener('mouseleave', e => { if (left(e)) hideTip(); });
+    wrap.addEventListener('mouseout', e => { if (left(e)) hideTip(); });
     wrap.addEventListener('click', hideTip);
     new ResizeObserver(entries => layout(entries[0].contentRect.width)).observe(wrap);
     layout(1100);
     return wrap;
   }
+
+  // letzte Mausposition (für Infofenster, die ein Neuzeichnen überdauern)
+  let ptrX = -1;
+  let ptrY = -1;
+  document.addEventListener('pointermove', e => { ptrX = e.clientX; ptrY = e.clientY; }, true);
 
   // Zeilen für Netz- und Broadcast-Adresse in der Adress-Tabelle (nicht bearbeitbar, aber freischaltbar)
   function edgeRows(node) {
@@ -3863,7 +3882,13 @@ function createView(host, opts) {
   }
 
   function renderDetail() {
+    // Infofenster des Rasters: war eins offen und ruht die Maus, nach dem Neuzeichnen für dasselbe Kästchen wieder zeigen
+    const hadMapTip = !!document.querySelector('.map-tip');
     document.querySelectorAll('.map-tip').forEach(x => x.remove());
+    if (hadMapTip) requestAnimationFrame(() => {
+      const c = document.elementFromPoint(ptrX, ptrY)?.closest?.('.addr-map .cell[data-v]');
+      if (c) c.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
     tableCtx = null;
     const node = resolve(sel);
     if (!node) { detail.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Links einen Bereich oder ein Netz auswählen.'))); return; }
@@ -4747,6 +4772,33 @@ function createView(host, opts) {
     if (!url) return null;
     return h('a', { class: `web-tag w-${a.web_proto}`, href: url, target: '_blank', rel: 'noopener noreferrer', title: t('{0} in neuem Fenster öffnen', url), onclick: e => e.stopPropagation() },
       `${a.web_proto}${a.web_port ? `:${a.web_port}` : ''}`);
+  }
+
+  // Web-Link für mehrere Adressen auf einmal (gleiche Einstellung wie im Adress-Dialog)
+  function webLinkDialog(addrs) {
+    const same = (k) => addrs.every(a => (a[k] ?? '') === (addrs[0][k] ?? '')) ? addrs[0][k] ?? '' : '';
+    const proto = selectEl([['', t('kein Link (entfernen)')], ['https', 'https'], ['http', 'http']], same('web_proto'));
+    const port = input(same('web_port'), { class: 'mono', type: 'number', min: 1, max: 65535, placeholder: t('Standard') });
+    const preview = h('div', { class: 'muted small mono' });
+    const upd = () => {
+      port.disabled = !proto.value;
+      preview.textContent = proto.value ? webUrl({ web_proto: proto.value, web_port: Number(port.value) || null, address: addrs[0].address, family: addrs[0].family }) + (addrs.length > 1 ? ` …` : '') : t('Marke wird bei allen markierten Adressen entfernt');
+    };
+    proto.addEventListener('change', upd);
+    port.addEventListener('input', upd);
+    upd();
+    const modal = openModal({
+      title: t('Web-Link für {0} Adressen', addrs.length),
+      body: h('div', { class: 'form' },
+        field(t('Web-Link neben der IP'), h('div', { class: 'web-row' }, proto, h('span', { class: 'muted' }, t('Port')), port), t('Zeigt neben jeder Adresse eine Marke (z. B. https:8443), die die Adresse in einem neuen Fenster öffnet. Port leer = Standard (80/443).')),
+        preview)
+    });
+    modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Übernehmen'), async () => {
+      const web = { web_proto: proto.value, web_port: proto.value && port.value ? Number(port.value) : null };
+      const r = await act(() => api('POST', `${API}/addresses/bulk`, { items: addrs.map(a => ({ id: a.id, ...web })) }),
+        () => (web.web_proto ? t('Web-Link bei {0} Adressen gesetzt', addrs.length) : t('Web-Link bei {0} Adressen entfernt', addrs.length)));
+      if (r) modal.close();
+    })));
   }
 
   function addressDialog(node, addr = null, preset = '') {
