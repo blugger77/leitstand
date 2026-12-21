@@ -3090,5 +3090,11 @@ export default {
   'Adressen bleiben im Plan, werden aber wieder frei (Hostname, MAC, Gerät, Reservierung … leeren)': 'Addresses stay in the plan but become free again (clears hostname, MAC, device, reservation …)',
   'Adresse bleibt im Plan, wird aber wieder frei (Hostname, MAC, Gerät, Reservierung … leeren)': 'Address stays in the plan but becomes free again (clears hostname, MAC, device, reservation …)',
   'Wird vom Gerät gelöst – das Gerät selbst bleibt': 'Detached from the device – the device itself stays',
-  'Die DHCP-Reservierung wird entfernt – beim nächsten Übertragen auch auf dem DHCP-Server': 'The DHCP reservation is removed – on the DHCP server too with the next push'
+  'Die DHCP-Reservierung wird entfernt – beim nächsten Übertragen auch auf dem DHCP-Server': 'The DHCP reservation is removed – on the DHCP server too with the next push',
+  'Freischalten': 'Enable',
+  'Einstellungen der Integration › „{0}“ anhaken': 'Integration settings › tick “{0}”',
+  'Konto': 'Account',
+  'Das UniFi-Konto der Integration braucht Schreibrechte (Site-Admin bzw. „Full Management“), ein reines Ansichtskonto reicht nicht.': 'The integration\'s UniFi account needs write permission (site admin or “Full Management”); a view-only account is not enough.',
+  'Klick': 'Click',
+  'öffnet die Einstellungen': 'opens the settings'
 };
