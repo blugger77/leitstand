@@ -46,7 +46,7 @@ export function createDhcpUI(ctx) {
   const { h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, footer, field, input, selectEl, goToNet, when, ago } = ctx;
   const model = () => ctx.model();
   let data = { scopes: [], servers: [] };
-  let section = (() => { try { return localStorage.getItem(SECTION_KEY) || 'overview'; } catch { return 'overview'; } })();
+  let section = (() => { try { return localStorage.getItem(SECTION_KEY) || 'dash'; } catch { return 'dash'; } })();
   let filter = 'all';
   let query = '';
   let container = null;
@@ -261,6 +261,192 @@ export function createDhcpUI(ctx) {
           h('td', {}, syncChip(s)))))))
         : h('div', { class: 'ipam-empty muted' }, all.length ? t('Nichts in dieser Auswahl.')
           : t('Noch keine DHCP-Scopes. Rechtsklick auf ein Netz → „DHCP-Scope anlegen …“, „Scope anlegen …“ oben oder links „Aus OPNsense (ISC) übernehmen“.')));
+  }
+
+  // ---------- Dashboard ----------
+  // Startseite: Plan und Abgleich, Zustand der DHCP-Server (Kea, CPU, Speicher, Platte), Auslastung aller Pools,
+  // Leases und Geräte (unbekannte, zufällige MAC, ungenutzte Reservierungen)
+  let dashHours = 24;
+  let dashCache = null;
+  const pctFmt = v => (v === null || v === undefined ? '–' : `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 ? 1 : 0 })} %`);
+  const bytesText = b => (b >= 2 ** 30 ? `${(b / 2 ** 30).toLocaleString(locale(), { maximumFractionDigits: 1 })} GB` : `${Math.round((b || 0) / 2 ** 20).toLocaleString(locale())} MB`);
+  const lastOf = (series, key) => { for (let i = series.length - 1; i >= 0; i--) if (series[i][key] !== null && series[i][key] !== undefined) return series[i][key]; return null; };
+  // kleine Verlaufskurve (ohne Achsen) wie im DNS-Dashboard
+  function line(series, key, max = 100) {
+    const pts = series.map(x => x[key]).filter(v => v !== null && v !== undefined);
+    if (pts.length < 2) return h('span', { class: 'dash-spark empty' });
+    const W = 120;
+    const H = 26;
+    const step = W / (series.length - 1 || 1);
+    let d = '';
+    series.forEach((x, i) => { const v = x[key]; if (v === null || v === undefined) return; d += `${d ? 'L' : 'M'}${(i * step).toFixed(1)},${(H - (Math.min(max, v) / max) * (H - 2) - 1).toFixed(1)}`; });
+    return S('svg', { class: 'dash-spark', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' }, S('path', { d, class: 'ln' }), S('path', { d: `${d}L${W},${H}L0,${H}Z`, class: 'ar' }));
+  }
+
+  function serverTile(sv, d) {
+    const hl = d?.health;
+    const ser = d?.series || [];
+    const open = sv.open ?? scopes().filter(x => x.server_id === sv.id && x.sync !== 'ok').length;
+    const mem = hl?.mem?.total ? (hl.mem.used / hl.mem.total) * 100 : null;
+    const disk = hl?.disk?.total ? ((hl.disk.total - hl.disk.free) / hl.disk.total) * 100 : null;
+    const warn = [];
+    if (sv.checkError) warn.push(t(sv.checkError));
+    if (hl?.error) warn.push(t(hl.error));
+    if (hl?.kea && !/running/.test(hl.kea)) warn.push(t('Kea läuft nicht'));
+    if (hl?.cpu !== null && hl?.cpu !== undefined && hl.cpu > 80) warn.push(t('CPU hoch'));
+    if (mem !== null && mem > 90) warn.push(t('Arbeitsspeicher fast voll'));
+    if (disk !== null && disk > 90) warn.push(t('Platte fast voll'));
+    const row = (label, value, sub, sp) => h('div', { class: 'dash-m' }, h('span', { class: 'info-key' }, label), h('span', { class: 'dash-mv' }, value, sub ? h('span', { class: 'muted small' }, ` ${sub}`) : null), sp);
+    const hasSys = hl && (hl.cpu !== null || hl.mem || hl.disk);
+    return h('div', { class: `dash-srv${warn.length ? ' bad' : ''}`, onclick: () => setSection(`srv:${sv.id}`) },
+      h('div', { class: 'dash-srv-head' }, icon('mdi-server-network', '', 'sm'), h('strong', {}, sv.name), h('span', { class: 'chip tiny' }, sv.auto ? t('sofort übertragen') : t('mit Vorschau')), h('span', { class: 'tb-space' }),
+        h('span', { class: `dash-state ${warn.length ? 'bad' : 'ok'}` }, warn.length ? t('Achtung') : t('läuft'))),
+      h('div', { class: 'muted small dash-srv-meta' }, [sv.driver, hl?.kea ? t('Kea: {0}', hl.kea) : '', hl?.uptime ? t('läuft seit {0}', hl.uptime) : '',
+        t('{0} Scopes', scopes().filter(x => x.server_id === sv.id).length)].filter(Boolean).join(' · ')),
+      h('div', { class: 'small dash-sync' }, open ? h('span', { class: 'warn-text' }, t('{0} offene Abweichungen', open)) : t('Plan und Server gleich'),
+        sv.checkedAt ? h('span', { class: 'muted' }, t(' · verglichen {0}', ago(sv.checkedAt))) : null),
+      warn.length ? h('div', { class: 'dhcp-msg err small' }, warn.join(' · ')) : null,
+      hasSys ? h('div', { class: 'dash-ms dash-ms3' },
+        row(t('CPU'), pctFmt(hl.cpu), hl.load ? t('Last {0}', String(hl.load).split(',')[0].trim()) : '', line(ser, 'cpu')),
+        row(t('Speicher'), pctFmt(mem), hl.mem ? t('{0} von {1}', bytesText(hl.mem.used), bytesText(hl.mem.total)) : '', line(ser, 'mem')),
+        row(t('Platte'), pctFmt(disk), hl.disk ? t('{0} frei', bytesText(hl.disk.free)) : '', line(ser, 'disk')))
+        : h('div', { class: 'muted small' }, hl?.missing?.length ? t('Systemwerte: in OPNsense dem API-Benutzer die Rechte „Diagnostics“ (System, Aktivität) geben.') : t('Noch keine Werte – sie kommen alle 5 Minuten.')));
+  }
+
+  // Gesamtbelegung aller Pools je Stunde: Balken mit Zeitachse
+  function usageChart(usage, hours) {
+    const box = h('div', { class: 'dhcp-days-box' });
+    const tip = h('div', { class: 'dhcp-tip', hidden: true });
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days dash-usage' }, h('div', { class: 'section-title dash-chart-title' }, t('Belegung aller Pools – höchster Wert je Stunde')), box, tip);
+    const H = 150;
+    const pad = { l: 46, r: 14, t: 8, b: 26 };
+    const HOUR = 3600000;
+    const end = Math.floor(Date.now() / HOUR) * HOUR;
+    const start = end - (hours - 1) * HOUR;
+    const byHour = new Map(usage.map(u => [Date.parse(u.t), u]));
+    const draw = () => {
+      const W = Math.max(320, box.clientWidth || 800);
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+      const bw = iw / hours;
+      const vals = Array.from({ length: hours }, (_, i) => { const u = byHour.get(start + i * HOUR); return u && u.size ? { at: start + i * HOUR, pct: (u.used / u.size) * 100, ...u } : null; });
+      const top = Math.max(10, Math.ceil(Math.max(0, ...vals.filter(Boolean).map(v => v.pct)) / 10) * 10 + 10);
+      const y = v => pad.t + ih - (Math.min(top, v) / top) * ih;
+      const kids = [];
+      for (let g = 0; g <= top; g += top <= 40 ? 10 : 20) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(g), y2: y(g), class: 'grid' }), S('text', { x: pad.l - 6, y: y(g) + 4, class: 'lbl', 'text-anchor': 'end' }, `${g} %`));
+      const every = hours <= 24 ? 3 : hours <= 72 ? 12 : 24;
+      vals.forEach((v, i) => {
+        const at = start + i * HOUR;
+        const d = new Date(at);
+        if (d.getHours() % every === 0) {
+          const x = pad.l + i * bw;
+          kids.push(S('line', { x1: x, x2: x, y1: pad.t + ih, y2: pad.t + ih + 4, class: 'tick' }),
+            S('text', { x, y: H - 8, class: `lbl${d.getHours() === 0 ? '' : ' hr'}`, 'text-anchor': 'middle' }, d.getHours() === 0 ? d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }) : String(d.getHours()).padStart(2, '0')));
+        }
+        if (!v) return;
+        kids.push(S('rect', { x: (pad.l + i * bw + 0.5).toFixed(1), width: Math.max(1, bw - 1).toFixed(1), y: y(v.pct).toFixed(1), height: Math.max(1, pad.t + ih - y(v.pct)).toFixed(1), class: 'b ok', 'data-i': i }));
+      });
+      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      svg.addEventListener('mousemove', e => {
+        const i = Math.floor((localX(e, svg) - pad.l) / bw);
+        const v = vals[i];
+        if (!v) { tip.hidden = true; return; }
+        tip.hidden = false;
+        tip.textContent = `${new Date(v.at).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} – ${pctText(Math.round(v.pct * 10) / 10)} · ${t('{0} von {1}', v.used, v.size)}`;
+        tip.style.left = `${Math.min(W - 220, Math.max(0, localX(e, svg) + 12))}px`;
+        tip.style.top = '24px';
+      });
+      svg.addEventListener('mouseleave', () => { tip.hidden = true; });
+      box.replaceChildren(svg);
+    };
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
+    return wrap;
+  }
+
+  function dashboardView() {
+    const all = scopes();
+    const ranges = h('div', { class: 'seg' }, [[24, '24 h'], [72, t('3 Tage')], [168, t('7 Tage')]].map(([v, l]) => h('button', { class: dashHours === v ? 'on' : '', onclick: () => { dashHours = v; paint(); } }, l)));
+    const wrap = h('div', { class: 'ipam-detail dns-dash' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-view-dashboard-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('DHCP-Dashboard'))),
+        h('div', { class: 'net-chips' }, ranges, h('button', { class: 'btn small-btn', onclick: () => pickNetDialog() }, t('Scope anlegen …')))));
+    const kpi = (label, value, sub, onclick, cls = '') => h(onclick ? 'button' : 'div', { class: `dhcp-kpi${cls}`, onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
+    const totalSize = all.reduce((n, x) => n + x.size, 0);
+    const used = all.reduce((n, x) => n + (x.current?.used || 0), 0);
+    const pend = all.filter(x => x.server_id && x.sync !== 'ok').length;
+    const warnN = all.filter(overWarn).length;
+    const goList = f => { filter = f; setSection('overview'); };
+    wrap.append(
+      h('div', { class: 'dash-sec' }, t('Plan und Abgleich')),
+      h('div', { class: 'dhcp-kpis' },
+        kpi(t('Scopes'), String(all.length), t('{0} Adressen in Pools', totalSize), () => goList('all')),
+        kpi(t('Vergeben jetzt'), totalSize ? pctText(Math.round((used / totalSize) * 1000) / 10) : '–', t('{0} von {1}', used, totalSize)),
+        kpi(t('Über Schwelle'), String(warnN), t('Spitze 24 h über der Warnschwelle'), warnN ? () => goList('warn') : null, warnN ? ' warn' : ''),
+        kpi(t('Nicht übertragen'), String(pend), t('Änderungen offen oder neu'), pend ? () => goList('pending') : null, pend ? ' pend' : '')));
+    if (!all.length && !servers().length) {
+      wrap.append(h('div', { class: 'ipam-empty muted' }, t('Noch keine DHCP-Scopes. Rechtsklick auf ein Netz → „DHCP-Scope anlegen …“, „Scope anlegen …“ oben oder links „Aus OPNsense (ISC) übernehmen“.')));
+      return wrap;
+    }
+    // Am vollsten: höchste Spitze der letzten 24 h
+    const top = [...all].filter(x => x.current || x.peak24).sort((a, b) => (b.peak24?.pct ?? b.current?.pct ?? 0) - (a.peak24?.pct ?? a.current?.pct ?? 0)).slice(0, 8);
+    const topBox = top.length ? h('div', { class: 'dns-rank dash-top' },
+      h('div', { class: 'dns-rank-head' }, icon('mdi-chart-bar', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Am vollsten')), h('span', { class: 'muted small' }, t('höchste Spitze der letzten 24 h – Klick öffnet den Scope'))),
+      h('div', { class: 'dns-rank-list' }, top.map(x => h('div', { class: `dash-top-row${overWarn(x) ? ' over' : ''}`, onclick: () => setSection(`s:${x.id}`) },
+        h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name mono' }, x.network), h('span', { class: 'dns-rank-ip' }, x.name || x.net_name || '')),
+        bar(x.current?.pct ?? 0, x),
+        h('span', { class: 'mono small num' }, x.current ? pctText(x.current.pct) : '–'),
+        h('span', { class: 'muted small num', title: t('Spitze 24 h') }, x.peak24 ? t('Spitze {0}', pctText(x.peak24.pct)) : ''),
+        spark(x.spark, x))))) : null;
+    const body = h('div', {}, h('div', { class: 'muted dns-loading' }, t('Lade …')));
+    wrap.append(body);
+    const spaces = [...new Set([...model().nets.values()].map(n => n.space.id))].filter(id => ctx.spaceVisible(id));
+    const url = `${API}/dhcp/dashboard?hours=${dashHours}&spaces=${spaces.join(',')}`;
+    // Letzte Antwort sofort zeigen (kein „Lade …“-Flackern beim automatischen Aktualisieren), dann frisch holen
+    const fill = d => {
+      const byId = new Map(d.servers.map(x => [x.id, x]));
+      const hy = d.hygiene;
+      const scopeOfIp = ip => { const v = parseV4(ip); return v === null ? null : all.find(x => inPools(x.pools, v)) || null; };
+      const kids = [
+        servers().length ? h('div', { class: 'dash-sec' }, t('Server')) : null,
+        servers().length ? h('div', { class: 'dash-srvs' }, servers().map(sv => serverTile(sv, byId.get(sv.id)))) : null,
+        h('div', { class: 'dash-sec' }, t('Auslastung')),
+        d.usage.length ? usageChart(d.usage, d.hours) : h('div', { class: 'muted small' }, t('Noch keine Leases gesehen.')),
+        topBox,
+        h('div', { class: 'dash-sec' }, t('Leases und Geräte')),
+        h('div', { class: 'dhcp-kpis' },
+          kpi(t('Aktive Leases'), String(hy.leases), t('in den letzten {0}', d.hours === 24 ? '24 h' : d.hours === 72 ? t('3 Tagen') : t('7 Tagen'))),
+          kpi(t('Unbekannte Geräte'), String(hy.unknown), t('MAC an keiner Adresse und keinem Gerät im Plan'), null, hy.unknown ? ' pend' : ''),
+          kpi(t('Zufällige MAC'), String(hy.random), t('privat/zufällig (Handys, Tablets)')),
+          kpi(t('Ungenutzte Reservierungen'), String(hy.unusedReservations), t('seit 30 Tagen nicht gesehen'), null, hy.unusedReservations ? ' warn' : '')),
+        hy.newDevices.length || hy.unusedList.length ? h('div', { class: 'dash-two' },
+          hy.newDevices.length ? h('div', { class: 'dns-rank' },
+            h('div', { class: 'dns-rank-head' }, icon('mdi-new-box', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Neu aufgetaucht')), h('span', { class: 'muted small' }, hy.newCount > hy.newDevices.length ? t('{0} von {1}', hy.newDevices.length, hy.newCount) : t('unbekannte Geräte, erstmals im Zeitraum'))),
+            h('div', { class: 'dns-rank-list' }, hy.newDevices.map(x => {
+              const sc = scopeOfIp(x.address);
+              return h('div', { class: 'dash-new-row', title: sc ? t('Zum Netz') : '', onclick: () => { const n = sc && netOf(sc); if (n) goToNet(n); } },
+                h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.hostname || t('ohne Namen')), h('span', { class: 'dns-rank-ip mono' }, x.address)),
+                h('span', { class: 'mono small muted' }, x.mac, localMac(x.mac) ? h('span', { class: 'chip tiny', title: t('privat/zufällig (Handys, Tablets)') }, t('zufällig')) : null),
+                h('span', { class: 'muted small num' }, ago(x.first_seen)));
+            }))) : null,
+          hy.unusedList.length ? h('div', { class: 'dns-rank' },
+            h('div', { class: 'dns-rank-head' }, icon('mdi-bookmark-off-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Ungenutzte Reservierungen')), h('span', { class: 'muted small' }, hy.unusedReservations > hy.unusedList.length ? t('{0} von {1}', hy.unusedList.length, hy.unusedReservations) : t('seit 30 Tagen nicht gesehen'))),
+            h('div', { class: 'dns-rank-list' }, hy.unusedList.map(x => {
+              const sc = scopeOfIp(x.address) || all.find(s2 => { const n = netOf(s2); return n && n.space.id === x.space_id && s2.network && (() => { const [b, m] = s2.network.split('/'); const v = parseV4(x.address); const bv = parseV4(b); return v !== null && bv !== null && Math.floor(v / 2 ** (32 - m)) === Math.floor(bv / 2 ** (32 - m)); })(); });
+              return h('div', { class: 'dash-new-row', onclick: () => { const n = sc && netOf(sc); if (n) goToNet(n); } },
+                h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.hostname || t('ohne Namen')), h('span', { class: 'dns-rank-ip mono' }, x.address)),
+                h('span', { class: 'muted small' }, sc ? sc.network : ''), h('span', {}));
+            }))) : null) : null
+      ];
+      body.replaceChildren(...kids.filter(Boolean));
+    };
+    if (dashCache?.url === url) fill(dashCache.d);
+    api('GET', url).then(d => {
+      const same = dashCache?.url === url && JSON.stringify(dashCache.d) === JSON.stringify(d);
+      dashCache = { url, d };
+      if (wrap.isConnected && !same) fill(d);
+    }).catch(err => { if (wrap.isConnected) body.replaceChildren(h('div', { class: 'kv-error' }, err.message)); });
+    return wrap;
   }
 
   // ---------- Scope-Details ----------
@@ -1132,8 +1318,8 @@ export function createDhcpUI(ctx) {
   function paint() {
     if (!container?.isConnected) return;
     const all = scopes();
-    if (section.startsWith('s:') && !all.some(s => `s:${s.id}` === section)) section = 'overview';
-    if (section.startsWith('srv:') && !servers().some(sv => `srv:${sv.id}` === section)) section = 'overview';
+    if (section.startsWith('s:') && !all.some(s => `s:${s.id}` === section)) section = 'dash';
+    if (section.startsWith('srv:') && !servers().some(sv => `srv:${sv.id}` === section)) section = 'dash';
     const item = (id, label, sub, iconName, title = '') => h('div', {
       class: `ipam-row k-space${section === id ? ' sel' : ''}`, style: { '--d': 0 }, title, onclick: () => setSection(id)
     }, h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), sub !== null && sub !== undefined ? h('span', { class: 'ipam-sub' }, String(sub)) : null);
@@ -1147,18 +1333,22 @@ export function createDhcpUI(ctx) {
       }, h('span', { class: 'caret none' }), icon('mdi-server-network', sv.name, 'sm'), h('span', { class: 'ipam-label' }, sv.name),
         sv.checkError ? h('span', { class: 'mode-badge err', title: t(sv.checkError) }, '!') : n ? h('span', { class: 'mode-badge' }, String(n)) : null);
     };
+    const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
     const side = h('div', { class: 'ipam-side' },
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, 'DHCP')),
       h('div', { class: 'ipam-tree' },
-        item('overview', t('Scopes'), all.length, 'mdi-ip-network-outline'),
+        item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline'),
+        group(t('Scopes')),
+        item('overview', t('Alle Scopes'), all.length, 'mdi-ip-network-outline'),
         ...[...all].sort((a, b) => (a.grp || '\uffff').localeCompare(b.grp || '\uffff') || cmpNet(a, b)).flatMap((sc, i, arr) => [
-          groupsOf(all).length && (i === 0 || arr[i - 1].grp !== sc.grp) ? h('div', { class: 'dhcp-side-group muted small' }, sc.grp || t('ohne Gruppe')) : null,
+          groupsOf(all).length && (i === 0 || arr[i - 1].grp !== sc.grp) ? h('div', { class: 'dhcp-side-sub muted small' }, sc.grp || t('ohne Gruppe')) : null,
           h('div', {
           class: `ipam-row k-net dhcp-side-scope${section === `s:${sc.id}` ? ' sel' : ''}${overWarn(sc) ? ' over' : ''}`, style: { '--d': 1 },
           title: `${sc.network}${sc.name ? ` · ${sc.name}` : ''} – ${sc.current ? t('{0} von {1} Adressen im Pool', sc.current.used, sc.current.size) : t('noch keine Leases')}`,
           onclick: () => setSection(`s:${sc.id}`)
         }, h('span', { class: 'caret none' }), h('span', { class: 'mono ipam-label' }, sc.network), h('span', { class: 'dhcp-side-name' }, sc.name || sc.net_name || ''),
           h('span', { class: 'ipam-sub mono' }, sc.current ? pctText(sc.current.pct) : '–'))]).filter(Boolean),
+        group(t('Verwaltung')),
         ...servers().map(srvItem),
         item('import', t('Aus OPNsense (ISC) übernehmen'), null, 'mdi-file-import-outline')),
       h('div', { class: 'muted small reg-hint' }, servers().some(sv => sv.auto) ? t('Server mit „sofort übertragen“ bekommen Änderungen automatisch, die anderen nur mit Vorschau.') : servers().length ? t('Übertragen wird nie automatisch – immer mit Vorschau.') : t('DHCP-Server: in der OPNsense-Integration (Abgleich) „DHCP mit Kea verwalten“ einschalten.')));
@@ -1166,7 +1356,8 @@ export function createDhcpUI(ctx) {
     if (section.startsWith('s:')) main = scopeView(all.find(s => `s:${s.id}` === section));
     else if (section.startsWith('srv:')) main = serverView(servers().find(sv => `srv:${sv.id}` === section));
     else if (section === 'import') main = importView();
-    else main = overview();
+    else if (section === 'overview') main = overview();
+    else main = dashboardView();
     container.replaceChildren(side, main);
   }
 

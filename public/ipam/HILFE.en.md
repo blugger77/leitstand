@@ -367,6 +367,15 @@ Devices with **“DNS follows the current IP”** get A/AAAA and PTR only for th
 
 View **DHCP** (top, next to “IPAM”). The network plan is the source of truth: scopes and reservations are maintained here and pushed to the DHCP server on demand – never automatically, always with a preview. Networks without a scope look as before.
 
+### Dashboard
+
+The DHCP view opens with the **dashboard** (top left; below it “Scopes” and, set apart, “Administration” with the servers and the ISC import):
+
+- **Plan and sync:** scopes, current usage, scopes above the warning threshold, changes not yet pushed – a click opens the matching list.
+- **Servers:** per DHCP server, whether Kea is running, open differences, last comparison and the firewall's CPU, memory and disk with history (every 5 minutes). For this the API user in OPNsense also needs the “Diagnostics” privileges (System, Activity); without them only these values stay empty.
+- **Utilization:** usage of all pools per hour (24 h, 3 or 7 days) and the fullest scopes.
+- **Leases and devices:** active leases, unknown devices (MAC neither on an address nor on a device in the plan), random MAC addresses, newly seen devices and reservations not seen for 30 days.
+
 ### Create a scope
 
 - Right-click an IPv4 network → **Create DHCP scope …** (or “Create scope …” in the DHCP view).

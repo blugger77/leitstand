@@ -1673,3 +1673,18 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dash-susp-row:hover { background: rgba(255, 255, 255, 0.045); }
 .dash-susp-row:hover .dns-rank-act { opacity: 1; }
 .warn-text { color: #d9c08f; }
+
+/* DHCP-Dashboard */
+.dhcp-side-sub { padding: 6px 12px 2px 52px; font-size: 11px; font-style: italic; }
+.dash-usage .dhcp-days-box { height: 150px; }
+.dash-chart-title { display: block; margin: 0 0 6px; }
+.dash-top { margin-top: 12px; }
+.dash-top-row { display: grid; grid-template-columns: minmax(0, 280px) minmax(120px, 1fr) 70px 110px 96px; gap: 12px; align-items: center; height: 34px; padding: 0 8px; border-radius: 7px; cursor: pointer; }
+.dash-top-row:hover, .dash-new-row:hover { background: rgba(255, 255, 255, 0.045); }
+.dash-top-row.over .dns-rank-name { color: #c48f86; }
+.dash-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-top: 12px; }
+.dash-new-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px) 90px; gap: 12px; align-items: center; height: 32px; padding: 0 8px; border-radius: 7px; cursor: pointer; }
+.dash-new-row .chip { margin-left: 6px; }
+.dash-ms.dash-ms3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1300px) { .dash-ms.dash-ms3 { grid-template-columns: 1fr; } }
+.dash-top-row .dhcp-bar { width: 100%; }

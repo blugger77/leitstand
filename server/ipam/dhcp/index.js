@@ -45,6 +45,13 @@ export const DHCP_SCHEMA = `
     at        TEXT NOT NULL,
     PRIMARY KEY (server_id, key)
   );
+  -- Zustand der DHCP-Server fürs Dashboard (alle 5 Minuten): Kea läuft?, CPU, Speicher, Platte
+  CREATE TABLE IF NOT EXISTS dhcp_health (
+    server_id INTEGER NOT NULL,
+    at        TEXT NOT NULL,
+    data      TEXT NOT NULL,
+    PRIMARY KEY (server_id, at)
+  );
   CREATE TABLE IF NOT EXISTS dhcp_current (
     scope_id INTEGER PRIMARY KEY,
     at       TEXT NOT NULL,
@@ -459,8 +466,72 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       }
     };
     setTimeout(tick, 10000).unref?.();
-    checkTimer = setInterval(tick, 60000);
+    checkTimer = setInterval(() => { tick(); sampleHealth().catch(() => {}); }, 60000);
+    setTimeout(() => sampleHealth().catch(() => {}), 15000).unref?.();
     checkTimer.unref?.();
+  }
+
+  // ---------- Dashboard ----------
+  const HEALTH_EVERY = 5 * 60000;
+  let lastHealth = 0;
+  async function sampleHealth() {
+    if (Date.now() - lastHealth < HEALTH_EVERY - 5000) return;
+    lastHealth = Date.now();
+    db.prepare('DELETE FROM dhcp_health WHERE at < ?').run(new Date(Date.now() - 8 * 86400000).toISOString());
+    for (const sv of servers()) {
+      let data;
+      try {
+        const { driver } = driverOf(sv.id);
+        data = driver.health ? await driver.health() : null;
+      } catch (err) { data = { error: err.msg ? String(err.msg.key ?? err.msg) : err.message }; }
+      if (data) db.prepare('INSERT OR REPLACE INTO dhcp_health (server_id, at, data) VALUES (?, ?, ?)').run(sv.id, nowIso(), JSON.stringify(data));
+    }
+  }
+
+  // Server (Zustand, Systemwerte mit Verlauf), Auslastung über alle Pools, Hygiene der Leases
+  function dashboard(hours = 24, visibleScope = () => true, visibleSpace = () => true) {
+    const h = Math.min(Math.max(Number(hours) || 24, 1), 24 * 7);
+    const since = new Date(Date.now() - h * 3600000).toISOString();
+    const bucketMs = h <= 24 ? 15 * 60000 : h <= 72 ? 3600000 : 6 * 3600000;
+    const srv = servers().map(sv => {
+      const rows = db.prepare('SELECT at, data FROM dhcp_health WHERE server_id = ? AND at >= ? ORDER BY at').all(sv.id, since).map(r => ({ at: r.at, ...json(r.data, {}) }));
+      const b = new Map();
+      for (const r of rows) {
+        const t = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
+        const e = b.get(t) || b.set(t, { cpu: [], mem: [], disk: [] }).get(t);
+        if (r.cpu !== null && r.cpu !== undefined) e.cpu.push(r.cpu);
+        if (r.mem?.total) e.mem.push((r.mem.used / r.mem.total) * 100);
+        if (r.disk?.total) e.disk.push(((r.disk.total - r.disk.free) / r.disk.total) * 100);
+      }
+      const avg = l => (l.length ? l.reduce((x, y) => x + y, 0) / l.length : null);
+      const series = [...b].sort((x, y) => x[0] - y[0]).map(([t, e]) => ({ t: new Date(t).toISOString(), cpu: avg(e.cpu), mem: avg(e.mem), disk: avg(e.disk) }));
+      return { ...sv, health: rows[rows.length - 1] || null, series };
+    });
+    const sc = list().filter(visibleScope);
+    // Gesamtbelegung je Stunde (Summe der Stundenhöchstwerte aller Pools)
+    const ids = sc.map(x => x.id);
+    const usage = ids.length ? db.prepare(`SELECT hour, SUM(max_used) AS used, SUM(size) AS size FROM dhcp_usage WHERE scope_id IN (${ids.map(() => '?').join(',')}) AND hour >= ? GROUP BY hour ORDER BY hour`).all(...ids, since.slice(0, 13)) : [];
+    // Hygiene: Leases der letzten Zeit (aus den Integrationen) gegen den Plan
+    const leases = db.prepare(`SELECT o.address, o.mac, o.hostname, o.first_seen, o.last_seen, i.space_id FROM observations o JOIN integrations i ON i.id = o.integration_id
+      WHERE o.source = 'leases' AND o.family = 4 AND o.last_seen >= ?`).all(since).filter(l => visibleSpace(l.space_id));
+    const known = new Set(db.prepare("SELECT space_id, lower(mac) AS mac FROM addresses WHERE mac != ''").all().map(r => `${r.space_id}|${r.mac}`));
+    for (const d of db.prepare('SELECT space_id, macs FROM devices').all()) for (const m of json(d.macs, [])) known.add(`${d.space_id}|${String(m).toLowerCase()}`);
+    const local = m => { const x = parseInt(String(m || '').slice(1, 2), 16); return Number.isFinite(x) && (x & 2) === 2; };
+    const fresh = leases.filter(l => l.mac && !known.has(`${l.space_id}|${String(l.mac).toLowerCase()}`));
+    const newOnes = fresh.filter(l => l.first_seen >= since).sort((a, b) => b.first_seen.localeCompare(a.first_seen));
+    const staleRes = db.prepare('SELECT a.address, a.hostname, a.space_id FROM addresses a WHERE a.dhcp_res = 1').all().filter(a => visibleSpace(a.space_id));
+    const seenAt = new Map(db.prepare("SELECT address, MAX(last_seen) AS at FROM observations WHERE family = 4 GROUP BY address").all().map(r => [r.address, r.at]));
+    const cut30 = new Date(Date.now() - 30 * 86400000).toISOString();
+    const unusedRes = staleRes.filter(a => !seenAt.get(a.address) || seenAt.get(a.address) < cut30);
+    return {
+      hours: h, bucketMs, servers: srv,
+      usage: usage.map(u => ({ t: `${u.hour}:00:00Z`, used: u.used, size: u.size })),
+      hygiene: {
+        leases: leases.length, unknown: fresh.length, random: leases.filter(l => local(l.mac)).length,
+        newDevices: newOnes.slice(0, 15).map(l => ({ address: l.address, mac: l.mac, hostname: l.hostname, first_seen: l.first_seen })), newCount: newOnes.length,
+        unusedReservations: unusedRes.length, unusedList: unusedRes.slice(0, 10)
+      }
+    };
   }
 
   // „So lassen“ merken bzw. wieder öffnen
@@ -728,7 +799,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   }
 
   return {
-    list, create, update, bulk, remove, suggest, start, ignore, reserve, unreserve, setReservation, afterWrite, updateUsage, series, servers, diff, push, pull, importIsc,
+    list, create, update, bulk, remove, suggest, start, ignore, dashboard, reserve, unreserve, setReservation, afterWrite, updateUsage, series, servers, diff, push, pull, importIsc,
     scopeNet: id => requireScope(id).net_id
   };
 }

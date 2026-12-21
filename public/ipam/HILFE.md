@@ -365,6 +365,15 @@ Geräte mit **„DNS folgt der aktuellen IP“** bekommen A/AAAA und PTR nur fü
 
 Ansicht **DHCP** (oben neben „IPAM“). Der Netzplan ist führend: Scopes und Reservierungen werden hier gepflegt und auf Knopfdruck zum DHCP-Server übertragen – nie automatisch, immer mit Vorschau. Netze ohne Scope sehen aus wie bisher.
 
+### Dashboard
+
+Die DHCP-Ansicht öffnet mit dem **Dashboard** (links oben; darunter „Scopes“ und abgesetzt „Verwaltung“ mit den Servern und dem ISC-Import):
+
+- **Plan und Abgleich:** Scopes, aktuelle Belegung, Scopes über der Warnschwelle, nicht übertragene Änderungen – ein Klick öffnet die passende Liste.
+- **Server:** je DHCP-Server, ob Kea läuft, offene Abweichungen, letzter Vergleich und CPU, Arbeitsspeicher und Platte der Firewall mit Verlauf (alle 5 Minuten). Dafür braucht der API-Benutzer in OPNsense zusätzlich die Rechte „Diagnostics“ (System, Aktivität); fehlen sie, bleiben nur diese Werte leer.
+- **Auslastung:** Belegung aller Pools je Stunde (24 h, 3 oder 7 Tage) und die vollsten Scopes.
+- **Leases und Geräte:** aktive Leases, unbekannte Geräte (MAC weder an einer Adresse noch an einem Gerät im Plan), zufällige MAC-Adressen, neu aufgetauchte Geräte und Reservierungen, die seit 30 Tagen nicht gesehen wurden.
+
 ### Scope anlegen
 
 - Rechtsklick auf ein IPv4-Netz → **DHCP-Scope anlegen …** (oder in der DHCP-Ansicht „Scope anlegen …“).

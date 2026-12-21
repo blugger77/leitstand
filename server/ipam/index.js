@@ -402,6 +402,16 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
       servers: dhcp.servers().filter(s => acl.readScope(acc, acl.scopeOfSpace(s.space_id)))
     };
   }));
+  router.get('/dhcp/dashboard', read(req => {
+    const acc = accOf(req);
+    // Mandanten-Ansicht: nur die Bereiche, die gerade angezeigt werden
+    const only = req.query.spaces ? new Set(String(req.query.spaces).split(',').map(Number)) : null;
+    const spaceOk = sid => (!only || only.has(Number(sid))) && acl.readScope(acc, acl.scopeOfSpace(sid));
+    const spaceOfNet = id => db.prepare('SELECT space_id FROM nets WHERE id = ?').get(id)?.space_id;
+    const d = dhcp.dashboard(req.query.hours, x => spaceOk(spaceOfNet(x.net_id)) && acl.readScope(acc, acl.scopeOfNet(x.net_id)), spaceOk);
+    d.servers = d.servers.filter(s => spaceOk(s.space_id));
+    return d;
+  }));
   router.get('/dhcp/suggest/:net', read(req => { needRead(req, acl.scopeOfNet(req.params.net)); return dhcp.suggest(req.params.net); }));
   router.get('/dhcp/scopes/:id/usage', read(req => { needRead(req, scopeKey(req.params.id)); return dhcp.series(req.params.id, req.query.hours); }));
   router.post('/dhcp/scopes', route(req => dhcp.create(body(req))));

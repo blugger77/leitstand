@@ -66,6 +66,36 @@ export function createDriver(cfg, { requestJson }) {
   }
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+  // Zustand für das Dashboard: läuft Kea? CPU, Speicher, Platte, Laufzeit der Firewall. Jeder Teil darf fehlen
+  // (z. B. fehlende API-Rechte „Diagnostics“) – dann bleibt er leer.
+  async function health() {
+    const out = { kea: null, cpu: null, mem: null, disk: null, uptime: null, load: null, missing: [] };
+    let firstErr = null;
+    const tryGet = async (p, what) => { try { return await get(p); } catch (err) { firstErr ??= err; out.missing.push(what); return null; } };
+    const st = await tryGet('/api/kea/service/status', 'kea');
+    if (st) out.kea = String(st.status || '').toLowerCase() || null;
+    const res = await tryGet('/api/diagnostics/system/system_resources', 'resources');
+    const mem = res?.memory;
+    if (mem && Number(mem.total)) out.mem = { total: Number(mem.total), used: Number(mem.used ?? (Number(mem.total) - Number(mem.free || 0))) };
+    const disk = await tryGet('/api/diagnostics/system/system_disk', 'disk');
+    const root = (disk?.devices || []).find(d => d.mountpoint === '/') || (disk?.devices || [])[0];
+    if (root) {
+      const num = v => { const m = /^([\d.]+)\s*([KMGT]?)/i.exec(String(v || '')); if (!m) return null; return Number(m[1]) * ({ '': 1, K: 1024, M: 1 << 20, G: 1 << 30, T: 2 ** 40 }[m[2].toUpperCase()] || 1); };
+      const used = num(root.used);
+      const avail = num(root.available);
+      if (used !== null && avail !== null) out.disk = { total: used + avail, free: avail, pct: Number(String(root.used_pct || '').replace('%', '')) || null };
+    }
+    const act = await tryGet('/api/diagnostics/activity/get_activity', 'activity');
+    const cpuLine = (act?.headers || []).find(l => /^CPU:/i.test(String(l)));
+    const idle = cpuLine ? /([\d.]+)% idle/i.exec(cpuLine) : null;
+    if (idle) out.cpu = Math.max(0, Math.min(100, 100 - Number(idle[1])));
+    const tm = await tryGet('/api/diagnostics/system/system_time', 'time');
+    if (tm) { out.uptime = tm.uptime || null; out.load = tm.loadavg || null; }
+    // gar nichts erreichbar: als Fehler melden (nicht als fehlende Rechte)
+    if (out.missing.length === 5 && firstErr) throw firstErr;
+    return out;
+  }
+
   async function read() {
     const model = await get('/api/kea/dhcpv4/get');
     const general = (model?.dhcpv4 || model)?.general || {};
@@ -161,5 +191,5 @@ export function createDriver(cfg, { requestJson }) {
     }
   }
 
-  return { read, apply };
+  return { read, apply, health };
 }
