@@ -126,6 +126,32 @@ export function createDnsUI(ctx) {
     return r;
   }
   const invalidate = () => { planCache = null; diffCache = null; };
+  // Gewählter Mandant: Prüfungsergebnisse nur zu dessen Adressen/Zonen zeigen (Zugriffsrechte filtert der Server)
+  const tenantFiltered = () => !!ctx.spaceVisible && (model()?.spaces || []).some(sp => !sp.is_template && !ctx.spaceVisible(sp.id));
+  function visibleIssues(list) {
+    if (!tenantFiltered()) return list;
+    const zoneT = name => (ctx.visibleTenant ? ctx.visibleTenant(zoneByName(name)?.tenant_id ?? null) : true);
+    return list.flatMap(i => {
+      const refs = i.refs || [];
+      if (refs.length) {
+        const keep = refs.filter(r => r.space_id && ctx.spaceVisible(r.space_id));
+        return keep.length ? [{ ...i, refs: keep }] : [];
+      }
+      if (i.fix?.zone) return zoneT(i.fix.zone) ? [i] : [];
+      return !ctx.visibleTenant || ctx.visibleTenant(null) ? [i] : [];
+    });
+  }
+  // Zähler für Seitenleiste/Übersicht: bei gewähltem Mandanten aus dem gefilterten Soll-Stand
+  let countLoading = false;
+  function issueTotals(p) {
+    if (!tenantFiltered()) return p?.issues || {};
+    if (planCache?.id === p?.id) {
+      const l = visibleIssues(planCache.p.issues);
+      return { error: l.filter(i => i.level === 'error').length, warn: l.filter(i => i.level === 'warn').length, info: l.filter(i => i.level === 'info').length };
+    }
+    if (p && !countLoading) { countLoading = true; plan().then(() => paint()).catch(() => {}).finally(() => { countLoading = false; }); }
+    return {};
+  }
   async function refresh() {
     try {
       await load();
@@ -581,7 +607,7 @@ export function createDnsUI(ctx) {
     }
     const zones = zonesOf(p).filter(z => z.present);
     const kpi = (label, value, sub, onclick, cls = '') => h('button', { class: `dhcp-kpi${cls}`, onclick, disabled: !onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
-    const iss = p?.issues || {};
+    const iss = issueTotals(p);
     wrap.append(h('div', { class: 'dhcp-kpis' },
       kpi(t('Zonen'), String(zones.length), t('{0} vorwärts, {1} reverse', zones.filter(z => !z.reverse).length, zones.filter(z => z.reverse).length), () => setSection('zones')),
       kpi(t('Offen'), p?.open === null || p?.open === undefined ? '–' : String(p.open), p?.checkedAt ? t('verglichen {0}', ago(p.checkedAt)) : t('noch nicht verglichen'), () => setSection('sync'), p?.open ? ' pend' : ''),
@@ -647,7 +673,7 @@ export function createDnsUI(ctx) {
       h('div', { class: 'muted dns-loading' }, t('Prüfe …')));
     plan().then(p => {
       if (!wrap.isConnected) return;
-      const list = p.issues;
+      const list = visibleIssues(p.issues);
       const n = l => list.filter(i => i.level === l).length;
       const chip = (id, label, count) => h('button', { class: `chip${checkFilter === id ? ' on' : ''}`, onclick: () => { checkFilter = id; paint(); } }, `${label} (${count})`);
       const shown = list.filter(i => checkFilter === 'all' || i.level === checkFilter).sort((a, b) => ['error', 'warn', 'info'].indexOf(a.level) - ['error', 'warn', 'info'].indexOf(b.level));
@@ -1090,7 +1116,7 @@ export function createDnsUI(ctx) {
           run(() => api('POST', `${API}/dns/records/delete`, { ids: [rec.id] }), t('Eintrag gelöscht'), after);
         } }, svgIcon('trash')) : null));
     }));
-    const issues = pl.issues.filter(i => (i.refs || []).some(r => r.fqdn?.endsWith(z.name)) || i.args.some(a => String(a).endsWith(z.name)));
+    const issues = visibleIssues(pl.issues).filter(i => (i.refs || []).some(r => r.fqdn?.endsWith(z.name)) || i.args.some(a => String(a).endsWith(z.name)));
     return [
       h('div', { class: 'ipam-tabbar dns-filterbar' }, search, typeSel, stateSel, h('span', { class: 'tb-space' }),
         h('span', { class: 'muted small' }, t('{0} von {1}', shown.length, rows.length)),
@@ -1990,7 +2016,7 @@ export function createDnsUI(ctx) {
       class: `ipam-row k-space${section === id ? ' sel' : ''}${cls}`, style: { '--d': 0 }, onclick: () => setSection(id)
     }, h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label),
       badge, sub !== null && sub !== undefined && !badge ? h('span', { class: 'ipam-sub' }, String(sub)) : null);
-    const iss = p?.issues || {};
+    const iss = issueTotals(p);
     const zones = zonesOf(p);
     const zItem = z => h('div', { class: `ipam-row k-net${section === `z:${z.id}` ? ' sel' : ''}${z.present ? '' : ' muted'}`, style: { '--d': 1 }, title: z.name, onclick: () => setSection(`z:${z.id}`) },
       h('span', { class: 'caret none' }), h('span', { class: 'mono ipam-label' }, z.name));
