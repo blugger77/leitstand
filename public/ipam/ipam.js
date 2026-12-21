@@ -8,7 +8,7 @@ import {
 import { createRegistryUI } from './registry-ui.js';
 import { openHelp } from './help.js';
 import { t, lang, setLang, locale, LANGS } from './i18n.js';
-import { fqdnOf as dnsFqdn, aliasList as dnsAliasList, normDomain as dnsNormDomain, normAliases as dnsNormAliases, NO_DNS } from './dnsname.js';
+import { fqdnOf as dnsFqdn, cleanHost as dnsCleanHost, aliasList as dnsAliasList, normDomain as dnsNormDomain, normAliases as dnsNormAliases, NO_DNS } from './dnsname.js';
 
 const API = '/api/ipam';
 // Einträge aus Verlauf/Protokoll kommen vom Server als „Aktion: Detail“ – beide Teile übersetzen, soweit bekannt
@@ -1254,7 +1254,11 @@ function createView(host, opts) {
     if (a.dns_fwd && a.dns_fqdn === r.fqdn) { try { fwd = JSON.parse(a.dns_fwd); } catch { /* egal */ } }
     const fwdBad = fwd && !fwd.includes(a.address);
     const fwdText = !fwd ? '' : !fwd.length ? t('beim Prüfen nicht auflösbar ({0})', resolverText()) : fwdBad ? t('löst beim Prüfen auf {0} auf, nicht auf {1} ({2})', fwd.join(', '), a.address, resolverText()) : t('löst beim Prüfen richtig auf');
-    const title = [fwdText, ST[1], t('Domain {0}', domainFromText(r.d)), r.cleaned ? t('Hostname angepasst') : '', al.length ? t('weitere Namen: {0}', al.join(', ')) : '',
+    // So entsteht der Name: Hostname (angepasst) + Domain (und woher sie kommt)
+    const how = r.fqdn === dnsCleanHost(a.hostname) || a.hostname.trim().endsWith('.')
+      ? t('Hostname „{0}“ ist schon ein vollständiger Name', a.hostname)
+      : t('Hostname „{0}“{1} + Domain {2} ({3})', a.hostname, r.cleaned ? t(' → {0} (klein, Umlaute umgeschrieben, Leer- und Sonderzeichen → „-“)', dnsCleanHost(a.hostname)) : '', r.d.domain, domainFromText(r.d));
+    const title = [how, fwdText, ST[1], al.length ? t('weitere Namen: {0}', al.join(', ')) : '',
       ds?.at && st !== 'plan' ? t('verglichen {0}', ago(ds.at)) : ''].filter(Boolean).join(' · ');
     return h('td', { class: `mono small dns-name-cell ${st}`, title },
       h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), al.length ? h('span', { class: 'chip tiny', title: al.join(', ') }, `+${al.length}`) : null,

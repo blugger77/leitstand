@@ -2620,5 +2620,8 @@ export default {
   'löst beim Prüfen auf {0} auf, nicht auf {1} ({2})': 'resolves to {0} when checked, not to {1} ({2})',
   'löst beim Prüfen richtig auf': 'resolves correctly when checked',
   'nicht auflösbar': 'not resolvable',
-  '{0} beantwortet jeden unbekannten Namen unter {1} ({2}) – Tippfehler und fehlende Einträge fallen dann nicht auf': '{0} answers every unknown name under {1} ({2}) – typos and missing records then go unnoticed'
+  '{0} beantwortet jeden unbekannten Namen unter {1} ({2}) – Tippfehler und fehlende Einträge fallen dann nicht auf': '{0} answers every unknown name under {1} ({2}) – typos and missing records then go unnoticed',
+  'Hostname „{0}“ ist schon ein vollständiger Name': 'Hostname “{0}” is already a complete name',
+  ' → {0} (klein, Umlaute umgeschrieben, Leer- und Sonderzeichen → „-“)': ' → {0} (lower case, umlauts rewritten, spaces and special characters → “-”)',
+  'Hostname „{0}“{1} + Domain {2} ({3})': 'Hostname “{0}”{1} + domain {2} ({3})'
 };
