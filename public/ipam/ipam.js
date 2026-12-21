@@ -8,6 +8,7 @@ import {
 import { createRegistryUI } from './registry-ui.js';
 import { openHelp } from './help.js';
 import { t, lang, setLang, locale, LANGS } from './i18n.js';
+import { fqdnOf as dnsFqdn, aliasList as dnsAliasList, normDomain as dnsNormDomain, normAliases as dnsNormAliases, NO_DNS } from './dnsname.js';
 
 const API = '/api/ipam';
 // Einträge aus Verlauf/Protokoll kommen vom Server als „Aktion: Detail“ – beide Teile übersetzen, soweit bekannt
@@ -340,7 +341,7 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', t('Netze')], ['dhcp', 'DHCP'], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+  const MODES = [['nets', t('Netze')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
@@ -428,7 +429,8 @@ function createView(host, opts) {
       GROUP_START.has(id) ? h('span', { class: 'seg-sep' }) : null,
       h('button', { class: id === mode ? 'on' : '', onclick: () => setMode(id) }, label,
         id === 'sync' && syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null,
-        id === 'dhcp' && model?.dhcpOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DHCP-Server', model.dhcpOpen) }, String(model.dhcpOpen)) : null)].filter(Boolean)));
+        id === 'dhcp' && model?.dhcpOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DHCP-Server', model.dhcpOpen) }, String(model.dhcpOpen)) : null,
+        id === 'dns' && model?.dnsOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DNS-Server', model.dnsOpen) }, String(model.dnsOpen)) : null)].filter(Boolean)));
     mainNets.hidden = mode !== 'nets';
     mainOther.hidden = mode === 'nets';
   }
@@ -508,6 +510,8 @@ function createView(host, opts) {
       model.links = new Map((data.links || []).map(l => [l.net_id, l]));
       model.dhcp = new Map((data.dhcp || []).map(x => [x.net_id, x]));
       model.dhcpOpen = data.dhcpOpen || 0;
+      model.dnsOpen = data.dnsOpen || 0;
+      model.dnsZones = data.dnsZones || [];
       seenVersion = data.version ?? seenVersion;
       // Offene Abweichungen für die Marke am „Abgleich“ (nebenbei, blockiert nichts)
       api('GET', `${API}/sync`).then(r => { syncOpen = r.integrations.filter(i => spaceVisible(model.spaceById.get(i.space_id))).reduce((n, i) => n + i.open, 0); paintModes(); }).catch(() => {});
@@ -1195,6 +1199,55 @@ function createView(host, opts) {
     model: () => model, mode: () => mode, writable: n => writable(n), canWriteSpace: sp => writable(sp), scopeOfAddr: a => scopeOfAddr(a),
     spaceVisible: id => spaceVisible(model.spaceById.get(id))
   })).then(ui => { dhcpBusy = ui.isBusy; return ui; }));
+  // DNS (eigene Datei, erst bei Bedarf geladen)
+  let dnsUI = null;
+  const getDnsUI = () => dnsUI || (dnsUI = import('./dns-ui.js').then(m => m.createDnsUI({
+    h, api, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago, reload,
+    model: () => model, spaceVisible: id => spaceVisible(model.spaceById.get(id)),
+    openAddress: id => {
+      const a = model.addrs.get(id);
+      if (!a) return toast(t('Adresse nicht gefunden'), 'error');
+      const net = netOfAddr(a);
+      if (!net) return toast(t('Adresse liegt in keinem Netz'), 'error');
+      tab = 'addresses';
+      goToNet(net);
+      addressDialog(net, a);
+    }
+  })).then(ui => { dnsBusy = ui.isBusy; return ui; }));
+  const netOfAddr = a => { const chain = chainFor(a.space.roots[a.family], a.v); return chain[chain.length - 1] || null; };
+  // DNS-Domain: Adresse → innerstes Netz mit Domain → Bereich ('-' = kein DNS)
+  function dnsDomainOf(item, { self = true } = {}) {
+    if (self && item.dns_domain) return { domain: item.dns_domain, from: item.kind === 'net' ? 'net' : 'addr', net: item.kind === 'net' ? item : null };
+    let n = item.kind === 'net' ? item.parent : netOfAddr(item);
+    for (; n && n.kind === 'net'; n = n.parent) if (n.dns_domain) return { domain: n.dns_domain, from: 'net', net: n };
+    const sp = item.space;
+    if (sp?.dns_domain) return { domain: sp.dns_domain, from: 'space' };
+    return { domain: '', from: '' };
+  }
+  const domainFromText = d => (d.from === 'net' ? t('vom Netz {0}/{1}', d.net.network, d.net.prefix) : d.from === 'space' ? t('vom Bereich') : d.from === 'addr' ? t('an der Adresse') : '');
+  // Vollständiger DNS-Name einer Adresse (wie der Server ihn bildet)
+  function dnsNameOf(a) {
+    const d = dnsDomainOf(a);
+    return { ...dnsFqdn(a.hostname, d.domain, model.dnsZones || []), d };
+  }
+  function dnsCellName(a) {
+    if (!a.hostname) return h('td', { class: 'muted' }, '–');
+    const r = dnsNameOf(a);
+    if (r.skip === 'off') return h('td', { class: 'muted small', title: t('DNS ist hier ausgeschaltet ({0})', domainFromText(r.d)) }, t('kein DNS'));
+    if (r.skip) return h('td', { class: 'muted small', title: t('Keine Domain – am Bereich oder Netz eine DNS-Domain eintragen') }, t('keine Domain'));
+    const al = dnsAliasList(a.dns_alias);
+    return h('td', { class: 'mono small', title: `${t('Domain {0}', domainFromText(r.d))}${r.cleaned ? ` · ${t('Hostname angepasst')}` : ''}${al.length ? ` · ${t('weitere Namen: {0}', al.join(', '))}` : ''}` },
+      r.fqdn, al.length ? h('span', { class: 'chip tiny', title: al.join(', ') }, `+${al.length}`) : null);
+  }
+  function dnsDomCell(n) {
+    const td = editCell(n, 'dns_domain', 'nets');
+    if (!n.dns_domain) {
+      const inh = dnsDomainOf(n, { self: false });
+      if (inh.domain) td.replaceChildren(h('span', { class: 'muted', title: t('geerbt {0} – klicken zum Ändern', domainFromText(inh)) }, `↑ ${inh.domain}`));
+    }
+    return td;
+  }
+
   // Scope des Netzes bzw. des innersten Netzes mit Scope, in dem die Adresse liegt
   const scopeOfNet = node => (node?.kind === 'net' ? model.dhcp?.get(node.id) || null : null);
   function scopeOfAddr(a) {
@@ -1581,7 +1634,7 @@ function createView(host, opts) {
     nets: {
       endpoint: 'nets',
       statuses: NET_STATUS,
-      edit: ['name', 'vlan_id', 'vlan_name', 'location'],
+      edit: ['name', 'vlan_id', 'vlan_name', 'location', 'dns_domain'],
       mono: ['vlan_id'],
       // Sammelleiste: Hauptfelder, weitere unter „Mehr …“
       fields: [['name', t('Name')], ['vlan_id', t('VLAN-ID')], ['vlan_name', t('VLAN-Name')]],
@@ -1593,7 +1646,7 @@ function createView(host, opts) {
       },
       copyDefault: ['status', 'vlan_id', 'vlan_name', 'location_ref', 'location', 'vlan_group_id', 'asn_id', 'ad_site_id', 'vrf_id'],
       attrs: ['name', 'description', 'status', 'vlan_id', 'vlan_tpl', 'vlan_name', 'location', 'gateway', 'vlan_group_id', 'asn_id', 'ad_site_id',
-        'vrf_id', 'location_id', 'loc_mode', 'custom', 'origin_id', 'edges_usable', 'zone_id', 'updated_at'],
+        'vrf_id', 'location_id', 'loc_mode', 'custom', 'origin_id', 'edges_usable', 'zone_id', 'dns_domain', 'updated_at'],
       refs: ['vlan_group_id', 'asn_id', 'ad_site_id', 'vrf_id'],
       loc: true,
       zone: true,
@@ -1604,7 +1657,7 @@ function createView(host, opts) {
     addresses: {
       endpoint: 'addresses',
       statuses: ADDR_STATUS,
-      edit: ['hostname', 'mac', 'description'],
+      edit: ['hostname', 'mac', 'description', 'dns_alias'],
       mono: ['mac'],
       fields: [['hostname', t('Hostname')], ['mac', 'MAC'], ['description', t('Beschreibung')]],
       get moreFields() { return cfFor('addresses').map(f => [`cf:${f.key}`, f.name]); },
@@ -1613,7 +1666,7 @@ function createView(host, opts) {
           ...cfFor('addresses').map(f => [`cf:${f.key}`, f.name])];
       },
       copyDefault: ['status', 'description'],
-      attrs: ['hostname', 'mac', 'description', 'status', 'location_id', 'loc_mode', 'custom', 'origin_id', 'updated_at'],
+      attrs: ['hostname', 'mac', 'description', 'status', 'location_id', 'loc_mode', 'custom', 'origin_id', 'dns_domain', 'dns_alias', 'updated_at'],
       loc: true,
       label: a => a.address,
       find: id => model.addrs.get(id),
@@ -1878,9 +1931,9 @@ function createView(host, opts) {
   // Sammelleiste: zeigt gemeinsame Werte, „unterschiedlich“ bei abweichenden; nur geänderte Felder werden gespeichert
   // Welche Spalte welches Feld bearbeitet (für die Bearbeitungszeile über den Spalten)
   const BULK_COLS = {
-    nets: { name: 'name', status: 'status', vid: 'vlan_id', vname: 'vlan_name', locobj: 'location_ref', zone: 'zone_id', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vrf: 'vrf_id', loc: 'location' },
+    nets: { name: 'name', status: 'status', vid: 'vlan_id', vname: 'vlan_name', locobj: 'location_ref', zone: 'zone_id', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vrf: 'vrf_id', loc: 'location', dnsdom: 'dns_domain' },
     zones: { level: 'level', desc: 'description', zcolor: 'color', tenant: 'tenant_id' },
-    addresses: { host: 'hostname', mac: 'mac', desc: 'description', astatus: 'status', aloc: 'location_ref' },
+    addresses: { host: 'hostname', mac: 'mac', desc: 'description', astatus: 'status', aloc: 'location_ref', dnsalias: 'dns_alias' },
     vlans: { name: 'name', desc: 'description', vstatus: 'status' },
     asns: { name: 'name', desc: 'description', vstatus: 'status', stages: 'stages', tenant: 'tenant_id' },
     sites: { desc: 'description', sloc: 'location', vstatus: 'status', tenant: 'tenant_id' },
@@ -2924,7 +2977,7 @@ function createView(host, opts) {
   const COLUMN_HEADS = {
     nets: [['net', t('Netz')], ['name', t('Name')], ['status', t('Status')], ['vid', t('VLAN-ID')], ['vname', t('VLAN-Name')], ['locobj', t('Standort')], ['zone', t('Zone')],
       ['vgrp', t('VLAN-Gruppe'), true], ['asn', 'ASN', true], ['site', t('AD-Site'), true], ['vrf', 'VRF', true], ['loc', t('Interface'), true],
-      ['size', t('Größe')], ['use', t('Belegung')]],
+      ['dnsdom', t('DNS-Domain'), true], ['size', t('Größe')], ['use', t('Belegung')]],
     vlans: [['vid', t('VLAN-ID')], ['name', t('Name')], ['desc', t('Beschreibung')], ['group', t('Gruppe')], ['vstatus', t('Status')], ['vuse', t('Verwendung')], ['tenant', t('Mandant')]],
     asns: [['asn', 'ASN'], ['name', t('Name')], ['desc', t('Beschreibung')], ['atype', t('Typ')], ['stages', t('Stages')], ['vstatus', t('Status')], ['ups', t('Upstreams')], ['peers', t('Peers')],
       ['behind', t('Dahinter')], ['anets', t('Netze')], ['tenant', t('Mandant')]],
@@ -2934,7 +2987,7 @@ function createView(host, opts) {
     zones: [['name', t('Name')], ['zcolor', t('Farbe')], ['level', t('Stufe')], ['desc', t('Beschreibung')], ['znets', t('Netze')], ['tenant', t('Mandant')]],
     vrfs: [['name', t('Name')], ['rd', 'RD'], ['rti', t('RT Import')], ['rte', t('RT Export')], ['desc', t('Beschreibung')], ['vstatus', t('Status')], ['vnets', t('Netze')], ['conf', t('Überschneidungen')], ['tenant', t('Mandant')]],
     addresses: [['addr', t('Adresse')], ['host', t('Hostname')], ['mac', 'MAC'], ['desc', t('Beschreibung')], ['astatus', t('Status')], ['ping', t('Ping')], ['dns', t('DNS (aufgelöst)')],
-      ['seen', t('Zuletzt gesehen')], ['aloc', t('Standort'), true]]
+      ['seen', t('Zuletzt gesehen')], ['aloc', t('Standort'), true], ['dnsname', t('DNS-Name')], ['dnsalias', t('Weitere Namen'), true]]
   };
   const headsOf = kind => [
     ...COLUMN_HEADS[kind].filter(([id]) => id !== 'tenant' || model.tenants.length).map(([id, head, hidden]) => ({ id, head, hidden: !!hidden })),
@@ -2982,6 +3035,7 @@ function createView(host, opts) {
         { head: t('AD-Site'), col: 'site', cell: n => refCell(n, 'ad_site_id') },
         { head: 'VRF', col: 'vrf', cell: n => refCell(n, 'vrf_id') },
         { head: t('Interface'), col: 'loc', cell: n => editCell(n, 'location', 'nets') },
+        { head: t('DNS-Domain'), col: 'dnsdom', cell: n => dnsDomCell(n) },
         ...cfFor('nets').map(f => ({ head: f.name, col: `cf-${f.key}`, cell: n => cfCell(n, f, 'nets') })),
         { head: t('Größe'), col: 'size', cls: 'num', cell: n => h('td', { class: 'num muted' }, big(n.size)) },
         { head: t('Belegung'), col: 'use', cell: n => h('td', {}, usageBar(usage(n))) }
@@ -3185,6 +3239,8 @@ function createView(host, opts) {
         { head: t('DNS (aufgelöst)'), col: 'dns', cell: a => dnsCell(a) },
         { head: t('Zuletzt gesehen'), col: 'seen', cell: a => seenCell(a) },
         { head: t('Standort'), col: 'aloc', cell: a => locCell(a, 'addresses') },
+        { head: t('DNS-Name'), col: 'dnsname', cell: a => dnsCellName(a) },
+        { head: t('Weitere Namen'), col: 'dnsalias', cell: a => editCell(a, 'dns_alias', 'addresses') },
         ...cfFor('addresses').map(f => ({ head: f.name, col: `cf-${f.key}`, cell: a => cfCell(a, f, 'addresses') }))
       ]
     });
@@ -3727,6 +3783,7 @@ function createView(host, opts) {
       else if (mode === 'fields') getRegistryUI().renderFields(mainOther);
       else if (mode === 'sync') getSyncUI().then(ui => { if (mode === 'sync') ui.render(mainOther); });
       else if (mode === 'dhcp') getDhcpUI().then(ui => { if (mode === 'dhcp') ui.render(mainOther); });
+      else if (mode === 'dns') getDnsUI().then(ui => { if (mode === 'dns') ui.render(mainOther); });
       else getRegistryUI().renderAsns(mainOther);
     }
   }
@@ -3948,6 +4005,7 @@ function createView(host, opts) {
     const tenantSel = selectEl([['', t('– kein Mandant –')], ...model.tenants.map(x => [String(x.id), x.name])], String(startTenant));
     const desc = h('textarea', { rows: 3 }, space?.description || '');
     const split = h('input', { type: 'checkbox', checked: !!space?.split_private });
+    const dnsDom = input(space?.dns_domain || '', { class: 'mono', placeholder: t('z. B. my.home') });
     // Auswahlfelder zeigen nur gemeinsame Einträge und die des gewählten Mandanten
     const KEYS = ['vlan_group_id', 'asn_id', 'ad_site_id', 'location_id', 'vrf_id'];
     const refs = Object.fromEntries(KEYS.map(k => [k, searchableSelect(selectEl([], ''))]));
@@ -3963,7 +4021,7 @@ function createView(host, opts) {
     fill();
     tenantSel.addEventListener('change', fill);
     const values = () => ({
-      name: name.value, description: desc.value, split_private: split.checked, ...Object.fromEntries(KEYS.map(k => [k, refs[k].value || null])), tenant_id: tenantSel.value || null
+      name: name.value, description: desc.value, split_private: split.checked, dns_domain: dnsDom.value.trim(), ...Object.fromEntries(KEYS.map(k => [k, refs[k].value || null])), tenant_id: tenantSel.value || null
     });
     const done = r => { modal.close(); if (r.tenant_id) expanded.add(`t${r.tenant_id}`); return { type: 'space', id: r.id }; };
     const save = async () => {
@@ -3996,7 +4054,8 @@ function createView(host, opts) {
       h('div', { class: 'ipam-two' }, field(t('Standort'), refs.location_id), field('VRF', refs.vrf_id)),
       h('div', { class: 'ipam-two' }, field(t('VLAN-Gruppe'), refs.vlan_group_id), field('ASN', refs.asn_id)),
       field(t('AD-Site'), refs.ad_site_id),
-      h('div', { class: 'help' }, t('Gilt für alle Netze des Bereichs, die selbst (oder über ein übergeordnetes Netz) nichts anderes haben.'))) });
+      h('div', { class: 'help' }, t('Gilt für alle Netze des Bereichs, die selbst (oder über ein übergeordnetes Netz) nichts anderes haben.')),
+      space?.is_template ? null : field(t('DNS-Domain'), dnsDom, t('Für DNS-Einträge: Hostname + Domain, z. B. nas → nas.my.home. Netze und Adressen können eine eigene haben; „-“ = keine DNS-Einträge.'))) });
     modal.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(modal, t('Speichern'), save)));
     setTimeout(() => name.focus(), 50);
   }
@@ -4029,6 +4088,8 @@ function createView(host, opts) {
     const cfs = cfInputs(node, 'nets', holderOf(node || space));
     const zone = zoneSelect(node, holderOf(node || space));
     const edges = h('input', { type: 'checkbox', checked: !!node?.edges_usable });
+    const inhDom = node ? dnsDomainOf(node, { self: false }) : context?.kind === 'net' ? dnsDomainOf(context) : { domain: space.dns_domain || '', from: space.dns_domain ? 'space' : '' };
+    const dnsDom = input(node?.dns_domain || '', { class: 'mono', placeholder: inhDom.domain ? t('erbt {0}', inhDom.domain) : t('z. B. k8s.my.home') });
     // Anlegen in einem Netz: statt einem Netz gleich mehrere Unternetze (wie „Aufteilen“)
     const parentNet = !node && context?.kind === 'net' && context.prefix < context.fam.bits ? context : null;
     const kindSel = parentNet ? selectEl([['single', t('Ein Netz')], ['all', t('Alle Unternetze einer Größe')], ['selected', t('Ausgewählte Unternetze')], ['enter', t('Unternetze eingeben')]], 'single') : null;
@@ -4068,7 +4129,7 @@ function createView(host, opts) {
       name: name.value, description: desc.value, status: status.value,
       vlan_id: vlanId.value, vlan_name: vlanName.value, location: location.value, gateway: gateway.value,
       vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null, vrf_id: vrf.value || null,
-      ...locPick, ...cfValues(cfs), edges_usable: edges.checked ? 1 : 0, zone_id: zone.value ? Number(zone.value) : null
+      ...locPick, ...cfValues(cfs), edges_usable: edges.checked ? 1 : 0, zone_id: zone.value ? Number(zone.value) : null, dns_domain: dnsDom.value.trim()
     });
     const save = () => act(
       () => (node
@@ -4093,6 +4154,7 @@ function createView(host, opts) {
         field(t('AD-Site'), site)),
       field(t('Interface / Ort'), location),
       field(t('Gateway'), gateway),
+      field(t('DNS-Domain'), dnsDom, inhDom.domain ? t('Leer = {0} ({1}). Eigene Domain gilt für dieses Netz und alle Unternetze; „-“ = keine DNS-Einträge.', inhDom.domain, domainFromText(inhDom)) : t('Leer = keine Domain. Eigene Domain gilt für dieses Netz und alle Unternetze; „-“ = keine DNS-Einträge.')),
       edgesRow,
       cfs.length ? h('div', { class: 'cf-block' }, h('div', { class: 'section-title' }, t('Eigene Felder')), cfs.map(({ f, el }) => field(f.name, el))) : null);
     const modal = openModal({ title: node ? t('Netz bearbeiten') : t('Netz anlegen'), wide: true, body: h('div', { class: 'form-grid' }, left, right) });
@@ -4481,13 +4543,37 @@ function createView(host, opts) {
   function addressDialog(node, addr = null, preset = '') {
     const space = node.space;
     const address = input(addr?.address || preset, { class: 'mono', disabled: !!addr, placeholder: fmt(node.fam, hostRange(node).first) });
-    const hostname = input(addr?.hostname, { placeholder: t('z. B. fw01.my.home') });
+    const hostname = input(addr?.hostname, { placeholder: t('z. B. fw01') });
     const mac = input(addr?.mac, { class: 'mono', placeholder: 'aa:bb:cc:dd:ee:ff' });
     const desc = h('textarea', { rows: 3 }, addr?.description || '');
     const status = statusSeg(addr?.status || 'used', ADDR_STATUS);
     let locPick = {};
     const locSel = locSelect(addr || { kind: 'addr', space, family: node.family, v: node.n, loc_mode: '', location_id: null }, b => { locPick = b; });
     const cfs = cfInputs(addr, 'addresses');
+    // DNS: Domain erben oder eigene, weitere Namen (CNAMEs), Vorschau des Namens
+    const inhDom = dnsDomainOf(addr || { kind: 'addr', space, family: node.family, v: node.n, dns_domain: '' }, { self: false });
+    const dnsDom = input(addr?.dns_domain || '', { class: 'mono', placeholder: inhDom.domain ? t('erbt {0}', inhDom.domain) : t('keine Domain') });
+    const dnsAlias = input(addr?.dns_alias || '', { class: 'mono', placeholder: t('z. B. portainer, kestra') });
+    const dnsPrev = h('div', { class: 'help mono dns-prev' });
+    const paintDns = () => {
+      const dom = dnsDom.value.trim() || inhDom.domain;
+      const r = dnsFqdn(hostname.value, dom, model.dnsZones || []);
+      const al = dnsAliasList(dnsAlias.value);
+      const dErr = dnsNormDomain(dnsDom.value).error;
+      const aRes = dnsNormAliases(dnsAlias.value);
+      const bad = dErr ? t(dErr) : aRes.error ? t(aRes.error, ...aRes.args) : '';
+      dnsPrev.className = `help mono dns-prev${bad ? ' bad' : ''}`;
+      dnsPrev.textContent = bad || (r.skip === 'off' ? t('kein DNS-Eintrag') : r.skip === 'noname' ? t('ohne Hostname kein DNS-Eintrag') : r.skip ? t('keine Domain – am Bereich oder Netz eintragen') :
+        [`→ ${r.fqdn}`, ...al.map(x => `${x.endsWith('.') ? x.slice(0, -1) : x.includes('.') ? x : `${x}.${dom}`} → ${r.fqdn}  (CNAME)`)].join('\n'));
+    };
+    [hostname, dnsDom, dnsAlias].forEach(el => el.addEventListener('input', paintDns));
+    paintDns();
+    const dnsBlock = h('details', { class: 'more-fields', open: !!(addr?.dns_domain || addr?.dns_alias) },
+      h('summary', {}, t('DNS: Domain und weitere Namen')),
+      h('div', { class: 'ipam-two' },
+        field(t('DNS-Domain'), dnsDom, inhDom.domain ? t('Leer = {0} ({1}); „-“ = kein DNS-Eintrag', inhDom.domain, domainFromText(inhDom)) : t('„-“ = kein DNS-Eintrag')),
+        field(t('Weitere Namen'), dnsAlias, t('Werden zu CNAMEs auf diesen Namen. Ohne Punkt in der Domain dieser Adresse, mit Punkt am Ende vollständig.'))),
+      dnsPrev);
     const webProto = selectEl([['', t('kein Link')], ['https', 'https'], ['http', 'http']], addr?.web_proto || '');
     const webPort = input(addr?.web_port ?? '', { class: 'mono', type: 'number', min: 1, max: 65535, placeholder: t('Standard') });
     const webPreview = h('span', { class: 'muted small' });
@@ -4522,7 +4608,7 @@ function createView(host, opts) {
     for (const el of [mac, address]) el.addEventListener('input', paintRes);
     resBox.addEventListener('change', paintRes);
     paintRes();
-    const values = () => ({ hostname: hostname.value, mac: mac.value, description: desc.value, status: status.value, web_proto: webProto.value, web_port: webProto.value && webPort.value ? Number(webPort.value) : null, ...locPick, ...cfValues(cfs), ...(scForDialog() ? { dhcp_res: resBox.checked && !!mac.value.trim() } : {}) });
+    const values = () => ({ hostname: hostname.value, mac: mac.value, description: desc.value, status: status.value, dns_domain: dnsDom.value.trim(), dns_alias: dnsAlias.value, web_proto: webProto.value, web_port: webProto.value && webPort.value ? Number(webPort.value) : null, ...locPick, ...cfValues(cfs), ...(scForDialog() ? { dhcp_res: resBox.checked && !!mac.value.trim() } : {}) });
     const save = () => act(
       () => (addr ? api('PUT', `${API}/addresses/${addr.id}`, values()) : api('POST', `${API}/addresses`, { ...values(), space_id: space.id, address: address.value })),
       addr ? t('Adresse gespeichert') : t('Adresse eingetragen'),
@@ -4533,7 +4619,7 @@ function createView(host, opts) {
     };
     const modal = openModal({
       title: addr ? t('Adresse {0}', addr.address) : t('Adresse eintragen'),
-      body: h('div', {}, field(t('Adresse'), address), field(t('Hostname'), hostname), field(t('MAC-Adresse'), mac), resField, field(t('Status'), status.el), field(t('Beschreibung'), desc),
+      body: h('div', {}, field(t('Adresse'), address), field(t('Hostname'), hostname), dnsBlock, field(t('MAC-Adresse'), mac), resField, field(t('Status'), status.el), field(t('Beschreibung'), desc),
         field(t('Web-Link neben der IP'), h('div', { class: 'web-row' }, webProto, h('span', { class: 'muted' }, t('Port')), webPort, webPreview), t('Zeigt neben der Adresse eine Marke (z. B. https:8443), die die Adresse in einem neuen Fenster öffnet. Port leer = Standard (80/443).')),
         field(t('Standort'), locSel, t('Für Anycast-Adressen „mehrere Standorte“ wählen.')),
         ...cfs.map(({ f, el }) => field(f.name, el)),
@@ -5282,10 +5368,12 @@ function createView(host, opts) {
     if (el && overlay.contains(el) && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return true;
     if (overlay.querySelector('td.editing, .bulk-bar')) return true;
     if (mode === 'dhcp' && dhcpUI && dhcpBusy()) return true;
+    if (mode === 'dns' && dnsUI && dnsBusy()) return true;
     if (mode === 'sync' && overlay.querySelector('.ipam-main.other .bulk-bar')) return true;
     return false;
   };
   let dhcpBusy = () => false;
+  let dnsBusy = () => false;
   const poll = setInterval(async () => {
     if (!overlay.isConnected) return clearInterval(poll);
     if (document.hidden || refreshing || seenVersion === null) return;

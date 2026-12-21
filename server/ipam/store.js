@@ -7,6 +7,7 @@ import {
 import { transaction } from './tx.js';
 import { createExtras } from './extras.js';
 import { createTenancy } from './tenancy.js';
+import { normDomain } from '../../public/ipam/dnsname.js';
 import { T, raw } from './i18n.js';
 
 export const NET_STATUS = ['free', 'planned', 'reserved', 'assigned'];
@@ -54,15 +55,15 @@ function importStatus(v) {
 // hooks.onLog(action, detail): wird bei jeder protokollierten Änderung aufgerufen (Beschriftung fürs Rückgängigmachen)
 export function createStore(db, hooks = {}) {
   const q = {
-    spaces: db.prepare('SELECT id, name, description, sort, is_template, split_private, vlan_group_id, asn_id, ad_site_id, location_id, vrf_id, tenant_id FROM spaces ORDER BY is_template, sort, id'),
+    spaces: db.prepare('SELECT id, name, description, sort, is_template, split_private, vlan_group_id, asn_id, ad_site_id, location_id, vrf_id, tenant_id, dns_domain FROM spaces ORDER BY is_template, sort, id'),
     space: db.prepare('SELECT * FROM spaces WHERE id = ?'),
     nets: db.prepare(`SELECT id, space_id, family, network, prefix, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway, vlan_group_id, asn_id, ad_site_id,
-      location_id, loc_mode, vrf_id, custom, origin_id, edges_usable, zone_id, tenant_id, field_src, updated_at, tpl_link, tpl_src FROM nets ORDER BY space_id, family, skey, prefix`),
+      location_id, loc_mode, vrf_id, custom, origin_id, edges_usable, zone_id, tenant_id, field_src, updated_at, tpl_link, tpl_src, dns_domain FROM nets ORDER BY space_id, family, skey, prefix`),
     net: db.prepare('SELECT * FROM nets WHERE id = ?'),
     netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
     inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
     addresses: db.prepare(`SELECT id, space_id, family, address, hostname, mac, description, status, updated_at, tpl_link, tpl_src,
-      ping_ok, ping_ms, ping_at, dns_name, dns_at, location_id, loc_mode, custom, origin_id, field_src, web_proto, web_port, dhcp_res FROM addresses ORDER BY space_id, family, skey`),
+      ping_ok, ping_ms, ping_at, dns_name, dns_at, location_id, loc_mode, custom, origin_id, field_src, web_proto, web_port, dhcp_res, dns_domain, dns_alias FROM addresses ORDER BY space_id, family, skey`),
     address: db.prepare('SELECT * FROM addresses WHERE id = ?'),
     insertNet: db.prepare(`INSERT INTO nets (space_id, family, network, prefix, skey, ekey, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway,
       vlan_group_id, asn_id, ad_site_id, vrf_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -161,6 +162,13 @@ export function createStore(db, hooks = {}) {
 
   // ---------- Bereiche ----------
 
+  // DNS-Domain des Bereichs: gilt für alle Netze/Adressen ohne eigene Angabe ('-' = kein DNS)
+  function spaceDomain(id, value) {
+    const d = normDomain(value);
+    if (d.error) fail(T('DNS-Domain „{0}“ ist ungültig', raw(value)));
+    db.prepare('UPDATE spaces SET dns_domain = ? WHERE id = ?').run(d.value, id);
+  }
+
   function createSpace(body) {
     const name = str(body.name);
     if (!name) fail(T('Name fehlt'));
@@ -171,6 +179,7 @@ export function createStore(db, hooks = {}) {
     tenancy.checkRefs(tenant, { ...r, location_id: loc });
     const info = db.prepare('INSERT INTO spaces (name, description, sort, vlan_group_id, asn_id, ad_site_id, vrf_id, location_id, tenant_id, split_private) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(name, text(body.description), sort, r.vlan_group_id, r.asn_id, r.ad_site_id, r.vrf_id, loc, tenant, body.split_private ? 1 : 0);
+    if ('dns_domain' in body) spaceDomain(Number(info.lastInsertRowid), body.dns_domain);
     log('Bereich angelegt', name);
     return q.space.get(Number(info.lastInsertRowid));
   }
@@ -206,6 +215,7 @@ export function createStore(db, hooks = {}) {
     if (Number.isInteger(body.sort)) db.prepare('UPDATE spaces SET sort = ? WHERE id = ?').run(body.sort, space.id);
     // Darstellung: private und öffentliche Netze getrennt (eigene Äste im Baum)
     if ('split_private' in body) db.prepare('UPDATE spaces SET split_private = ? WHERE id = ?').run(body.split_private ? 1 : 0, space.id);
+    if ('dns_domain' in body) spaceDomain(space.id, body.dns_domain);
     log(name !== space.name ? 'Bereich umbenannt' : 'Bereich geändert', name !== space.name ? `${space.name} → ${name}` : name);
     return q.space.get(space.id);
   }

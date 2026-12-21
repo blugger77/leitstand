@@ -10,6 +10,8 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY server ./server
 COPY public ./public
+# DNS-Agent und Installationsskripte (Download im Netzplan, Agent-Update auf Knopfdruck)
+COPY deploy/dns ./deploy/dns
 
 # Aktuelle MAC-Herstellerliste mitliefern (wird zur Laufzeit monatlich aktualisiert).
 # Schlägt der Download fehl, wird der Build trotzdem fertig – der Server lädt die Liste dann selbst.

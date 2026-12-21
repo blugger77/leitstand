@@ -73,6 +73,7 @@ export function createAccess(db) {
           case 'nets': case 'addresses': keys.add(holderScope(v)); break;
           case 'tpl_links': { const s = ownerScope('net', v.net_id); if (s) keys.add(s); break; }
           case 'dhcp_scopes': { const s = ownerScope('net', v.net_id); keys.add(s || 'g'); break; }
+          case 'dns_records': keys.add('g'); break;
           case 'loc_links': { const s = ownerScope(v.kind, v.ref_id); keys.add(s || 'g'); break; }
           case 'asn_links': {
             const ts = [v.asn_id, v.upstream_id].map(id => db.prepare('SELECT tenant_id FROM asns WHERE id = ?').get(id)?.tenant_id ?? null).filter(Boolean);

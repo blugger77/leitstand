@@ -9,8 +9,10 @@ Der Agent läuft neben BIND im selben Container (LXC oder später Docker) und
  - sichert Konfiguration und Zonen als .tar.gz und spielt Sicherungen geprüft wieder ein
    (bei Fehlern automatisch zurück zum vorherigen Stand).
 
-Einträge in den Zonen (A, AAAA, PTR, CNAME …) schreibt der Leitstand direkt per
-Dynamic DNS (RFC 2136) mit TSIG-Schlüssel – nicht über diesen Agenten.
+Einträge in den Zonen (A, AAAA, PTR, CNAME …) liest und schreibt der Agent für den Leitstand
+per Zonentransfer (AXFR) und Dynamic DNS (RFC 2136), beides mit dem TSIG-Schlüssel „leitstand“.
+So braucht der Leitstand nur den Agenten (HTTPS) zu erreichen, nicht Port 53.
+Der Agent lässt sich vom Leitstand aus aktualisieren (neue Version hochladen, Agent startet neu).
 
 Nur Python-Standardbibliothek. Aufrufe:
   ns-agent.py init  --role primary|secondary …   Erstinstallation (Schlüssel, Token, Zertifikat, Konfiguration)
@@ -20,6 +22,7 @@ Nur Python-Standardbibliothek. Aufrufe:
 """
 
 import argparse
+import contextlib
 import base64
 import datetime
 import hashlib
@@ -42,7 +45,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -66,6 +69,9 @@ AGENT_DEFAULTS = {
     'service_stop': ['systemctl', 'stop', 'named'],
     'allowed_clients': [],
     'backup_dir': '/var/backups/leitstand-dns',
+    'dig': ['dig'],
+    'nsupdate': ['nsupdate'],
+    'agent_restart': ['systemctl', 'restart', 'leitstand-dns-agent'],
 }
 
 SETTINGS_DEFAULTS = {
@@ -202,7 +208,8 @@ def render_files(cfg, st):
     lib = cfg['lib_dir']
     ls_etc = os.path.join(etc, 'leitstand')
     head = '// Von Leitstand erzeugt – nicht von Hand ändern, Einstellungen kommen aus dem Netzplan.\n'
-    q = ' '.join(f'{acl_item(x)};' for x in st['allow_query']) or 'none;'
+    # localhost immer: der Agent fragt den eigenen Server (Seriennummern, Zonentransfer, Updates)
+    q = ' '.join(['localhost;'] + [f'{acl_item(x)};' for x in st['allow_query'] if x != 'localhost'])
     r = ' '.join(f'{acl_item(x)};' for x in st['allow_recursion']) or 'none;'
     port = int(st['port'])
     listen = ' '.join(f'{x};' for x in (st['listen'] or ['any']))
@@ -252,7 +259,8 @@ def render_files(cfg, st):
         fw = ' '.join(ip_ok(x) + ';' for x in fz.get('forwarders') or [])
         if not fw:
             continue
-        z.append(f'zone "{name}" {{ type forward; forward only; forwarders {{ {fw} }}; }};')
+        mode = 'first' if fz.get('mode') == 'first' else 'only'
+        z.append(f'zone "{name}" {{ type forward; forward {mode}; forwarders {{ {fw} }}; }};')
     if st['role'] == 'primary':
         notify = ' '.join(f'{endpoint(s)} key "ns-xfer";' for s in st['secondaries'])
         notify_line = f'notify explicit; also-notify {{ {notify} }};' if notify else 'notify no;'
@@ -695,18 +703,45 @@ def update_settings(cfg, body):
         # Prüfen (wirft bei Fehlern)
         [ip_ok(x) for x in st['forwarders']]
         [acl_item(x) for x in st['allow_query'] + st['allow_recursion']]
+        seen = set()
         for fz in st['forward_zones']:
-            zone_name(fz['name']); [ip_ok(x) for x in fz.get('forwarders') or []]
+            n = zone_name(fz['name'])
+            if n in seen:
+                raise AgentError(f'Weiterleitung für {n} doppelt')
+            seen.add(n)
+            if not fz.get('forwarders'):
+                raise AgentError(f'Weiterleitung {n}: mindestens einen DNS-Server angeben')
+            [ip_ok(x) for x in fz['forwarders']]
+            if fz.get('mode', 'only') not in ('only', 'first'):
+                raise AgentError('Weiterleitung: Modus only oder first')
+            if st['role'] == 'primary' and any(zone_name(z['name']) == n for z in st['zones']):
+                raise AgentError(f'{n} ist eine eigene Zone – Weiterleitung dafür nicht möglich')
         for n in st['nameservers']:
-            fqdn(n['name']); n.get('ip') and ip_ok(n['ip'])
+            NAME_RE.match(fqdn(n['name'])) or _bad_name(n['name'])
+            n.get('ip') and ip_ok(n['ip'])
         if st['dnssec_validation'] not in ('auto', 'yes', 'no'):
             raise AgentError('dnssec_validation: auto, yes oder no')
+        for k in ('allow_query', 'allow_recursion', 'forwarders', 'forward_zones', 'nameservers', 'secondaries'):
+            if not isinstance(st[k], list):
+                raise AgentError(f'{k}: Liste erwartet')
+        for sv in st['secondaries']:
+            ip_ok(sv['ip'] if isinstance(sv, dict) else sv)
+        ttl = int(st['default_ttl'])
+        if not 60 <= ttl <= 604800:
+            raise AgentError('Standard-TTL zwischen 60 Sekunden und 7 Tagen')
+        soa = st['soa']
+        for k, lo, hi in (('refresh', 60, 604800), ('retry', 60, 604800), ('expire', 3600, 4838400), ('minimum', 0, 86400)):
+            if not lo <= int(soa.get(k, 0)) <= hi:
+                raise AgentError(f'SOA {k}: {lo} bis {hi} Sekunden')
         try:
             result = apply_config(cfg, st)
         except Exception:
             apply_config(cfg, old, reload=False)
             raise
         save_json(SETTINGS_FILE, st)
+        # Nameserver geändert: NS-Einträge (und Glue) aller Zonen angleichen
+        if st['role'] == 'primary' and st['nameservers'] and st['nameservers'] != old['nameservers']:
+            result['ns_sync'] = sync_apex_ns(cfg, st)
         return result
 
 
@@ -747,6 +782,187 @@ def remove_zone(cfg, name, purge=False):
                     os.makedirs(trash, exist_ok=True)
                     shutil.move(p, os.path.join(trash, f'{os.path.basename(p)}.{int(time.time())}'))
         return {'removed': name, **result}
+
+
+# ---------------------------------------------------------------- Einträge lesen und schreiben (für den Leitstand)
+
+RECORD_TYPES = ('A', 'AAAA', 'CNAME', 'PTR', 'MX', 'TXT', 'SRV', 'CAA', 'NS', 'NAPTR', 'SSHFP', 'TLSA', 'DS', 'HTTPS', 'SVCB', 'DNAME', 'LOC', 'SPF')
+NAME_RE = re.compile(r'^(\*\.)?([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.$|^\*\.$')
+CHUNK = 200  # Änderungen je Update-Nachricht
+
+
+def _bad_name(name):
+    raise AgentError(f'Ungültiger Name: {name}')
+
+
+def leitstand_key(cfg):
+    path = os.path.join(cfg['etc_dir'], 'leitstand', 'keys.conf')
+    try:
+        txt = open(path, encoding='utf-8').read()
+    except OSError:
+        txt = ''
+    m = re.search(r'key\s+"leitstand"\s*\{\s*algorithm\s+([\w-]+);\s*secret\s+"([^"]+)";', txt)
+    if not m:
+        raise AgentError('Schlüssel „leitstand“ fehlt – Einträge gibt es nur auf dem Primary')
+    return m.group(1), m.group(2)
+
+
+@contextlib.contextmanager
+def key_file(cfg):
+    alg, sec = leitstand_key(cfg)
+    fd, path = tempfile.mkstemp(dir=CONF_DIR, prefix='.key-', suffix='.conf')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(f'key "leitstand" {{ algorithm {alg}; secret "{sec}"; }};\n')
+        yield path
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+
+
+def dns_host(st):
+    host = '127.0.0.1'
+    if st['listen'] and st['listen'][0] not in ('any', 'none'):
+        host = st['listen'][0]
+    return host
+
+
+def own_zone(st, zone):
+    if st['role'] != 'primary':
+        raise AgentError('Einträge werden auf dem Primary gelesen und geschrieben')
+    z = zone_name(zone)
+    if not any(zone_name(x['name']) == z for x in st['zones']):
+        raise AgentError(f'Zone {z} gibt es nicht', 404)
+    return z
+
+
+def zone_records(cfg, st, zone):
+    z = own_zone(st, zone)
+    with key_file(cfg) as kf:
+        code, out = run(list(cfg['dig']) + ['+noall', '+answer', '+onesoa', '+nocmd', '+time=10', '+tries=1',
+                                            '-k', kf, '-p', str(int(st['port'])), f'@{dns_host(st)}', 'AXFR', f'{z}.'], timeout=180)
+    if code != 0 or 'Transfer failed' in out or 'communications error' in out or 'connection refused' in out:
+        raise AgentError(f'Zonentransfer {z} fehlgeschlagen: {out[-300:]}', 502)
+    records = []
+    for line in out.splitlines():
+        line = line.strip()
+        if not line or line.startswith(';'):
+            continue
+        parts = line.split(None, 4)
+        if len(parts) < 5 or not parts[1].isdigit():
+            continue
+        name, ttl, _cls, rtype, data = parts
+        records.append({'name': name.lower(), 'ttl': int(ttl), 'type': rtype.upper(), 'data': data.strip()})
+    return {'zone': z, 'serial': soa_serial(st, z), 'records': records}
+
+
+def _rec_name(name, zone):
+    n = fqdn(name)
+    if not NAME_RE.match(n):
+        _bad_name(name)
+    if n != f'{zone}.' and not n.endswith(f'.{zone}.'):
+        raise AgentError(f'{n} gehört nicht zur Zone {zone}')
+    return n
+
+
+def _rec_type(t):
+    t = str(t or '').upper()
+    if t not in RECORD_TYPES:
+        raise AgentError(f'Eintragstyp {t or "?"} wird nicht unterstützt')
+    return t
+
+
+def _rec_data(d):
+    s = str(d if d is not None else '').strip()
+    if not s or len(s) > 4000 or any(ord(c) < 32 for c in s):
+        raise AgentError('Ungültiger Inhalt eines Eintrags')
+    return s
+
+
+def nsupdate(cfg, st, zone, lines):
+    """Änderungen in Paketen senden; liefert Anzahl. Bei Fehler: Meldung mit Anzahl der schon übernommenen."""
+    done = 0
+    with key_file(cfg) as kf:
+        for i in range(0, len(lines), CHUNK):
+            part = lines[i:i + CHUNK]
+            script = f'server {dns_host(st)} {int(st["port"])}\nzone {zone}.\n' + '\n'.join(part) + '\nsend\nanswer\n'
+            code, out = run(list(cfg['nsupdate']) + ['-v', '-t', '30', '-k', kf], input_bytes=script.encode(), timeout=120)
+            if code != 0:
+                m = re.search(r'status: (\w+)', out)
+                hints = {'REFUSED': 'Server lehnt ab (Schlüssel/Rechte)', 'NOTZONE': 'Name gehört nicht zur Zone', 'NOTAUTH': 'Server ist für die Zone nicht zuständig',
+                         'SERVFAIL': 'Serverfehler', 'YXRRSET': 'Eintrag existiert schon', 'NXRRSET': 'Eintrag fehlt', 'FORMERR': 'ungültige Anfrage'}
+                msg = hints.get(m.group(1), m.group(1)) if m else next((x for x in out.splitlines() if 'failed' in x or 'error' in x.lower()), out[-300:])
+                raise AgentError(f'Update {zone} abgelehnt ({done} von {len(lines)} schon übernommen): {msg.strip()}', 502)
+            done += len(part)
+    return done
+
+
+def zone_update(cfg, st, zone, body):
+    z = own_zone(st, zone)
+    lines = []
+    apex = f'{z}.'
+    for r in body.get('delete') or []:
+        n, t = _rec_name(r.get('name'), z), _rec_type(r.get('type'))
+        if t == 'NS' and n == apex:
+            raise AgentError('NS-Einträge der Zone kommen aus den Nameservern in den Server-Einstellungen')
+        data = r.get('data')
+        lines.append(f'update delete {n} {t}' + (f' {_rec_data(data)}' if data not in (None, '') else ''))
+    for r in body.get('add') or []:
+        n, t = _rec_name(r.get('name'), z), _rec_type(r.get('type'))
+        if t == 'NS' and n == apex:
+            raise AgentError('NS-Einträge der Zone kommen aus den Nameservern in den Server-Einstellungen')
+        ttl = int(r.get('ttl') or st['default_ttl'])
+        if not 0 <= ttl <= 2147483647:
+            raise AgentError(f'Ungültige TTL: {ttl}')
+        lines.append(f'update add {n} {ttl} {t} {_rec_data(r.get("data"))}')
+    if not lines:
+        return {'applied': 0, 'serial': soa_serial(st, z)}
+    with LOCK:
+        done = nsupdate(cfg, st, z, lines)
+    return {'applied': done, 'serial': soa_serial(st, z)}
+
+
+def sync_apex_ns(cfg, st, zones=None):
+    """NS-Einträge (und Glue für Namen innerhalb der Zone) aller Zonen auf die eingestellten Nameserver setzen."""
+    errors = []
+    ttl = int(st['default_ttl'])
+    for zz in zones or st['zones']:
+        z = zone_name(zz['name'])
+        lines = [f'update delete {z}. NS'] + [f'update add {z}. {ttl} NS {fqdn(n["name"])}' for n in st['nameservers']]
+        for n in st['nameservers']:
+            name = fqdn(n['name'])
+            if n.get('ip') and (name == f'{z}.' or name.endswith(f'.{z}.')):
+                t = 'AAAA' if ':' in n['ip'] else 'A'
+                lines += [f'update delete {name} {t}', f'update add {name} {ttl} {t} {ip_ok(n["ip"])}']
+        try:
+            nsupdate(cfg, st, z, lines)
+        except AgentError as e:
+            errors.append(str(e))
+    return {'zones': len(zones or st['zones']), 'errors': errors}
+
+
+def self_update(cfg, data):
+    """Neue Agent-Version einspielen (vom Leitstand hochgeladen) und den Agenten neu starten."""
+    try:
+        src = data.decode('utf-8')
+    except UnicodeDecodeError:
+        raise AgentError('Keine gültige Agent-Datei')
+    m = re.search(r"^VERSION = '([0-9.]+)'", src, re.M)
+    if 'Leitstand DNS-Agent' not in src or not m:
+        raise AgentError('Keine gültige Agent-Datei')
+    try:
+        compile(src, 'ns-agent.py', 'exec')
+    except SyntaxError as e:
+        raise AgentError(f'Agent-Datei fehlerhaft: {e}')
+    path = os.path.abspath(__file__)
+    shutil.copy2(path, path + '.vorher')
+    tmp = path + '.neu'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(src)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, path)
+    threading.Timer(1.0, lambda: subprocess.Popen(list(cfg['agent_restart']), start_new_session=True)).start()
+    return {'ok': True, 'from': VERSION, 'to': m.group(1)}
 
 
 # ---------------------------------------------------------------- HTTPS-API
@@ -796,19 +1012,27 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?')[0].rstrip('/')
         query = dict(p.split('=', 1) for p in self.path.split('?', 1)[1].split('&') if '=' in p) if '?' in self.path else {}
         if method == 'GET' and path == '/api/health':
-            return self._send(200, {'ok': True, 'agent': VERSION})
+            st = settings()
+            return self._send(200, {'ok': True, 'agent': VERSION, 'role': st['role'], 'hostname': st['hostname']})
         cfg = self._auth()
         st = settings()
         if method == 'GET' and path == '/api/status':
             return self._send(200, status(cfg, st))
         if method == 'GET' and path == '/api/settings':
-            return self._send(200, {k: st[k] for k in ('role', 'hostname', *EDITABLE, 'zones')})
+            return self._send(200, {k: st[k] for k in ('role', 'hostname', *EDITABLE, 'zones')} | {'agent': VERSION})
         if method == 'PUT' and path == '/api/settings':
             return self._send(200, update_settings(cfg, self._json()))
         if method == 'GET' and path == '/api/zones':
             return self._send(200, status(cfg, st)['zones'])
         if method == 'POST' and path == '/api/zones':
             return self._send(201, add_zone(cfg, self._json()))
+        if method == 'GET' and path.startswith('/api/zones/') and path.endswith('/records'):
+            with LOCK:
+                return self._send(200, zone_records(cfg, st, path[len('/api/zones/'):-len('/records')]))
+        if method == 'POST' and path.startswith('/api/zones/') and path.endswith('/update'):
+            return self._send(200, zone_update(cfg, st, path[len('/api/zones/'):-len('/update')], self._json()))
+        if method == 'POST' and path == '/api/agent-update':
+            return self._send(200, self_update(cfg, self._body(limit=2 << 20)))
         if method == 'DELETE' and path.startswith('/api/zones/'):
             return self._send(200, remove_zone(cfg, path[len('/api/zones/'):], purge=query.get('purge') == '1'))
         if method == 'GET' and path == '/api/stats':
@@ -854,8 +1078,22 @@ class Handler(BaseHTTPRequestHandler):
         self._handle('DELETE')
 
 
+def upgrade(cfg):
+    """Nach einem Update: Konfiguration einmal mit der neuen Version erzeugen (z. B. neue Standards)."""
+    if cfg.get('rendered_by') == VERSION or not os.path.exists(SETTINGS_FILE):
+        return
+    try:
+        apply_config(cfg, settings())
+        cfg['rendered_by'] = VERSION
+        save_json(AGENT_FILE, cfg)
+        print(f'Konfiguration für Agent {VERSION} neu erzeugt', flush=True)
+    except Exception as e:  # noqa: BLE001 – alter Stand bleibt aktiv, Agent läuft trotzdem
+        print(f'Konfiguration nicht neu erzeugt: {e}', file=sys.stderr, flush=True)
+
+
 def serve():
     cfg = agent_cfg()
+    upgrade(cfg)
     srv = ThreadingHTTPServer((cfg['listen'], int(cfg['port'])), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2

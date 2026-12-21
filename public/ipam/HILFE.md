@@ -11,6 +11,8 @@ Die Ansichten:
 | Ansicht | Wofür |
 | --- | --- |
 | **Netze** | Baum aller Netze links, Details und Tabellen rechts – hier passiert das meiste |
+| **DHCP** | Scopes, Pools, Reservierungen, Auslastung und Abgleich mit Kea |
+| **DNS** | Eigene BIND-Server (ns1/ns2): Einrichtung, Zonen, Einträge, Prüfung, Abgleich, Statistik, Sicherung |
 | **Standorte** | Standorte mit Adresse/Kontakt; bündeln VLAN-Gruppe, ASN und AD-Site |
 | **VLANs** | VLAN-Gruppen und VLAN-IDs, mit Verwendung in den Netzen |
 | **ASNs** | Autonome Systeme mit Upstreams, Peerings und grafischem Plan |
@@ -406,6 +408,50 @@ Eine MAC gehört je Netz zu einer IP. Hat ein Gerät die Adresse gewechselt (z. 
 2. Vorschau prüfen und übernehmen: Scopes und statische Zuordnungen (als Reservierungen), fehlende Netze optional anlegen. Rückgängig möglich.
 3. Beim Server Interface für Interface übertragen.
 4. In OPNsense je Interface ISC aus- und Kea einschalten. Wenn alles läuft, das ISC-Plugin entfernen.
+
+## DNS (BIND9)
+
+Zwei eigene DNS-Server (BIND9 in je einem LXC-Container auf Proxmox), die der Netzplan vollständig verwaltet. **ns1** ist der Primary – dorthin schreibt der Netzplan. **ns2** ist der Secondary und übernimmt Zonen und Einträge automatisch von ns1 (Catalog-Zone, NOTIFY, Zonentransfer mit TSIG). Der Netzplan spricht nur mit dem **Leitstand DNS-Agenten** im Container (HTTPS, Port 9053, Token und festgenageltes Zertifikat) – Port 53 muss der Leitstand nicht erreichen.
+
+### Einrichten
+
+**DNS › Einrichtung** führt Schritt für Schritt durch: Installationsdateien herunterladen und auf dem Proxmox-Host `bash ns-install.sh --role primary` bzw. `--role secondary` ausführen → ns1 und ns2 mit Agent-URL, Token und Fingerabdruck verbinden → Nameserver festlegen (z. B. ns1.my.home 192.168.5.53, ns2.my.home 192.168.5.54) → Forwarder (z. B. Pi-hole) → Domains → Zonen anlegen → optional bestehende Zonendateien übernehmen → prüfen und übertragen. Erledigte Schritte sind abgehakt.
+
+### Domains und Namen
+
+- **Vererbung:** Bereich → Netz (gilt auch für alle Unternetze) → Adresse; die genaueste Angabe gewinnt. Am Bereich z. B. `my.home`, am Netz 192.168.13.0/24 `k8s.my.home`, an einer Adresse eine ganz andere Domain. `-` heißt: ab hier keine DNS-Einträge.
+- **Name:** Hostname + Domain, z. B. `nas` → `nas.my.home`. Großbuchstaben, Umlaute und Leerzeichen werden angepasst („Mein PC“ → `mein-pc`). Ein Hostname mit Punkt am Ende ist schon vollständig.
+- **Weitere Namen** (Adresse bearbeiten oder Spalte „Weitere Namen“): werden zu CNAMEs auf den Namen der Adresse, z. B. `portainer, kestra` an docker1.
+- Aus jeder Adresse mit Hostname entsteht ein **A/AAAA**-Eintrag und – wenn es die Reverse-Zone gibt – ein **PTR**. Spalte **DNS-Name** in der Adress-Tabelle zeigt den Namen, wie er im DNS steht; Spalte **DNS-Domain** in der Netz-Tabelle (einblendbar) die Domain je Netz.
+
+### Zonen und freie Einträge
+
+- **Zonen** anlegen und löschen (Vorwärts wie `my.home`, Reverse wie `1.168.192.in-addr.arpa`). Vorschläge kommen aus deinen Domains und den Netzen mit Adressen. Unterzonen (k8s.my.home in my.home) werden automatisch delegiert. ns2 übernimmt neue Zonen von selbst.
+- In der Zone stehen alle Einträge mit Herkunft (Adresse, weiterer Name, freier Eintrag, Delegation, Server) und Zustand (übertragen, neu, TTL anders, wird gelöscht, nur auf dem Server, Fehler).
+- **Freie Einträge** für alles ohne Adresse: MX, TXT (SPF, DKIM), SRV, CAA, Wildcards (`*`), NS-Delegationen … Name relativ zur Zone (`@` = die Zone selbst).
+
+### Prüfung
+
+Zeigt Abhängigkeiten und Widersprüche, bevor etwas übertragen wird: CNAME neben anderen Einträgen, mehrere CNAMEs, CNAME auf der Zone, Ziele (CNAME/MX/SRV/NS) ohne Eintrag oder auf einen CNAME, Namen ohne Zone, Adressen ohne Reverse-Zone, doppelte Namen und PTR, mehrere SPF-Einträge, angepasste Hostnamen. **Fehler** sperren die betroffenen Einträge, Warnungen und Hinweise nicht. Wo es passt, gibt es einen Knopf „Zone anlegen“.
+
+### Abgleich und Übertragen
+
+- **Plan → Server:** neue, geänderte (auch TTL) und nicht mehr benötigte Einträge, mit Vorschau. Gelöscht wird nur, was der Leitstand selbst angelegt hat oder was ein Name/Typ ersetzt, den der Plan führt (z. B. ein alter CNAME, wo jetzt eine Adresse steht).
+- **Nur auf dem Server:** so lassen (wird gemerkt), in den Plan übernehmen (A-Einträge werden Adressen mit Hostname, CNAMEs weitere Namen, der Rest freie Einträge) oder löschen.
+- **Sofort übertragen** (Server › Verbindung): Änderungen im Netzplan gehen wenige Sekunden nach dem Speichern zu ns1 – ohne Vorschau, gelöscht wird dabei nur, was der Leitstand angelegt hat.
+- Die Marke am Reiter **DNS** zeigt die offenen Abweichungen.
+
+### Zonendateien übernehmen
+
+Bestehende Zonendateien (BIND-Format) hochladen. Jeder Eintrag wird eingeordnet (Hostname an der Adresse, weiterer Name, freier Eintrag, nicht nötig) und geprüft – z. B. doppelte Zone im Namen (Punkt vergessen: `wlan2.my.home.my.home` → wird korrigiert), veraltete IP (Hostname steht im Plan unter einer anderen Adresse), doppelte PTR, NS ohne Adresse, sehr lange TTL, ungewöhnliche Seriennummer. Je Zeile entscheiden, dann übernehmen. Fehlende Zonen werden angelegt; übertragen wird danach im Abgleich. Rückgängig mit Strg+Z.
+
+### Server
+
+- **Status:** BIND läuft, Version, Zonen mit Seriennummer, Konfiguration prüfen (named-checkconf). Die Übersicht vergleicht die Seriennummern von ns1 und ns2 je Zone.
+- **Einstellungen** (je Feld erklärt): Forwarder, nur über Forwarder, **bedingte Weiterleitungen** (Domain → DNS-Server, Modus „nur diese“ oder „zuerst diese“), Rekursion, wer fragen darf, DNSSEC-Prüfung, Nameserver der Zonen (werden sofort in alle Zonen übernommen), Standard-TTL, SOA-Werte.
+- **Statistik:** Anfragen, beantwortet, NXDOMAIN, Fehler/abgelehnt, Verlauf über 24 h / 3 / 7 Tage, Anfragen nach Typ und je Zone. Der Leitstand liest die Zähler alle 5 Minuten.
+- **Sicherung:** jetzt sichern, automatisch (täglich, 14 behalten …), herunterladen, einspielen (aus der Liste oder als Datei). Vor dem Einspielen wird der aktuelle Stand gesichert; schlägt die Prüfung fehl, geht der Server von selbst zurück.
+- **Verbindung:** Agent-URL, Token, Fingerabdruck, Bereiche und Domains, sofort übertragen, Server entfernen. **Agent aktualisieren** auf Knopfdruck (ab Agent 1.1; von 1.0 einmalig `bash ns-update.sh 101 102` auf dem Proxmox-Host).
 
 ## Rechte
 

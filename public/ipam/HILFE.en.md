@@ -11,6 +11,8 @@ The views:
 | View | Purpose |
 | --- | --- |
 | **Networks** | Tree of all networks on the left, details and tables on the right – most work happens here |
+| **DHCP** | Scopes, pools, reservations, utilisation and comparison with Kea |
+| **DNS** | Your own BIND servers (ns1/ns2): setup, zones, records, check, reconciliation, statistics, backup |
 | **Locations** | Locations with address/contact; they bundle VLAN group, ASN and AD site |
 | **VLANs** | VLAN groups and VLAN IDs, with their usage in networks |
 | **ASNs** | Autonomous systems with upstreams, peerings and a graphical plan |
@@ -401,6 +403,50 @@ A MAC belongs to one IP per network. If a device changed its address (e.g. after
 2. Check the preview and import: scopes and static mappings (as reservations), optionally create missing networks. Can be undone.
 3. Push interface by interface at the server.
 4. In OPNsense turn ISC off and Kea on per interface. Once everything runs, remove the ISC plugin.
+
+## DNS (BIND9)
+
+Two DNS servers of your own (BIND9, each in an LXC container on Proxmox), fully managed by the network plan. **ns1** is the primary – that is where the network plan writes. **ns2** is the secondary and takes over zones and records from ns1 automatically (catalog zone, NOTIFY, zone transfer with TSIG). The network plan only talks to the **Leitstand DNS agent** in the container (HTTPS, port 9053, token and pinned certificate) – Leitstand does not need to reach port 53.
+
+### Setup
+
+**DNS › Setup** guides you step by step: download the installation files and run `bash ns-install.sh --role primary` or `--role secondary` on the Proxmox host → connect ns1 and ns2 with agent URL, token and fingerprint → set the name servers (e.g. ns1.my.home 192.168.5.53, ns2.my.home 192.168.5.54) → forwarders (e.g. Pi-hole) → domains → create zones → optionally import existing zone files → check and push. Completed steps are ticked.
+
+### Domains and names
+
+- **Inheritance:** space → network (also applies to all subnets) → address; the most specific entry wins. E.g. `my.home` on the space, `k8s.my.home` on the network 192.168.13.0/24, a completely different domain on a single address. `-` means: no DNS records from here on.
+- **Name:** hostname + domain, e.g. `nas` → `nas.my.home`. Capitals, umlauts and spaces are adjusted (“Mein PC” → `mein-pc`). A hostname with a trailing dot is already complete.
+- **Additional names** (edit address or column “Additional names”): become CNAMEs pointing to the address's name, e.g. `portainer, kestra` on docker1.
+- Every address with a hostname gets an **A/AAAA** record and – if the reverse zone exists – a **PTR**. The **DNS name** column in the address table shows the name as it is in DNS; the **DNS domain** column in the network table (can be shown) the domain per network.
+
+### Zones and free records
+
+- Create and delete **zones** (forward like `my.home`, reverse like `1.168.192.in-addr.arpa`). Suggestions come from your domains and the networks with addresses. Subzones (k8s.my.home in my.home) are delegated automatically. ns2 picks up new zones by itself.
+- The zone shows all records with origin (address, additional name, free record, delegation, server) and state (pushed, new, TTL differs, will be deleted, only on the server, error).
+- **Free records** for everything without an address: MX, TXT (SPF, DKIM), SRV, CAA, wildcards (`*`), NS delegations … Name relative to the zone (`@` = the zone itself).
+
+### Check
+
+Shows dependencies and contradictions before anything is pushed: CNAME next to other records, several CNAMEs, CNAME on the zone, targets (CNAME/MX/SRV/NS) without a record or pointing to a CNAME, names without a zone, addresses without a reverse zone, duplicate names and PTRs, several SPF records, adjusted hostnames. **Errors** block the affected records, warnings and notes do not. Where it fits there is a “Create zone” button.
+
+### Reconciliation and pushing
+
+- **Plan → server:** new, changed (also TTL) and no longer needed records, with preview. Only records Leitstand created itself are deleted, or ones replaced by a name/type the plan manages (e.g. an old CNAME where there is now an address).
+- **Only on the server:** leave as is (remembered), take into the plan (A records become addresses with hostname, CNAMEs additional names, the rest free records) or delete.
+- **Push immediately** (Server › Connection): changes in the network plan go to ns1 a few seconds after saving – without preview; only what Leitstand created is deleted.
+- The badge on the **DNS** tab shows the open differences.
+
+### Import zone files
+
+Upload existing zone files (BIND format). Every record is classified (hostname on the address, additional name, free record, not needed) and checked – e.g. zone twice in the name (dot forgotten: `wlan2.my.home.my.home` → corrected), outdated IP (hostname is in the plan with another address), duplicate PTRs, NS without address, very long TTL, unusual serial number. Decide per row, then import. Missing zones are created; pushing happens afterwards in reconciliation. Undo with Ctrl+Z.
+
+### Servers
+
+- **Status:** BIND running, version, zones with serial number, check configuration (named-checkconf). The overview compares the serial numbers of ns1 and ns2 per zone.
+- **Settings** (explained per field): forwarders, forwarders only, **conditional forwarding** (domain → DNS server, mode “only these” or “these first”), recursion, who may query, DNSSEC validation, name servers of the zones (applied to all zones immediately), default TTL, SOA values.
+- **Statistics:** queries, answered, NXDOMAIN, errors/refused, history over 24 h / 3 / 7 days, queries by type and per zone. Leitstand reads the counters every 5 minutes.
+- **Backup:** back up now, automatically (daily, keep 14 …), download, restore (from the list or as a file). The current state is backed up before restoring; if the check fails, the server returns by itself.
+- **Connection:** agent URL, token, fingerprint, spaces and domains, push immediately, remove server. **Update agent** at the push of a button (from agent 1.1; from 1.0 once `bash ns-update.sh 101 102` on the Proxmox host).
 
 ## Permissions
 

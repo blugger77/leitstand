@@ -12,6 +12,7 @@ import { createChecks } from './checks.js';
 import { createRegistry, REGISTRY_SCHEMA, REGISTRY_TABLES } from './registry.js';
 import { createSync } from './sync/index.js';
 import { createDhcp, DHCP_SCHEMA } from './dhcp/index.js';
+import { createDns, DNS_SCHEMA, DNS_COLUMNS } from './dns/index.js';
 import { translate, langOf, T } from './i18n.js';
 import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 
@@ -111,6 +112,8 @@ const COLUMNS = {
   }
 };
 
+for (const [t, cols] of Object.entries(DNS_COLUMNS)) COLUMNS[t] = { ...COLUMNS[t], ...cols };
+
 function migrate(db) {
   // Ältere Datenbanken: AS-Nummer war eindeutig – jetzt darf sie mehrfach vorkommen (Tabelle neu aufbauen)
   const asnSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'asns'").get()?.sql || '';
@@ -147,8 +150,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   db.exec(SCHEMA);
   db.exec(REGISTRY_SCHEMA);
   db.exec(DHCP_SCHEMA);
+  db.exec(DNS_SCHEMA);
   migrate(db);
-  const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES, 'dhcp_scopes']);
+  const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES, 'dhcp_scopes', 'dns_records']);
   const store = createStore(db, { onLog: (action, detail) => journal.setLabel(`${action}: ${detail}`), user: () => journal.currentUser() });
   const templates = createTemplates(db, store);
   const checks = createChecks(db, store, journal);
@@ -162,8 +166,10 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     db, store, journal, checks, secrets, http, logger,
     onFetched: (spaceId, sources) => { if (sources.includes('leases')) dhcp.updateUsage(spaceId); bump(); }
   });
+  const dns = createDns({ db, store, journal, secrets, dataDir, logger, onChange: bump });
   sync.start();
   dhcp.start();
+  dns.start();
   const acl = createAccess(db);
   journal.setScoper(id => acl.scopesOfBatch(id));
   const router = express.Router();
@@ -201,7 +207,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
           return r;
         })
         : fn(req)));
-      if (req.method !== 'GET') { bump(); dhcp.afterWrite(); }
+      if (req.method !== 'GET') { bump(); dhcp.afterWrite(); dns.afterWrite(); }
       res.json(result ?? { ok: true });
     } catch (err) {
       if (err instanceof AccessError) return res.status(403).json({ error: translate(err.msg, langOf(req)) });
@@ -250,7 +256,10 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const d = acl.filterDump(acc, { ...store.dump(), ...registry.dump(), seen: sync.seen() });
     const dhcpScopes = dhcp.list().filter(x => acl.readScope(acc, acl.scopeOfNet(x.net_id)));
     const dhcpOpen = dhcp.servers().filter(sv => acl.readScope(acc, acl.scopeOfSpace(sv.space_id))).reduce((n, sv) => n + (sv.open || 0), 0);
-    return { ...d, version, dhcp: dhcpScopes, dhcpOpen, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    const dnsD = acl.readScope(acc, 'g') ? dns.dump() : null;
+    const dnsOpen = dnsD?.open || 0;
+    const dnsZones = dnsD ? dnsD.zones.filter(z => z.present).map(z => z.name) : [];
+    return { ...d, version, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsZones, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
   }));
 
   // Standorte, VRFs, eigene Felder
@@ -360,6 +369,51 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     need(req, integrationScope(req.params.id));
     return dhcp.pull(req.params.id, body(req).keys, fn => journal.withContext(ctxOf(req), fn));
   }));
+
+  // DNS (BIND über den Leitstand DNS-Agenten): Lesen mit globalem Leserecht, Ändern mit globalem Schreibrecht
+  const dnsRead = req => needRead(req, 'g');
+  const dnsWrite = req => need(req, 'g');
+  const inJournal = (req, label) => fn => journal.withContext(ctxOf(req), () => journal.run(label, fn));
+  router.get('/dns', read(req => { dnsRead(req); return dns.dump(); }));
+  router.post('/dns/test', slow(async req => { dnsWrite(req); const r = await dns.test(body(req), body(req).id ? dns.serverOf(body(req).id) : null); delete r.token; return r; }));
+  router.get('/dns/servers/:id/check', slow(req => { dnsRead(req); return dns.checkConf(req.params.id); }));
+  router.post('/dns/servers', slow(req => { dnsWrite(req); return dns.create(body(req)); }));
+  router.put('/dns/servers/:id', slow(req => { dnsWrite(req); return dns.update(req.params.id, body(req)); }));
+  router.delete('/dns/servers/:id', read(req => { dnsWrite(req); return dns.remove(req.params.id); }));
+  router.post('/dns/servers/:id/refresh', slow(req => { dnsRead(req); return dns.refresh(req.params.id); }));
+  router.get('/dns/servers/:id/overview', slow(req => { dnsRead(req); return dns.overview(req.params.id); }));
+  router.get('/dns/servers/:id/settings', slow(req => { dnsRead(req); return dns.getSettings(req.params.id); }));
+  router.put('/dns/servers/:id/settings', slow(req => { dnsWrite(req); return dns.putSettings(req.params.id, body(req)); }));
+  router.get('/dns/servers/:id/plan', read(req => { dnsRead(req); return dns.planView(req.params.id); }));
+  router.get('/dns/servers/:id/suggest', read(req => { dnsRead(req); return dns.suggest(req.params.id); }));
+  router.get('/dns/servers/:id/diff', slow(req => { dnsRead(req); return dns.diff(req.params.id, req.query.zone || null); }));
+  router.post('/dns/servers/:id/push', slow(req => { dnsWrite(req); return dns.push(req.params.id, body(req).keys); }));
+  router.post('/dns/servers/:id/ignore', read(req => { dnsWrite(req); return dns.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
+  router.post('/dns/servers/:id/pull', slow(req => { dnsWrite(req); return dns.pull(req.params.id, body(req).keys, inJournal(req, null)); }));
+  router.post('/dns/servers/:id/zones', slow(req => { dnsWrite(req); return Array.isArray(body(req).names) ? dns.createZones(req.params.id, body(req).names) : dns.createZone(req.params.id, body(req)); }));
+  router.get('/dns/servers/:id/stats', read(req => { dnsRead(req); return dns.stats(req.params.id, req.query.hours); }));
+  router.get('/dns/servers/:id/backups', read(req => { dnsRead(req); return dns.backups(req.params.id); }));
+  router.post('/dns/servers/:id/backups', slow(req => { dnsWrite(req); return dns.backupNow(req.params.id); }));
+  router.get('/dns/servers/:id/backups/:file', (req, res) => {
+    try { dnsWrite(req); res.download(dns.backupPath(req.params.id, req.params.file)); } catch (err) { res.status(err instanceof AccessError ? 403 : 400).json({ error: translate(err.msg ?? err.message, langOf(req)) }); }
+  });
+  router.delete('/dns/servers/:id/backups/:file', read(req => { dnsWrite(req); return dns.removeBackup(req.params.id, req.params.file); }));
+  router.post('/dns/servers/:id/restore', express.raw({ type: 'application/octet-stream', limit: '300mb' }), slow(req => {
+    dnsWrite(req);
+    return Buffer.isBuffer(req.body) && req.body.length ? dns.restore(req.params.id, { data: req.body }) : dns.restore(req.params.id, { file: req.query.file });
+  }));
+  router.post('/dns/servers/:id/agent-update', slow(req => { dnsWrite(req); return dns.updateAgent(req.params.id); }));
+  router.get('/dns/deploy/:file', (req, res) => {
+    try { dnsRead(req); res.download(dns.deployFile(req.params.file)); } catch (err) { res.status(err instanceof AccessError ? 403 : 404).json({ error: translate(err.msg ?? err.message, langOf(req)) }); }
+  });
+  router.put('/dns/zones/:id', route(req => { dnsWrite(req); return dns.updateZone(req.params.id, body(req)); }));
+  router.get('/dns/zones/:id/usage', read(req => { dnsRead(req); return dns.zoneUsage(req.params.id); }));
+  router.delete('/dns/zones/:id', slow(req => { dnsWrite(req); return dns.removeZone(req.params.id, { purge: req.query.purge === '1', keepRecords: req.query.keep === '1' }); }));
+  router.post('/dns/zones/:id/records', route(req => { dnsWrite(req); return dns.createRecord(req.params.id, body(req)); }));
+  router.put('/dns/records/:id', route(req => { dnsWrite(req); return dns.updateRecord(req.params.id, body(req)); }));
+  router.post('/dns/records/delete', route(req => { dnsWrite(req); return dns.removeRecords(body(req).ids); }));
+  router.post('/dns/import/analyze', read(req => { dnsRead(req); return dns.importAnalyze(body(req)); }));
+  router.post('/dns/import/apply', slow(req => { dnsWrite(req); return dns.importApply(body(req), inJournal(req, null)); }));
 
   router.post('/vlan-groups', route(req => registry.createGroup(body(req))));
   router.put('/vlan-groups/:id', route(req => registry.updateGroup(req.params.id, body(req))));

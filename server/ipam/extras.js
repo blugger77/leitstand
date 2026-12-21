@@ -7,7 +7,8 @@
 //   'multi' + Einträge in loc_links → mehreren Standorten (Linknetz zwischen Standorten, Anycast)
 //
 // Eigene Felder: Werte als JSON in "custom"; im Request als "cf:<key>": Wert ("" löscht).
-import { T } from './i18n.js';
+import { T, raw } from './i18n.js';
+import { normDomain, normAliases } from '../../public/ipam/dnsname.js';
 
 const LOC_MODES = ['', 'none', 'multi'];
 
@@ -104,6 +105,17 @@ export function createExtras(db, { fail, tenancy }) {
     }
     // Vorlagen: Mandant der Vorlage (leer = für alle Mandanten)
     if (tbl === 'nets' && template && 'tenant_id' in body) { sets.push('tenant_id = ?'); vals.push(tenancy.tenantRef(body.tenant_id)); }
+    // DNS: Domain (Netz, Adresse; '' = erben, '-' = kein DNS) und weitere Namen (Adresse → CNAMEs)
+    if ('dns_domain' in body) {
+      const d = normDomain(body.dns_domain);
+      if (d.error) fail(T('DNS-Domain „{0}“ ist ungültig', raw(body.dns_domain)));
+      sets.push('dns_domain = ?'); vals.push(d.value);
+    }
+    if (tbl === 'addresses' && 'dns_alias' in body) {
+      const al = normAliases(body.dns_alias);
+      if (al.error) fail(T(al.error, raw(al.args[0])));
+      sets.push('dns_alias = ?'); vals.push(al.value);
+    }
     if (userEdit && cur.origin_id) sets.push('origin_id = NULL');
     // Herkunft je Feld: von einer Integration gesetzt (body.__src = { feld: quelle }, body.__srcInt = Integration)
     // oder – sobald du ein Feld selbst änderst – manuell (Eintrag entfällt)
