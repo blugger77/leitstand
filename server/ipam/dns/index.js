@@ -1303,6 +1303,8 @@ if [[ $# -eq 0 ]]; then
   echo "Weiter mit: cd $DIR && bash ns-install.sh --role primary"
   exit 0
 fi
+# Agent in bestehenden Containern aktualisieren: … get.sh) --update [CTID …]
+if [[ "$1" == "--update" ]]; then shift; exec bash ns-update.sh "$@"; fi
 if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "$@" </dev/tty; fi
 `;
   }

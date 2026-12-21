@@ -216,10 +216,19 @@ export function createDnsUI(ctx) {
         const old = data.servers.filter(s => s.agentOld);
         if (!data.servers.length) return [h('p', { class: 'muted' }, t('Zuerst einen Server verbinden.'))];
         if (!old.length) return [h('p', {}, t('Alle Agenten haben Version {0}.', data.agentLatest || '?'))];
+        const oldest = old.some(s => s.agent.startsWith('1.0'));
+        const upd = h('div', {});
         return [
           h('p', {}, t('Der Leitstand bringt Agent {0} mit. Ab Version 1.1 aktualisiert sich der Agent auf Knopfdruck; bei 1.0 einmalig auf dem Proxmox-Host:', data.agentLatest)),
-          code('cd /root/leitstand-dns   # dort die neue ns-agent.py und ns-update.sh ablegen\nbash ns-update.sh 101 102   # Container-IDs von ns1 und ns2'),
-          h('div', { class: 'dns-row' }, old.map(s => busyBtn(t('{0} aktualisieren ({1} → {2})', s.name, s.agent, data.agentLatest), () => run(() => api('POST', `${API}/dns/servers/${s.id}/agent-update`), r => t('{0}: Agent {1} → {2}', s.name, r.from, r.to), after))))
+          oldest ? h('div', { class: 'dns-row' }, busyBtn(t('Befehl für die Proxmox-Shell erzeugen'), async () => {
+            try {
+              const r = await api('POST', `${API}/dns/install-link`);
+              put(upd, h('p', { class: 'small' }, t('In der Proxmox-Weboberfläche › Knoten › Shell einfügen. Findet alle Container mit Leitstand DNS-Agent, lädt den neuen Agenten vom Leitstand (SHA-256 geprüft) und startet ihn neu – BIND läuft weiter. Link gilt eine Stunde.')),
+                code(`bash <(curl -fsSLk ${shq(`${location.origin}/dns-install/${r.code}/get.sh`)}) --update`));
+            } catch (err) { toast(err.message, 'error'); }
+          }, 'btn small-btn primary')) : null,
+          upd,
+          h('div', { class: 'dns-row' }, old.filter(s => !s.agent.startsWith('1.0')).map(s => busyBtn(t('{0} aktualisieren ({1} → {2})', s.name, s.agent, data.agentLatest), () => run(() => api('POST', `${API}/dns/servers/${s.id}/agent-update`), r => t('{0}: Agent {1} → {2}', s.name, r.from, r.to), after))))
         ];
       }
       case 'ns': return p ? [nameserverForm(p)] : [h('p', { class: 'muted' }, t('Zuerst ns1 verbinden.'))];

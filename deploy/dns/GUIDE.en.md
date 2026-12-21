@@ -153,11 +153,17 @@ pct exec 101 -- python3 /opt/leitstand-dns/ns-agent.py allow --clear      # all 
 ## Update the agent
 
 - **Normal case:** In Leitstand under **DNS › Server › Status** “Update now” appears as soon as Leitstand includes a newer agent version. BIND keeps running.
-- **Agent 1.0 (once):** put the new `ns-agent.py` and `ns-update.sh` into `/root/leitstand-dns` on the Proxmox host (way A: the download command puts them there), then:
+- **Agent 1.0 (once), without copying files:** in Leitstand under **DNS › Setup › Agent up to date** click “Create command for the Proxmox shell” and paste it into the Proxmox shell. The command finds all containers with the agent itself, downloads the new agent from Leitstand and restarts it:
+
+```bash
+bash <(curl -fsSLk 'http://leitstand:3000/dns-install/<code>/get.sh') --update
+```
+
+- **Manual:** copy the new `ns-agent.py` and `ns-update.sh` to `/root/leitstand-dns` on the Proxmox host, then:
 
 ```bash
 cd /root/leitstand-dns
-bash ns-update.sh 101 102
+bash ns-update.sh 101 102      # without IDs: all containers found
 ```
 
 If the new agent does not answer, the script automatically returns to the previous version.

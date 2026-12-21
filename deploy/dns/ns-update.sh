@@ -2,6 +2,7 @@
 # Leitstand DNS-Agent in bestehenden Containern aktualisieren (auf dem Proxmox-Host ausführen).
 #
 #   bash ns-update.sh 101 102        Container-IDs von ns1 und ns2
+#   bash ns-update.sh                ohne Angabe: alle laufenden Container mit Leitstand DNS-Agent
 #
 # Erwartet die neue ns-agent.py im selben Ordner. Kopiert sie in jeden Container nach /opt/leitstand-dns/,
 # startet den Agenten neu und prüft, ob er antwortet. BIND läuft dabei ununterbrochen weiter.
@@ -11,11 +12,18 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT="$DIR/ns-agent.py"
 
-if [[ $# -lt 1 || "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  echo "Aufruf: bash ns-update.sh <CTID> [<CTID> …]   z. B. bash ns-update.sh 101 102"
-  exit 1
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  echo "Aufruf: bash ns-update.sh [<CTID> …]   z. B. bash ns-update.sh 101 102 (ohne Angabe: alle gefundenen)"
+  exit 0
 fi
 command -v pct >/dev/null || { echo "Fehler: pct nicht gefunden – auf dem Proxmox-Host ausführen." >&2; exit 1; }
+if [[ $# -eq 0 ]]; then
+  for ct in $(pct list 2>/dev/null | awk 'NR>1 && $2=="running" {print $1}'); do
+    if pct exec "$ct" -- test -f /opt/leitstand-dns/ns-agent.py 2>/dev/null; then set -- "$@" "$ct"; fi
+  done
+  [[ $# -gt 0 ]] || { echo "Kein laufender Container mit Leitstand DNS-Agent gefunden – Container-IDs angeben." >&2; exit 1; }
+  echo "Gefunden: Container $*"
+fi
 [[ -f "$AGENT" ]] || { echo "Fehler: $AGENT fehlt." >&2; exit 1; }
 NEW=$(sed -n "s/^VERSION = '\([0-9.]*\)'.*/\1/p" "$AGENT")
 python3 -m py_compile "$AGENT" 2>/dev/null || { echo "Fehler: $AGENT ist keine gültige Python-Datei." >&2; exit 1; }

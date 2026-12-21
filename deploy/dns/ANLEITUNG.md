@@ -153,11 +153,17 @@ pct exec 101 -- python3 /opt/leitstand-dns/ns-agent.py allow --clear      # wied
 ## Agent aktualisieren
 
 - **Normalfall:** Im Leitstand unter **DNS › Server › Status** erscheint „Jetzt aktualisieren“, sobald der Leitstand eine neuere Agent-Version mitbringt. BIND läuft dabei weiter.
-- **Agent 1.0 (einmalig):** neue `ns-agent.py` und `ns-update.sh` nach `/root/leitstand-dns` auf den Proxmox-Host legen (Weg A: der Download-Befehl lädt sie dorthin), dann:
+- **Agent 1.0 (einmalig), ohne Dateien zu kopieren:** im Leitstand unter **DNS › Einrichtung › Agent auf dem neuesten Stand** „Befehl für die Proxmox-Shell erzeugen“ und in der Proxmox-Shell einfügen. Der Befehl findet alle Container mit Agent selbst, lädt den neuen Agenten vom Leitstand und startet ihn neu:
+
+```bash
+bash <(curl -fsSLk 'http://leitstand:3000/dns-install/<code>/get.sh') --update
+```
+
+- **Manuell:** neue `ns-agent.py` und `ns-update.sh` nach `/root/leitstand-dns` auf den Proxmox-Host kopieren, dann:
 
 ```bash
 cd /root/leitstand-dns
-bash ns-update.sh 101 102
+bash ns-update.sh 101 102      # ohne IDs: alle gefundenen Container
 ```
 
 Antwortet der neue Agent nicht, geht das Skript automatisch auf die vorherige Version zurück.

@@ -2591,5 +2591,7 @@ export default {
   'Als Datei': 'As file',
   'Link abgelaufen – im Leitstand neu erzeugen': 'Link expired – create a new one in Leitstand',
   'Über diesen Link wurden schon genug Server eingetragen': 'Enough servers have already been registered via this link',
-  'Zugangsdaten unvollständig': 'Credentials incomplete'
+  'Zugangsdaten unvollständig': 'Credentials incomplete',
+  'Befehl für die Proxmox-Shell erzeugen': 'Create command for the Proxmox shell',
+  'In der Proxmox-Weboberfläche › Knoten › Shell einfügen. Findet alle Container mit Leitstand DNS-Agent, lädt den neuen Agenten vom Leitstand (SHA-256 geprüft) und startet ihn neu – BIND läuft weiter. Link gilt eine Stunde.': 'Paste it in the Proxmox web interface › node › Shell. Finds all containers with the Leitstand DNS agent, downloads the new agent from Leitstand (SHA-256 verified) and restarts it – BIND keeps running. Link valid for one hour.'
 };
