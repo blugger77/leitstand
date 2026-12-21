@@ -611,9 +611,12 @@ details.more-fields > summary { cursor: pointer; font-size: 12.5px; color: var(-
 .sync-test { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
 .test-line { display: flex; align-items: center; gap: 6px; }
 .test-line.bad { color: #d6a8a0; }
-.sync-sources { margin-bottom: 6px; }
+.sync-sources { margin-bottom: 6px; width: 100%; table-layout: fixed; }
+.sync-sources th:nth-child(2), .sync-sources td:nth-child(2) { width: 150px; }
+.sync-sources th:nth-child(3), .sync-sources td:nth-child(3) { width: 180px; }
 .sync-sources td { padding: 6px 8px; vertical-align: middle; }
-.sync-sources select { width: 100%; }
+.sync-sources td:first-child { white-space: normal; }
+.sync-sources select { width: 100%; min-width: 0; }
 .net-pick { max-height: 260px; overflow-y: auto; }
 .check-line { display: flex; gap: 18px; flex-wrap: wrap; }
 
