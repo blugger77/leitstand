@@ -36,7 +36,8 @@ export function createDevicesUI(ctx) {
   // ---------- Dialog ----------
 
   function deviceDialog(d = null, preset = {}) {
-    const sps = spaces();
+    // nur Bereiche, in denen man schreiben darf (beim Bearbeiten bleibt der eigene)
+    const sps = spaces().filter(sp => ctx.canWriteSpace(sp.id) || sp.id === d?.space_id);
     const name = input(d?.name ?? preset.name ?? '', { placeholder: t('z. B. iPhone Benjamin') });
     const space = selectEl(sps.map(sp => [String(sp.id), sp.name]), String(d?.space_id ?? preset.space_id ?? sps[0]?.id ?? ''));
     const kind = selectEl(KINDS(), d?.kind ?? preset.kind ?? '');
@@ -128,6 +129,8 @@ export function createDevicesUI(ctx) {
   async function drawSuggestions(box) {
     let list;
     try { list = await api('GET', `${API}/devices/suggestions`); } catch { return; }
+    // nur Bereiche des gewählten Mandanten
+    list = list.filter(sg => ctx.spaceVisible(sg.space_id ?? model().deviceById.get(sg.device_id)?.space_id));
     if (!list.length) return;
     const rows = list.slice(0, 30).map(sg => {
       const w = ctx.canWriteSpace(sg.space_id ?? model().deviceById.get(sg.device_id)?.space_id);
@@ -145,24 +148,31 @@ export function createDevicesUI(ctx) {
       list.length > 30 ? h('div', { class: 'muted small' }, t('… und {0} weitere', list.length - 30)) : null));
   }
 
-  // Bereinigung: Frist und was als Nächstes frei wird
+  // Bereinigung je Bereich (jeder Mandant hat seine eigene Frist): Frist und was als Nächstes frei wird
   async function drawCleanup(box) {
-    let plan;
-    try { plan = await api('GET', `${API}/devices/cleanup`); } catch { return; }
-    const cfg = plan.cfg;
-    const w = !model().access || model().access.superuser || model().access.global === 'rw';
-    const en = h('input', { type: 'checkbox', checked: cfg.enabled, disabled: !w });
-    const hrs = selectEl(FRISTEN().map(([v, l]) => [String(v), l]), String(cfg.hours));
-    hrs.disabled = !w;
-    const save = () => run(() => api('PUT', `${API}/devices/cleanup`, { enabled: en.checked, hours: Number(hrs.value) }), t('Gespeichert'));
-    en.addEventListener('change', save);
-    hrs.addEventListener('change', save);
-    put(box, h('div', { class: 'dev-clean' },
-      h('label', { class: 'check-row' }, en, h('span', {}, t('Alte Adressen automatisch freigeben'))),
-      h('span', { class: 'muted small' }, t('wenn das Gerät seit')), hrs, h('span', { class: 'muted small' }, t('nicht mehr dort, aber woanders gesehen wurde')),
-      h('span', { class: 'tb-space' }),
-      plan.items.length ? h('span', { class: 'chip tiny warn', title: plan.items.map(x => `${x.address} (${x.hostname || '–'}) → ${x.now}`).join('\n') }, t('{0} jetzt fällig', plan.items.length)) : h('span', { class: 'muted small' }, t('nichts fällig')),
-      w && plan.items.length ? h('button', { class: 'btn small-btn', onclick: () => run(() => api('POST', `${API}/devices/cleanup`), r => t('{0} alte Adressen freigegeben', r.freed)) }, t('Jetzt bereinigen')) : null));
+    let plans;
+    try { plans = await api('GET', `${API}/devices/cleanup`); } catch { return; }
+    const m = model();
+    // Bereiche des gewählten Mandanten, in denen es Geräte gibt oder etwas fällig ist
+    plans = plans.filter(p => ctx.spaceVisible(p.space_id) && (p.items.length || m.devices.some(d => d.space_id === p.space_id)));
+    if (!plans.length) return;
+    const many = plans.length > 1;
+    put(box, h('div', { class: 'dev-cleans' }, plans.map(p => {
+      const w = ctx.canWriteSpace(p.space_id);
+      const en = h('input', { type: 'checkbox', checked: p.cfg.enabled, disabled: !w });
+      const hrs = selectEl(FRISTEN().map(([v, l]) => [String(v), l]), String(p.cfg.hours));
+      hrs.disabled = !w;
+      const save = () => run(() => api('PUT', `${API}/devices/cleanup/${p.space_id}`, { enabled: en.checked, hours: Number(hrs.value) }), t('Gespeichert'));
+      en.addEventListener('change', save);
+      hrs.addEventListener('change', save);
+      return h('div', { class: 'dev-clean' },
+        many ? h('span', { class: 'chip tiny' }, m.spaceById.get(p.space_id)?.name || `#${p.space_id}`) : null,
+        h('label', { class: 'check-row' }, en, h('span', {}, t('Alte Adressen automatisch freigeben'))),
+        h('span', { class: 'muted small' }, t('wenn das Gerät seit')), hrs, h('span', { class: 'muted small' }, t('nicht mehr dort, aber woanders gesehen wurde')),
+        h('span', { class: 'tb-space' }),
+        p.items.length ? h('span', { class: 'chip tiny warn', title: p.items.map(x => `${x.address} (${x.hostname || '–'}) → ${x.now}`).join('\n') }, t('{0} jetzt fällig', p.items.length)) : h('span', { class: 'muted small' }, t('nichts fällig')),
+        w && p.items.length ? h('button', { class: 'btn small-btn', onclick: () => run(() => api('POST', `${API}/devices/cleanup/${p.space_id}`), r => t('{0} alte Adressen freigegeben', r.freed)) }, t('Jetzt bereinigen')) : null);
+    })));
   }
 
   return {

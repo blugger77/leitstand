@@ -173,6 +173,8 @@ export function createDevices({ db, store, journal, logger = console }) {
     const name = String(body.name || rows.find(r => r.hostname)?.hostname || '').trim();
     return create({ space_id: rows[0].space_id, name, kind: body.kind || '', owner: body.owner || '', macs: [], address_ids: ids });
   }
+  // Bereiche der Adressen (für die Rechteprüfung)
+  const spacesOfAddresses = ids => [...new Set((ids || []).map(id => db.prepare('SELECT space_id FROM addresses WHERE id = ?').get(Number(id))?.space_id).filter(Boolean))];
   function unlink(addressIds) {
     return journal.run('Adressen vom Gerät gelöst', () => {
       let n = 0;
@@ -185,7 +187,7 @@ export function createDevices({ db, store, journal, logger = console }) {
   // Vorschläge: gleiche Namen bzw. gleiche MAC an mehreren Adressen ohne Gerät → zu einem Gerät zusammenfassen
   function suggestions(spaceId = null) {
     const rows = db.prepare(`SELECT id, space_id, address, hostname, mac, status, dhcp_res FROM addresses
-      WHERE device_id IS NULL AND status != 'free' ${spaceId ? 'AND space_id = ?' : ''}`).all(...(spaceId ? [Number(spaceId)] : []));
+      WHERE device_id IS NULL AND status != 'free' AND space_id IN (SELECT id FROM spaces WHERE is_template = 0) ${spaceId ? 'AND space_id = ?' : ''}`).all(...(spaceId ? [Number(spaceId)] : []));
     const groups = new Map();
     for (const a of rows) {
       const keys = [];
@@ -214,16 +216,23 @@ export function createDevices({ db, store, journal, logger = console }) {
 
   // ---------- Bereinigung: Gerät/MAC ist auf eine neue IP gewandert ----------
 
-  const cleanupCfg = () => {
-    const c = pref('cleanup', {});
+  // Einstellung je Bereich (damit jeder Mandant seine eigene Frist hat)
+  const spaceIdsReal = () => db.prepare('SELECT id FROM spaces WHERE is_template = 0').all().map(r => r.id);
+  const cleanupCfg = spaceId => {
+    const c = pref(`cleanup:${Number(spaceId)}`, null) || pref('cleanup', {});
     return { enabled: c.enabled !== false, hours: Math.min(720, Math.max(1, Number(c.hours) || 24)) };
   };
-  function setCleanup(body) {
+  function setCleanup(spaceId, body) {
+    const sp = db.prepare('SELECT id, name FROM spaces WHERE id = ? AND is_template = 0').get(Number(spaceId));
+    if (!sp) fail(T('Bereich nicht gefunden'));
     const hours = Number(body.hours);
     if (!(hours >= 1 && hours <= 720)) fail(T('Frist zwischen 1 Stunde und 30 Tagen'));
-    setPref('cleanup', { enabled: body.enabled !== false, hours });
-    store.note('Bereinigung eingestellt', body.enabled === false ? 'aus' : `${hours} h`);
-    return cleanupCfg();
+    // Rechte prüft die Route (Bereich des Mandanten); im Journal/Accounting nachvollziehbar
+    return journal.run(`Bereinigung „${sp.name}“: ${body.enabled === false ? 'aus' : `${hours} h`}`, () => {
+      setPref(`cleanup:${sp.id}`, { enabled: body.enabled !== false, hours });
+      store.note('Bereinigung eingestellt', `${sp.name}: ${body.enabled === false ? 'aus' : `${hours} h`}`);
+      return cleanupCfg(sp.id);
+    });
   }
 
   // Zuletzt gesehen je Adresse (aus den Beobachtungen aller Integrationen)
@@ -236,14 +245,17 @@ export function createDevices({ db, store, journal, logger = console }) {
 
   // Kandidaten: je Gerät (sonst je MAC) die Adressen; die zuletzt gesehene bleibt, die übrigen dynamischen werden frei,
   // wenn sie länger als die Frist nicht mehr gesehen wurden und das Gerät inzwischen woanders gesehen wurde
-  function cleanupPlan() {
-    const cfg = cleanupCfg();
+  // Plan für einen Bereich (Vorlagen-Bereiche nie)
+  function cleanupPlan(spaceId) {
+    spaceId = Number(spaceId);
+    const cfg = cleanupCfg(spaceId);
+    if (!db.prepare('SELECT 1 FROM spaces WHERE id = ? AND is_template = 0').get(spaceId)) return { space_id: spaceId, cfg, items: [] };
     const seenAt = lastSeenMap();
     const cut = Date.now() - cfg.hours * HOUR;
     const devMac = new Map();
-    for (const d of db.prepare('SELECT id, space_id, macs FROM devices').all()) for (const m of json(d.macs, [])) devMac.set(`${d.space_id}|${hexOf(m)}`, d.id);
+    for (const d of db.prepare('SELECT id, space_id, macs FROM devices WHERE space_id = ?').all(spaceId)) for (const m of json(d.macs, [])) devMac.set(`${d.space_id}|${hexOf(m)}`, d.id);
     const groups = new Map();
-    for (const a of db.prepare("SELECT id, space_id, family, skey, address, hostname, mac, status, dhcp_res, device_id FROM addresses WHERE status IN ('used', 'dhcp')").all()) {
+    for (const a of db.prepare("SELECT id, space_id, family, skey, address, hostname, mac, status, dhcp_res, device_id FROM addresses WHERE space_id = ? AND status IN ('used', 'dhcp')").all(spaceId)) {
       const h = hexOf(a.mac);
       const dev = a.device_id || (h.length === 12 ? devMac.get(`${a.space_id}|${h}`) : null);
       const key = dev ? `d|${dev}` : h.length === 12 ? `m|${a.space_id}|${h}` : null;
@@ -264,11 +276,22 @@ export function createDevices({ db, store, journal, logger = console }) {
         out.push({ id: a.id, address: a.address, hostname: a.hostname, seen: a.seen || null, now: newest.address, now_seen: newest.seen });
       }
     }
-    return { cfg, items: out };
+    return { space_id: spaceId, cfg, items: out };
   }
 
-  function cleanup({ force = false } = {}) {
-    const { cfg, items } = cleanupPlan();
+  // Bereinigen: ein Bereich (von Hand) oder alle Bereiche mit eingeschalteter Bereinigung (automatisch)
+  function cleanup({ spaceId = null, force = false } = {}) {
+    let freed = 0;
+    const all = [];
+    for (const id of spaceId ? [Number(spaceId)] : spaceIdsReal()) {
+      const r = cleanupSpace(id, force);
+      freed += r.freed;
+      all.push(...r.items);
+    }
+    return { freed, items: all };
+  }
+  function cleanupSpace(spaceId, force) {
+    const { cfg, items } = cleanupPlan(spaceId);
     if ((!cfg.enabled && !force) || !items.length) return { freed: 0, items: [] };
     journal.run(`Bereinigt: ${items.length} ${items.length === 1 ? 'alte Adresse' : 'alte Adressen'} (Gerät woanders gesehen)`, () => {
       for (const it of items) {
@@ -294,5 +317,5 @@ export function createDevices({ db, store, journal, logger = console }) {
     return n;
   }
 
-  return { list, create, update, remove, fromAddresses, unlink, suggestions, cleanupCfg, setCleanup, cleanupPlan, cleanup, autoLink, requireDevice, KINDS: DEVICE_KINDS };
+  return { list, create, update, remove, fromAddresses, unlink, spacesOfAddresses, spaceIdsReal, suggestions, cleanupCfg, setCleanup, cleanupPlan, cleanup, autoLink, requireDevice, KINDS: DEVICE_KINDS };
 }

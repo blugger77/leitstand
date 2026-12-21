@@ -1611,3 +1611,4 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dev-clean { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.14); }
 .dev-clean select { width: auto; }
 .dev-table td.nowrap .link-btn + .link-btn { margin-left: 12px; }
+.dev-cleans { display: flex; flex-direction: column; gap: 8px; }

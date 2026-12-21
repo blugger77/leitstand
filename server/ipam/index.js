@@ -223,7 +223,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
         : fn(req)));
       if (req.method !== 'GET') {
         // neue/geänderte Adresse mit der MAC eines Geräts: gleich zuordnen (Name vom Gerät)
-        try { journal.withContext(ctxOf(req), () => devices.autoLink()); } catch (err) { logger.warn?.('Geräte:', err.message); }
+        // automatische Aktion (System) – bleibt im Bereich des Geräts, also beim selben Mandanten
+        try { devices.autoLink(); } catch (err) { logger.warn?.('Geräte:', err.message); }
         bump(); dhcp.afterWrite(); dns.afterWrite();
       }
       res.json(result ?? { ok: true });
@@ -393,6 +394,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // DNS (BIND über den Leitstand DNS-Agenten): Lesen mit globalem Leserecht, Ändern mit globalem Schreibrecht
   const dnsRead = req => needRead(req, 'g');
   const dnsWrite = req => need(req, 'g');
+  // Abfrage-Log und Filter: wer was abfragt, betrifft alle Mandanten – nur für Administratoren der Infrastruktur (global schreiben)
+  const dnsAdmin = req => need(req, 'g');
   const inJournal = (req, label) => fn => journal.withContext(ctxOf(req), () => journal.run(label, fn));
   router.get('/dns', read(req => { dnsRead(req); return dns.dump(); }));
   router.post('/dns/test', slow(async req => { dnsWrite(req); const r = await dns.test(body(req), body(req).id ? dns.serverOf(body(req).id) : null); delete r.token; return r; }));
@@ -409,14 +412,14 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/dns/servers/:id/diff', slow(req => { dnsRead(req); return dns.diff(req.params.id, req.query.zone || null); }));
   router.post('/dns/servers/:id/push', slow(req => { dnsWrite(req); return dns.push(req.params.id, body(req).keys); }));
   // Abfragen und Filter (Blocklisten)
-  router.get('/dns/queries', read(req => { dnsRead(req); return dns.queries.list(req.query); }));
-  router.get('/dns/queries/stats', read(req => { dnsRead(req); return dns.queries.stats(req.query); }));
-  router.get('/dns/filter', slow(req => { dnsRead(req); return dns.queries.status(); }));
+  router.get('/dns/queries', read(req => { dnsAdmin(req); return dns.queries.list(req.query); }));
+  router.get('/dns/queries/stats', read(req => { dnsAdmin(req); return dns.queries.stats(req.query); }));
+  router.get('/dns/filter', slow(req => { dnsAdmin(req); return dns.queries.status(); }));
   router.put('/dns/filter', slow(req => { dnsWrite(req); return dns.queries.putConfig(body(req)); }));
   router.post('/dns/filter/pause', slow(req => { dnsWrite(req); return dns.queries.pause(body(req).minutes); }));
   router.post('/dns/filter/update', slow(req => { dnsWrite(req); return dns.queries.updateLists(); }));
   router.post('/dns/filter/quick', slow(req => { dnsWrite(req); return dns.queries.quick(body(req).name, body(req).action); }));
-  router.get('/dns/filter/why', slow(req => { dnsRead(req); return dns.queries.why(req.query.name); }));
+  router.get('/dns/filter/why', slow(req => { dnsAdmin(req); return dns.queries.why(req.query.name); }));
   router.post('/dns/push-addresses', slow(req => { dnsWrite(req); return dns.pushAddresses(body(req).ids); }));
   router.post('/dns/servers/:id/ignore', read(req => { dnsWrite(req); return dns.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
   router.post('/dns/servers/:id/pull', slow(req => { dnsWrite(req); return dns.pull(req.params.id, body(req).keys, inJournal(req, null)); }));
@@ -529,12 +532,21 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/devices', route(req => { need(req, devScope(req)); return devices.create(body(req)); }));
   router.put('/devices/:id', route(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); if (body(req).space_id) need(req, devScope(req)); return devices.update(req.params.id, body(req)); }));
   router.delete('/devices/:id', route(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); return devices.remove(req.params.id); }));
-  router.post('/devices/from-addresses', route(req => devices.fromAddresses(body(req))));
-  router.post('/devices/unlink', route(req => devices.unlink(body(req).address_ids)));
-  router.get('/devices/suggestions', read(req => devices.suggestions(req.query.space_id).filter(x => acl.readScope(accOf(req), acl.scopeOfSpace(x.space_id ?? devices.requireDevice(x.device_id).space_id)))));
-  router.get('/devices/cleanup', read(req => { needRead(req, 'g'); return devices.cleanupPlan(); }));
-  router.put('/devices/cleanup', route(req => { need(req, 'g'); return devices.setCleanup(body(req)); }));
-  router.post('/devices/cleanup', route(req => { need(req, 'g'); return devices.cleanup({ force: true }); }));
+  // Markierte Adressen: Schreibrechte im Bereich der Adressen (und des Ziel-Geräts)
+  const needAddrSpaces = (req, ids) => devices.spacesOfAddresses(ids).forEach(id => need(req, acl.scopeOfSpace(id)));
+  router.post('/devices/from-addresses', route(req => {
+    const b = body(req);
+    needAddrSpaces(req, b.address_ids);
+    if (b.device_id) need(req, acl.scopeOfSpace(devices.requireDevice(b.device_id).space_id));
+    return devices.fromAddresses(b);
+  }));
+  router.post('/devices/unlink', route(req => { needAddrSpaces(req, body(req).address_ids); return devices.unlink(body(req).address_ids); }));
+  const canReadSpace = (req, id) => acl.readScope(accOf(req), acl.scopeOfSpace(id));
+  router.get('/devices/suggestions', read(req => devices.suggestions(req.query.space_id).filter(x => canReadSpace(req, x.space_id ?? devices.requireDevice(x.device_id).space_id))));
+  // Bereinigung je Bereich – jeder sieht und ändert nur seine Bereiche
+  router.get('/devices/cleanup', read(req => devices.spaceIdsReal().filter(id => canReadSpace(req, id)).map(id => devices.cleanupPlan(id))));
+  router.put('/devices/cleanup/:space', route(req => { need(req, acl.scopeOfSpace(req.params.space)); return devices.setCleanup(req.params.space, body(req)); }));
+  router.post('/devices/cleanup/:space', route(req => { need(req, acl.scopeOfSpace(req.params.space)); return devices.cleanup({ spaceId: req.params.space, force: true }); }));
   router.post('/addresses', route(req => withRes(store.createAddress(body(req)), body(req))));
   router.post('/addresses/bulk', route(req => store.updateAddresses(body(req).items)));
   router.post('/addresses/bulk-delete', route(req => store.removeAddresses(body(req).ids)));
