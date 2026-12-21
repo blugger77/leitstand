@@ -3401,15 +3401,18 @@ function createView(host, opts) {
       h('span', { class: 'tb-space' }), h('button', { class: 'btn', onclick: () => modal.close() }, t('Schließen')), okBtn));
   }
 
-  // Reservierung: Marke RES bzw. „RES +“ beim Darüberfahren (nur in Netzen mit Scope)
+  // DHCP-Marken wie im Raster: POOL (gelb) = liegt im DHCP-Pool, RES (orange) = Reservierung;
+  // „RES +“ beim Darüberfahren (nur in Netzen mit Scope)
   function resTag(a) {
-    if (a.dhcp_res) return h('span', { class: 'res-tag', title: t('DHCP-Reservierung (MAC {0})', a.mac) }, 'RES');
     const sc = scopeOfAddr(a);
-    if (!sc || !writable(a.space)) return null;
-    return h('button', {
+    const pool = sc && a.v !== undefined && poolHas(sc, a.v)
+      ? h('span', { class: 'pool-tag', title: a.dhcp_res ? t('Im DHCP-Pool und reserviert – besser eine Adresse außerhalb des Pools reservieren') : t('Im DHCP-Pool – der DHCP-Server vergibt diese Adresse dynamisch') }, 'POOL') : null;
+    if (a.dhcp_res) return [pool, h('span', { class: 'res-tag', title: t('DHCP-Reservierung (MAC {0})', a.mac) }, 'RES')];
+    if (!sc || !writable(a.space)) return pool;
+    return [pool, h('button', {
       class: 'res-add', disabled: !a.mac, title: a.mac ? t('Als DHCP-Reservierung eintragen (IP, MAC, Hostname)') : t('Ohne MAC-Adresse keine Reservierung möglich'),
       onclick: e => { e.stopPropagation(); reserveAddrs([a]); }
-    }, 'RES +');
+    }, 'RES +')];
   }
   function resMenu(a) {
     const sc = scopeOfAddr(a);

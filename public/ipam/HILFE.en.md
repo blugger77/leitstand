@@ -374,7 +374,7 @@ In the network, a **DHCP box** shows pool, utilization (“37/101 · 37 % · pea
 
 ### Reservations
 
-A reservation is a property of the address (IP + MAC + hostname), tag **RES** in the address list.
+A reservation is a property of the address (IP + MAC + hostname), tag **RES** (orange) in the address list. Addresses in the DHCP pool carry the tag **POOL** (yellow) – the same colours as in the grid (frame and band).
 
 - On hover **RES +** next to the address, right-click → **As DHCP reservation …**, selected rows → **Reserve …**, the “DHCP reservation” checkbox in the address dialog, or **Reserve** on a finding in Sync.
 - Not possible without a MAC. The dialog offers: **this address** (the current IP), **to this address:** (enter the fixed IP yourself, checked against network, gateway and usage) and – if the IP is inside the dynamic pool – **move to a free address outside the pool** (the next free one, also for several at once).

@@ -372,7 +372,7 @@ Im Netz zeigt ein **DHCP-Kasten** Pool, Belegung („37/101 · 37 % · Spitze 24
 
 ### Reservierungen
 
-Eine Reservierung ist eine Eigenschaft der Adresse (IP + MAC + Hostname), Marke **RES** in der Adressliste.
+Eine Reservierung ist eine Eigenschaft der Adresse (IP + MAC + Hostname), Marke **RES** (orange) in der Adressliste. Adressen im DHCP-Pool tragen die Marke **POOL** (gelb) – dieselben Farben wie im Raster (Rahmen bzw. Band).
 
 - Beim Darüberfahren **RES +** neben der Adresse, Rechtsklick → **Als DHCP-Reservierung …**, markierte Zeilen → **Reservieren …**, im Adress-Dialog das Häkchen „DHCP-Reservierung“ oder im Abgleich bei einer Abweichung **Reservieren**.
 - Ohne MAC nicht möglich. Der Dialog bietet: **diese Adresse** (die jetzige IP), **auf diese Adresse:** (fixe IP selbst eintragen, mit Prüfung auf Netz, Gateway und Belegung) und – wenn die IP im dynamischen Pool liegt – **auf freie Adresse außerhalb des Pools** (nächste freie, auch für mehrere auf einmal).
