@@ -384,7 +384,7 @@ export function createDnsUI(ctx) {
   let guideChapter = '';
   function guideView() {
     const nav = h('nav', { class: 'help-nav' });
-    const content = h('div', { class: 'help-content dns-guide' }, h('div', { class: 'muted' }, t('Lade Anleitung …')));
+    const content = h('div', { class: 'help-content dns-guide' }, h('div', { class: 'muted dns-loading' }, t('Lade Anleitung …')));
     const wrap = h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-book-open-variant', '', 'sm'), h('span', { class: 'dt-net' }, t('Anleitung')), h('span', { class: 'dt-name' }, t('Installation, Betrieb, Wiederherstellung'))),
@@ -453,7 +453,7 @@ export function createDnsUI(ctx) {
   }
 
   function nameserverForm(p) {
-    const box = h('div', { class: 'dns-form' }, h('div', { class: 'muted small' }, t('Lade …')));
+    const box = h('div', { class: 'dns-form' }, h('div', { class: 'muted small dns-loading' }, t('Lade …')));
     api('GET', `${API}/dns/servers/${p.id}/suggest`).then(sg => {
       const rows = [];
       const list = h('div', { class: 'dns-ns-list' });
@@ -521,7 +521,7 @@ export function createDnsUI(ctx) {
   }
 
   function zoneSuggest(p) {
-    const box = h('div', { class: 'dns-form' }, h('div', { class: 'muted small' }, t('Lade Vorschläge …')));
+    const box = h('div', { class: 'dns-form' }, h('div', { class: 'muted small dns-loading' }, t('Lade Vorschläge …')));
     api('GET', `${API}/dns/servers/${p.id}/suggest`).then(sg => {
       const picks = new Map();
       const item = (z, kind) => {
@@ -575,7 +575,7 @@ export function createDnsUI(ctx) {
     wrap.append(resolverBox());
     // Gleichstand der Zonen ns1 ↔ ns2
     if (p) {
-      const sync = h('div', {}, h('div', { class: 'muted small' }, t('Vergleiche Seriennummern …')));
+      const sync = h('div', {}, h('div', { class: 'muted small dns-loading' }, t('Vergleiche Seriennummern …')));
       wrap.append(h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Gleichstand der Zonen')), h('span', { class: 'tb-space' })), sync);
       api('GET', `${API}/dns/servers/${p.id}/overview`).then(o => {
         if (!o.zones.length) return put(sync, h('div', { class: 'muted small' }, t('Noch keine Zonen.')));
@@ -628,7 +628,7 @@ export function createDnsUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon('mdi-clipboard-check-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Prüfung')),
           h('span', { class: 'dt-name' }, t('Abhängigkeiten und Widersprüche im Soll-Stand'))),
         h('div', { class: 'net-chips' }, busyBtn(t('Neu prüfen'), async () => { await plan(true); paint(); }))),
-      h('div', { class: 'muted' }, t('Prüfe …')));
+      h('div', { class: 'muted dns-loading' }, t('Prüfe …')));
     plan().then(p => {
       if (!wrap.isConnected) return;
       const list = p.issues;
@@ -682,7 +682,7 @@ export function createDnsUI(ctx) {
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-sync', '', 'sm'), h('span', { class: 'dt-net' }, t('Abgleich')), h('span', { class: 'dt-name' }, p ? t('Netzplan → {0}', p.name) : '')),
         h('div', { class: 'net-chips' }, p ? modeSwitch(p) : null, h('button', { class: 'btn small-btn', onclick: () => { diffCache = null; paint(); } }, t('Neu vergleichen')))),
-      h('div', { class: 'muted' }, t('Vergleiche Plan und Server …')));
+      h('div', { class: 'muted dns-loading' }, t('Vergleiche Plan und Server …')));
     if (!p) { wrap.lastChild.textContent = t('Zuerst ns1 verbinden.'); return wrap; }
     const show = d => { if (wrap.isConnected) put(wrap, wrap.firstChild, ...syncBody(p, d, null)); };
     if (diffCache?.id === p.id && !diffCache.zone) show(diffCache.d);
@@ -936,7 +936,7 @@ export function createDnsUI(ctx) {
       !z.present ? h('div', { class: 'dhcp-msg warn' }, t('Die Zone gibt es auf {0} nicht (mehr).', p?.name || 'ns1'), ' ',
         canWrite() ? busyBtn(t('Wieder anlegen'), () => run(() => api('POST', `${API}/dns/servers/${p.id}/zones`, { name: z.name }), t('Zone {0} angelegt', z.name), after)) : null) : null,
       !z.managed ? h('div', { class: 'dhcp-msg warn' }, t('Diese Zone wird nur angezeigt – der Netzplan überträgt nichts. Unter „Einstellungen“ einschalten.')) : null,
-      h('div', { class: 'muted' }, t('Lade Einträge …')));
+      h('div', { class: 'muted dns-loading' }, t('Lade Einträge …')));
     if (!z.present) { wrap.lastChild.remove(); return wrap; }
     const load = async () => {
       const [pl, d] = await Promise.all([plan(), diffCache?.id === p.id && diffCache.zone === z.name ? diffCache.d : api('GET', `${API}/dns/servers/${p.id}/diff?zone=${encodeURIComponent(z.name)}`)]);
@@ -1094,7 +1094,7 @@ export function createDnsUI(ctx) {
 
   // Einstellungen mit Erklärung je Feld; für Primary und Secondary (Nameserver/SOA nur Primary)
   function settingsTab(s) {
-    const box = h('div', { class: 'dns-form' }, h('div', { class: 'muted' }, t('Lade Einstellungen …')));
+    const box = h('div', { class: 'dns-form' }, h('div', { class: 'muted dns-loading' }, t('Lade Einstellungen …')));
     api('GET', `${API}/dns/servers/${s.id}/settings`).then(st => {
       const ro = !canWrite();
       const fw = input((st.forwarders || []).join(', '), { class: 'mono', placeholder: '192.168.11.91', disabled: ro });
@@ -1168,7 +1168,7 @@ export function createDnsUI(ctx) {
   }
 
   function statsTab(s) {
-    const box = h('div', {}, h('div', { class: 'muted' }, t('Lade Statistik …')));
+    const box = h('div', {}, h('div', { class: 'muted dns-loading' }, t('Lade Statistik …')));
     const ranges = h('div', { class: 'seg' }, [[24, '24 h'], [72, t('3 Tage')], [168, t('7 Tage')]].map(([v, l]) => h('button', { class: statsHours === v ? 'on' : '', onclick: () => { statsHours = v; paint(); } }, l)));
     api('GET', `${API}/dns/servers/${s.id}/stats?hours=${statsHours}`).then(st => {
       const tot = st.totals;
@@ -1328,7 +1328,7 @@ export function createDnsUI(ctx) {
   }
 
   function backupTab(s) {
-    const box = h('div', {}, h('div', { class: 'muted' }, t('Lade Sicherungen …')));
+    const box = h('div', {}, h('div', { class: 'muted dns-loading' }, t('Lade Sicherungen …')));
     const fileIn = h('input', { type: 'file', accept: '.gz,.tgz,application/gzip', hidden: true });
     fileIn.addEventListener('change', async () => {
       const f = fileIn.files?.[0];
@@ -1559,8 +1559,33 @@ export function createDnsUI(ctx) {
     else if (section === 'guide') main = guideView();
     else main = overview();
     if (section !== 'import') busyWith = '';
-    put(container, side, main);
+    // Gleiche Ansicht neu gezeichnet (z. B. durch die automatische Aktualisierung): die alte bleibt sichtbar,
+    // bis die neue ihre Daten nachgeladen hat – kein kurzes Aufblitzen von „Lade …“, Scrollstand bleibt
+    const old = container.querySelector(':scope > .ipam-detail');
+    const same = old && lastPainted === section;
+    lastPainted = section;
+    clearTimeout(swapTimer);
+    swapObs?.disconnect();
+    if (!same) { put(container, side, main); return; }
+    const top = old.scrollTop;
+    const holder = h('div', { class: 'dns-offscreen', 'aria-hidden': 'true' }, main);
+    put(container, side, old, holder);
+    const swap = () => {
+      swapObs?.disconnect();
+      clearTimeout(swapTimer);
+      if (!holder.isConnected) return;
+      put(container, side, main);
+      main.scrollTop = top;
+    };
+    const ready = () => !main.querySelector('.dns-loading');
+    if (ready()) return swap();
+    swapObs = new MutationObserver(() => { if (ready()) swap(); });
+    swapObs.observe(main, { childList: true, subtree: true });
+    swapTimer = setTimeout(swap, 4000);
   }
+  let lastPainted = null;
+  let swapTimer = null;
+  let swapObs = null;
 
   return {
     render: el => { if (container !== el || !el.childElementCount) put(el, h('div', { class: 'ipam-empty muted' }, t('Lade …'))); container = el; refresh(); },

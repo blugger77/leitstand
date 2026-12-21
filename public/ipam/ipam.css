@@ -1508,3 +1508,4 @@ input.dns-num { width: 80px; flex: none; }
 .dns-pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 8px 2px; }
 .ipam-tabbar select { width: auto; }
 .dns-st-mark.ttl { color: color-mix(in srgb, var(--a-used) 60%, #c9b07e); }
+.dns-offscreen { position: absolute; left: -10000px; top: 0; width: 100%; visibility: hidden; pointer-events: none; }
