@@ -158,7 +158,8 @@ function build(data) {
   const seen = new Map((data.seen || []).map(x => [`${x.space_id}:${x.family}:${x.address}`, x]));
   CTX = {
     spaces, spaceById, nets, addrs, vlans, vlanGroups: data.vlan_groups || [], asns, asnLinks: data.asn_links || [], adSites,
-    locations, locLinks, vrfs, zones, tenants, tenantById, customFields: data.custom_fields || [], seen
+    locations, locLinks, vrfs, zones, tenants, tenantById, customFields: data.custom_fields || [], seen,
+    devices: data.devices || [], deviceById: new Map((data.devices || []).map(d => [d.id, d]))
   };
   return CTX;
 }
@@ -361,7 +362,7 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', 'IPAM'], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+  const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
@@ -1224,6 +1225,26 @@ function createView(host, opts) {
     model: () => model, mode: () => mode, writable: n => writable(n), canWriteSpace: sp => writable(sp), scopeOfAddr: a => scopeOfAddr(a),
     spaceVisible: id => spaceVisible(model.spaceById.get(id))
   })).then(ui => { dhcpBusy = ui.isBusy; return ui; }));
+  // Geräte (eigene Datei, erst bei Bedarf geladen)
+  let devicesUI = null;
+  let devFocus = null;
+  const getDevicesUI = () => devicesUI || (devicesUI = import('./devices-ui.js').then(m => m.createDevicesUI({
+    h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, when, ago, reload,
+    model: () => model, spaceVisible: id => spaceVisible(model.spaceById.get(id)),
+    vendorText: mac => vendorText(mac),
+    focus: () => { const f = devFocus; devFocus = null; return f; },
+    canWriteSpace: id => { const sp = model.spaceById.get(id); return !!sp && writable(sp); },
+    openAddress: id => {
+      const a = model.addrs.get(id);
+      if (!a) return toast(t('Adresse nicht gefunden'), 'error');
+      const net = netOfAddr(a);
+      if (!net) return toast(t('Adresse liegt in keinem Netz'), 'error');
+      setMode('nets');
+      tab = 'addresses';
+      goToNet(net);
+    }
+  })).then(ui => { devicesBusy = ui.isBusy; return ui; }));
+  const openDevice = id => { devFocus = id; setMode('devices'); };
   // DNS (eigene Datei, erst bei Bedarf geladen)
   let dnsUI = null;
   const getDnsUI = () => dnsUI || (dnsUI = import('./dns-ui.js').then(m => m.createDnsUI({
@@ -1319,12 +1340,17 @@ function createView(host, opts) {
     const pointing = (ds?.names?.[a.id] || []);
     const planned = al.filter(x => !pointing.some(p => p.name.toLowerCase() === x.toLowerCase() || p.name.toLowerCase().startsWith(`${x.toLowerCase()}.`)));
     const allNames = [...pointing.map(p => `${p.name} (${p.type}, ${FROM[p.from] || p.from}${p.pushed ? '' : `, ${t('noch nicht übertragen')}`})`), ...planned.map(x => `${x} (${t('weiterer Name')})`)];
-    const title = [how, fwdText, ST[1], partText, allNames.length ? t('Zeigen auch hierher: {0}', allNames.join(', ')) : '',
+    // Rückwärtsauflösung (PTR) beim Prüfen: passt sie zum Namen? (ersetzt die Spalte „Reverse-DNS“)
+    const ptr = String(a.dns_name || '').replace(/\.$/, '').toLowerCase();
+    const ptrBad = !!(a.dns_at && ptr && ptr !== r.fqdn.toLowerCase());
+    const ptrText = !a.dns_at ? '' : !ptr ? t('PTR beim Prüfen: kein Name') : ptrBad ? t('PTR beim Prüfen: {0} – passt nicht zum Namen', ptr) : t('PTR beim Prüfen: passt');
+    const title = [how, fwdText, ptrText, ST[1], partText, allNames.length ? t('Zeigen auch hierher: {0}', allNames.join(', ')) : '',
       ds?.at && !['plan', 'unknown'].includes(st) ? t('verglichen {0}', ago(ds.at)) : ''].filter(Boolean).join(' · ');
     return h('td', { class: `mono small dns-name-cell ${st}`, title },
       h('span', { class: `dns-st-mark ${st}` }, ST[0]), h('span', { class: 'dns-name-txt' }, r.fqdn), allNames.length ? h('span', { class: `chip tiny${pointing.some(p => p.from === 'server') ? ' dns-srv-names' : ''}`, title: `${t('Zeigen auch hierher')}\n${allNames.join('\n')}` }, `+${allNames.length}`) : null,
       fwd && (fwdBad || !fwd.length) ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, fwd.length ? `→ ${fwd[0]}` : t('nicht auflösbar')) : null,
       fwdErr ? h('span', { class: 'chip tiny warn dns-fwd-bad' }, t('Prüfung ?')) : null,
+      ptrBad ? h('span', { class: 'chip tiny warn dns-fwd-bad', title: ptrText }, t('PTR ≠')) : null,
       ['pending', 'ttl'].includes(st) && resCanWriteNow() ? h('button', { class: 'dns-push-one', title: t('Jetzt zum DNS-Server übertragen (A/AAAA, PTR, weitere Namen)'),
         onclick: async e => { e.stopPropagation(); e.currentTarget.disabled = true; await pushDnsFor([a.id]); } }, '↑') : null);
   }
@@ -1942,7 +1968,42 @@ function createView(host, opts) {
     return h('td', {
       class: `ed${GRID[kind].mono.includes(field) ? ' mono' : ''}`, dataset: { field }, title: t('Klicken zum Bearbeiten'),
       onclick: e => { e.stopPropagation(); startEdit(e.currentTarget, item, field, kind); }
-    }, cellText(item, field), field === 'mac' ? vendorTag(item.mac) : null, srcBadge(item, field));
+    }, cellText(item, field), field === 'mac' ? vendorTag(item.mac) : null, field === 'hostname' && item.device_id ? deviceTag(item) : null, srcBadge(item, field));
+  }
+  // Adresse gehört zu einem Gerät: Marke mit Sprung zum Gerät
+  function deviceTag(a) {
+    const d = model.deviceById.get(a.device_id);
+    if (!d) return null;
+    return h('span', { class: 'chip tiny dev-chip', title: t('Gehört zum Gerät „{0}“ – der Name kommt vom Gerät. Klick: Gerät öffnen', d.name),
+      onclick: e => { e.stopPropagation(); openDevice(d.id); } }, icon('mdi-devices', '', 'xs'), t('Gerät'));
+  }
+  // Markierte Adressen zu einem Gerät (neu oder bestehend)
+  function toDeviceDialog(list, done = () => {}) {
+    const spaceIds = [...new Set(list.map(a => a.space_id))];
+    if (spaceIds.length > 1) return toast(t('Die Adressen liegen in verschiedenen Bereichen'), 'error');
+    const devs = model.devices.filter(d => d.space_id === spaceIds[0]);
+    const named = list.find(a => a.hostname)?.hostname || '';
+    const sel = selectEl([['', t('Neues Gerät …')], ...devs.map(d => [String(d.id), d.name])], devs.find(d => d.name.toLowerCase() === named.toLowerCase())?.id ? String(devs.find(d => d.name.toLowerCase() === named.toLowerCase()).id) : '');
+    const name = input(named, { placeholder: t('z. B. iPhone Benjamin') });
+    const nameRow = field(t('Name des neuen Geräts'), name, t('wird der Hostname aller dieser Adressen'));
+    const sync = () => { nameRow.hidden = !!sel.value; };
+    sel.addEventListener('change', sync);
+    sync();
+    const err = h('div', { class: 'kv-error' });
+    const m = openModal({
+      title: t('{0} Adressen zu einem Gerät', list.length),
+      body: h('div', {}, field(t('Gerät'), sel), nameRow,
+        h('div', { class: 'help' }, t('Die MACs der Adressen kommen zum Gerät; künftig bekommt jede Adresse mit einer dieser MACs automatisch den Namen des Geräts.')), err),
+      footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')), h('button', { class: 'btn primary', onclick: async () => {
+        try {
+          const r = await api('POST', `${API}/devices/from-addresses`, { address_ids: list.map(a => a.id), ...(sel.value ? { device_id: Number(sel.value) } : { name: name.value.trim() }) });
+          m.close();
+          done();
+          toast(t('Zum Gerät „{0}“', r.name));
+          await reload();
+        } catch (e) { err.textContent = e.message; }
+      } }, t('Übernehmen'))]
+    });
   }
 
   function startEdit(td, item, field, kind) {
@@ -2150,6 +2211,12 @@ function createView(host, opts) {
         title: dnsOpenN ? t('DNS-Einträge der markierten Adressen jetzt abgleichen: fehlende anlegen, nicht mehr gewollte entfernen (A/AAAA, PTR, weitere Namen)') : t('Bei den markierten Adressen ist im DNS nichts offen'),
         onclick: () => pushDnsFor(chosen.filter(dnsOpenOf).map(a => a.id)) }, dnsOpenN ? t('DNS übertragen ({0})', dnsOpenN) : t('DNS übertragen'))
       : null;
+    const devBtn = kind === 'addresses' && chosen.length
+      ? h('button', { class: 'btn small-btn', title: t('Markierte Adressen einem Gerät zuordnen (z. B. dasselbe Handy in mehreren Netzen)'), onclick: () => toDeviceDialog(chosen, () => picked.clear()) }, t('Zu Gerät …'))
+      : null;
+    const unlinkBtn = kind === 'addresses' && chosen.some(a => a.device_id)
+      ? h('button', { class: 'btn small-btn', title: t('Markierte Adressen vom Gerät lösen (der Name bleibt)'), onclick: () => act(() => api('POST', `${API}/devices/unlink`, { address_ids: chosen.filter(a => a.device_id).map(a => a.id) }), r => t('{0} Adressen vom Gerät gelöst', r.unlinked)) }, t('Vom Gerät lösen'))
+      : null;
     const resBtn = kind === 'addresses' && chosen.some(a => scopeOfAddr(a))
       ? h('button', { class: 'btn small-btn', title: t('Markierte als DHCP-Reservierung eintragen (nur mit MAC, in Netzen mit Scope)'), onclick: () => reserveAddrs(chosen) }, t('Reservieren …'))
       : null;
@@ -2174,6 +2241,8 @@ function createView(host, opts) {
       h('button', { class: 'btn small-btn primary', onclick: apply }, t('Übernehmen')),
       mergeBtn,
       checkBtn,
+      devBtn,
+      unlinkBtn,
       dnsBtn,
       resBtn,
       delBtn,
@@ -3116,7 +3185,7 @@ function createView(host, opts) {
       ['vstatus', t('Status')], ['lnets', t('Netze')], ['ltotal', t('Gilt für')], ['tenant', t('Mandant')]],
     zones: [['name', t('Name')], ['zcolor', t('Farbe')], ['level', t('Stufe')], ['desc', t('Beschreibung')], ['znets', t('Netze')], ['tenant', t('Mandant')]],
     vrfs: [['name', t('Name')], ['rd', 'RD'], ['rti', t('RT Import')], ['rte', t('RT Export')], ['desc', t('Beschreibung')], ['vstatus', t('Status')], ['vnets', t('Netze')], ['conf', t('Überschneidungen')], ['tenant', t('Mandant')]],
-    addresses: [['addr', t('Adresse')], ['host', t('Hostname')], ['mac', 'MAC'], ['desc', t('Beschreibung')], ['astatus', t('Status')], ['ping', t('Ping')], ['dns', t('Reverse-DNS')],
+    addresses: [['addr', t('Adresse')], ['host', t('Hostname')], ['mac', 'MAC'], ['desc', t('Beschreibung')], ['astatus', t('Status')], ['ping', t('Ping')], ['dns', t('Reverse-DNS'), true],
       ['seen', t('Zuletzt gesehen')], ['aloc', t('Standort'), true], ['dnsname', t('DNS-Name')], ['dnsalias', t('Weitere Namen'), true]]
   };
   const headsOf = kind => [
@@ -3920,6 +3989,7 @@ function createView(host, opts) {
       else if (mode === 'sync') getSyncUI().then(ui => { if (mode === 'sync') ui.render(mainOther); });
       else if (mode === 'dhcp') getDhcpUI().then(ui => { if (mode === 'dhcp') ui.render(mainOther); });
       else if (mode === 'dns') getDnsUI().then(ui => { if (mode === 'dns') ui.render(mainOther); });
+      else if (mode === 'devices') getDevicesUI().then(ui => { if (mode === 'devices') ui.render(mainOther); });
       else getRegistryUI().renderAsns(mainOther);
     }
   }
@@ -4680,6 +4750,9 @@ function createView(host, opts) {
     const space = node.space;
     const address = input(addr?.address || preset, { class: 'mono', disabled: !!addr, placeholder: fmt(node.fam, hostRange(node).first) });
     const hostname = input(addr?.hostname, { placeholder: t('z. B. fw01') });
+    // Gehört die Adresse zu einem Gerät, kommt der Name vom Gerät
+    const dev = addr?.device_id ? model.deviceById.get(addr.device_id) : null;
+    if (dev) hostname.disabled = true;
     const mac = input(addr?.mac, { class: 'mono', placeholder: 'aa:bb:cc:dd:ee:ff' });
     const desc = h('textarea', { rows: 3 }, addr?.description || '');
     const status = statusSeg(addr?.status || 'used', ADDR_STATUS);
@@ -4755,7 +4828,7 @@ function createView(host, opts) {
     };
     const modal = openModal({
       title: addr ? t('Adresse {0}', addr.address) : t('Adresse eintragen'),
-      body: h('div', {}, field(t('Adresse'), address), field(t('Hostname'), hostname), dnsBlock, field(t('MAC-Adresse'), mac), resField, field(t('Status'), status.el), field(t('Beschreibung'), desc),
+      body: h('div', {}, field(t('Adresse'), address), field(t('Hostname'), hostname, dev ? h('span', {}, t('kommt vom Gerät „{0}“', dev.name), ' ', h('button', { class: 'link-btn', onclick: () => { modal.close(); openDevice(dev.id); } }, t('Gerät öffnen'))) : null), dnsBlock, field(t('MAC-Adresse'), mac), resField, field(t('Status'), status.el), field(t('Beschreibung'), desc),
         field(t('Web-Link neben der IP'), h('div', { class: 'web-row' }, webProto, h('span', { class: 'muted' }, t('Port')), webPort, webPreview), t('Zeigt neben der Adresse eine Marke (z. B. https:8443), die die Adresse in einem neuen Fenster öffnet. Port leer = Standard (80/443).')),
         field(t('Standort'), locSel, t('Für Anycast-Adressen „mehrere Standorte“ wählen.')),
         ...cfs.map(({ f, el }) => field(f.name, el)),
@@ -5505,11 +5578,13 @@ function createView(host, opts) {
     if (overlay.querySelector('td.editing, .bulk-bar')) return true;
     if (mode === 'dhcp' && dhcpUI && dhcpBusy()) return true;
     if (mode === 'dns' && dnsUI && dnsBusy()) return true;
+    if (mode === 'devices' && devicesUI && devicesBusy()) return true;
     if (mode === 'sync' && overlay.querySelector('.ipam-main.other .bulk-bar')) return true;
     return false;
   };
   let dhcpBusy = () => false;
   let dnsBusy = () => false;
+  let devicesBusy = () => false;
   // Scrollstand über ein Neuzeichnen hinweg behalten. Ansichten, die ihren Inhalt nachladen (DNS, DHCP …),
   // sind zuerst kürzer – daher so lange nachstellen, bis der Inhalt wieder hoch genug ist (höchstens 3 s).
   const SCROLLERS = '.ipam-detail, .ipam-tree, .ipam-table-wrap, .dns-srv-body';

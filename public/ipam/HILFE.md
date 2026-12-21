@@ -123,7 +123,7 @@ Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (C
 ### Erreichbarkeit und DNS
 
 - **Prüfen** schickt einen Ping und eine Reverse-DNS-Abfrage – **immer vom Leitstand-Server aus**, nicht vom eigenen PC.
-- Ergebnis in den Spalten **Ping** (online/offline mit Antwortzeit) und **Reverse-DNS**, jeweils mit Zeitpunkt im Tooltip. Ein DNS-Name, der nicht zum Hostnamen passt, ist markiert.
+- Ergebnis in der Spalte **Ping** (online/offline mit Antwortzeit); die Reverse-Prüfung (PTR) steht in der Spalte **DNS-Name** – passt der PTR nicht zum Namen, zeigt sie „PTR ≠“. Die Spalte **Reverse-DNS** ist deshalb ausgeblendet und lässt sich über die Spaltenauswahl wieder einblenden.
 - **Netz abtasten** pingt alle Adressen eines Netzes (bis /20) und kann gefundene Geräte gleich eintragen.
 
 ## Mehrere Zeilen auf einmal
@@ -268,6 +268,16 @@ Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt,
 
 Der Netzplan kann bei einer OPNsense-Firewall nachsehen, was im Netz wirklich los ist, und das mit dem Plan vergleichen. Abgefragt wird **vom Leitstand-Server**, nicht vom Browser.
 
+## Geräte
+
+Oben unter **Geräte**. Ein Gerät (z. B. „iPhone Benjamin“) hat einen **eindeutigen Namen** im Bereich, eine Art, einen Besitzer und eine oder mehrere **MACs** (z. B. eine je WLAN). Alle Adressen des Geräts tragen seinen Namen als Hostname und damit als DNS-Namen – egal in welchem Netz.
+
+- **Anlegen:** „Gerät anlegen …“, aus den **Vorschlägen** (Adressen mit gleichem Namen oder gleicher MAC) oder im IPAM Adressen markieren › **Zu Gerät …**. Die MACs der Adressen kommen zum Gerät.
+- **Automatisch zuordnen:** Taucht eine MAC des Geräts auf einer anderen Adresse auf (Abgleich oder von Hand), gehört die Adresse sofort zum Gerät und bekommt seinen Namen.
+- **Name ändern nur am Gerät:** Im IPAM zeigt der Hostname ein Geräte-Kärtchen; der Name ist dort gesperrt. Umbenennen im Gerät ändert alle Adressen (DNS zieht mit). **Vom Gerät lösen** gibt die Adresse wieder frei, der Name bleibt.
+- **Alte Adressen freigeben:** Wird das Gerät seit der Frist (Standard 24 Stunden, 1 Stunde – 30 Tage) nicht mehr auf einer **dynamischen** Adresse gesehen, aber woanders neuer (gleiche IP-Familie), wird die alte Adresse frei; der DNS-Eintrag geht mit. **Reservierungen** und nie beobachtete, von Hand eingetragene Adressen bleiben immer. „Jetzt bereinigen“ zeigt, was fällig ist. Alles steht in der Zeitmaschine und im Accounting-Log und lässt sich rückgängig machen.
+- **Handys:** „Private WLAN-Adresse“ für die eigenen WLANs auf **„Fest“** stellen, sonst wechselt die MAC.
+
 ### Ziel und Konzept (Umbau in Arbeit)
 
 Der Netzplan ist **führend**. Integrationen wissen es nicht besser – sie haben drei Aufgaben:
@@ -279,9 +289,9 @@ Der Netzplan ist **führend**. Integrationen wissen es nicht besser – sie habe
 | **Prüfen (Schiefstand)** | stimmt das Zielsystem mit dem Plan überein? | OPNsense-DHCP, UniFi-Namen und feste IPs, Interfaces, DNS | zeigt Abweichungen – „ins Zielsystem schreiben“ oder „in den Plan“ per Klick |
 
 - **Vorrang wird unwichtig:** Namen kommen nur aus dem Plan. Bei Beobachtungen gewinnt die **neueste** (ARP von vor 2 Minuten schlägt einen Lease von gestern).
-- **Gerät statt Zeile je IP:** Ein Gerät (z. B. „iPhone Benjamin“) hat einen eindeutigen Namen und eine oder mehrere MACs (z. B. eine je WLAN). Adressen gehören zu einem Gerät – je Netz **fest** (Reservierung) oder **dynamisch** (irgendeine IP aus dem Pool).
+- **Gerät statt Zeile je IP** *(umgesetzt, siehe „Geräte“)*: Ein Gerät (z. B. „iPhone Benjamin“) hat einen eindeutigen Namen und eine oder mehrere MACs (z. B. eine je WLAN). Adressen gehören zu einem Gerät – je Netz **fest** (Reservierung) oder **dynamisch** (irgendeine IP aus dem Pool).
 - **iPhone/Android:** „Private WLAN-Adresse“ für die eigenen WLANs auf **„Fest“** stellen (iOS: Einstellungen › WLAN › (i)). „Rotierend“ macht ein Gerät für jedes Tool unkenntlich.
-- **MAC wandert:** Taucht eine MAC auf einer neuen IP auf, wird die alte *dynamische* Adresse nach einer Frist (Standard 24 Stunden) wieder frei; DNS zieht mit. Eine *Reservierung* wird nie bereinigt – stattdessen ein Befund „Gerät nutzt seine Reservierung nicht“.
+- **MAC wandert** *(umgesetzt)*: Taucht eine MAC auf einer neuen IP auf, wird die alte *dynamische* Adresse nach einer Frist (Standard 24 Stunden) wieder frei; DNS zieht mit. Eine *Reservierung* wird nie bereinigt – stattdessen ein Befund „Gerät nutzt seine Reservierung nicht“.
 - **Dynamisches DNS:** Für dynamische Geräte schreibt der Leitstand A und PTR auf die jeweils aktuelle IP und entfernt den alten Eintrag (nicht OPNsense/Kea – der Plan bleibt allein führend).
 - **Prüfung je System:** OPNsense-DHCP (Reservierung ↔ Static Mapping), **UniFi** (Client-Name und feste IP ↔ Plan – der Leitstand darf dort Namen und feste IPs setzen), Interfaces (Netz fehlt, CIDR, VLAN, Gateway), DNS (A/PTR) und Beobachtung (in Benutzung aber frei, MAC anders, Name doppelt).
 - **Benennung:** „Netz scannen“ heißt künftig **„Netz anpingen“** (Ping-Sweep), „Prüfen“ **„Erreichbarkeit prüfen“** – Ergebnisse landen als Befunde in der Prüfung statt still im Plan.

@@ -590,7 +590,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       if (inUseNow && ['free', 'reserved'].includes(addr.status)) diff('status_free', 'status', 'status', stSrc);
       if (mac.value && !addr.mac) add({ ...b, type: 'mac_fill', key: `mac_fill|${m.address}|${mac.value}`, src: mac.src });
       else if (mac.value && addr.mac && mac.value !== addr.mac) diff('mac_diff', 'mac', 'mac', mac.src, mac.value);
-      if (host.value && !addr.hostname) add({ ...b, type: 'host_fill', key: `host_fill|${m.address}|${host.value}`, src: host.src });
+      // Gehört die Adresse zu einem Gerät, kommt der Name vom Gerät (Netzplan führend) – keine Hostnamen-Vorschläge
+      if (addr.device_id) { /* Name aus dem Gerät */ } else if (host.value && !addr.hostname) add({ ...b, type: 'host_fill', key: `host_fill|${m.address}|${host.value}`, src: host.src });
       else if (host.value && addr.hostname && host.value !== addr.hostname
         && (firstLabel(host.value) !== firstLabel(addr.hostname) || p.SOURCES[host.src]?.exactName)) diff('host_diff', 'hostname', 'hostname', host.src, host.value);
     }

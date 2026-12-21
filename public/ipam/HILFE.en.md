@@ -123,7 +123,7 @@ Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)
 ### Reachability and DNS
 
 - **Check** sends a ping and a reverse DNS query – **always from the Leitstand server**, not from your own PC.
-- The result is shown in the columns **Ping** (online/offline with response time) and **Reverse DNS**, each with the time in the tooltip. A DNS name that does not match the hostname is highlighted.
+- The result is shown in the column **Ping** (online/offline with response time); the reverse check (PTR) is shown in the **DNS name** column – if the PTR does not match the name it shows “PTR ≠”. The **Reverse DNS** column is therefore hidden and can be shown again via the column picker.
 - **Scan network** pings all addresses of a network (up to /20) and can add the devices it finds.
 
 ## Several rows at once
@@ -269,6 +269,16 @@ The ASN view helps with backbone planning: which AS lies behind which, who peers
 ## Reconciliation: OPNsense, UniFi, DNS
 
 The network plan can look at an OPNsense firewall to see what is really going on in the network and compare it with the plan. The queries are made **by the Leitstand server**, not by the browser.
+
+## Devices
+
+Top tab **Devices**. A device (e.g. "Benjamin's iPhone") has a **unique name** in the space, a type, an owner and one or more **MACs** (e.g. one per Wi-Fi). All addresses of the device carry its name as host name and therefore as DNS name – in any network.
+
+- **Create:** "Create device …", from the **suggestions** (addresses with the same name or MAC), or select addresses in IPAM › **To device …**. The addresses' MACs are added to the device.
+- **Automatic assignment:** If a MAC of the device appears on another address (sync or manual), the address immediately belongs to the device and gets its name.
+- **Rename only on the device:** In IPAM the host name shows a device chip and is locked. Renaming the device changes all addresses (DNS follows). **Detach from device** frees the address again; the name stays.
+- **Free old addresses:** If the device has not been seen on a **dynamic** address for the grace period (default 24 hours, 1 hour – 30 days) but more recently elsewhere (same IP family), the old address is freed; its DNS record goes too. **Reservations** and never-observed, manually entered addresses always stay. "Clean up now" shows what is due. Everything is in the time machine and the accounting log and can be undone.
+- **Phones:** set "Private Wi-Fi address" to **"Fixed"** for your own Wi-Fis, otherwise the MAC changes.
 
 ### Goal and concept (rework in progress)
 

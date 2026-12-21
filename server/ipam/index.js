@@ -13,6 +13,7 @@ import { createRegistry, REGISTRY_SCHEMA, REGISTRY_TABLES } from './registry.js'
 import { createSync } from './sync/index.js';
 import { createDhcp, DHCP_SCHEMA } from './dhcp/index.js';
 import { createDns, DNS_SCHEMA, DNS_COLUMNS } from './dns/index.js';
+import { createDevices, DEVICE_SCHEMA, DEVICE_COLUMNS } from './devices.js';
 import { translate, langOf, T } from './i18n.js';
 import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 
@@ -113,6 +114,7 @@ const COLUMNS = {
 };
 
 for (const [t, cols] of Object.entries(DNS_COLUMNS)) COLUMNS[t] = { ...COLUMNS[t], ...cols };
+for (const [t, cols] of Object.entries(DEVICE_COLUMNS)) COLUMNS[t] = { ...COLUMNS[t], ...cols };
 
 function migrate(db) {
   // Ältere Datenbanken: AS-Nummer war eindeutig – jetzt darf sie mehrfach vorkommen (Tabelle neu aufbauen)
@@ -151,8 +153,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   db.exec(REGISTRY_SCHEMA);
   db.exec(DHCP_SCHEMA);
   db.exec(DNS_SCHEMA);
+  db.exec(DEVICE_SCHEMA);
   migrate(db);
-  const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES, 'dhcp_scopes', 'dns_records']);
+  const journal = createJournal(db, ['spaces', 'nets', 'addresses', 'tpl_links', ...REGISTRY_TABLES, 'dhcp_scopes', 'dns_records', 'devices']);
   const store = createStore(db, { onLog: (action, detail) => { journal.setLabel(`${action}: ${detail}`); accounting?.note(action, detail); }, user: () => journal.currentUser() });
   const templates = createTemplates(db, store);
   // Rückwärtsauflösung über die im Netzplan gewählten DNS-Server (dns wird weiter unten angelegt)
@@ -165,8 +168,18 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const dhcp = createDhcp({ db, store, journal, secrets, http, logger, onChange: bump });
   const sync = createSync({
     db, store, journal, checks, secrets, http, logger,
-    onFetched: (spaceId, sources) => { if (sources.includes('leases')) dhcp.updateUsage(spaceId); bump(); }
+    onFetched: (spaceId, sources) => { if (sources.includes('leases')) dhcp.updateUsage(spaceId); deviceUpkeep(); bump(); }
   });
+  // Geräte: MACs erkennen, alte Adressen nach der Frist bereinigen (nach jedem Abruf und alle 5 Minuten)
+  const devices = createDevices({ db, store, journal, logger });
+  function deviceUpkeep() {
+    try {
+      const linked = devices.autoLink();
+      const r = devices.cleanup();
+      if (linked || r.freed) { bump(); dns.afterWrite(); }
+    } catch (err) { logger.warn?.('Geräte:', err.message); }
+  }
+  setInterval(deviceUpkeep, 5 * 60 * 1000).unref?.();
   const dns = createDns({ db, store, journal, secrets, dataDir, logger, onChange: bump, recheckForward: ids => checks.recheckForward(ids) });
   sync.start();
   dhcp.start();
@@ -208,7 +221,11 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
           return r;
         })
         : fn(req)));
-      if (req.method !== 'GET') { bump(); dhcp.afterWrite(); dns.afterWrite(); }
+      if (req.method !== 'GET') {
+        // neue/geänderte Adresse mit der MAC eines Geräts: gleich zuordnen (Name vom Gerät)
+        try { journal.withContext(ctxOf(req), () => devices.autoLink()); } catch (err) { logger.warn?.('Geräte:', err.message); }
+        bump(); dhcp.afterWrite(); dns.afterWrite();
+      }
       res.json(result ?? { ok: true });
     } catch (err) {
       if (err instanceof AccessError) return res.status(403).json({ error: translate(err.msg, langOf(req)) });
@@ -254,7 +271,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/version', (req, res) => res.json({ v: version }));
   router.get('/', read(req => {
     const acc = accOf(req);
-    const d = acl.filterDump(acc, { ...store.dump(), ...registry.dump(), seen: sync.seen() });
+    const d = acl.filterDump(acc, { ...store.dump(), ...registry.dump(), seen: sync.seen(), devices: devices.list() });
     const dhcpScopes = dhcp.list().filter(x => acl.readScope(acc, acl.scopeOfNet(x.net_id)));
     const dhcpOpen = dhcp.servers().filter(sv => acl.readScope(acc, acl.scopeOfSpace(sv.space_id))).reduce((n, sv) => n + (sv.open || 0), 0);
     const dnsD = acl.readScope(acc, 'g') ? dns.dump() : null;
@@ -507,6 +524,17 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/nets/:id/addresses', route(req => store.addAddresses(req.params.id, body(req))));
   // DHCP-Reservierung ist eine Eigenschaft der Adresse (Häkchen im Adress-Dialog)
   const withRes = (a, b) => { if ('dhcp_res' in b) dhcp.setReservation(a.id, !!b.dhcp_res); return a; };
+  // Geräte (je Bereich; Rechte wie die Adressen des Bereichs)
+  const devScope = req => { const b = body(req); return acl.scopeOfSpace(b.space_id ?? devices.requireDevice(req.params.id).space_id); };
+  router.post('/devices', route(req => { need(req, devScope(req)); return devices.create(body(req)); }));
+  router.put('/devices/:id', route(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); if (body(req).space_id) need(req, devScope(req)); return devices.update(req.params.id, body(req)); }));
+  router.delete('/devices/:id', route(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); return devices.remove(req.params.id); }));
+  router.post('/devices/from-addresses', route(req => devices.fromAddresses(body(req))));
+  router.post('/devices/unlink', route(req => devices.unlink(body(req).address_ids)));
+  router.get('/devices/suggestions', read(req => devices.suggestions(req.query.space_id).filter(x => acl.readScope(accOf(req), acl.scopeOfSpace(x.space_id ?? devices.requireDevice(x.device_id).space_id)))));
+  router.get('/devices/cleanup', read(req => { needRead(req, 'g'); return devices.cleanupPlan(); }));
+  router.put('/devices/cleanup', route(req => { need(req, 'g'); return devices.setCleanup(body(req)); }));
+  router.post('/devices/cleanup', route(req => { need(req, 'g'); return devices.cleanup({ force: true }); }));
   router.post('/addresses', route(req => withRes(store.createAddress(body(req)), body(req))));
   router.post('/addresses/bulk', route(req => store.updateAddresses(body(req).items)));
   router.post('/addresses/bulk-delete', route(req => store.removeAddresses(body(req).ids)));

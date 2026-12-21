@@ -70,7 +70,7 @@ export function createAccess(db) {
       for (const v of [r.old, r.new].filter(Boolean)) {
         switch (r.tbl) {
           case 'spaces': if (!v.is_template) keys.add(tScope(v.tenant_id)); break;
-          case 'nets': case 'addresses': keys.add(holderScope(v)); break;
+          case 'nets': case 'addresses': case 'devices': keys.add(holderScope(v)); break;
           case 'tpl_links': { const s = ownerScope('net', v.net_id); if (s) keys.add(s); break; }
           case 'dhcp_scopes': { const s = ownerScope('net', v.net_id); keys.add(s || 'g'); break; }
           case 'dns_records': keys.add('g'); break;
@@ -147,7 +147,8 @@ export function createAccess(db) {
       asn_links: (d.asn_links || []).filter(l => asnIds.has(l.asn_id) && asnIds.has(l.upstream_id)),
       ad_sites: vis(d.ad_sites), locations: vis(d.locations), vrfs: vis(d.vrfs), custom_fields: vis(d.custom_fields),
       loc_links: (d.loc_links || []).filter(l => (l.kind === 'net' ? netIds : addrIds).has(l.ref_id)),
-      seen: (d.seen || []).filter(s => spaceIds.has(s.space_id))
+      seen: (d.seen || []).filter(s => spaceIds.has(s.space_id)),
+      devices: (d.devices || []).filter(x => spaceIds.has(x.space_id))
     };
   }
 

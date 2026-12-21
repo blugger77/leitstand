@@ -1,0 +1,173 @@
+import { t, locale } from './i18n.js';
+
+// Geräte: ein Gerät (z. B. „iPhone Benjamin“) mit eindeutigem Namen und einer oder mehreren MACs.
+// Seine Adressen tragen den Namen des Geräts; wandert es auf eine neue IP, wird die alte nach der Frist wieder frei.
+
+const KINDS = () => [
+  ['', t('–')], ['phone', t('Handy')], ['tablet', t('Tablet')], ['laptop', t('Laptop')], ['pc', t('PC')], ['server', t('Server')],
+  ['tv', t('TV / Medien')], ['printer', t('Drucker')], ['iot', t('Smart Home / IoT')], ['network', t('Netzwerkgerät')], ['camera', t('Kamera')], ['other', t('Sonstiges')]
+];
+const KIND_ICON = { phone: 'mdi-cellphone', tablet: 'mdi-tablet', laptop: 'mdi-laptop', pc: 'mdi-desktop-tower-monitor', server: 'mdi-server', tv: 'mdi-television', printer: 'mdi-printer', iot: 'mdi-home-automation', network: 'mdi-router-network', camera: 'mdi-cctv', other: 'mdi-devices' };
+const FRISTEN = () => [[1, t('1 Stunde')], [6, t('6 Stunden')], [12, t('12 Stunden')], [24, t('24 Stunden')], [48, t('2 Tage')], [168, t('7 Tage')], [720, t('30 Tage')]];
+const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+const hexOf = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+
+export function createDevicesUI(ctx) {
+  const { h, api, toast, openModal, confirmDialog, icon, API, field, input, selectEl, ago } = ctx;
+  const model = () => ctx.model();
+  let container = null;
+  let q = '';
+  let busy = false;
+
+  const run = async (fn, okMsg) => {
+    try {
+      const r = await fn();
+      if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg);
+      await ctx.reload();
+      paint();
+      return r;
+    } catch (err) { toast(err.message, 'error'); return null; }
+  };
+  const helpBox = (...kids) => h('div', { class: 'dns-help' }, icon('mdi-information-outline', '', 'sm'), h('div', {}, ...kids));
+  const seenOf = a => model().seen.get(`${a.space_id}:${a.family}:${a.address}`)?.last_seen || (a.ping_ok === 1 ? a.ping_at : '') || '';
+  const addrsOf = d => [...model().addrs.values()].filter(a => a.device_id === d.id).sort((x, y) => (seenOf(y) > seenOf(x) ? 1 : -1));
+  const spaces = () => model().spaces.filter(sp => !sp.is_template && ctx.spaceVisible(sp.id));
+
+  // ---------- Dialog ----------
+
+  function deviceDialog(d = null, preset = {}) {
+    const sps = spaces();
+    const name = input(d?.name ?? preset.name ?? '', { placeholder: t('z. B. iPhone Benjamin') });
+    const space = selectEl(sps.map(sp => [String(sp.id), sp.name]), String(d?.space_id ?? preset.space_id ?? sps[0]?.id ?? ''));
+    const kind = selectEl(KINDS(), d?.kind ?? preset.kind ?? '');
+    const owner = input(d?.owner ?? '', { placeholder: t('z. B. Benjamin') });
+    const desc = input(d?.description ?? '');
+    const macs = h('textarea', { rows: 3, class: 'mono', placeholder: 'aa:bb:cc:dd:ee:ff' }, (d?.macs ?? preset.macs ?? []).join('\n'));
+    const dyn = h('input', { type: 'checkbox', checked: d ? d.dynamic_dns : true });
+    const err = h('div', { class: 'kv-error' });
+    const save = async () => {
+      const body = { name: name.value.trim(), space_id: Number(space.value), kind: kind.value, owner: owner.value, description: desc.value, macs: macs.value, dynamic_dns: dyn.checked };
+      if (preset.address_ids) body.address_ids = preset.address_ids;
+      try {
+        if (d) await api('PUT', `${API}/devices/${d.id}`, body);
+        else await api('POST', `${API}/devices`, body);
+        m.close();
+        toast(d ? t('Gerät gespeichert') : t('Gerät „{0}“ angelegt', body.name));
+        await ctx.reload();
+        paint();
+      } catch (e) { put(err, e.message); }
+    };
+    const m = openModal({
+      title: d ? t('Gerät bearbeiten') : t('Gerät anlegen'),
+      body: h('div', { class: 'dns-form' },
+        h('div', { class: 'ipam-two' }, field(t('Name'), name, t('wird der Hostname (und DNS-Name) aller Adressen des Geräts – eindeutig im Bereich')), sps.length > 1 ? field(t('Bereich'), space) : h('div', {})),
+        h('div', { class: 'ipam-two' }, field(t('Art'), kind), field(t('Besitzer'), owner)),
+        field(t('Beschreibung'), desc),
+        field(t('MAC-Adressen'), macs, t('eine je Zeile – z. B. eine je WLAN. Handys: „Private WLAN-Adresse“ für die eigenen WLANs auf „Fest“ stellen, sonst wechselt die MAC.')),
+        h('label', { class: 'check-row' }, dyn, h('span', {}, t('DNS folgt der aktuellen IP'), h('div', { class: 'muted small' }, t('Ohne feste IP: der DNS-Name zeigt immer auf die Adresse, unter der das Gerät zuletzt gesehen wurde.')))),
+        err),
+      footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')), h('button', { class: 'btn primary', onclick: save }, t('Speichern'))]
+    });
+    setTimeout(() => name.focus(), 50);
+  }
+
+  async function removeDevice(d) {
+    if (!await confirmDialog({ title: t('Gerät löschen'), danger: true, confirmText: t('Löschen'), message: t('Gerät „{0}“ löschen? Die Adressen bleiben mit ihrem Namen bestehen, gehören dann aber zu keinem Gerät mehr. (Rückgängig möglich)', d.name) })) return;
+    await run(() => api('DELETE', `${API}/devices/${d.id}`), t('Gerät „{0}“ gelöscht', d.name));
+  }
+
+  // ---------- Ansicht ----------
+
+  function paint() {
+    if (!container?.isConnected) return;
+    const m = model();
+    const focusId = ctx.focus?.();
+    const devices = m.devices.filter(d => ctx.spaceVisible(d.space_id));
+    const needle = q.trim().toLowerCase();
+    const shown = devices.filter(d => !needle || [d.name, d.owner, d.description, ...d.macs, ...addrsOf(d).map(a => a.address)].join(' ').toLowerCase().includes(needle));
+    const search = input(q, { type: 'search', class: 'dns-search', placeholder: t('Name, MAC, IP, Besitzer …') });
+    let deb = null;
+    search.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => { q = search.value; paint(); search.focus(); }, 250); });
+    const sugBox = h('div', {});
+    const cleanBox = h('div', {});
+    const canAny = spaces().some(sp => ctx.canWriteSpace(sp.id));
+    const wrap = h('div', { class: 'ipam-detail full dev-view' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-devices', '', 'sm'), h('span', { class: 'dt-net' }, t('Geräte')), h('span', { class: 'dt-name' }, t('{0} Geräte', devices.length))),
+        h('div', { class: 'net-chips' }, canAny ? h('button', { class: 'btn small-btn primary', onclick: () => deviceDialog() }, t('Gerät anlegen …')) : null)),
+      helpBox(h('p', {}, t('Ein Gerät hat einen Namen und eine oder mehrere MACs. Seine Adressen tragen diesen Namen – egal in welchem Netz. Taucht eine MAC des Geräts unter einer neuen IP auf, bekommt die neue Adresse den Namen automatisch, und die alte (dynamische) wird nach der Frist wieder frei. Reservierungen bleiben immer.'))),
+      sugBox, cleanBox,
+      h('div', { class: 'ipam-tabbar dns-filterbar' }, search, h('span', { class: 'tb-space' }), h('span', { class: 'muted small' }, t('{0} von {1}', shown.length, devices.length))),
+      shown.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dev-table' },
+        h('thead', {}, h('tr', {}, ...[t('Gerät'), t('MAC-Adressen'), t('Adressen'), t('Zuletzt gesehen'), t('DNS'), ''].map(x => h('th', {}, x)))),
+        h('tbody', {}, shown.map(d => {
+          const as = addrsOf(d);
+          const last = as.map(seenOf).filter(Boolean).sort().pop() || '';
+          const w = ctx.canWriteSpace(d.space_id);
+          return h('tr', { class: `row${focusId === d.id ? ' dev-focus' : ''}`, dataset: { dev: d.id } },
+            h('td', {}, h('div', { class: 'dev-name' }, icon(KIND_ICON[d.kind] || 'mdi-devices', '', 'sm'), h('span', {}, d.name)),
+              h('div', { class: 'muted small' }, [KINDS().find(k => k[0] === d.kind)?.[1], d.owner, m.spaces.length > 1 ? m.spaceById.get(d.space_id)?.name : ''].filter(x => x && x !== '–').join(' · '))),
+            h('td', { class: 'mono small' }, d.macs.length ? d.macs.map(mac => h('div', {}, mac, ' ', h('span', { class: 'muted' }, ctx.vendorText(mac)))) : h('span', { class: 'muted' }, t('keine'))),
+            h('td', {}, as.length ? as.map(a => h('div', { class: 'dev-addr' },
+              h('button', { class: 'link-btn mono', onclick: () => ctx.openAddress(a.id), title: t('Im IPAM zeigen') }, a.address),
+              a.dhcp_res ? h('span', { class: 'chip tiny', title: t('DHCP-Reservierung – feste IP, wird nie bereinigt') }, t('fest')) : h('span', { class: 'chip tiny muted', title: t('Dynamisch – wird nach der Frist frei, wenn das Gerät woanders gesehen wird') }, t('dynamisch')),
+              seenOf(a) ? h('span', { class: 'muted small' }, ago(seenOf(a))) : null)) : h('span', { class: 'muted small' }, t('noch keine'))),
+            h('td', { class: 'small nowrap' }, last ? ago(last) : '–'),
+            h('td', { class: 'small' }, d.dynamic_dns ? t('folgt der IP') : t('nur feste Adressen')),
+            h('td', { class: 'nowrap' }, w ? h('button', { class: 'link-btn small', onclick: () => deviceDialog(d) }, t('Bearbeiten')) : null,
+              w ? h('button', { class: 'link-btn small danger-text', onclick: () => removeDevice(d) }, t('Löschen')) : null));
+        }))))
+        : h('div', { class: 'ipam-empty muted' }, devices.length ? t('Nichts gefunden.') : t('Noch keine Geräte – unten aus den Vorschlägen anlegen, im IPAM Adressen markieren und „Zu Gerät …“ wählen, oder „Gerät anlegen …“.')));
+    put(container, wrap);
+    if (focusId) setTimeout(() => wrap.querySelector(`tr[data-dev="${focusId}"]`)?.scrollIntoView({ block: 'center' }), 50);
+    drawSuggestions(sugBox);
+    drawCleanup(cleanBox);
+  }
+
+  // Vorschläge: gleiche Namen/MAC an mehreren Adressen → zusammenfassen; MAC gehört schon zu einem Gerät → zuordnen
+  async function drawSuggestions(box) {
+    let list;
+    try { list = await api('GET', `${API}/devices/suggestions`); } catch { return; }
+    if (!list.length) return;
+    const rows = list.slice(0, 30).map(sg => {
+      const w = ctx.canWriteSpace(sg.space_id ?? model().deviceById.get(sg.device_id)?.space_id);
+      const ips = sg.addresses.map(a => `${a.address}${a.hostname ? ` (${a.hostname})` : ''}`).join(', ');
+      if (sg.kind === 'link') {
+        return h('div', { class: 'dev-sug' }, icon('mdi-link-variant', '', 'sm'),
+          h('span', {}, t('{0}: MAC gehört zum Gerät „{1}“', ips, sg.device)),
+          w ? h('button', { class: 'btn small-btn', onclick: () => run(() => api('POST', `${API}/devices/from-addresses`, { device_id: sg.device_id, address_ids: sg.addresses.map(a => a.id) }), t('Zugeordnet')) }, t('Zuordnen')) : null);
+      }
+      return h('div', { class: 'dev-sug' }, icon('mdi-merge', '', 'sm'),
+        h('span', {}, sg.by === 'name' ? t('{0} Adressen heißen „{1}“: {2}', sg.addresses.length, sg.name, ips) : t('{0} Adressen mit derselben MAC: {1}', sg.addresses.length, ips)),
+        w ? h('button', { class: 'btn small-btn', onclick: () => deviceDialog(null, { name: sg.name, space_id: sg.space_id, address_ids: sg.addresses.map(a => a.id) }) }, t('Zu einem Gerät …')) : null);
+    });
+    put(box, h('details', { class: 'dhcp-howto dev-sugs', open: true }, h('summary', {}, t('Vorschläge ({0})', list.length)), ...rows,
+      list.length > 30 ? h('div', { class: 'muted small' }, t('… und {0} weitere', list.length - 30)) : null));
+  }
+
+  // Bereinigung: Frist und was als Nächstes frei wird
+  async function drawCleanup(box) {
+    let plan;
+    try { plan = await api('GET', `${API}/devices/cleanup`); } catch { return; }
+    const cfg = plan.cfg;
+    const w = !model().access || model().access.superuser || model().access.global === 'rw';
+    const en = h('input', { type: 'checkbox', checked: cfg.enabled, disabled: !w });
+    const hrs = selectEl(FRISTEN().map(([v, l]) => [String(v), l]), String(cfg.hours));
+    hrs.disabled = !w;
+    const save = () => run(() => api('PUT', `${API}/devices/cleanup`, { enabled: en.checked, hours: Number(hrs.value) }), t('Gespeichert'));
+    en.addEventListener('change', save);
+    hrs.addEventListener('change', save);
+    put(box, h('div', { class: 'dev-clean' },
+      h('label', { class: 'check-row' }, en, h('span', {}, t('Alte Adressen automatisch freigeben'))),
+      h('span', { class: 'muted small' }, t('wenn das Gerät seit')), hrs, h('span', { class: 'muted small' }, t('nicht mehr dort, aber woanders gesehen wurde')),
+      h('span', { class: 'tb-space' }),
+      plan.items.length ? h('span', { class: 'chip tiny warn', title: plan.items.map(x => `${x.address} (${x.hostname || '–'}) → ${x.now}`).join('\n') }, t('{0} jetzt fällig', plan.items.length)) : h('span', { class: 'muted small' }, t('nichts fällig')),
+      w && plan.items.length ? h('button', { class: 'btn small-btn', onclick: () => run(() => api('POST', `${API}/devices/cleanup`), r => t('{0} alte Adressen freigegeben', r.freed)) }, t('Jetzt bereinigen')) : null));
+  }
+
+  return {
+    render: el => { container = el; paint(); },
+    isBusy: () => busy || !!container?.querySelector('.dev-view input:focus'),
+    deviceDialog
+  };
+}

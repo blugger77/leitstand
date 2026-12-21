@@ -1599,3 +1599,15 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dns-pause { display: flex; align-items: center; gap: 10px; }
 .dns-pause > span { flex: 1; }
 .dns-pause-ctl { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
+/* Geräte */
+.dev-table td { vertical-align: top; }
+.dev-name { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.dev-addr { display: flex; align-items: center; gap: 8px; padding: 1px 0; }
+.dev-focus td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.dev-chip { cursor: pointer; display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; }
+.dev-chip:hover { border-color: var(--accent); }
+.dev-sugs .dev-sug { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.dev-sugs .dev-sug > span { flex: 1; min-width: 0; }
+.dev-clean { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.14); }
+.dev-clean select { width: auto; }
+.dev-table td.nowrap .link-btn + .link-btn { margin-left: 12px; }

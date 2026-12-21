@@ -63,7 +63,7 @@ export function createStore(db, hooks = {}) {
     netByKey: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey = ? AND prefix = ?'),
     inside: db.prepare('SELECT * FROM nets WHERE space_id = ? AND family = ? AND skey >= ? AND skey <= ? AND prefix > ? ORDER BY skey, prefix'),
     addresses: db.prepare(`SELECT id, space_id, family, address, hostname, mac, description, status, updated_at, tpl_link, tpl_src,
-      ping_ok, ping_ms, ping_at, dns_name, dns_at, location_id, loc_mode, custom, origin_id, field_src, web_proto, web_port, dhcp_res, dns_domain, dns_alias, dns_fwd, dns_fqdn, dns_fwd_at FROM addresses ORDER BY space_id, family, skey`),
+      ping_ok, ping_ms, ping_at, dns_name, dns_at, location_id, loc_mode, custom, origin_id, field_src, web_proto, web_port, dhcp_res, dns_domain, dns_alias, dns_fwd, dns_fqdn, dns_fwd_at, device_id FROM addresses ORDER BY space_id, family, skey`),
     address: db.prepare('SELECT * FROM addresses WHERE id = ?'),
     insertNet: db.prepare(`INSERT INTO nets (space_id, family, network, prefix, skey, ekey, name, description, status, vlan_id, vlan_tpl, vlan_name, location, gateway,
       vlan_group_id, asn_id, ad_site_id, vrf_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -534,7 +534,17 @@ export function createStore(db, hooks = {}) {
   }
 
   function applyAddress(cur, body) {
+    // Gehört die Adresse zu einem Gerät, kommt der Hostname vom Gerät (Abgleich lässt ihn stehen, von Hand: im Gerät umbenennen)
+    if (cur.device_id && 'hostname' in body && String(body.hostname ?? '') !== String(cur.hostname ?? '')) {
+      if (body.__sync || body.status === 'free') body = { ...body, hostname: body.status === 'free' ? '' : cur.hostname };
+      else {
+        const dev = db.prepare('SELECT name FROM devices WHERE id = ?').get(cur.device_id);
+        if (dev) fail(T('Der Name kommt vom Gerät „{0}“ – dort umbenennen oder die Adresse vom Gerät lösen', dev.name));
+      }
+    }
     const a = addrAttrs(body, cur);
+    // frei → gehört zu keinem Gerät mehr
+    if (cur.device_id && a.status === 'free') db.prepare('UPDATE addresses SET device_id = NULL WHERE id = ?').run(cur.id);
     db.prepare('UPDATE addresses SET hostname = ?, mac = ?, description = ?, status = ?, web_proto = ?, web_port = ?, updated_at = ? WHERE id = ?').run(a.hostname, a.mac, a.description, a.status, a.web_proto, a.web_port, now(), cur.id);
     extras.write('addresses', cur, body, { userEdit: !body.__sync });
     return { ...cur, ...a };
