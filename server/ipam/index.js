@@ -167,7 +167,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     db, store, journal, checks, secrets, http, logger,
     onFetched: (spaceId, sources) => { if (sources.includes('leases')) dhcp.updateUsage(spaceId); bump(); }
   });
-  const dns = createDns({ db, store, journal, secrets, dataDir, logger, onChange: bump });
+  const dns = createDns({ db, store, journal, secrets, dataDir, logger, onChange: bump, recheckForward: ids => checks.recheckForward(ids) });
   sync.start();
   dhcp.start();
   dns.start();

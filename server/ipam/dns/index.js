@@ -80,7 +80,7 @@ export const DNS_COLUMNS = {
   spaces: { dns_domain: "TEXT NOT NULL DEFAULT ''" },
   nets: { dns_domain: "TEXT NOT NULL DEFAULT ''" },
   // dns_fwd: Vorwärtsauflösung beim Prüfen (JSON-Liste der IPs, [] = keine Antwort), dns_fqdn: der dabei gefragte Name
-  addresses: { dns_domain: "TEXT NOT NULL DEFAULT ''", dns_alias: "TEXT NOT NULL DEFAULT ''", dns_fwd: 'TEXT', dns_fqdn: 'TEXT' }
+  addresses: { dns_domain: "TEXT NOT NULL DEFAULT ''", dns_alias: "TEXT NOT NULL DEFAULT ''", dns_fwd: 'TEXT', dns_fqdn: 'TEXT', dns_fwd_at: 'TEXT' }
 };
 
 const AGENT_PATH = fileURLToPath(new URL('../../../deploy/dns/ns-agent.py', import.meta.url));
@@ -105,7 +105,7 @@ function bundledAgent() {
   } catch { return { src: null, version: null }; }
 }
 
-export function createDns({ db, store, journal, secrets, dataDir, logger = console, onChange = () => {} }) {
+export function createDns({ db, store, journal, secrets, dataDir, logger = console, onChange = () => {}, recheckForward = async () => {} }) {
   const { fail } = store.internal;
   const note = (a, d) => store.note(a, d);
   const backupRoot = path.join(dataDir, 'dns-backups');
@@ -264,10 +264,16 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       status = await agent(row, 'GET', '/api/status', undefined, { timeout: 15000 });
       if (row.role === 'primary') settings = await agent(row, 'GET', '/api/settings', undefined, { timeout: 10000 });
     } catch (err) {
+      const was = stateOf(row).error;
       setState(row.id, { error: err.message, statusAt: nowIso() });
-      onChange();
+      if (was !== err.message) onChange();
       fail(T(err.message));
     }
+    // Neu zeichnen lassen nur, wenn sich etwas Sichtbares geändert hat (sonst springt die Ansicht alle paar Minuten)
+    const sig = () => JSON.stringify([stateOf(rowOf(id)).error || '', stateOf(rowOf(id)).agent || '', rowOf(id).role,
+      db.prepare('SELECT name, present, serial FROM dns_zones WHERE server_id = ? ORDER BY name').all(id),
+      (({ running, zones, forwarders, primary, secondaries }) => [running, (zones || []).map(z => `${z.name}:${z.serial}`), forwarders, primary, secondaries])(stateOf(rowOf(id)).status || {})]);
+    const before = sig();
     setState(row.id, { status, settings, hostname: status.hostname, agent: status.agent, statusAt: nowIso(), error: '' });
     if (status.role !== row.role) db.prepare('UPDATE dns_servers SET role = ? WHERE id = ?').run(status.role, row.id);
     if (status.role === 'secondary' && !row.primary_id) {
@@ -284,7 +290,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       }
       for (const [name, z] of have) if (!seen.has(name) && z.present) db.prepare('UPDATE dns_zones SET present = 0 WHERE id = ?').run(z.id);
     }
-    onChange();
+    if (sig() !== before) onChange();
     return publicServer(rowOf(id));
   }
 
@@ -781,7 +787,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     if (!zoneFilter) {
       setState(sv.id, { open, checkedAt: nowIso(), checkError: act.errors.join('; '), issues: issueCounts(p.issues) });
       // Zustand je Adresse für die Spalte „DNS-Name“: steht im DNS / noch nicht übertragen / Fehler / keine Zone
-      const rank = { ok: 0, unknown: 1, pending: 2, nozone: 3, error: 4 };
+      const rank = { ok: 0, ttl: 1, unknown: 2, pending: 3, nozone: 4, error: 5 };
       const m = new Map();
       const set = (id, s) => { const cur = m.get(id); if (!cur || rank[s] > rank[cur]) m.set(id, s); };
       for (const r of p.records) {
@@ -790,7 +796,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
         if (r.blocked) continue;
         if (!act.zones.has(r.zone)) { set(r.src.id, 'unknown'); continue; }
         const h = have.get(recKey(r));
-        set(r.src.id, h && h.ttl === r.ttl ? 'ok' : 'pending');
+        set(r.src.id, !h ? 'pending' : h.ttl === r.ttl ? 'ok' : 'ttl');
       }
       for (const i of p.issues) if (i.code === 'nozone') for (const ref of i.refs || []) if (ref.kind === 'addr') set(ref.id, 'nozone');
       addrStates.set(sv.id, { at: nowIso(), map: m });
@@ -849,6 +855,9 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     }
     if (!auto) note('DNS übertragen', `${sv.name}: ${chosen.length} Änderungen${errors.length ? `, Fehler: ${errors.join('; ')}` : ''}`);
     const after = await computeDiff(sv).catch(() => null);
+    // Vorwärtsprüfung der betroffenen Adressen gleich neu – sonst zeigt die Tabelle noch das alte Ergebnis
+    const touched = [...new Set(chosen.map(o => o.src).filter(x => x && x.kind === 'addr' && x.id).map(x => x.id))];
+    if (touched.length) await recheckForward(touched).catch(err => logger.warn?.('DNS-Vorwärtsprüfung:', err.message));
     onChange();
     if (errors.length && !applied) fail(T('Übertragen fehlgeschlagen: {0}', raw(errors.join('; '))));
     return { applied: chosen.length, open: after?.open ?? null, errors };
@@ -1378,8 +1387,10 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   let recountTimer = null;
   const RECOUNT_DELAY = 5000;
   async function recount() {
+    const sig = () => JSON.stringify(primaries().map(sv => { const st = stateOf(sv); const m = addrStates.get(sv.id)?.map; return [sv.id, st.open, st.issues, st.checkError, m ? [...(m instanceof Map ? m.entries() : Object.entries(m))] : null]; }));
+    const before = sig();
     for (const sv of primaries()) await computeDiff(sv).catch(() => {});
-    onChange();
+    if (sig() !== before) onChange();
   }
   function afterWrite() {
     scheduleAuto();
@@ -1458,6 +1469,8 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
     if (mode === 'leitstand' && !ownServerIps().length) fail(T('Noch kein eigener DNS-Server verbunden'));
     db.prepare("INSERT OR REPLACE INTO ipam_settings (key, value) VALUES ('resolver', ?)").run(JSON.stringify({ mode, servers }));
     note('Namensauflösung geändert', mode === 'custom' ? servers.join(', ') : mode);
+    // alte Ergebnisse galten für den vorigen DNS-Server: neu prüfen (im Hintergrund)
+    recheckForward(null).then(n => { if (n) onChange(); }).catch(err => logger.warn?.('DNS-Vorwärtsprüfung:', err.message));
     onChange();
     return getResolver();
   }

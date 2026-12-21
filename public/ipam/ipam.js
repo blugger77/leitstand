@@ -1245,6 +1245,7 @@ function createView(host, opts) {
     const ST = {
       plan: ['○', t('geplant – noch kein DNS-Server im Leitstand verbunden (Netzplan › DNS › Einrichtung)')],
       ok: ['✓', t('steht so im DNS')],
+      ttl: ['✓', t('steht im DNS, nur die TTL weicht ab – Netzplan › DNS › Abgleich')],
       pending: ['○', t('noch nicht übertragen – Netzplan › DNS › Abgleich')],
       error: ['!', t('wird nicht übertragen: Fehler – siehe Netzplan › DNS › Prüfung')],
       nozone: ['–', t('keine passende Zone – Netzplan › DNS › Zonen')],
@@ -1254,7 +1255,8 @@ function createView(host, opts) {
     let fwd = null;
     if (a.dns_fwd && a.dns_fqdn === r.fqdn) { try { fwd = JSON.parse(a.dns_fwd); } catch { /* egal */ } }
     const fwdBad = fwd && !fwd.includes(a.address);
-    const fwdText = !fwd ? '' : !fwd.length ? t('beim Prüfen nicht auflösbar ({0})', resolverText()) : fwdBad ? t('löst beim Prüfen auf {0} auf, nicht auf {1} ({2})', fwd.join(', '), a.address, resolverText()) : t('löst beim Prüfen richtig auf');
+    const when = a.dns_fwd_at || a.dns_at ? t(' (geprüft {0})', ago(a.dns_fwd_at || a.dns_at)) : '';
+    const fwdText = !fwd ? '' : !fwd.length ? t('beim Prüfen nicht auflösbar ({0})', resolverText()) + when : fwdBad ? t('löst beim Prüfen auf {0} auf, nicht auf {1} ({2})', fwd.join(', '), a.address, resolverText()) + when : t('löst beim Prüfen richtig auf') + when;
     // So entsteht der Name: Hostname (angepasst) + Domain (und woher sie kommt)
     const how = r.fqdn === dnsCleanHost(a.hostname) || a.hostname.trim().endsWith('.')
       ? t('Hostname „{0}“ ist schon ein vollständiger Name', a.hostname)
@@ -2375,7 +2377,13 @@ function createView(host, opts) {
   function setManualWidth(kind, col, w) {
     const all = readJson(MANUALW_KEY);
     const m = all[kind] || {};
-    if (w === null) delete m[col]; else m[col] = Math.round(w);
+    if (w === null) {
+      delete m[col];
+      // „automatisch“ heißt: nach dem jetzigen Inhalt – die bisher gemerkte (nur wachsende) Breite vergessen
+      const rem = stableWidths(kind);
+      if (col in rem) { delete rem[col]; stableWidths(kind, rem); }
+      delete seenWidths[kind]?.[col];
+    } else m[col] = Math.round(w);
     if (Object.keys(m).length) all[kind] = m; else delete all[kind];
     writeJson(MANUALW_KEY, all);
   }
@@ -5431,6 +5439,41 @@ function createView(host, opts) {
   };
   let dhcpBusy = () => false;
   let dnsBusy = () => false;
+  // Scrollstand über ein Neuzeichnen hinweg behalten. Ansichten, die ihren Inhalt nachladen (DNS, DHCP …),
+  // sind zuerst kürzer – daher so lange nachstellen, bis der Inhalt wieder hoch genug ist (höchstens 3 s).
+  const SCROLLERS = '.ipam-detail, .ipam-tree, .ipam-table-wrap, .dns-srv-body';
+  const scrollKey = el => {
+    const parts = [];
+    for (let n = el; n && n !== overlay; n = n.parentElement) parts.push(`${n.className}#${n.parentElement ? [...n.parentElement.children].indexOf(n) : 0}`);
+    return parts.join('<');
+  };
+  function scrollState() {
+    return [...overlay.querySelectorAll(SCROLLERS)].filter(el => el.scrollTop > 0).map(el => ({ key: scrollKey(el), top: el.scrollTop, left: el.scrollLeft }));
+  }
+  function restoreScroll(list) {
+    if (!list.length) return;
+    const until = Date.now() + 3000;
+    let userMoved = false;
+    const stop = () => { userMoved = true; };
+    overlay.addEventListener('wheel', stop, { once: true, passive: true });
+    overlay.addEventListener('touchstart', stop, { once: true, passive: true });
+    overlay.addEventListener('pointerdown', stop, { once: true });
+    overlay.addEventListener('keydown', stop, { once: true });
+    const step = () => {
+      if (userMoved) return;
+      const els = [...overlay.querySelectorAll(SCROLLERS)];
+      // bis zum Ende der Frist weiter nachstellen: nachgeladene Ansichten zeichnen sich erst später neu
+      for (const s of list) {
+        const el = els.find(x => scrollKey(x) === s.key);
+        if (!el) continue;
+        if (Math.abs(el.scrollTop - s.top) > 1) el.scrollTop = s.top;
+        if (s.left && Math.abs(el.scrollLeft - s.left) > 1) el.scrollLeft = s.left;
+      }
+      if (Date.now() < until) requestAnimationFrame(step);
+      else { overlay.removeEventListener('wheel', stop); overlay.removeEventListener('touchstart', stop); overlay.removeEventListener('pointerdown', stop); overlay.removeEventListener('keydown', stop); }
+    };
+    requestAnimationFrame(step);
+  }
   const poll = setInterval(async () => {
     if (!overlay.isConnected) return clearInterval(poll);
     if (document.hidden || refreshing || seenVersion === null) return;
@@ -5439,10 +5482,10 @@ function createView(host, opts) {
     if (v === seenVersion || busyNow()) return;
     refreshing = true;
     // Scrollstand behalten
-    const scrolls = [...overlay.querySelectorAll('.ipam-detail, .ipam-tree, .ipam-table-wrap')].map(el => el.scrollTop);
+    const scrolls = scrollState();
     try { await reload(); } finally { refreshing = false; }
     seenVersion = v > seenVersion ? v : seenVersion;
-    setTimeout(() => overlay.querySelectorAll('.ipam-detail, .ipam-tree, .ipam-table-wrap').forEach((el, i) => { if (scrolls[i]) el.scrollTop = scrolls[i]; }), 120);
+    restoreScroll(scrolls);
   }, 10000);
 
   reload().then(() => { if (query) search(query); tree.focus(); });

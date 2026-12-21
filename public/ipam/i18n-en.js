@@ -2654,5 +2654,7 @@ export default {
   '{0} h': '{0} h',
   '{0} min': '{0} min',
   'Anfragen je {0}': 'Queries per {0}',
-  'Uhrzeit': 'Time'
+  'Uhrzeit': 'Time',
+  'steht im DNS, nur die TTL weicht ab – Netzplan › DNS › Abgleich': 'in DNS, only the TTL differs – Network plan › DNS › Reconcile',
+  ' (geprüft {0})': ' (checked {0})'
 };

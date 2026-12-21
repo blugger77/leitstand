@@ -86,15 +86,27 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
       subset.forEach((r, i) => { saveResult(r.id, res[i], at); results.push(res[i]); });
     }
     // Vorwärts: löst der Name der Adresse (Hostname + Domain) auf genau diese IP auf?
-    if (what.dns) {
-      const nameOf = fqdnOf();
-      const servers = resolvers();
-      const named = rows.map(r => ({ r, name: nameOf(r) })).filter(x => x.name);
-      const fwd = await pool(named, async ({ r, name }) => ({ r, name, ips: await forward(name, r.family === 6, servers) }));
-      const upd = db.prepare('UPDATE addresses SET dns_fwd = ?, dns_fqdn = ? WHERE id = ?');
-      for (const { r, name, ips } of fwd) if (ips) upd.run(JSON.stringify(ips), name, r.id);
-    }
+    if (what.dns) await forwardRows(rows);
     return summary(results, 0);
+  }
+  async function forwardRows(rows) {
+    const nameOf = fqdnOf();
+    const servers = resolvers();
+    const named = rows.map(r => ({ r, name: nameOf(r) })).filter(x => x.name);
+    const fwd = await pool(named, async ({ r, name }) => ({ r, name, ips: await forward(name, r.family === 6, servers) }));
+    const upd = db.prepare('UPDATE addresses SET dns_fwd = ?, dns_fqdn = ?, dns_fwd_at = ? WHERE id = ?');
+    const at = new Date().toISOString();
+    for (const { r, name, ips } of fwd) if (ips) upd.run(JSON.stringify(ips), name, at, r.id);
+    return fwd.length;
+  }
+  // Nur die Vorwärtsprüfung neu (nach dem Übertragen oder wenn sich die Namensauflösung ändert).
+  // ids = bestimmte Adressen; null = alle, die schon ein Ergebnis haben (das alte stimmt dann nicht mehr)
+  async function recheckForward(ids = null) {
+    const rows = ids ? ids.map(id => db.prepare('SELECT * FROM addresses WHERE id = ?').get(Number(id))).filter(Boolean)
+      : db.prepare("SELECT * FROM addresses WHERE dns_fwd IS NOT NULL AND hostname != ''").all();
+    if (!ids) db.prepare('UPDATE addresses SET dns_fwd = NULL, dns_fqdn = NULL WHERE dns_fwd IS NOT NULL').run();
+    for (let i = 0; i < rows.length; i += 256) await forwardRows(rows.slice(i, i + 256));
+    return rows.length;
   }
 
   // Ganzes Netz abtasten (auch nicht eingetragene Adressen); gefundene optional eintragen
@@ -146,5 +158,5 @@ export function createChecks(db, store, journal, resolvers = () => [], fqdnOf = 
     };
   }
 
-  return { check, scan };
+  return { check, scan, recheckForward };
 }
