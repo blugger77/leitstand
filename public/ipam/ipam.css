@@ -1931,3 +1931,16 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-layer-head .probe-legend { margin: 0; }
 .probe-ph-toggle { float: right; }
 .q-why .q-list { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: middle; margin: 1px 4px 1px 0; }
+.dns-list-bar { display: flex; gap: 12px; align-items: center; margin: 0 0 6px; }
+.dns-list-cell input { width: 100%; max-width: 520px; display: block; margin: 0 0 3px; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 2px 6px; color: var(--text); font: inherit; }
+.dns-list-cell input:hover, .dns-list-cell input:focus { border-color: var(--line); background: rgba(0, 0, 0, 0.15); }
+.dns-list-cell .dns-list-desc { color: var(--muted); }
+.q-list-wrap { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; }
+.q-list-desc { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Tests nach OSI-Schicht */
+.ipam-table tbody tr.probe-osi-row:hover { background: none; }
+.probe-osi-row td { padding: 14px 10px 6px !important; border-bottom: 1px solid var(--line); background: rgba(255, 255, 255, 0.015); }
+.probe-osi-title { font-weight: 600; letter-spacing: 0.02em; }
+.probe-osi-count { float: right; display: inline-flex; gap: 10px; }
+.probe-l4-row td { opacity: 0.92; }
+.probe-test-tools .small-seg button { padding: 3px 10px; font-size: 12px; }

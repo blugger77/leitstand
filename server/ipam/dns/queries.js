@@ -81,7 +81,10 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     if (bad.length === res.length) fail(T('Nicht übernommen: {0}', raw(bad.map(b => `${b.name}: ${b.old ? T('Agent zu alt – bitte aktualisieren') : b.error}`).join('; '))));
     // was der Agent bereinigt hat (Namen klein, Netze normalisiert …) übernehmen
     const clean = res.find(r => r.ok)?.status?.config;
+    // Beschreibungen bleiben im Leitstand (der DNS-Agent braucht sie nicht)
+    const descOf = new Map(next.blocking.lists.map(l => [l.url, String(l.desc || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300)]));
     if (clean) next.blocking = { ...next.blocking, ...clean };
+    next.blocking.lists = next.blocking.lists.map(l => ({ ...l, desc: descOf.get(l.url) || '' }));
     setSetting('dns_filter', next);
     note('DNS-Filter geändert', `${next.blocking.enabled ? 'Filter an' : 'Filter aus'}, ${next.blocking.lists.filter(l => l.enabled !== false).length} Listen, Abfrage-Log ${next.query_log ? 'an' : 'aus'}`);
     onChange();
@@ -115,10 +118,16 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     note('DNS-Filter: Listen neu laden', res.map(r => `${r.name}: ${r.ok ? 'gestartet' : r.error}`).join(', '));
     return { servers: res };
   }
+  // Treffer mit Beschreibung der Liste (sofern eingetragen)
+  const withInfo = v => {
+    if (!v) return v;
+    const lists = config().blocking.lists || [];
+    return { ...v, lists: (v.by || []).map(n => { const l = lists.find(x => x.name === n || x.url === n); return { name: n, desc: l?.desc || '' }; }) };
+  };
   async function why(name) {
     const row = servers().find(r => r.role === 'primary') || servers()[0];
     if (!row) fail(T('Noch kein eigener DNS-Server verbunden'));
-    return agent(row, 'GET', `/api/blocking/check?name=${encodeURIComponent(String(name || ''))}`, undefined, { timeout: 60000 });
+    return withInfo(await agent(row, 'GET', `/api/blocking/check?name=${encodeURIComponent(String(name || ''))}`, undefined, { timeout: 60000 }));
   }
   // Grund für viele Namen auf einmal (Spalte „Grund“ im Abfrage-Log) – 10 Minuten zwischengespeichert;
   // ältere DNS-Agenten ohne Sammelabfrage: einzeln, höchstens 15 Namen je Aufruf
@@ -141,7 +150,7 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
       for (const [n, v] of Object.entries(got)) { whyCache.set(n, { at: now, v }); out[n] = v; }
       if (whyCache.size > 5000) for (const [k, v] of whyCache) if (now - v.at > 600000) whyCache.delete(k);
     }
-    return { names: out };
+    return { names: Object.fromEntries(Object.entries(out).map(([k, v]) => [k, withInfo(v)])) };
   }
   // Schnell: Name erlauben oder sperren (aus der Abfrageliste)
   async function quick(name, action) {

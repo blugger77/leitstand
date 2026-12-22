@@ -824,8 +824,9 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     if (okRes.some(r => r.kind === 'own' && r.rcode === 'NXDOMAIN') || (body.filter_check && okRes.length)) {
       try {
         const w = await queries.why(name);
-        if (w?.blocked) add('err', T('Im DNS-Filter gesperrt: {0}', (w.by || []).join(', ')));
-        else if ((w?.by || []).length) add('info', T('Filter: {0}', w.by.join(', ')));
+        const lst = (w?.lists || (w?.by || []).map(n => ({ name: n }))).map(l => (l.desc ? `${l.name} (${l.desc})` : l.name)).join(', ');
+        if (w?.blocked) add('err', T('Im DNS-Filter gesperrt: {0}', lst));
+        else if ((w?.by || []).length) add('info', T('Filter: {0}', lst));
         else add('info', T('Nicht im DNS-Filter gesperrt'));
       } catch { /* kein Filter / kein Server */ }
     }

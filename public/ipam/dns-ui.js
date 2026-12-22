@@ -1915,7 +1915,7 @@ export function createDnsUI(ctx) {
   }
   const whyBtn = name => h('button', { class: 'link-btn small', onclick: async e => {
     e.stopPropagation();
-    try { const w = await api('GET', `${API}/dns/filter/why?name=${encodeURIComponent(name)}`); toast(w.by.length ? t('{0}: {1}', name, w.by.join(', ')) : t('{0}: in keiner Liste mehr', name)); } catch (err) { toast(err.message, 'error'); }
+    try { const w = await api('GET', `${API}/dns/filter/why?name=${encodeURIComponent(name)}`); toast(w.by.length ? t('{0}: {1}', name, listText(w)) : t('{0}: in keiner Liste mehr', name)); } catch (err) { toast(err.message, 'error'); }
   } }, t('warum?'));
   const qNotes = cfg => {
     const c = cfg.config;
@@ -2120,6 +2120,12 @@ export function createDnsUI(ctx) {
   const fmtPick = (ms, timeOnly = false) => { const d = new Date(ms); const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }); return timeOnly ? hm : `${d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm}`; };
 
   // Letzte Abfragen: Tabelle mit Filtern, erlaubt grün / geblockt rot
+  // Liste mit Beschreibung (falls eingetragen) als Kennzeichen
+  const listChips = v => {
+    const ls = (v?.lists || (v?.by || []).map(n => ({ name: n }))).filter(l => !/^erlaubt/.test(l.name));
+    return ls.map(l => h('span', { class: 'q-list-wrap' }, h('span', { class: 'chip tiny q-list', title: l.desc ? `${l.name} – ${l.desc}` : l.name }, l.name === 'eigene Sperrliste' ? t('eigene Sperrliste') : l.name), l.desc ? h('span', { class: 'muted small q-list-desc' }, l.desc) : null));
+  };
+  const listText = v => (v?.lists || (v?.by || []).map(n => ({ name: n }))).map(l => `${l.name === 'eigene Sperrliste' ? t('eigene Sperrliste') : l.name}${l.desc ? ` (${l.desc})` : ''}`).join(', ');
   // Grund der Sperre je Name (welche Liste) – im Browser 10 Minuten gemerkt, der Server fragt den DNS-Agenten gesammelt
   const whyKnown = new Map();
   async function fillWhy(root, names) {
@@ -2134,7 +2140,7 @@ export function createDnsUI(ctx) {
     for (const cell of root.querySelectorAll('.q-why[data-n]')) {
       const v = whyKnown.get(cell.dataset.n)?.v;
       const by = (v?.by || []).filter(x => !/^erlaubt/.test(x));
-      put(cell, v ? by.length ? by.map(x => h('span', { class: 'chip tiny q-list', title: x }, x === 'eigene Sperrliste' ? t('eigene Sperrliste') : x)) : h('span', { class: 'muted small', title: t('Jetzt in keiner Liste mehr – z. B. inzwischen erlaubt oder Liste geändert') }, t('in keiner Liste mehr')) : h('span', { class: 'muted small' }, '–'));
+      put(cell, v ? by.length ? listChips(v) : h('span', { class: 'muted small', title: t('Jetzt in keiner Liste mehr – z. B. inzwischen erlaubt oder Liste geändert') }, t('in keiner Liste mehr')) : h('span', { class: 'muted small' }, '–'));
     }
   }
   function drawList(body, cfg, rows, reload) {
@@ -2191,7 +2197,7 @@ export function createDnsUI(ctx) {
     const v = whyKnown.get(n)?.v;
     if (!v) return h('span', { class: 'muted small' }, '…');
     const by = (v.by || []).filter(x => !/^erlaubt/.test(x));
-    return by.length ? by.map(x => h('span', { class: 'chip tiny q-list', title: x }, x === 'eigene Sperrliste' ? t('eigene Sperrliste') : x)) : h('span', { class: 'muted small' }, t('in keiner Liste mehr'));
+    return by.length ? listChips(v) : h('span', { class: 'muted small' }, t('in keiner Liste mehr'));
   };
 
   // ---------- Filter (Blocklisten wie Pi-hole) ----------
@@ -2397,8 +2403,17 @@ export function createDnsUI(ctx) {
     let lists = b.lists.map(x => ({ ...x }));
     const listBox = h('div', {});
     const stateOfList = url => f.servers.map(sv => ({ sv, info: sv.status?.state?.lists?.[url] })).filter(x => x.info);
-    const drawLists = () => put(listBox, lists.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
-      h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Liste')), h('th', { class: 'num' }, t('Namen')),
+    const allOn = () => lists.length && lists.every(l => l.enabled !== false);
+    const someOn = () => lists.some(l => l.enabled !== false);
+    const setAll = on => { for (const l of lists) l.enabled = on; drawLists(); };
+    const drawLists = () => put(listBox, lists.length ? h('div', {},
+      ro ? null : h('div', { class: 'dns-list-bar small' },
+        h('span', { class: 'muted' }, t('{0} von {1} aktiv', lists.filter(l => l.enabled !== false).length, lists.length)),
+        h('button', { class: 'link-btn small', onclick: () => setAll(true) }, t('alle aktivieren')),
+        h('button', { class: 'link-btn small', onclick: () => setAll(false) }, t('alle deaktivieren')),
+        h('span', { class: 'muted' }, t('– wirksam nach „Speichern“'))),
+      h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, ro ? null : (() => { const cb = h('input', { type: 'checkbox', title: t('alle an/aus'), checked: allOn(), onchange: e => setAll(e.target.checked) }); cb.indeterminate = !allOn() && someOn(); return cb; })()), h('th', {}, t('Liste')), h('th', { class: 'num' }, t('Namen')),
         h('th', { class: 'num', title: t('Namen, die keine andere Liste enthält – wenige heißt: die Liste bringt kaum etwas, kostet aber Speicher') }, t('nur in dieser')), h('th', {}, t('Geladen')), h('th', {}))),
       h('tbody', {}, lists.map((li, i) => {
         const st = stateOfList(li.url);
@@ -2406,13 +2421,16 @@ export function createDnsUI(ctx) {
         const err = st.find(x => x.info.error)?.info.error;
         return h('tr', { class: `row${li.enabled === false ? ' muted' : ''}` },
           h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: li.enabled !== false, disabled: ro, onchange: e => { li.enabled = e.target.checked; drawLists(); } })),
-          h('td', {}, h('div', {}, li.name || li.url), h('div', { class: 'muted small mono dns-data' }, li.url), err ? h('div', { class: 'kv-error small' }, err) : null),
+          h('td', { class: 'dns-list-cell' },
+            ro ? h('div', {}, li.name || li.url) : h('input', { class: 'dns-list-name', value: li.name || '', placeholder: t('Name der Liste'), oninput: e => { li.name = e.target.value; } }),
+            ro ? (li.desc ? h('div', { class: 'small' }, li.desc) : null) : h('input', { class: 'dns-list-desc small', value: li.desc || '', placeholder: t('Beschreibung (optional), z. B. Werbung und Tracker'), oninput: e => { li.desc = e.target.value; } }),
+            h('div', { class: 'muted small mono dns-data' }, li.url), err ? h('div', { class: 'kv-error small' }, err) : null),
           h('td', { class: 'num mono' }, info ? numText(info.count) : '–'),
           h('td', { class: `num mono${info && info.unique !== undefined && info.count > 1000 && info.unique / info.count < 0.05 ? ' warn-text' : ''}`, title: info && info.unique !== undefined && info.count ? t('{0} % der Namen gibt es nur in dieser Liste', Math.round((info.unique / info.count) * 100)) : '' },
             info && info.unique !== undefined ? numText(info.unique) : '–'),
           h('td', { class: 'small muted nowrap' }, info?.at ? ago(info.at) : t('noch nicht')),
           h('td', {}, ro ? null : h('button', { class: 'link-btn small danger-text', onclick: () => { lists.splice(i, 1); drawLists(); } }, t('entfernen'))));
-      })))) : h('div', { class: 'ipam-empty muted' }, t('Noch keine Liste – unten eine vorgeschlagene wählen oder eine Adresse eintragen.')));
+      }))))) : h('div', { class: 'ipam-empty muted' }, t('Noch keine Liste – unten eine vorgeschlagene wählen oder eine Adresse eintragen.')));
     drawLists();
     const preset = selectEl([['', t('Vorgeschlagene Liste wählen …')], ...f.presets.filter(p => !lists.some(l => l.url === p.url)).map(p => [p.url, p.name])], '');
     const url = input('', { placeholder: 'https://…/hosts.txt', class: 'mono' });
@@ -2421,7 +2439,7 @@ export function createDnsUI(ctx) {
       if (!u) return;
       if (!/^https?:\/\/\S+$/.test(u)) return toast(t('Adresse mit http(s):// angeben'), 'error');
       if (lists.some(l => l.url === u)) return toast(t('Die Liste ist schon drin'), 'error');
-      lists.push({ url: u, name: f.presets.find(p => p.url === u)?.name || '', enabled: true });
+      lists.push({ url: u, name: f.presets.find(p => p.url === u)?.name || '', desc: '', enabled: true });
       url.value = '';
       preset.value = '';
       drawLists();
@@ -2455,7 +2473,7 @@ export function createDnsUI(ctx) {
     const whyBtn = busyBtn(t('Prüfen'), async () => {
       const n = whyIn.value.trim();
       if (!n) return;
-      try { const w = await api('GET', `${API}/dns/filter/why?name=${encodeURIComponent(n)}`); put(whyOut, w.blocked ? h('span', { class: 'chip tiny warn' }, t('gesperrt durch: {0}', w.by.join(', '))) : h('span', { class: 'chip tiny ok' }, w.by.length ? w.by.join(', ') : t('nicht gesperrt'))); } catch (err) { put(whyOut, h('span', { class: 'kv-error' }, err.message)); }
+      try { const w = await api('GET', `${API}/dns/filter/why?name=${encodeURIComponent(n)}`); put(whyOut, w.blocked ? h('span', { class: 'chip tiny warn' }, t('gesperrt durch: {0}', listText(w))) : h('span', { class: 'chip tiny ok' }, w.by.length ? listText(w) : t('nicht gesperrt'))); } catch (err) { put(whyOut, h('span', { class: 'kv-error' }, err.message)); }
     });
     // Voraussetzungen
     const p = current();

@@ -66,6 +66,15 @@ export function createProbesUI(ctx) {
   let section = (() => { try { return localStorage.getItem(SECTION_KEY) || 'dash'; } catch { return 'dash'; } })();
   const openTests = new Set(); // in der Probe aufgeklappte Tests (mehrere gleichzeitig, z. B. zum Vergleichen)
   let testSort = { key: 'name', dir: 1 };
+  // Tests auf einer Probe nach OSI-Schicht gruppiert (gemerkt)
+  const OSI_KEY = 'leitstand.ipam.probes.osi';
+  let osiGroups = (() => { try { return localStorage.getItem(OSI_KEY) !== '0'; } catch { return true; } })();
+  const OSI = () => [
+    { key: 'l3', title: t('L3 – Netzwerk'), sub: t('Erreichbarkeit per IP, Laufzeit, Verlust, Weg'), kinds: ['ping', 'trace', 'p2p'] },
+    { key: 'l4', title: t('L4 – Transport'), sub: t('TCP-Verbindungsaufbau zu den Diensten (aus „Schichten mitmessen“)'), kinds: [] },
+    { key: 'l7n', title: t('L7 – Netzdienste'), sub: 'DNS, DHCP, NTP, LDAP, RADIUS, SMTP', kinds: ['dns', 'dhcp', 'ntp', 'ldap', 'radius', 'smtp'] },
+    { key: 'l7w', title: t('L7 – Web und API'), sub: t('Webseiten, Schnittstellen, Speedtest'), kinds: ['http', 'api', 'speed'] },
+    { key: 'dev', title: t('Geräte (SNMP)'), sub: t('Interfaces und Werte von Router, Firewall, Switch'), kinds: ['snmp'] }];
   let testQuery = '';
   let range = 24;
   let container = null;
@@ -431,9 +440,7 @@ export function createProbesUI(ctx) {
           class: `sortable${testSort.key === key ? ' on' : ''} ${cls}`, title: t('Sortieren'),
           onclick: () => { testSort = testSort.key === key ? { key, dir: -testSort.dir } : { key, dir: key === 'at' || key === 'value' ? -1 : 1 }; renderTable(); }
         }, label, testSort.key === key ? h('span', { class: 'sort-arrow' }, testSort.dir > 0 ? ' ▲' : ' ▼') : null);
-        put(holder, list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests' },
-          h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('target', t('Ziel')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num'))),
-          h('tbody', {}, list.flatMap(x => {
+        const rowsOf = items => items.flatMap(x => {
             const open = openTests.has(x.id);
             const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openTests.delete(x.id); else openTests.add(x.id); renderTable(); } },
               h('td', { class: 'pick' }, lvDot(x.level)),
@@ -445,9 +452,40 @@ export function createProbesUI(ctx) {
               h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
             if (!open) return [tr];
             return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 }, alertLine(x), boxMode[x.id] === 'kpi' ? kpiBox(pr, x) : seriesBox(pr, x, d.tests)))];
-          })))) : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zur Suche.')));
+          });
+        // L4: Verbindungsaufbau der Dienste mit „Schichten mitmessen“ – Klick öffnet den Test darunter
+        const l4Rows = () => list.filter(x => x.last?.data?.layers?.l4).map(x => {
+          const L = x.last.data.layers;
+          const l4 = L.l4;
+          const proto = l4.proto === 'udp' && !l4.tcp ? 'UDP' : 'TCP';
+          const port = l4.port || { dns: 53, ntp: 123, radius: 1812 }[x.kind] || '';
+          const lv = l4.ok ? 'ok' : 'bad';
+          return h('tr', { class: 'row probe-l4-row', title: t('Test öffnen'), onclick: () => { openTests.add(x.id); renderTable(); } },
+            h('td', { class: 'pick' }, lvDot(lv)),
+            h('td', {}, h('div', { class: 'probe-tname' }, icon('mdi-connection', '', 'sm'), h('span', {}, `${proto} ${port}`)), h('div', { class: 'muted small' }, t('aus „{0}“', x.name))),
+            h('td', { class: 'mono small' }, x.last.data.server || x.last.data.host || x.last.data.ip || ''),
+            h('td', { class: 'num mono' }, l4.ms !== undefined && l4.ms !== null ? msText(l4.ms) : '–'),
+            h('td', { class: `small${lv === 'bad' ? ' warn-text' : ' muted'}` }, l4.ok ? (l4.tcp && l4.tcp.ok === false ? t('UDP antwortet, TCP {0} zu', port) : proto === 'UDP' ? t('antwortet') : t('Port offen')) : t('Port {0} nimmt keine Verbindung an', port),
+              L.gw?.ok === false ? ` · ${t('Gateway antwortet nicht')}` : L.l3?.ok === false ? ` · ${t('kein Ping')}` : ''),
+            h('td', {}), h('td', { class: 'num muted small nowrap' }, ago(x.last.at)));
+        });
+        const groupHead = (g, items) => {
+          const bad = items.filter(x => x.level === 'bad').length;
+          const warn = items.filter(x => x.level === 'warn').length;
+          return h('tr', { class: 'probe-osi-row' }, h('td', { colspan: 7 }, h('span', { class: 'probe-osi-title' }, g.title), h('span', { class: 'muted small' }, ` · ${g.sub}`),
+            h('span', { class: 'probe-osi-count small' }, bad ? h('span', { class: 'warn-text' }, t('{0} Fehler', bad)) : null, warn ? h('span', { class: 'muted' }, t('{0} Warnungen', warn)) : null, h('span', { class: 'muted' }, String(items.length)))));
+        };
+        const body = osiGroups ? OSI().flatMap(g => {
+          if (g.key === 'l4') { const r = l4Rows(); return r.length ? [groupHead(g, list.filter(x => x.last?.data?.layers?.l4).map(x => ({ level: x.last.data.layers.l4.ok ? 'ok' : 'bad' }))), ...r] : []; }
+          const items = list.filter(x => g.kinds.includes(x.kind));
+          return items.length ? [groupHead(g, items), ...rowsOf(items)] : [];
+        }) : rowsOf(list);
+        put(holder, list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests' },
+          h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('target', t('Ziel')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num'))),
+          h('tbody', {}, body))) : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zur Suche.')));
         put(tools, search, h('span', { class: 'tb-space' }),
           h('span', { class: 'muted small' }, testQuery ? t('{0} von {1} Tests', list.length, d.tests.length) : t('{0} Tests', d.tests.length)),
+          h('div', { class: 'seg small-seg' }, [[true, t('nach Schicht')], [false, t('eine Liste')]].map(([v, l]) => h('button', { class: osiGroups === v ? 'on' : '', onclick: () => { osiGroups = v; try { localStorage.setItem(OSI_KEY, v ? '1' : '0'); } catch { /* egal */ } renderTable(); } }, l))),
           h('button', { class: 'btn small-btn', onclick: () => { for (const x of list) openTests.add(x.id); renderTable(); } }, t('Alle aufklappen')),
           h('button', { class: 'btn small-btn', disabled: !openTests.size, onclick: () => { openTests.clear(); cursor.t = null; cursor.pinned = false; renderTable(); } }, t('Alle zuklappen')));
       };
