@@ -1543,7 +1543,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const since = new Date(Date.now() - h * 3600000);
     let bucketMs;
     let points;
-    if (h <= 48) {
+    // „Nur Stundenwerte“: Einzelwerte gibt es nur 2 Stunden – der Verlauf kommt dann immer aus den Stundenwerten
+    if (h <= 48 && t.store !== 'hourly') {
       bucketMs = h <= 6 ? 60000 : h <= 24 ? 5 * 60000 : 15 * 60000;
       const withPh = PHASE_KINDS.has(t.kind);
       const rows = db.prepare(`SELECT at, ok, value, a1, a2, g_ms, l3_ms, l4_ms, g_ok, l3_ok, l4_ok${withPh ? ', data' : ''} FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? ORDER BY at`).all(p.id, t.id, since.toISOString());
