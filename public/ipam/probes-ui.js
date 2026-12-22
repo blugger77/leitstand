@@ -1489,11 +1489,11 @@ export function createProbesUI(ctx) {
         // je Messung ein Balken (nebeneinander, gespiegelt: oben/unten), so breit wie der Abstand der Messungen
         const full = Math.max(2, xs(t0 + slot) - xs(t0) - 1);
         const bw = barWidth(mirror || !down ? full : full / 2, t1 - t0, 0.55);
-        // Verlauf: zur Spitze heller (oben bzw. beim gespiegelten Teil nach unten)
+        // Verlauf von unten nach oben: an der Achse blass, zur Spitze kräftig (beim gespiegelten Teil nach unten)
         const gid = `iog${Math.random().toString(36).slice(2, 8)}`;
         kids.push(S('defs', {}, ...[up, down].filter(Boolean).flatMap(l => [false, true].map(rev => S('linearGradient', { id: `${gid}-${l.cls}${rev ? '-r' : ''}`, x1: 0, y1: rev ? 1 : 0, x2: 0, y2: rev ? 0 : 1 },
-          S('stop', { offset: '0%', class: `io-stop-hi ${l.cls}` }), S('stop', { offset: '100%', class: `io-stop-lo ${l.cls}` }))))));
-        const rx = Math.min(3, bw / 3);
+          S('stop', { offset: '0%', class: `io-stop-top ${l.cls}` }), S('stop', { offset: '100%', class: `io-stop-base ${l.cls}` }))))));
+        const rx = 0; // eckig
         const bar = (l, x0, yTop, hgt, rev) => S('rect', { x: x0, width: bw, y: yTop, height: hgt, rx, class: `probe-io-bar ${l.cls}`, fill: `url(#${gid}-${l.cls}${rev ? '-r' : ''})` });
         for (const q of s.points) {
           const cx = xs(barTime(q, slot, s.bucketMs));
