@@ -95,7 +95,29 @@ export function createProbesUI(ctx) {
     { key: 'l4', title: t('L4 – Transport'), sub: t('Port-Checks (TCP, UDP)'), kinds: ['tcp'] },
     { key: 'l3', title: t('L3 – Netzwerk'), sub: t('Erreichbarkeit per IP, Laufzeit, Verlust, Weg'), kinds: ['ping', 'trace', 'p2p'] }];
   let testQuery = '';
-  let range = 24;
+  let range = 24; // Stunden – oder ein fester Zeitraum { key, from, to } (heute, ein Tag, eine Woche)
+  // Abfrage-Teil für den Zeitraum
+  const rq = () => (typeof range === 'number' ? `hours=${range}` : `from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`);
+  // Anfang und Ende auf der Zeitachse: fester Zeitraum bis zu seinem Ende (heute: bis Mitternacht), sonst bis jetzt
+  const spanOf = s => {
+    const t1 = s.to_req ? Date.parse(s.to_req) : s.to ? Date.parse(s.to) : Date.now();
+    return [s.from ? Date.parse(s.from) : t1 - s.hours * 3600000, t1];
+  };
+  // feste Zeiträume in Ortszeit: heute, gestern, die Tage davor (bis 9 Tage zurück), diese und letzte Woche (ab Montag)
+  function fixedRanges() {
+    const day = new Date(); day.setHours(0, 0, 0, 0);
+    const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+    const iso = d => d.toISOString();
+    const wd = d => d.toLocaleDateString(locale(), { weekday: 'long', day: '2-digit', month: '2-digit' });
+    const out = [{ key: 'today', label: t('Heute'), from: iso(day), to: iso(add(day, 1)) }, { key: 'd1', label: `${t('Gestern')} · ${wd(add(day, -1))}`, from: iso(add(day, -1)), to: iso(day) }];
+    for (let n = 2; n <= 9; n++) out.push({ key: `d${n}`, label: wd(add(day, -n)), from: iso(add(day, -n)), to: iso(add(day, -n + 1)) });
+    const mon = add(day, -((day.getDay() + 6) % 7));
+    out.push({ key: 'w0', label: t('Diese Woche (ab {0})', mon.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })), from: iso(mon), to: iso(add(mon, 7)) },
+      { key: 'w1', label: t('Letzte Woche ({0}–{1})', add(mon, -7).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }), add(mon, -1).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })), from: iso(add(mon, -7)), to: iso(mon) });
+    return out;
+  }
+  // gewählter fester Zeitraum nach Tageswechsel neu berechnen (heute bleibt heute)
+  const refreshRange = () => { if (typeof range === 'object') { const r = fixedRanges().find(x => x.key === range.key); if (r) range = r; } };
   let container = null;
   let timer = null;
   const setSection = s => { section = s; openTests.clear(); testQuery = ''; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
@@ -549,13 +571,26 @@ export function createProbesUI(ctx) {
   // Kopf eines Verlaufs: Verlauf/Kennzahlen, Zeitraum, Prognose ein/aus
   let forecastOn = (() => { try { return localStorage.getItem(FORECAST_KEY) === '1'; } catch { return false; } })();
   const boxMode = {}; // Test → 'series' | 'kpi'
+  // Auswahl „Tag/Woche …“: ein fester Tag (bis 9 Tage zurück) oder eine ganze Woche
+  const rangeLabel = () => (typeof range === 'object' ? range.label : range < 24 ? `${range} h` : range === 24 ? '24 h' : t('{0} Tage', Math.round(range / 24)));
+  function daySel() {
+    refreshRange();
+    const opts = fixedRanges();
+    const sel = h('select', { class: `probe-day-sel${typeof range === 'object' ? ' on' : ''}`, title: t('einen bestimmten Tag oder eine ganze Woche ansehen'), onclick: e => e.stopPropagation(),
+      onchange: e => { const r = opts.find(o => o.key === e.target.value); if (r) { range = r; paint(); } } },
+      h('option', { value: '', disabled: true, selected: typeof range !== 'object' }, t('Tag / Woche …')),
+      h('optgroup', { label: t('Tag') }, opts.filter(o => o.key === 'today' || o.key.startsWith('d')).map(o => h('option', { value: o.key, selected: typeof range === 'object' && range.key === o.key }, o.label))),
+      h('optgroup', { label: t('Woche') }, opts.filter(o => o.key.startsWith('w')).map(o => h('option', { value: o.key, selected: typeof range === 'object' && range.key === o.key }, o.label))));
+    return sel;
+  }
   function rangeSeg(x = null) {
     const stop = e => e.stopPropagation();
     const mode = x ? boxMode[x.id] || 'series' : 'series';
     return h('div', { class: 'probe-range', onclick: stop },
       x ? h('div', { class: 'seg' }, [['series', t('Verlauf')], ['kpi', t('Kennzahlen')]].map(([v, l]) => h('button', { class: mode === v ? 'on' : '', onclick: () => { boxMode[x.id] = v; paint(); } }, l))) : null,
       mode === 'series' ? h('div', { class: 'seg' }, [[6, '6 h'], [24, '24 h'], [168, t('7 Tage')], [720, t('30 Tage')]].map(([v, l]) => h('button', { class: range === v ? 'on' : '', onclick: () => { range = v; paint(); } }, l))) : null,
-      mode === 'series' ? h('button', { class: `chip probe-fc-toggle${forecastOn ? ' on' : ''}`, title: t('Trendlinie aus den Werten im Zeitraum, in die Zukunft verlängert'), onclick: () => { forecastOn = !forecastOn; try { localStorage.setItem(FORECAST_KEY, forecastOn ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Prognose')) : null);
+      mode === 'series' ? daySel() : null,
+      mode === 'series' && typeof range === 'number' ? h('button', { class: `chip probe-fc-toggle${forecastOn ? ' on' : ''}`, title: t('Trendlinie aus den Werten im Zeitraum, in die Zukunft verlängert'), onclick: () => { forecastOn = !forecastOn; try { localStorage.setItem(FORECAST_KEY, forecastOn ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Prognose')) : null);
   }
   // Baseline als Band (Normalwert bis 95 %) und gestrichelte Linie (Normalwert) hinter den Werten
   function baselineShapes(s, xs, y, t0, t1) {
@@ -618,11 +653,11 @@ export function createProbesUI(ctx) {
       cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit'), cmpSel) : null, blBtn, rangeSeg(x)),
       hintEl, h('div', { class: 'muted small' }, t('Lade …')));
     const cmpOk = compare && snmpTests.some(y => y.id === compare.testId);
-    const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?hours=${range}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
+    const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?${rq()}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
     // ohne Vergleich gleich zeichnen (aus dem Zwischenspeicher ohne „Lade …“ dazwischen)
     // (der Kasten hängt beim Zeichnen aus dem Zwischenspeicher noch nicht auf der Seite – darum hier nicht prüfen)
     const withOv = f => (cmpOk ? overlayP.then(ov => { if (box.isConnected) f(ov); }) : f(null));
-    loadInto(box, `${API}/probes/${p.id}/series/${x.id}?hours=${range}`, s => withOv(ov => {
+    loadInto(box, `${API}/probes/${p.id}/series/${x.id}?${rq()}`, s => withOv(ov => {
       const overlay = ov ? { points: ov.points, bucketMs: ov.bucketMs, mode: compare.mode || 'util', label: compare.mode === 'bps' ? t('Durchsatz {0}', ifName(ov.iface)) : t('Auslastung {0}', ifName(ov.iface)) } : null;
       const n = s.points.reduce((a, q) => a + q.n, 0);
       const okRate = s.points.length ? s.points.reduce((a, q) => a + (q.ok ?? 0) * q.n, 0) / Math.max(1, n) * 100 : null;
@@ -637,7 +672,7 @@ export function createProbesUI(ctx) {
           kpi(t('Latenz ohne Last'), msText(avgOf('a2')), t('Durchschnitt im Zeitraum')),
           kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', n), null, okRate !== null && okRate < 99 ? ' warn' : '')),
         (() => { const o = thOpts(x); return ioChart(s, { up: { key: 'avg', cls: 'io-in', label: t('Download'), note: q => (q.a2 !== null && q.a2 !== undefined ? t('Latenz {0}', msText(q.a2)) : '') }, down: { key: 'a1', cls: 'io-out', label: t('Upload') },
-          fmt: v => bpsText(v * 1e6), bars: true, intervalMs: (x.interval || 0) * 1000, upTh: { warn: o.warnLine ? o.warn : undefined, crit: o.critLine ? o.crit : undefined }, title: t('Download und Upload') }); })());
+          fmt: v => bpsText(v * 1e6), bars: true, mirrorKey: 'speed', intervalMs: (x.interval || 0) * 1000, upTh: { warn: o.warnLine ? o.warn : undefined, crit: o.critLine ? o.crit : undefined }, title: t('Download und Upload') }); })());
       } else {
         const unit = x.kind === 'tcp' ? t('TCP-Verbindungsaufbau') : x.kind === 'trace' ? t('Antwortzeit letzter Hop') : x.kind === 'http' || x.kind === 'ldap' || x.kind === 'smtp' ? t('Gesamtzeit') : x.kind === 'dhcp' ? t('bis zum Angebot') : x.kind === 'ssh' ? (x.params?.command ? t('Anmeldung und Befehl') : t('bis zur Eingabeaufforderung')) : ['dns', 'ntp', 'radius'].includes(x.kind) ? t('Antwortzeit') : t('Laufzeit (RTT)');
         if (x.kind === 'ntp') for (const q of s.points) q.off = q.a1 === null || q.a1 === undefined ? null : Math.abs(q.a1);
@@ -876,7 +911,7 @@ export function createProbesUI(ctx) {
         h('td', { class: `num mono${v.error && !v.first ? ' warn-text' : ''}` }, v.error ? (v.first ? t('erste Abfrage') : v.error) : v.text !== undefined ? v.text : v.first ? t('erste Abfrage') : valText(v.value, v.unit)),
         h('td', { class: 'small muted' }, thText(cfg[i])))))));
     if (sel >= 0 && holder) {
-      loadInto(holder, `${API}/probes/${p.id}/series/${x.id}?hours=${range}&value=${sel}`, s => {
+      loadInto(holder, `${API}/probes/${p.id}/series/${x.id}?${rq()}&value=${sel}`, s => {
         const unit = s.value?.unit || '';
         const isText = s.value?.kind === 'text';
         holder.style.minHeight = '';
@@ -925,8 +960,11 @@ export function createProbesUI(ctx) {
     let chartHolder = null;
     const redraw = () => swapBox(box, snmpBox(p, x, chartHolder?.offsetHeight || 0));
     const showValue = snmpShow[x.id] === 'value' && (d.values || []).length > 0;
+    const volCells = {};
+    const volIn = kpi(t('Volumen eingehend'), '…', '');
+    const volOut = kpi(t('Volumen ausgehend'), '…', '');
     const table = h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-ifs' },
-      h('thead', {}, h('tr', {}, h('th', {}, t('Interface')), h('th', {}, t('Status')), h('th', { class: 'num' }, t('Geschwindigkeit')), h('th', { class: 'num' }, t('Eingehend')), h('th', { class: 'num' }, t('Ausgehend')), h('th', {}, t('Auslastung')), h('th', { class: 'num' }, t('Fehler/Verworfen')))),
+      h('thead', {}, h('tr', {}, h('th', {}, t('Interface')), h('th', {}, t('Status')), h('th', { class: 'num' }, t('Geschwindigkeit')), h('th', { class: 'num' }, t('Eingehend')), h('th', { class: 'num' }, t('Ausgehend')), h('th', {}, t('Auslastung')), h('th', { class: 'num', title: t('Datenmenge im gewählten Zeitraum ({0})', rangeLabel()) }, t('Volumen ein')), h('th', { class: 'num', title: t('Datenmenge im gewählten Zeitraum ({0})', rangeLabel()) }, t('Volumen aus')), h('th', { class: 'num' }, t('Fehler/Verworfen')))),
       h('tbody', {}, ifs.map(i => {
         const errs = ['in_err', 'out_err', 'in_disc', 'out_disc'].reduce((a, k) => a + (i[k] || 0), 0);
         return h('tr', { class: `row${String(i.idx) === sel && !showValue ? ' picked' : ''}`, onclick: e => { e.stopPropagation(); snmpIface[x.id] = i.idx; snmpShow[x.id] = 'iface'; redraw(); } },
@@ -936,6 +974,7 @@ export function createProbesUI(ctx) {
           h('td', { class: 'num mono' }, bpsText(i.in_bps)),
           h('td', { class: 'num mono' }, bpsText(i.out_bps)),
           h('td', {}, i.util !== null && i.util !== undefined ? h('div', { class: 'probe-util-cell' }, h('div', { class: 'dns-types-bar probe-utilbar' }, h('span', { class: i.util >= 80 ? 'lv-warn' : 'lv-ok', style: { width: `${Math.min(100, i.util)}%` } })), h('span', { class: 'mono small' }, pctText(i.util))) : h('span', { class: 'muted small' }, i.speed ? '–' : t('Geschwindigkeit unbekannt'))),
+          volCells[i.idx] = [h('td', { class: 'num mono small muted' }, '…'), h('td', { class: 'num mono small muted' }, '…')],
           h('td', { class: `num mono small${errs ? ' warn-text' : ' muted'}` }, i.in_err === undefined ? '–' : String(errs)));
       }))));
     chartHolder = h('div', { style: keepH ? { minHeight: `${keepH}px` } : {} }, h('div', { class: 'muted small' }, t('Lade …')));
@@ -943,17 +982,33 @@ export function createProbesUI(ctx) {
       h('div', { class: 'dhcp-kpis probe-series-kpis' },
         kpi(t('Gerät'), d.sysname || d.host || '–', [d.host, d.uptime ? t('läuft seit {0}', durText(d.uptime)) : ''].filter(Boolean).join(' · ')),
         kpi(t('Interfaces'), String(ifs.length), d.down ? t('{0} nicht verbunden', d.down) : t('alle verbunden'), null, d.down ? ' warn' : ''),
-        kpi(t('Summe eingehend'), bpsText(d.in_bps), t('über alle gezeigten Interfaces')),
-        kpi(t('Summe ausgehend'), bpsText(d.out_bps), t('über alle gezeigten Interfaces'))),
+        volIn, volOut),
       d.sysdescr ? h('div', { class: 'muted small' }, d.sysdescr) : null,
       (d.values || []).length ? valuesTable(p, x, showValue ? chartHolder : null, redraw) : null,
       table, chartHolder);
-    if (!showValue) loadInto(chartHolder, `${API}/probes/${p.id}/series/${x.id}?hours=${range}&iface=${encodeURIComponent(sel)}`, s => {
+    // Datenvolumen je Interface im Zeitraum (Tabelle) und für das gewählte Interface (Kacheln)
+    loadInto(table, `${API}/probes/${p.id}/ifvolume/${x.id}?${rq()}`, v => {
+      for (const [idx, [ci, co]] of Object.entries(volCells)) {
+        const o = v.ifaces?.[idx];
+        ci.textContent = o ? bytesText(o.in) : '–'; co.textContent = o ? bytesText(o.out) : '–';
+        ci.classList.toggle('muted', !o); co.classList.toggle('muted', !o);
+      }
+      const o = v.ifaces?.[sel];
+      const part = o && v.span_s ? Math.min(100, (o.covered_s / v.span_s) * 100) : null;
+      const sub = [ifName(cur), rangeLabel(), part !== null && part < 95 ? t('erfasst {0} des Zeitraums', pctText(part)) : '', v.limited ? t('nur aus den aufbewahrten Einzelwerten') : ''].filter(Boolean).join(' · ');
+      volIn.replaceWith(kpi(t('Volumen eingehend'), o ? bytesText(o.in) : '–', sub));
+      volOut.replaceWith(kpi(t('Volumen ausgehend'), o ? bytesText(o.out) : '–', sub));
+    }, () => { for (const [ci, co] of Object.values(volCells)) { ci.textContent = '–'; co.textContent = '–'; } });
+    if (!showValue) loadInto(chartHolder, `${API}/probes/${p.id}/series/${x.id}?${rq()}&iface=${encodeURIComponent(sel)}`, s => {
       chartHolder.style.minHeight = '';
       put(chartHolder,
         ioChart(s, { up: { key: 'in', cls: 'io-in', label: t('Eingehend') }, down: { key: 'out', cls: 'io-out', label: t('Ausgehend') }, fmt: bpsText, fails: false, title: t('{0} – Durchsatz', ifName(cur)),
           upTh: ioTh(x, (s.iface?.bw?.in || s.iface?.speed || 0) * 1e6, !!s.iface?.bw), downTh: ioTh(x, (s.iface?.bw?.out || s.iface?.speed || 0) * 1e6, !!s.iface?.bw), onToggle: redraw }),
         s.points.some(q => q.util !== null) ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: q.util })) }, 'a1', t('Auslastung (höherer Wert von ein/aus)'), v => pctText(v)) : null,
+        // Fehler und verworfene Pakete je Abschnitt (ein + aus), klein darunter
+        s.points.some(q => q.err !== null && q.err !== undefined) ? (s.points.some(q => q.err || q.disc)
+          ? ioChart(s, { up: { key: 'err', cls: 'io-err', label: t('Fehler') }, down: { key: 'disc', cls: 'io-disc', label: t('Verworfen') }, fmt: v => String(Math.round(v)), bars: true, mirrorable: false, fails: false, small: true, stats: false, title: t('Fehler und verworfene Pakete') })
+          : h('div', { class: 'muted small' }, t('Keine Fehler und keine verworfenen Pakete im Zeitraum.'))) : null,
         s.limited ? h('div', { class: 'muted small' }, t('Je Interface gibt es Werte nur für die Aufbewahrung der Einzelwerte ({0} Tage).', Math.round(s.hours / 24))) : null);
     }, err => { chartHolder.style.minHeight = ''; put(chartHolder, h('div', { class: 'kv-error' }, err.message)); });
     return box;
@@ -1061,11 +1116,11 @@ export function createProbesUI(ctx) {
     const H = 170;
     const pad = { l: 64, r: overlay ? (overlay.mode === 'bps' ? 58 : 46) : 14, t: 10, b: 26 };
     const now = Date.now();
-    const t0 = now - s.hours * 3600000;
-    // Prognose: Trend der ersten Linie, 30 % des Zeitraums in die Zukunft
+    const [t0, tEnd] = spanOf(s);
+    // Prognose: Trend der ersten Linie, 30 % des Zeitraums in die Zukunft – nur, wenn der Zeitraum bis jetzt reicht
     const fkey = lines[0]?.key;
-    const reg = forecast && forecastOn ? regression(s.points.filter(q => q[fkey] !== null && q[fkey] !== undefined).map(q => ({ x: (Date.parse(q.t) + s.bucketMs / 2 - now) / 3600000, y: q[fkey] }))) : null;
-    const t1 = reg ? now + (now - t0) * 0.3 : now;
+    const reg = forecast && forecastOn && !s.fixed ? regression(s.points.filter(q => q[fkey] !== null && q[fkey] !== undefined).map(q => ({ x: (Date.parse(q.t) + s.bucketMs / 2 - now) / 3600000, y: q[fkey] }))) : null;
+    const t1 = reg ? now + (now - t0) * 0.3 : tEnd;
     const eta = reg ? { warn: etaOf(reg, 0, warn, below, 24 * 365), crit: etaOf(reg, 0, crit, below, 24 * 365) } : null;
     const etaText = v => (v === 'now' ? t('schon erreicht') : v === null ? null : t('in etwa {0}', durText(v * 3600)));
     const fcNote = reg ? h('div', { class: 'muted small probe-fc-note' }, [t('Trend {0} je Tag', `${reg.slope >= 0 ? '+' : ''}${fmt(reg.slope * 24)}`), eta.warn !== null && warn !== undefined ? t('Warnung {0}', etaText(eta.warn)) : '', eta.crit !== null && crit !== undefined ? t('Fehler {0}', etaText(eta.crit)) : '',
@@ -1193,10 +1248,11 @@ export function createProbesUI(ctx) {
   // Ein/Aus-Diagramm (Interface-Durchsatz, Speedtest): als Linien oder Balken, wahlweise gespiegelt –
   // „oben“ (eingehend/Download) über der Achse, „unten“ (ausgehend/Upload) darunter, die Fläche zur Achse leicht gefüllt.
   // Balken sind so breit wie der Abstand der Messungen (mindestens ein Abschnitt). Grenzwerte je Richtung als gestrichelte Linien.
-  let ioMirror = (() => { try { return localStorage.getItem(IO_KEY) === '1'; } catch { return false; } })();
+  // „getrennt oben/unten“ je Art merken: Interfaces standardmäßig zusammen, Speedtest standardmäßig getrennt
+  const ioMirrorOf = key => { try { const v = localStorage.getItem(`${IO_KEY}.${key}`); return v === null ? key === 'speed' : v === '1'; } catch { return key === 'speed'; } };
   function ioChart(s, opts) {
-    const { up, down = null, fmt, bars = false, intervalMs = 0, upTh = {}, downTh = {}, title = null, fails = true, mirrorable = true, onToggle = null } = opts;
-    const mirror = mirrorable && !!down && ioMirror;
+    const { up, down = null, fmt, bars = false, intervalMs = 0, upTh = {}, downTh = {}, title = null, fails = true, mirrorable = true, onToggle = null, small = false, stats: showStats = true, mirrorKey = 'iface' } = opts;
+    const mirror = mirrorable && !!down && ioMirrorOf(mirrorKey);
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const anyFail = fails && s.points.some(q => q.ok !== null && q.ok !== undefined && q.ok < 1);
@@ -1204,7 +1260,7 @@ export function createProbesUI(ctx) {
       [up, down].filter(Boolean).map(l => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label)),
       anyFail ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw fail' }), t('fehlgeschlagen')) : null);
     const toggle = mirrorable && down ? h('button', { class: `chip tiny${mirror ? ' on' : ''}`, title: t('Eingehend/Download über der Achse, ausgehend/Upload darunter'), onclick: e => {
-      e.stopPropagation(); ioMirror = !ioMirror; try { localStorage.setItem(IO_KEY, ioMirror ? '1' : ''); } catch { /* egal */ }
+      e.stopPropagation(); try { localStorage.setItem(`${IO_KEY}.${mirrorKey}`, mirror ? '0' : '1'); } catch { /* egal */ }
       if (onToggle) onToggle(); else wrap.replaceWith(ioChart(s, opts));
     } }, t('getrennt oben/unten')) : null;
     // je Richtung: aktuell (letzter Wert), Durchschnitt, Maximum – wie man es von Cacti/MRTG kennt
@@ -1212,18 +1268,17 @@ export function createProbesUI(ctx) {
       const v = s.points.map(q => q[l.key]).filter(z => z !== null && z !== undefined);
       return v.length ? { cur: v[v.length - 1], avg: v.reduce((a, b) => a + b, 0) / v.length, max: Math.max(...v) } : null;
     };
-    const stats = [up, down].filter(Boolean).map(l => [l, statsOf(l)]).filter(([, st]) => st);
+    const stats = showStats ? [up, down].filter(Boolean).map(l => [l, statsOf(l)]).filter(([, st]) => st) : [];
     const statTable = stats.length ? h('div', { class: 'probe-io-stats small' }, stats.map(([l, st]) => h('div', { class: 'probe-io-stat' },
       h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label),
       h('span', { class: 'muted' }, t('aktuell')), h('span', { class: 'mono' }, fmt(st.cur)),
       h('span', { class: 'muted' }, t('Ø')), h('span', { class: 'mono' }, fmt(st.avg)),
       h('span', { class: 'muted' }, t('max.')), h('span', { class: 'mono' }, fmt(st.max))))) : null;
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, title ? h('span', { class: 'section-title dash-chart-title' }, title) : null, legend, h('span', { class: 'tb-space' }), toggle), box, tip, statTable);
-    const H = mirror ? 230 : 170;
-    if (mirror) box.style.height = `${H}px`;
+    const H = mirror ? 230 : small ? 110 : 170;
+    if (mirror || small) box.style.height = `${H}px`;
     const pad = { l: 64, r: 14, t: 10, b: 26 };
-    const t1 = Date.now();
-    const t0 = t1 - s.hours * 3600000;
+    const [t0, t1] = spanOf(s);
     // Breite je Messung: Abstand laut Test, aber nie breiter als der tatsächliche Abstand der Werte (ältere Messungen dichter)
     const gaps = s.points.slice(1).map((q, i) => Date.parse(q.t) - Date.parse(s.points[i].t)).filter(d => d > 0).sort((a, b) => a - b);
     const typical = gaps.length ? gaps[Math.floor(gaps.length / 2)] : Infinity;
@@ -1255,7 +1310,6 @@ export function createProbesUI(ctx) {
       { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       if (mirror) {
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: zero, y2: zero, class: 'probe-io-axis' }));
-        kids.push(S('text', { x: W - pad.r - 4, y: pad.t + 12, class: 'lbl', 'text-anchor': 'end' }, `▲ ${up.label}`), S('text', { x: W - pad.r - 4, y: pad.t + ih - 4, class: 'lbl', 'text-anchor': 'end' }, `▼ ${down.label}`));
       }
       // Ausfälle als Fläche über die ganze Höhe, aufeinanderfolgende zusammengefasst
       if (fails) {
@@ -1275,18 +1329,24 @@ export function createProbesUI(ctx) {
       if (bars) {
         // je Messung ein Balken (nebeneinander, gespiegelt: oben/unten), so breit wie der Abstand der Messungen
         const full = Math.max(2, xs(t0 + slot) - xs(t0) - 1);
-        const bw = Math.max(2, Math.min(48, (mirror || !down ? full : full / 2) * 0.8));
+        const bw = Math.max(2, Math.min(18, (mirror || !down ? full : full / 2) * 0.55));
+        // Verlauf: zur Spitze heller (oben bzw. beim gespiegelten Teil nach unten)
+        const gid = `iog${Math.random().toString(36).slice(2, 8)}`;
+        kids.push(S('defs', {}, ...[up, down].filter(Boolean).flatMap(l => [false, true].map(rev => S('linearGradient', { id: `${gid}-${l.cls}${rev ? '-r' : ''}`, x1: 0, y1: rev ? 1 : 0, x2: 0, y2: rev ? 0 : 1 },
+          S('stop', { offset: '0%', class: `io-stop-hi ${l.cls}` }), S('stop', { offset: '100%', class: `io-stop-lo ${l.cls}` }))))));
+        const rx = Math.min(3, bw / 3);
+        const bar = (l, x0, yTop, hgt, rev) => S('rect', { x: x0, width: bw, y: yTop, height: hgt, rx, class: `probe-io-bar ${l.cls}`, fill: `url(#${gid}-${l.cls}${rev ? '-r' : ''})` });
         for (const q of s.points) {
           const tt = Date.parse(q.t);
           const cx = xs(tt + Math.min(slot, s.bucketMs) / 2);
           const vu = val(q, up);
           const vd = val(q, down);
           if (mirror || !down) {
-            if (vu !== null) kids.push(S('rect', { x: cx - bw / 2, width: bw, y: yU(vu), height: Math.max(1, zero - yU(vu)), class: `probe-io-bar ${up.cls}` }));
-            if (vd !== null && down) kids.push(S('rect', { x: cx - bw / 2, width: bw, y: zero, height: Math.max(1, yD(vd) - zero), class: `probe-io-bar ${down.cls}` }));
+            if (vu !== null) kids.push(bar(up, cx - bw / 2, yU(vu), Math.max(1, zero - yU(vu)), false));
+            if (vd !== null && down) kids.push(bar(down, cx - bw / 2, zero, Math.max(1, yD(vd) - zero), true));
           } else {
-            if (vu !== null) kids.push(S('rect', { x: cx - bw, width: bw, y: yU(vu), height: Math.max(1, zero - yU(vu)), class: `probe-io-bar ${up.cls}` }));
-            if (vd !== null) kids.push(S('rect', { x: cx, width: bw, y: yD(vd), height: Math.max(1, zero - yD(vd)), class: `probe-io-bar ${down.cls}` }));
+            if (vu !== null) kids.push(bar(up, cx - bw - 0.5, yU(vu), Math.max(1, zero - yU(vu)), false));
+            if (vd !== null) kids.push(bar(down, cx + 0.5, yD(vd), Math.max(1, zero - yD(vd)), false));
           }
         }
       } else {
@@ -1358,8 +1418,7 @@ export function createProbesUI(ctx) {
       h('div', { class: 'muted small' }, t('Unten der erste Hop. Höhe = Laufzeit bis zum letzten Hop, jedes Segment = was an diesem Hop dazukommt. Verlust an einem Zwischen-Hop ist oft nur gedrosselte Antwort des Routers – echt ist er, wenn er bis zum Ziel bleibt.')));
     const H = 220;
     const pad = { l: 64, r: 14, t: 10, b: 26 };
-    const t1 = Date.now();
-    const t0 = t1 - s.hours * 3600000;
+    const [t0, t1] = spanOf(s);
     const gaps = pts.slice(1).map((q, i) => Date.parse(q.t) - Date.parse(pts[i].t)).filter(d => d > 0).sort((a, b) => a - b);
     const slot = Math.max(s.bucketMs, Math.min((x.interval || 0) * 1000 || s.bucketMs, gaps.length ? gaps[Math.floor(gaps.length / 2)] : Infinity));
     let hit = [];
@@ -1461,8 +1520,7 @@ export function createProbesUI(ctx) {
     const H = rows.length * (RH + 4) + 6;
     box.style.height = `${H}px`;
     const pad = { l: 64, r: 14, t: 4, b: 2 };
-    const t1 = Date.now();
-    const t0 = t1 - s.hours * 3600000;
+    const [t0, t1] = spanOf(s);
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
       const iw = W - pad.l - pad.r;
@@ -1521,8 +1579,7 @@ export function createProbesUI(ctx) {
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Zeitanteile')), legend, h('span', { class: 'tb-space' }), toggle), box, tip);
     const H = 170;
     const pad = { l: 64, r: 14, t: 10, b: 26 };
-    const t1 = Date.now();
-    const t0 = t1 - s.hours * 3600000;
+    const [t0, t1] = spanOf(s);
     const tho = thOpts(x);
     const warn = tho.warnLine ? tho.warn : undefined;
     const crit = tho.critLine ? tho.crit : undefined;
@@ -1609,8 +1666,7 @@ export function createProbesUI(ctx) {
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'section-title dash-chart-title' }, title), box, tip);
     const H = 110;
     const pad = { l: 64, r: 14, t: 8, b: 6 }; // gleicher linker Rand wie der Verlauf darüber – Zeiten liegen übereinander
-    const t1 = Date.now();
-    const t0 = t1 - s.hours * 3600000;
+    const [t0, t1] = spanOf(s);
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
       const iw = W - pad.l - pad.r;
@@ -2194,8 +2250,7 @@ export function createProbesUI(ctx) {
     if (!series.length) { put(box, h('div', { class: 'muted' }, t('Noch keine Werte.'))); return wrap; }
     const H = 220;
     const pad = { l: 70, r: right ? 70 : 14, t: 10, b: 26 };
-    const t1 = Date.now();
-    const t0 = t1 - cd.hours * 3600000;
+    const [t0, t1] = spanOf(cd);
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
       const iw = W - pad.l - pad.r;
@@ -2242,7 +2297,7 @@ export function createProbesUI(ctx) {
       helpBox(h('p', {}, t('Beliebige Messreihen zusammen zeigen – z. B. Durchsatz der Leitung und Ping in einem Diagramm (zwei Achsen) oder die Interfaces zweier Geräte addiert („Summe“, z. B. beide ISP-Leitungen). Reihen mit gleichem Summen-Namen und gleicher Einheit werden zusammengezählt.'))),
       list.length ? list.map(c => {
         const holder = h('div', {}, h('div', { class: 'muted small' }, t('Lade …')));
-        loadInto(holder, `${API}/probe-charts/${c.id}/data?hours=${range}`, cd => put(holder, multiChart(cd)), err => put(holder, h('div', { class: 'kv-error' }, err.message)));
+        loadInto(holder, `${API}/probe-charts/${c.id}/data?${rq()}`, cd => put(holder, multiChart(cd)), err => put(holder, h('div', { class: 'kv-error' }, err.message)));
         return h('div', { class: 'probe-series probe-mchart' },
           h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, c.name), tenantChip(c.tenant_id), c.description ? h('span', { class: 'muted small' }, c.description) : null, h('span', { class: 'tb-space' }),
             h('button', { class: 'btn small-btn', onclick: () => chartDialog(c) }, t('Bearbeiten …'))), holder);
@@ -2314,7 +2369,7 @@ export function createProbesUI(ctx) {
     if (!rows.length) addRow({});
     const collect = () => ({ name: name.value, tenant_id: tenant.value || null, description: desc.value, only_sums: onlySums.checked, series: rows.map(r => r.get()).filter(x => x.probe_id && x.test_id) });
     const previewBtn = h('button', { class: 'btn small-btn', onclick: async () => {
-      try { const cd = await api('POST', `${API}/probe-charts/preview`, { ...collect(), hours: range }); put(preview, multiChart(cd)); } catch (err) { put(preview, h('div', { class: 'kv-error' }, err.message)); }
+      try { const cd = await api('POST', `${API}/probe-charts/preview`, { ...collect(), hours: typeof range === 'number' ? range : 24 }); put(preview, multiChart(cd)); } catch (err) { put(preview, h('div', { class: 'kv-error' }, err.message)); }
     } }, t('Vorschau'));
     const body = h('div', { class: 'dns-form' },
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)),

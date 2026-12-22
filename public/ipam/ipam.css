@@ -2060,10 +2060,16 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dhcp-days-svg path.probe-io-area { stroke: none; }
 .dhcp-days-svg path.probe-io-area.io-in { fill: #8fb3c9; fill-opacity: .3; }
 .dhcp-days-svg path.probe-io-area.io-out { fill: #c9b07e; fill-opacity: .3; }
-.probe-io-bar { opacity: .8; }
-.dhcp-days-svg rect.probe-io-bar.io-in { fill: #8fb3c9; }
-.dhcp-days-svg rect.probe-io-bar.io-out { fill: #c9b07e; }
-.dhcp-days-svg rect.probe-io-bar.io-l7 { fill: var(--lay-l7); }
+.probe-io-bar { opacity: .92; stroke-width: .6; }
+.probe-io-bar.io-in { stroke: #6f93a8; } .probe-io-bar.io-out { stroke: #a8915f; } .probe-io-bar.io-l7 { stroke: #5f8a63; }
+.probe-io-bar.io-err { stroke: #a8736b; } .probe-io-bar.io-disc { stroke: #8a7da3; }
+/* Verlauf der Balken: hell an der Spitze, kräftig an der Achse */
+.io-stop-hi.io-in { stop-color: #b5d0e0; } .io-stop-lo.io-in { stop-color: #6f93a8; }
+.io-stop-hi.io-out { stop-color: #e2cc9c; } .io-stop-lo.io-out { stop-color: #a8915f; }
+.io-stop-hi.io-l7 { stop-color: #a9c7a3; } .io-stop-lo.io-l7 { stop-color: #5f8a63; }
+.io-stop-hi.io-err { stop-color: #dbaaa2; } .io-stop-lo.io-err { stop-color: #a8736b; }
+.io-stop-hi.io-disc { stop-color: #c3b8da; } .io-stop-lo.io-disc { stop-color: #8a7da3; }
+
 .probe-io-axis { stroke: var(--muted, #8a8f98); stroke-width: 1; opacity: .7; }
 
 /* Traceroute: Segmente je Hop, dunkle Trennlinie dazwischen */
@@ -2077,3 +2083,10 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-io-stats { display: grid; gap: 2px; margin-top: 6px; }
 .probe-io-stat { display: grid; grid-template-columns: 9rem auto 7.5rem auto 7.5rem auto 7.5rem; gap: 6px; align-items: baseline; justify-content: start; }
 .probe-io-stat .mono { text-align: right; }
+
+/* Fehler/Verworfen: gedämpftes Rot und Ocker */
+.probe-sw.io-err { background: #c48f86; }
+.probe-sw.io-disc { background: #a99bc2; }
+/* Auswahl Tag/Woche neben den Zeitraum-Knöpfen */
+.probe-range select.probe-day-sel { width: auto; min-width: 10rem; max-width: 18rem; flex: 0 0 auto; }
+.probe-day-sel.on { border-color: var(--accent); color: var(--text); }

@@ -4540,5 +4540,22 @@ export default {
   'Unten der erste Hop. Höhe = Laufzeit bis zum letzten Hop, jedes Segment = was an diesem Hop dazukommt. Verlust an einem Zwischen-Hop ist oft nur gedrosselte Antwort des Routers – echt ist er, wenn er bis zum Ziel bleibt.': 'First hop at the bottom. Height = round trip to the last hop, each segment = what this hop adds. Loss at an intermediate hop is often just the router throttling its answers – it is real if it persists to the destination.',
   'Hop {0} von {1}': 'Hop {0} of {1}',
   'dazu an diesem Hop': 'added at this hop',
-  '{0} Hops': '{0} hops'
+  '{0} Hops': '{0} hops',
+  'Heute': 'Today',
+  'Gestern': 'Yesterday',
+  'Diese Woche (ab {0})': 'This week (from {0})',
+  'Letzte Woche ({0}–{1})': 'Last week ({0}–{1})',
+  'einen bestimmten Tag oder eine ganze Woche ansehen': 'view a specific day or a whole week',
+  'Tag / Woche …': 'Day / week …',
+  'Volumen eingehend': 'Volume inbound',
+  'Volumen ausgehend': 'Volume outbound',
+  'Datenmenge im gewählten Zeitraum ({0})': 'Amount of data in the selected range ({0})',
+  'Volumen ein': 'Volume in',
+  'Volumen aus': 'Volume out',
+  'erfasst {0} des Zeitraums': 'covers {0} of the range',
+  'nur aus den aufbewahrten Einzelwerten': 'only from the retained raw values',
+  'Verworfen': 'Discarded',
+  'Fehler und verworfene Pakete': 'Errors and discarded packets',
+  'Keine Fehler und keine verworfenen Pakete im Zeitraum.': 'No errors and no discarded packets in the range.',
+  'Nur für SNMP-Tests': 'Only for SNMP tests'
 };
