@@ -148,6 +148,15 @@ export const PROBE_SCHEMA = `
     message    TEXT NOT NULL DEFAULT ''
   );
   CREATE INDEX IF NOT EXISTS probe_alerts_open ON probe_alerts (ended_at, started_at);
+  -- Eigene Diagramme: mehrere Messreihen (auch verschiedener Probes/Geräte) in einem Diagramm, mit Summen
+  CREATE TABLE IF NOT EXISTS probe_charts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id  INTEGER,
+    name       TEXT NOT NULL,
+    data       TEXT NOT NULL DEFAULT '{}',
+    sort       INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
   -- Geräteprofile: welche Werte (OIDs bzw. Pfade) von einer Geräteart abgefragt werden; mitgelieferte (builtin) und eigene
   CREATE TABLE IF NOT EXISTS probe_profiles (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1367,6 +1376,90 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     }
     return { hours: h, bucketMs, test: pubTest(t), points, last: last ? { at: last.at, ok: !!last.ok, value: last.value, a1: last.a1, a2: last.a2, data: json(last.data, {}) } : null, level: levelOf(t, last), paths };
   }
+  // ---------- Eigene Diagramme ----------
+  // Messreihe: Probe + Test, bei SNMP ein Interface (ein/aus/Summe/Auslastung) oder ein eigener Wert, sonst der Hauptwert
+  // bzw. Verlust. Reihen mit gleichem Summen-Namen und gleicher Einheit werden addiert (z. B. zwei ISP-Leitungen).
+  const METRICS = ['avg', 'a1', 'a2', 'in', 'out', 'inout', 'util', 'value'];
+  function cleanChart(b, tid) {
+    const series = [];
+    for (const x of (Array.isArray(b.series) ? b.series : []).slice(0, 12)) {
+      const p = probeRow(x.probe_id);
+      const t = testRow(x.test_id);
+      if (tid && (p.tenant_id !== tid)) fail(T('Probe „{0}“ gehört zu einem anderen Mandanten', raw(p.name)));
+      const metric = METRICS.includes(x.metric) ? x.metric : 'avg';
+      if (['in', 'out', 'inout', 'util'].includes(metric) && (t.kind !== 'snmp' || x.iface === undefined || x.iface === '' || x.iface === null)) fail(T('„{0}“: für Durchsatz ein Interface wählen', raw(t.name)));
+      if (metric === 'value' && !Number.isInteger(Number(x.value))) fail(T('„{0}“: Wert wählen', raw(t.name)));
+      series.push({ probe_id: p.id, test_id: t.id, metric, iface: ['in', 'out', 'inout', 'util'].includes(metric) ? String(x.iface) : undefined, value: metric === 'value' ? Number(x.value) : undefined,
+        label: String(x.label || '').slice(0, 60), group: String(x.group || '').trim().slice(0, 40) });
+    }
+    if (!series.length) fail(T('Mindestens eine Messreihe wählen'));
+    return { series, only_sums: !!b.only_sums, description: String(b.description || '').slice(0, 300) };
+  }
+  const pubChart = r => ({ id: r.id, tenant_id: r.tenant_id, name: r.name, sort: r.sort, ...json(r.data, {}) });
+  function charts(acc) { return db.prepare('SELECT * FROM probe_charts ORDER BY sort, lower(name)').all().filter(r => allowed(acc, 'view', r.tenant_id)).map(pubChart); }
+  function saveChart(acc, id, b) {
+    const cur = id ? db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(id)) || fail(T('Diagramm nicht gefunden')) : null;
+    const tid = 'tenant_id' in b ? (b.tenant_id ? Number(b.tenant_id) : null) : cur?.tenant_id ?? null;
+    if (cur) need(acc, 'tests', cur.tenant_id);
+    need(acc, 'tests', tid);
+    const name = String(b.name ?? cur?.name ?? '').trim().slice(0, 80) || fail(T('Name fehlt'));
+    const d = cleanChart(b, tid);
+    if (cur) db.prepare('UPDATE probe_charts SET tenant_id = ?, name = ?, data = ?, updated_at = ? WHERE id = ?').run(tid, name, JSON.stringify(d), nowIso(), cur.id);
+    else id = Number(db.prepare('INSERT INTO probe_charts (tenant_id, name, data, sort, updated_at) VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM probe_charts), ?)').run(tid, name, JSON.stringify(d), nowIso()).lastInsertRowid);
+    note(cur ? 'Diagramm geändert' : 'Diagramm angelegt', name, tid);
+    return pubChart(db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(id));
+  }
+  function removeChart(acc, id) {
+    const r = db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(id)) || fail(T('Diagramm nicht gefunden'));
+    need(acc, 'tests', r.tenant_id);
+    db.prepare('DELETE FROM probe_charts WHERE id = ?').run(r.id);
+    note('Diagramm gelöscht', r.name, r.tenant_id);
+    return { ok: true };
+  }
+  const UNIT_OF = { ping: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', api: 'ms' };
+  // Daten für ein Diagramm (gespeichert oder nur zur Vorschau): Reihen auf ein gemeinsames Raster, Summen addiert
+  function chartData(acc, id, hours, draft = null) {
+    const r = draft ? null : db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(id)) || fail(T('Diagramm nicht gefunden'));
+    if (r) need(acc, 'view', r.tenant_id);
+    const d = draft ? cleanChart(draft, draft.tenant_id ? Number(draft.tenant_id) : null) : json(r.data, {});
+    const h = Math.min(Math.max(Number(hours) || 24, 1), 24 * 400);
+    const got = [];
+    for (const x of d.series || []) {
+      let sr;
+      try { sr = series(acc, x.probe_id, x.test_id, h, ['in', 'out', 'inout', 'util'].includes(x.metric) ? x.iface : undefined, x.metric === 'value' ? x.value : undefined); } catch (err) { if (!isUserError(err) && !(err instanceof AccessError)) throw err; got.push({ x, error: err.message }); continue; }
+      const key = x.metric === 'value' ? 'avg' : x.metric;
+      const pick = q => (x.metric === 'inout' ? (q.in ?? 0) + (q.out ?? 0) : q[key]);
+      const t = testRow(x.test_id);
+      const unit = ['in', 'out', 'inout'].includes(x.metric) ? 'bit/s' : x.metric === 'util' ? '%' : x.metric === 'value' ? sr.value?.unit || '' : x.metric === 'a1' && (t.kind === 'ping' || t.kind === 'p2p') ? '%' : x.metric === 'a1' && t.kind === 'speed' ? 'Mbit/s' : x.metric === 'a1' && t.kind === 'http' ? 'ms' : x.metric === 'a2' && t.kind === 'speed' ? 'ms' : UNIT_OF[t.kind] || '';
+      const p = probeRow(x.probe_id);
+      const ml = { avg: '', a1: t.kind === 'ping' || t.kind === 'p2p' ? T('Verlust') : t.kind === 'speed' ? T('Upload') : T('erstes Byte'), a2: '', in: T('Eingehend'), out: T('Ausgehend'), inout: T('ein + aus'), util: T('Auslastung'), value: sr.value?.label || '' }[x.metric];
+      const label = x.label || [p.name, t.name, sr.iface?.name, ml].filter(Boolean).join(' · ');
+      got.push({ x, label, unit, bucketMs: sr.bucketMs, points: sr.points.map(q => ({ t: Date.parse(q.t), v: pick(q) })).filter(q => q.v !== null && q.v !== undefined), limited: !!sr.limited });
+    }
+    // gemeinsames Raster: das gröbste der Reihen
+    const B = Math.max(60000, ...got.filter(g => g.bucketMs).map(g => g.bucketMs));
+    const rebucket = pts => {
+      const m = new Map();
+      for (const q of pts) { const k = Math.floor(q.t / B) * B; const e = m.get(k) || m.set(k, { s: 0, n: 0 }).get(k); e.s += q.v; e.n++; }
+      return new Map([...m].map(([k, e]) => [k, e.s / e.n]));
+    };
+    const out = [];
+    const groups = new Map();
+    for (const g of got) {
+      if (g.error) { out.push({ label: g.x.label || T('Messreihe'), unit: '', error: g.error, points: [] }); continue; }
+      const m = rebucket(g.points);
+      if (g.x.group) { const gk = `${g.x.group}|${g.unit}`; const e = groups.get(gk) || groups.set(gk, { label: g.x.group, unit: g.unit, maps: [], members: [] }).get(gk); e.maps.push(m); e.members.push(g.label); }
+      if (!(d.only_sums && g.x.group)) out.push({ label: g.label, unit: g.unit, points: [...m].sort((a, b) => a[0] - b[0]).map(([k, v]) => ({ t: new Date(k).toISOString(), v })), limited: g.limited });
+    }
+    for (const e of groups.values()) {
+      const keys = [...new Set(e.maps.flatMap(m => [...m.keys()]))].sort((a, b) => a - b);
+      // nur Zeitpunkte, zu denen alle Reihen der Summe einen Wert haben – sonst wäre die Summe zu niedrig
+      const pts = keys.filter(k => e.maps.every(m => m.has(k))).map(k => ({ t: new Date(k).toISOString(), v: e.maps.reduce((a, m) => a + m.get(k), 0) }));
+      out.push({ label: T('Summe {0}', e.label), unit: e.unit, sum: true, members: e.members, points: pts });
+    }
+    return { hours: h, bucketMs: B, series: out, name: r?.name || draft?.name || '' };
+  }
+
   // Übersicht: Probes mit Zustand, Kennzahlen, Probleme, Sicht je Standort
   function dashboard(acc) {
     const ps = db.prepare('SELECT * FROM probes ORDER BY lower(name)').all().filter(p => allowed(acc, 'view', p.tenant_id));
@@ -1443,7 +1536,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, series, dashboard, agentRouter, installRouter, allowed, agentInfo,
-    profiles, saveProfile, removeProfile, createJob, job, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
+    profiles, saveProfile, removeProfile, createJob, job, charts, saveChart, removeChart, chartData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };
 }

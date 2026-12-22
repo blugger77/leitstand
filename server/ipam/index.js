@@ -794,7 +794,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/probes', read(req => {
     const acc = accOf(req);
     const admin = probes.allowed(acc, 'admin', null) || Object.values(acc.tenants || {}).includes('admin');
-    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, publicUrl: admin ? probes.settings().public_url : '' };
+    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, publicUrl: admin ? probes.settings().public_url : '' };
   }));
   router.get('/probes/guide', (req, res) => {
     const f = path.join(path.dirname(new URL(import.meta.url).pathname), '../../deploy/probe', req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md');
@@ -816,6 +816,12 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/probe-profiles', read(req => probes.profiles(accOf(req))));
   router.get('/probes/:id/kpi/:test', read(req => probes.kpi(accOf(req), req.params.id, req.params.test, req.query)));
   router.get('/probe-alerts', read(req => probes.alerts(accOf(req), req.query)));
+  router.get('/probe-charts', read(req => probes.charts(accOf(req))));
+  router.post('/probe-charts', read(req => probes.saveChart(accOf(req), null, body(req))));
+  router.post('/probe-charts/preview', read(req => probes.chartData(accOf(req), null, body(req).hours, body(req))));
+  router.put('/probe-charts/:id', read(req => probes.saveChart(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-charts/:id', read(req => probes.removeChart(accOf(req), req.params.id)));
+  router.get('/probe-charts/:id/data', read(req => probes.chartData(accOf(req), req.params.id, req.query.hours)));
   router.get('/probe-thresholds', read(req => probes.thProfiles(accOf(req))));
   router.post('/probe-thresholds', read(req => probes.saveThProfile(accOf(req), null, body(req))));
   router.put('/probe-thresholds/:id', read(req => probes.saveThProfile(accOf(req), req.params.id, body(req))));

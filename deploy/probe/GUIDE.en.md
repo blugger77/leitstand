@@ -109,6 +109,10 @@ Probes pick up new or changed tests with their next report (default: every minut
 - **Forecast:** switch on “Forecast” in the history – trend line with spread band into the future, plus “warning in about …”.
 - **KPIs:** switch the history to “KPIs” – hourly, daily or weekly maximum (or average, min) with violations and a forecast of the next periods. Hourly values are kept 400 days; with “Keep hourly values only” Leitstand keeps no single values beyond 2 hours for that test.
 
+### Own charts and sums
+
+*Probes › Charts* shows any series together: probe, test and – for SNMP – interface with inbound, outbound, in + out or utilisation, for API/SNMP also own values. Two units get one axis each. Series with the same sum name and the same unit are added – so the ISP interfaces of two devices form one combined curve (sum only at times where all series have a value). Interface values exist for the raw data retention (default 14 days).
+
 ## Make it reachable from outside (remote sites)
 
 For probes **in your own network** nothing is needed. For probes at other sites Leitstand has to be reachable from the internet – but **only** for the probes:

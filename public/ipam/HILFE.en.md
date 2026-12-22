@@ -520,6 +520,8 @@ View **Probes** (top, next to “DNS”). A probe is a small LXC or machine at a
 - **Forecast:** “Forecast” in the history draws a trend line from the values in the range, extended 30 % into the future with a spread band, and tells when warning or error will probably be reached.
 - **KPIs:** per test (or per value for API/SNMP) hourly, daily or weekly values as maximum, average or minimum – with violations per period and a forecast for the next periods. Based on the hourly values (400 days). “Keep hourly values only” in the test saves space: single values only 2 hours.
 - **Shared time line:** expand several tests (“Expand all”); the mouse shows the same time in all charts, a click pins the line. The table can be sorted and searched.
+- **Charts:** your own charts with several series – also from different probes and devices. Two units get one axis each (e.g. throughput left, ping right). Series with the same **sum name** are added, e.g. the WAN interfaces of two firewalls to “internet total”; “show only the sum” hides the single series.
+- **Compare with:** in a test's history show utilisation or **throughput** (in/out, right axis) of an SNMP interface.
 - **Site groups:** group sites – view in the dashboard, tests for the whole group.
 - **From outside:** only expose `/api/probe-agent/` and `/probe-install/` (e.g. a separate proxy host in Nginx Proxy Manager); everything else stays internal. The guide in the view shows the settings.
 - **Permissions:** probes, tests and groups belong to a tenant or are global. Read: whoever sees the tenant; maintain tests: write permission; set up, disable and delete probes and settings: administration (admin) of the tenant or global.

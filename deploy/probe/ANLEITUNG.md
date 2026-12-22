@@ -109,6 +109,10 @@ Neue oder geänderte Tests holen sich die Probes mit ihrer nächsten Meldung (St
 - **Prognose:** im Verlauf „Prognose“ einschalten – Trendlinie mit Schwankungsband in die Zukunft, dazu „Warnung in etwa …“.
 - **Kennzahlen:** im Verlauf auf „Kennzahlen“ umschalten – Stunden-, Tages- oder Wochenmaximum (oder Ø, Min) mit Überschreitungen und Prognose der nächsten Perioden. Die Stundenwerte bleiben 400 Tage; mit „Nur Stundenwerte aufbewahren“ speichert der Leitstand für diesen Test keine Einzelwerte über 2 Stunden hinaus.
 
+### Eigene Diagramme und Summen
+
+*Probes › Diagramme* zeigt beliebige Messreihen zusammen: Probe, Test und – bei SNMP – Interface mit eingehend, ausgehend, ein + aus oder Auslastung, bei API/SNMP auch eigene Werte. Zwei Einheiten bekommen je eine Achse. Reihen mit gleichem Summen-Namen und gleicher Einheit werden addiert – so ergeben die ISP-Interfaces zweier Geräte eine gemeinsame Kurve (Summe nur zu Zeitpunkten, an denen alle Reihen einen Wert haben). Interface-Werte gibt es für die Aufbewahrung der Einzelwerte (Standard 14 Tage).
+
 ## Von außen erreichbar machen (Standorte außerhalb)
 
 Für Probes **im eigenen Netz** ist nichts zu tun. Für Probes an anderen Standorten muss der Leitstand aus dem Internet erreichbar sein – aber **nur** für die Probes:

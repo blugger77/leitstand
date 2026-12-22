@@ -475,20 +475,23 @@ export function createProbesUI(ctx) {
     const box = h('div', { class: 'probe-series' });
     // Vergleich: Auslastung einer Leitung (SNMP-Test dieser Probe) dahinter zeigen
     const snmpTests = all.filter(y => y.kind === 'snmp' && y.last?.data?.interfaces?.length);
-    const cmpOpts = [['', t('ohne Vergleich')], ...snmpTests.flatMap(y => y.last.data.interfaces.map(i => [`${y.id}:${i.idx}`, `${y.last.data.sysname || y.name} · ${i.name}${i.alias ? ` (${i.alias})` : ''}`]))];
-    const cmpSel = snmpTests.length ? selectEl(cmpOpts, compare ? `${compare.testId}:${compare.iface}` : '') : null;
+    const cmpOpts = [['', t('ohne Vergleich')], ...snmpTests.flatMap(y => y.last.data.interfaces.flatMap(i => {
+      const n = `${y.last.data.sysname || y.name} · ${i.name}${i.alias ? ` (${i.alias})` : ''}`;
+      return [[`${y.id}:${i.idx}:util`, t('{0} – Auslastung', n)], [`${y.id}:${i.idx}:bps`, t('{0} – Durchsatz', n)]];
+    }))];
+    const cmpSel = snmpTests.length ? selectEl(cmpOpts, compare ? `${compare.testId}:${compare.iface}:${compare.mode || 'util'}` : '') : null;
     cmpSel?.addEventListener('click', e => e.stopPropagation());
-    cmpSel?.addEventListener('change', () => { const [tid, ifc] = cmpSel.value.split(':'); compare = tid ? { testId: Number(tid), iface: ifc } : null; paint(); });
+    cmpSel?.addEventListener('change', () => { const [tid, ifc, mode] = cmpSel.value.split(':'); compare = tid ? { testId: Number(tid), iface: ifc, mode: mode || 'util' } : null; paint(); });
     const hint = x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '';
     const hintEl = hint ? h('div', { class: 'dhcp-msg warn' }, `${x.last.data.error}: ${hint}`) : null;
     put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }),
-      cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit Auslastung'), cmpSel) : null, rangeSeg(x)),
+      cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit'), cmpSel) : null, rangeSeg(x)),
       hintEl, h('div', { class: 'muted small' }, t('Lade …')));
     const cmpOk = compare && snmpTests.some(y => y.id === compare.testId);
     const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?hours=${range}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
     loadInto(box, `${API}/probes/${p.id}/series/${x.id}?hours=${range}`, s => overlayP.then(ov => {
       if (!box.isConnected) return;
-      const overlay = ov ? { points: ov.points, bucketMs: ov.bucketMs, label: t('Auslastung {0}', ov.iface?.name || '') } : null;
+      const overlay = ov ? { points: ov.points, bucketMs: ov.bucketMs, mode: compare.mode || 'util', label: compare.mode === 'bps' ? t('Durchsatz {0}', ov.iface?.name || '') : t('Auslastung {0}', ov.iface?.name || '') } : null;
       const n = s.points.reduce((a, q) => a + q.n, 0);
       const okRate = s.points.length ? s.points.reduce((a, q) => a + (q.ok ?? 0) * q.n, 0) / Math.max(1, n) * 100 : null;
       const vals = s.points.map(q => q.avg).filter(v => v !== null);
@@ -584,7 +587,7 @@ export function createProbesUI(ctx) {
   // Balken je Periode (Farbe = Stufe), Grenzwerte als Linien, Prognose gestrichelt mit Band
   function kpiChart(k, fmtV) {
     if (!k.buckets.length) return h('div', { class: 'muted' }, t('Noch keine Stundenwerte – sie entstehen mit den Messungen.'));
-    const box = h('div', { class: 'dhcp-days-box probe-chart' });
+    const box = h('div', { class: 'dhcp-days-box probe-chart kpi' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, box, tip);
     const H = 180;
@@ -788,10 +791,11 @@ export function createProbesUI(ctx) {
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const legend = lines.length > 1 || overlay ? h('div', { class: 'dns-types-leg small probe-legend' }, lines.map(l => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label)),
-      overlay ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw util' }), overlay.label) : null) : null;
+      overlay?.mode === 'bps' ? [h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw ov-in' }), t('{0} ein', overlay.label)), h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw ov-out' }), t('{0} aus', overlay.label))]
+        : overlay ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw util' }), overlay.label) : null) : null;
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, title ? h('div', { class: 'section-title dash-chart-title' }, title) : null, legend, box, tip);
     const H = 170;
-    const pad = { l: 64, r: overlay ? 46 : 14, t: 10, b: 26 };
+    const pad = { l: 64, r: overlay ? (overlay.mode === 'bps' ? 58 : 46) : 14, t: 10, b: 26 };
     const now = Date.now();
     const t0 = now - s.hours * 3600000;
     // Prognose: Trend der ersten Linie, 30 % des Zeitraums in die Zukunft
@@ -822,7 +826,17 @@ export function createProbesUI(ctx) {
       }
       for (const tk of timeTicks(t0, t1, iw, pad.l)) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: pad.t + ih, y2: pad.t + ih + 4, class: 'tick' }), S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label));
       // Auslastung dahinter
-      if (overlay) {
+      if (overlay?.mode === 'bps') {
+        // Durchsatz ein/aus als Linien auf der rechten Achse
+        const pts = overlay.points.filter(q => Date.parse(q.t) >= t0);
+        const topR = Math.max(1000, ...pts.map(q => Math.max(q.in ?? 0, q.out ?? 0))) * 1.15;
+        const yb = v => pad.t + ih - (Math.min(topR, Math.max(0, v)) / topR) * ih;
+        for (const [k, cls] of [['in', 'in'], ['out', 'out']]) {
+          const d = pts.filter(q => q[k] !== null && q[k] !== undefined).map((q, i) => `${i ? 'L' : 'M'}${xs(Date.parse(q.t) + overlay.bucketMs / 2).toFixed(1)},${yb(q[k]).toFixed(1)}`).join('');
+          if (d) kids.push(S('path', { d, class: `probe-ov-line ${cls}` }));
+        }
+        for (const v of [0, topR / 2.3, topR / 1.15]) kids.push(S('text', { x: W - pad.r + 4, y: yb(v) + 4, class: 'lbl', 'text-anchor': 'start' }, bpsText(v).replace(/ ?bit\/s/, '')));
+      } else if (overlay) {
         const yu = v => pad.t + ih - (Math.min(100, Math.max(0, v)) / 100) * ih;
         for (const q of overlay.points) {
           if (q.util === null || q.util === undefined) continue;
@@ -884,7 +898,7 @@ export function createProbesUI(ctx) {
         return [title ? `${title} – ${tipTime(tt)}` : tipTime(tt),
           ...(q ? lines.map(l => `${l.label}: ${fmt(q[l.key])}${band && l.key === 'avg' ? ` (${fmt(q.min)}–${fmt(q.max)})` : ''}`) : [t('kein Wert')]),
           q && q.ok !== undefined && q.ok !== null && fails ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : '',
-          ov && ov.util !== null && ov.util !== undefined ? `${overlay.label}: ${pctText(ov.util)}` : ''].filter(Boolean).join(' · ');
+          ov && overlay.mode === 'bps' ? `${overlay.label}: ↓ ${bpsText(ov.in)} ↑ ${bpsText(ov.out)}` : ov && ov.util !== null && ov.util !== undefined ? `${overlay.label}: ${pctText(ov.util)}` : ''].filter(Boolean).join(' · ');
       } });
     };
     requestAnimationFrame(draw);
@@ -1241,6 +1255,161 @@ export function createProbesUI(ctx) {
     const m = modal(isNew ? (src?.copy_from ? t('Test kopieren') : tpl ? t('Test aus Vorlage') : t('Test anlegen')) : t('Test bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-tests` : `${API}/probe-tests/${x.id}`, collect()), t('Gespeichert – die Probes übernehmen ihn mit der nächsten Meldung'), async () => { mm.close(); await refresh(); }), { wide: true, extra });
   }
 
+  // ---------- Eigene Diagramme: mehrere Messreihen, zwei Achsen, Summen ----------
+  const unitFmt = u => (u === 'bit/s' ? bpsText : u === 'ms' ? msText : u === '%' ? pctText : u === 'Mbit/s' ? mbpsText : v => valText(v, u));
+  function multiChart(cd) {
+    const series = cd.series.filter(x => !x.error);
+    const errs = cd.series.filter(x => x.error);
+    const units = [...new Set(series.map(x => x.unit))];
+    const left = units[0];
+    const right = units[1];
+    const box = h('div', { class: 'dhcp-days-box probe-chart tall' });
+    const tip = h('div', { class: 'dhcp-tip', hidden: true });
+    const legend = h('div', { class: 'dns-types-leg small probe-legend' }, series.map((x, i) => h('span', { class: 'dns-leg', title: x.members ? x.members.join(' + ') : '' }, h('span', { class: `sw probe-sw c${i % 8}${x.sum ? ' sum' : ''}` }), x.label, units.length > 1 ? h('span', { class: 'muted' }, ` (${x.unit === left ? t('links') : x.unit === right ? t('rechts') : x.unit})`) : null)));
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, legend, box, tip,
+      units.length > 2 ? h('div', { class: 'muted small' }, t('Mehr als zwei Einheiten – weitere Reihen teilen sich die linke Achse.')) : null,
+      ...errs.map(x => h('div', { class: 'kv-error small' }, `${x.label}: ${x.error}`)),
+      series.some(x => x.limited) ? h('div', { class: 'muted small' }, t('Interface- und Einzelwerte gibt es nur für die Aufbewahrung der Einzelwerte.')) : null);
+    if (!series.length) { put(box, h('div', { class: 'muted' }, t('Noch keine Werte.'))); return wrap; }
+    const H = 220;
+    const pad = { l: 70, r: right ? 70 : 14, t: 10, b: 26 };
+    const t1 = Date.now();
+    const t0 = t1 - cd.hours * 3600000;
+    const draw = () => {
+      const W = Math.max(320, box.clientWidth || 800);
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+      const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
+      const topOf = u => Math.max(1e-6, ...series.filter(x => (u === right ? x.unit === right : x.unit !== right)).flatMap(x => x.points.map(q => q.v))) * 1.15;
+      const topL = topOf(left);
+      const topR = right ? topOf(right) : 1;
+      const yOf = top => v => pad.t + ih - (Math.min(top, Math.max(0, v)) / top) * ih;
+      const yl = yOf(topL); const yr = yOf(topR);
+      const kids = [S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, fill: 'transparent' })];
+      const fl = unitFmt(left); const fr = unitFmt(right);
+      for (let i = 0; i <= 4; i++) {
+        const v = (topL / 4) * i;
+        kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yl(v), y2: yl(v), class: 'grid' }), S('text', { x: pad.l - 6, y: yl(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fl(v)));
+        if (right) kids.push(S('text', { x: W - pad.r + 6, y: yr((topR / 4) * i) + 4, class: 'lbl', 'text-anchor': 'start' }, fr((topR / 4) * i)));
+      }
+      for (const tk of timeTicks(t0, t1, iw, pad.l)) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label));
+      const gap = cd.bucketMs * 2.5;
+      series.forEach((x, i) => {
+        const y = x.unit === right ? yr : yl;
+        let d = ''; let prev = null;
+        for (const q of x.points) {
+          const tt = Date.parse(q.t) + cd.bucketMs / 2;
+          d += `${prev === null || tt - prev > gap ? 'M' : 'L'}${xs(tt).toFixed(1)},${y(q.v).toFixed(1)}`;
+          prev = tt;
+        }
+        if (d) kids.push(S('path', { d, class: `probe-mline c${i % 8}${x.sum ? ' sum' : ''}` }));
+      });
+      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      box.replaceChildren(svg);
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => [tipTime(tt), ...series.map(x => { const q = nearest(x.points, tt, cd.bucketMs); return `${x.label}: ${q ? unitFmt(x.unit)(q.v) : '–'}`; })].join(' · ') });
+    };
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
+    return wrap;
+  }
+  function chartsView() {
+    const list = (data.charts || []).filter(c => !c.tenant_id || visibleTenant(c.tenant_id));
+    return h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-chart-multiple', '', 'sm'), h('span', { class: 'dt-net' }, t('Diagramme')), h('span', { class: 'dt-name' }, t('mehrere Messreihen in einem Diagramm'))),
+        h('div', { class: 'net-chips' }, rangeSeg(), h('button', { class: 'btn small-btn', onclick: () => chartDialog() }, t('Diagramm anlegen …')))),
+      helpBox(h('p', {}, t('Beliebige Messreihen zusammen zeigen – z. B. Durchsatz der Leitung und Ping in einem Diagramm (zwei Achsen) oder die Interfaces zweier Geräte addiert („Summe“, z. B. beide ISP-Leitungen). Reihen mit gleichem Summen-Namen und gleicher Einheit werden zusammengezählt.'))),
+      list.length ? list.map(c => {
+        const holder = h('div', {}, h('div', { class: 'muted small' }, t('Lade …')));
+        loadInto(holder, `${API}/probe-charts/${c.id}/data?hours=${range}`, cd => put(holder, multiChart(cd)), err => put(holder, h('div', { class: 'kv-error' }, err.message)));
+        return h('div', { class: 'probe-series probe-mchart' },
+          h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, c.name), tenantChip(c.tenant_id), c.description ? h('span', { class: 'muted small' }, c.description) : null, h('span', { class: 'tb-space' }),
+            h('button', { class: 'btn small-btn', onclick: () => chartDialog(c) }, t('Bearbeiten …'))), holder);
+      }) : h('div', { class: 'ipam-empty muted' }, t('Noch kein Diagramm.'), ' ', h('button', { class: 'link-btn', onclick: () => chartDialog() }, t('Diagramm anlegen …'))));
+  }
+  // Messreihen wählen: Probe → Test → (Interface und Richtung | Wert | Hauptwert/Verlust) → Summe, Bezeichnung
+  const probeTestsCache = new Map();
+  const probeTests = async id => { if (!probeTestsCache.has(id)) probeTestsCache.set(id, api('GET', `${API}/probes/${id}`).then(d => d.tests)); return probeTestsCache.get(id); };
+  function chartDialog(c = null) {
+    const isNew = !c?.id;
+    const name = input(c?.name || '', { placeholder: t('z. B. Internet gesamt') });
+    const tenant = selectEl(tenantOptions(), String(c?.tenant_id ?? (ctx.viewTenant?.() || '')));
+    const desc = input(c?.description || '', { placeholder: t('optional') });
+    const onlySums = h('input', { type: 'checkbox', checked: !!c?.only_sums });
+    const rows = [];
+    const list = h('div', { class: 'pv-list' });
+    const preview = h('div', {});
+    const metricOpts = x => {
+      if (!x) return [];
+      if (x.kind === 'snmp') return [['in', t('Interface: eingehend')], ['out', t('Interface: ausgehend')], ['inout', t('Interface: ein + aus')], ['util', t('Interface: Auslastung')], ...((x.value_cfg || []).length ? [['value', t('eigener Wert')]] : [])];
+      if (x.kind === 'api') return [['value', t('Wert')], ['avg', t('Antwortzeit')]];
+      if (x.kind === 'ping' || x.kind === 'p2p') return [['avg', t('Laufzeit')], ['a1', t('Verlust')]];
+      if (x.kind === 'speed') return [['avg', t('Download')], ['a1', t('Upload')], ['a2', t('Latenz')]];
+      if (x.kind === 'http') return [['avg', t('Gesamtzeit')], ['a1', t('erstes Byte')]];
+      return [['avg', t('Hauptwert')]];
+    };
+    function addRow(sv = {}) {
+      const r = { sv };
+      r.probe = selectEl([['', t('Probe wählen …')], ...data.probes.map(p => [String(p.id), p.name])], String(sv.probe_id ?? ''));
+      r.test = selectEl([['', '–']], '');
+      r.metric = selectEl([['avg', '–']], sv.metric || 'avg');
+      r.iface = selectEl([['', '–']], '');
+      r.value = selectEl([['', '–']], '');
+      r.group = input(sv.group || '', { placeholder: t('z. B. ISP ein') });
+      r.label = input(sv.label || '', { placeholder: t('leer = automatisch') });
+      let tests = [];
+      const fillDeps = () => {
+        const x = tests.find(q => String(q.id) === r.test.value);
+        const m = metricOpts(x);
+        const keep = m.some(([v]) => v === r.metric.value) ? r.metric.value : (sv.metric && m.some(([v]) => v === sv.metric) ? sv.metric : m[0]?.[0] || 'avg');
+        r.metric.replaceChildren(...m.map(([v, l]) => h('option', { value: v }, l))); r.metric.value = keep;
+        const ifs = x?.last?.data?.interfaces || [];
+        r.iface.replaceChildren(...(ifs.length ? ifs.map(i => h('option', { value: String(i.idx) }, `${i.name}${i.alias ? ` (${i.alias})` : ''}`)) : [h('option', { value: '' }, t('noch keine Interfaces'))]));
+        if (sv.iface !== undefined && ifs.some(i => String(i.idx) === String(sv.iface))) r.iface.value = String(sv.iface);
+        const vals = x?.value_cfg || [];
+        r.value.replaceChildren(...(vals.length ? vals.map((v, i) => h('option', { value: String(i) }, v.label)) : [h('option', { value: '' }, '–')]));
+        if (sv.value !== undefined) r.value.value = String(sv.value);
+        r.iface.hidden = !['in', 'out', 'inout', 'util'].includes(r.metric.value);
+        r.value.hidden = r.metric.value !== 'value';
+      };
+      const loadTests = async () => {
+        tests = r.probe.value ? await probeTests(Number(r.probe.value)).catch(() => []) : [];
+        r.test.replaceChildren(h('option', { value: '' }, t('Test wählen …')), ...tests.map(q => h('option', { value: String(q.id) }, `${q.name} (${KIND()[q.kind]})`)));
+        if (sv.test_id && tests.some(q => q.id === sv.test_id)) r.test.value = String(sv.test_id);
+        fillDeps();
+      };
+      r.probe.addEventListener('change', () => { sv = {}; r.sv = sv; loadTests(); });
+      r.test.addEventListener('change', fillDeps);
+      r.metric.addEventListener('change', fillDeps);
+      r.get = () => ({ probe_id: Number(r.probe.value) || null, test_id: Number(r.test.value) || null, metric: r.metric.value, iface: r.iface.value, value: r.value.value === '' ? undefined : Number(r.value.value), group: r.group.value, label: r.label.value });
+      const del = h('button', { class: 'icon-btn', title: t('Entfernen'), onclick: () => { rows.splice(rows.indexOf(r), 1); r.el.remove(); } }, icon('mdi-close', '', 'sm'));
+      r.el = h('div', { class: 'pv-row' }, h('div', { class: 'probe-ch-line' }, r.probe, r.test, r.metric, r.iface, r.value, del),
+        h('div', { class: 'ipam-two' }, field(t('Summe'), r.group, t('Reihen mit gleichem Namen (und gleicher Einheit) werden addiert')), field(t('Bezeichnung'), r.label)));
+      rows.push(r);
+      list.append(r.el);
+      loadTests();
+    }
+    for (const sv of c?.series || []) addRow(sv);
+    if (!rows.length) addRow({});
+    const collect = () => ({ name: name.value, tenant_id: tenant.value || null, description: desc.value, only_sums: onlySums.checked, series: rows.map(r => r.get()).filter(x => x.probe_id && x.test_id) });
+    const previewBtn = h('button', { class: 'btn small-btn', onclick: async () => {
+      try { const cd = await api('POST', `${API}/probe-charts/preview`, { ...collect(), hours: range }); put(preview, multiChart(cd)); } catch (err) { put(preview, h('div', { class: 'kv-error' }, err.message)); }
+    } }, t('Vorschau'));
+    const body = h('div', { class: 'dns-form' },
+      h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)),
+      field(t('Beschreibung'), desc),
+      h('div', { class: 'section-title' }, t('Messreihen')), list,
+      h('div', { class: 'dns-row' }, h('button', { class: 'btn small-btn', onclick: () => addRow({}) }, t('Messreihe hinzufügen')), previewBtn),
+      h('label', { class: 'check-row' }, onlySums, h('span', {}, t('Bei Summen nur die Summe zeigen'), h('div', { class: 'muted small' }, t('die einzelnen Reihen einer Summe ausblenden')))),
+      preview);
+    const extra = isNew ? [] : [h('button', { class: 'btn danger', onclick: async () => {
+      if (!(await confirmDialog({ title: t('Diagramm löschen'), message: t('„{0}“ löschen?', c.name) }))) return;
+      m.close();
+      run(() => api('DELETE', `${API}/probe-charts/${c.id}`), t('Gelöscht'), refresh);
+    } }, t('Löschen …'))];
+    const m = modal(isNew ? t('Diagramm anlegen') : t('Diagramm bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-charts` : `${API}/probe-charts/${c.id}`, collect()), t('Gespeichert'), async () => { mm.close(); probeTestsCache.clear(); await refresh(); }), { wide: true, extra });
+  }
+
   // ---------- Alarme: aktive und vergangene ----------
   let alertDays = 7;
   let alertOnlyActive = false;
@@ -1591,6 +1760,7 @@ export function createProbesUI(ctx) {
         ps.length ? null : h('div', { class: 'muted small reg-hint' }, t('noch keine')),
         group(t('Messungen')),
         item('tests', t('Tests'), tests().length, 'mdi-clipboard-pulse-outline'),
+        item('charts', t('Diagramme'), (data.charts || []).length || null, 'mdi-chart-multiple'),
         item('groups', t('Standortgruppen'), groups().length, 'mdi-folder-multiple-outline'),
         item('profiles', t('Geräteprofile'), kit.profilesNow().length || null, 'mdi-file-cog-outline'),
         item('thresholds', t('Grenzwert-Profile'), (data.thresholdProfiles || []).length || null, 'mdi-tune-variant'),
@@ -1605,6 +1775,7 @@ export function createProbesUI(ctx) {
     else if (section === 'profiles') main = profilesView();
     else if (section === 'thresholds') main = thresholdsView();
     else if (section === 'alerts') main = alertsView();
+    else if (section === 'charts') main = chartsView();
     else if (section === 'setup') main = setupView();
     else if (section === 'guide') main = guideView();
     else main = dashboardView();
