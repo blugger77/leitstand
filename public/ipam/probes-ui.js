@@ -393,7 +393,7 @@ export function createProbesUI(ctx) {
           h('td', { class: 'pick' }, lvDot(l.level)),
           h('td', {}, h('div', {}, l.sysname || l.test), h('div', { class: 'muted small mono' }, l.host)),
           h('td', { class: 'small' }, l.probe, l.location_id ? h('div', { class: 'muted small' }, locName(l.location_id)) : null),
-          h('td', { class: 'small' }, l.error ? h('span', { class: 'warn-text' }, l.error) : l.top ? [h('span', { class: 'mono' }, l.top.name), l.top.alias ? h('span', { class: 'muted' }, ` · ${l.top.alias}`) : null] : h('span', { class: 'muted' }, t('Geschwindigkeit unbekannt'))),
+          h('td', { class: 'small' }, l.error ? h('span', { class: 'warn-text' }, l.error) : l.top ? [h('span', { class: l.top.label ? '' : 'mono' }, l.top.label || l.top.name), l.top.label ? h('span', { class: 'muted mono' }, ` · ${l.top.name}`) : l.top.alias ? h('span', { class: 'muted' }, ` · ${l.top.alias}`) : null] : h('span', { class: 'muted' }, t('Geschwindigkeit unbekannt'))),
           h('td', {}, l.top ? h('div', { class: 'probe-util-cell' }, h('div', { class: 'dns-types-bar probe-utilbar' }, h('span', { class: l.top.util >= 80 ? 'lv-warn' : 'lv-ok', style: { width: `${Math.min(100, l.top.util)}%` } })), h('span', { class: 'mono small' }, pctText(l.top.util))) : '–'),
           h('td', { class: 'num mono' }, bpsText(l.in_bps)), h('td', { class: 'num mono' }, bpsText(l.out_bps)),
           h('td', { class: 'num muted small nowrap' }, l.at ? ago(l.at) : '–'))))))];
@@ -579,7 +579,7 @@ export function createProbesUI(ctx) {
     // Vergleich: Auslastung einer Leitung (SNMP-Test dieser Probe) dahinter zeigen
     const snmpTests = all.filter(y => y.kind === 'snmp' && y.last?.data?.interfaces?.length);
     const cmpOpts = [['', t('ohne Vergleich')], ...snmpTests.flatMap(y => y.last.data.interfaces.flatMap(i => {
-      const n = `${y.last.data.sysname || y.name} · ${i.name}${i.alias ? ` (${i.alias})` : ''}`;
+      const n = `${y.last.data.sysname || y.name} · ${ifName(i)}${i.alias && !i.label ? ` (${i.alias})` : ''}`;
       return [[`${y.id}:${i.idx}:util`, t('{0} – Auslastung', n)], [`${y.id}:${i.idx}:bps`, t('{0} – Durchsatz', n)]];
     }))];
     const cmpSel = snmpTests.length ? selectEl(cmpOpts, compare ? `${compare.testId}:${compare.iface}:${compare.mode || 'util'}` : '') : null;
@@ -594,9 +594,11 @@ export function createProbesUI(ctx) {
       hintEl, h('div', { class: 'muted small' }, t('Lade …')));
     const cmpOk = compare && snmpTests.some(y => y.id === compare.testId);
     const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?hours=${range}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
-    loadInto(box, `${API}/probes/${p.id}/series/${x.id}?hours=${range}`, s => overlayP.then(ov => {
+    // ohne Vergleich gleich zeichnen (aus dem Zwischenspeicher ohne „Lade …“ dazwischen)
+    const withOv = f => (cmpOk ? overlayP.then(f) : f(null));
+    loadInto(box, `${API}/probes/${p.id}/series/${x.id}?hours=${range}`, s => withOv(ov => {
       if (!box.isConnected) return;
-      const overlay = ov ? { points: ov.points, bucketMs: ov.bucketMs, mode: compare.mode || 'util', label: compare.mode === 'bps' ? t('Durchsatz {0}', ov.iface?.name || '') : t('Auslastung {0}', ov.iface?.name || '') } : null;
+      const overlay = ov ? { points: ov.points, bucketMs: ov.bucketMs, mode: compare.mode || 'util', label: compare.mode === 'bps' ? t('Durchsatz {0}', ifName(ov.iface)) : t('Auslastung {0}', ifName(ov.iface)) } : null;
       const n = s.points.reduce((a, q) => a + q.n, 0);
       const okRate = s.points.length ? s.points.reduce((a, q) => a + (q.ok ?? 0) * q.n, 0) / Math.max(1, n) * 100 : null;
       const vals = s.points.map(q => q.avg).filter(v => v !== null);
@@ -812,7 +814,7 @@ export function createProbesUI(ctx) {
   // Werte (API, eigene SNMP-Werte): Tabelle mit Stufe, Klick zeigt den Verlauf des Werts
   let openValue = {};
   let snmpShow = {}; // SNMP mit Interfaces und eigenen Werten: 'value' = Verlauf eines Werts statt eines Interfaces
-  function valuesTable(p, x, holder) {
+  function valuesTable(p, x, holder, redraw = paint) {
     const d = x.last?.data || {};
     const vals = d.values || [];
     const cfg = x.value_cfg || [];
@@ -825,7 +827,7 @@ export function createProbesUI(ctx) {
     };
     const table = h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-vals' },
       h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Wert')), h('th', { class: 'num' }, t('Aktuell')), h('th', {}, t('Grenzwerte')))),
-      h('tbody', {}, vals.map((v, i) => h('tr', { class: `row${i === sel && holder ? ' picked' : ''}`, onclick: e => { e.stopPropagation(); openValue[x.id] = i; snmpShow[x.id] = 'value'; paint(); } },
+      h('tbody', {}, vals.map((v, i) => h('tr', { class: `row${i === sel && holder ? ' picked' : ''}`, onclick: e => { e.stopPropagation(); openValue[x.id] = i; snmpShow[x.id] = 'value'; redraw(); } },
         h('td', { class: 'pick' }, lvDot(x.value_levels?.[i] || 'none')),
         h('td', {}, v.label),
         h('td', { class: `num mono${v.error && !v.first ? ' warn-text' : ''}` }, v.error ? (v.first ? t('erste Abfrage') : v.error) : v.text !== undefined ? v.text : v.first ? t('erste Abfrage') : valText(v.value, v.unit)),
@@ -834,29 +836,42 @@ export function createProbesUI(ctx) {
       loadInto(holder, `${API}/probes/${p.id}/series/${x.id}?hours=${range}&value=${sel}`, s => {
         const unit = s.value?.unit || '';
         const isText = s.value?.kind === 'text';
+        holder.style.minHeight = '';
         put(holder, isText ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: (1 - (q.ok ?? 1)) * 100 })) }, 'a1', t('{0} – Abweichungen je Abschnitt', s.value?.label || ''), v => pctText(v))
           : seriesChart(s, { lines: [{ key: 'avg', cls: '', label: s.value?.label || t('Wert') }], band: true, fmt: v => valText(v, unit), warn: s.value?.warn, crit: s.value?.crit, below: s.value?.dir === 'below', title: s.value?.label, forecast: true }),
         s.limited ? h('div', { class: 'muted small' }, t('Je Wert gibt es einen Verlauf nur für die Aufbewahrung der Einzelwerte ({0} Tage).', Math.round(s.hours / 24))) : null);
-      }, err => put(holder, h('div', { class: 'kv-error' }, err.message)));
+      }, err => { holder.style.minHeight = ''; put(holder, h('div', { class: 'kv-error' }, err.message)); });
     }
     return table;
   }
-  function valuesBox(p, x) {
+  function valuesBox(p, x, keepH = 0) {
     const box = h('div', { class: 'probe-series' });
     const d = x.last?.data || {};
     const head = h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), rangeSeg(x));
     if (!(d.values || []).length) { put(box, head, h('div', { class: d.error ? 'kv-error' : 'muted' }, d.error || t('Noch keine Werte – die erste Abfrage kommt gleich.'))); return box; }
-    const holder = h('div', {}, h('div', { class: 'muted small' }, t('Lade …')));
+    const holder = h('div', { style: keepH ? { minHeight: `${keepH}px` } : {} }, h('div', { class: 'muted small' }, t('Lade …')));
+    const redraw = () => swapBox(box, valuesBox(p, x, holder.offsetHeight));
     put(box, head,
       d.error ? h('div', { class: 'kv-error' }, d.error) : null,
       h('div', { class: 'muted small' }, x.kind === 'api' ? [d.status ? `HTTP ${d.status}` : '', d.ms !== undefined ? t('Antwort in {0}', msText(d.ms)) : '', d.format ? d.format.toUpperCase() : '', d.ip ? t('an {0}', d.ip) : ''].filter(Boolean).join(' · ') : [d.sysname, d.host].filter(Boolean).join(' · ')),
-      valuesTable(p, x, holder), holder);
+      valuesTable(p, x, holder, redraw), holder);
     return box;
   }
 
   // SNMP: Gerät, Interfaces mit aktuellem Durchsatz, Auslastung und Fehlern; Klick zeigt den Verlauf des Interfaces
   let snmpIface = {};
-  function snmpBox(p, x) {
+  const ifName = i => i?.label || i?.name || '';
+  // Interface-Zelle: eigener Name groß, Gerätename und Beschreibung klein darunter
+  const ifCell = i => [h('div', { class: i.label ? '' : 'mono' }, i.label || i.name), i.label || i.alias ? h('div', { class: 'muted small' }, [i.label ? h('span', { class: 'mono' }, i.name) : null, i.label && i.alias ? ' · ' : null, i.alias || null]) : null];
+  // nur diesen Kasten neu zeichnen (nicht die ganze Seite) – die Ansicht bleibt, wo sie ist
+  function swapBox(old, nb) {
+    if (!old.isConnected) return;
+    const sc = old.closest('.ipam-detail');
+    const top = sc ? sc.scrollTop : 0;
+    old.replaceWith(nb);
+    if (sc) sc.scrollTop = top;
+  }
+  function snmpBox(p, x, keepH = 0) {
     const box = h('div', { class: 'probe-series' });
     put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), rangeSeg(x)), h('div', { class: 'muted small' }, t('Lade …')));
     const d = x.last?.data || {};
@@ -864,13 +879,15 @@ export function createProbesUI(ctx) {
     if (!ifs.length) { put(box, box.firstChild, h('div', { class: 'muted' }, d.error || t('Noch keine Werte – die erste Abfrage kommt gleich.'))); return box; }
     const sel = snmpIface[x.id] && ifs.some(i => String(i.idx) === String(snmpIface[x.id])) ? String(snmpIface[x.id]) : String((ifs.filter(i => i.util !== null).sort((a, b) => b.util - a.util)[0] || ifs[0]).idx);
     const cur = ifs.find(i => String(i.idx) === sel);
+    let chartHolder = null;
+    const redraw = () => swapBox(box, snmpBox(p, x, chartHolder?.offsetHeight || 0));
     const showValue = snmpShow[x.id] === 'value' && (d.values || []).length > 0;
     const table = h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-ifs' },
       h('thead', {}, h('tr', {}, h('th', {}, t('Interface')), h('th', {}, t('Status')), h('th', { class: 'num' }, t('Geschwindigkeit')), h('th', { class: 'num' }, t('Eingehend')), h('th', { class: 'num' }, t('Ausgehend')), h('th', {}, t('Auslastung')), h('th', { class: 'num' }, t('Fehler/Verworfen')))),
       h('tbody', {}, ifs.map(i => {
         const errs = ['in_err', 'out_err', 'in_disc', 'out_disc'].reduce((a, k) => a + (i[k] || 0), 0);
-        return h('tr', { class: `row${String(i.idx) === sel && !showValue ? ' picked' : ''}`, onclick: e => { e.stopPropagation(); snmpIface[x.id] = i.idx; snmpShow[x.id] = 'iface'; paint(); } },
-          h('td', {}, h('div', { class: 'mono' }, i.name), i.alias ? h('div', { class: 'muted small' }, i.alias) : null),
+        return h('tr', { class: `row${String(i.idx) === sel && !showValue ? ' picked' : ''}`, onclick: e => { e.stopPropagation(); snmpIface[x.id] = i.idx; snmpShow[x.id] = 'iface'; redraw(); } },
+          h('td', {}, ifCell(i)),
           h('td', {}, h('span', { class: `chip tiny${i.oper === 'up' ? '' : ' warn'}` }, i.oper)),
           h('td', { class: 'num mono small' }, speedText(i.speed)),
           h('td', { class: 'num mono' }, bpsText(i.in_bps)),
@@ -878,7 +895,7 @@ export function createProbesUI(ctx) {
           h('td', {}, i.util !== null && i.util !== undefined ? h('div', { class: 'probe-util-cell' }, h('div', { class: 'dns-types-bar probe-utilbar' }, h('span', { class: i.util >= 80 ? 'lv-warn' : 'lv-ok', style: { width: `${Math.min(100, i.util)}%` } })), h('span', { class: 'mono small' }, pctText(i.util))) : h('span', { class: 'muted small' }, i.speed ? '–' : t('Geschwindigkeit unbekannt'))),
           h('td', { class: `num mono small${errs ? ' warn-text' : ' muted'}` }, i.in_err === undefined ? '–' : String(errs)));
       }))));
-    const chartHolder = h('div', {}, h('div', { class: 'muted small' }, t('Lade …')));
+    chartHolder = h('div', { style: keepH ? { minHeight: `${keepH}px` } : {} }, h('div', { class: 'muted small' }, t('Lade …')));
     put(box, box.firstChild,
       h('div', { class: 'dhcp-kpis probe-series-kpis' },
         kpi(t('Gerät'), d.sysname || d.host || '–', [d.host, d.uptime ? t('läuft seit {0}', durText(d.uptime)) : ''].filter(Boolean).join(' · ')),
@@ -886,14 +903,15 @@ export function createProbesUI(ctx) {
         kpi(t('Summe eingehend'), bpsText(d.in_bps), t('über alle gezeigten Interfaces')),
         kpi(t('Summe ausgehend'), bpsText(d.out_bps), t('über alle gezeigten Interfaces'))),
       d.sysdescr ? h('div', { class: 'muted small' }, d.sysdescr) : null,
-      (d.values || []).length ? valuesTable(p, x, showValue ? chartHolder : null) : null,
+      (d.values || []).length ? valuesTable(p, x, showValue ? chartHolder : null, redraw) : null,
       table, chartHolder);
     if (!showValue) loadInto(chartHolder, `${API}/probes/${p.id}/series/${x.id}?hours=${range}&iface=${encodeURIComponent(sel)}`, s => {
+      chartHolder.style.minHeight = '';
       put(chartHolder,
-        seriesChart(s, { lines: [{ key: 'in', cls: '', label: t('Eingehend') }, { key: 'out', cls: 'l2', label: t('Ausgehend') }], fmt: bpsText, fails: false, title: t('{0} – Durchsatz', cur?.name || '') }),
+        seriesChart(s, { lines: [{ key: 'in', cls: '', label: t('Eingehend') }, { key: 'out', cls: 'l2', label: t('Ausgehend') }], fmt: bpsText, fails: false, title: t('{0} – Durchsatz', ifName(cur)) }),
         s.points.some(q => q.util !== null) ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: q.util })) }, 'a1', t('Auslastung (höherer Wert von ein/aus)'), v => pctText(v)) : null,
         s.limited ? h('div', { class: 'muted small' }, t('Je Interface gibt es Werte nur für die Aufbewahrung der Einzelwerte ({0} Tage).', Math.round(s.hours / 24))) : null);
-    }, err => put(chartHolder, h('div', { class: 'kv-error' }, err.message)));
+    }, err => { chartHolder.style.minHeight = ''; put(chartHolder, h('div', { class: 'kv-error' }, err.message)); });
     return box;
   }
 
@@ -1569,6 +1587,7 @@ export function createProbesUI(ctx) {
       pproto: selectEl(['AES', 'DES'].map(v => [v, v]), pv.priv_proto || 'AES'),
       ppass: input('', { type: 'password', autocomplete: 'new-password', placeholder: pv.has_priv ? t('gespeichert – leer lassen = behalten') : t('leer = ohne Verschlüsselung') }),
       sifs: input(pv.interfaces || '', { class: 'mono', placeholder: t('leer = alle verbundenen, z. B. igb0, igb1 oder Gi1/0/1') }),
+      siflab: input(pv.if_labels || '', { class: 'mono', placeholder: t('z. B. 1 = Internet, igb1 = LAN, Gi1/0/48 = Uplink') }),
       // Probe zu Probe
       peer: selectEl([['', t('Gegenstelle wählen …')], ...data.probes.map(q => [String(q.id), q.name])], String(pv.peer_id ?? '')),
       via: selectEl([['internal', t('interne Adresse der Gegenstelle')], ['public', t('öffentliche Adresse der Gegenstelle (Portweiterleitung nötig)')], ['address', t('eigene Adresse …')]], pv.via || 'internal'),
@@ -1638,7 +1657,7 @@ export function createProbesUI(ctx) {
     const apiParams = () => ({ url: f.aurl.value.trim(), profile_id: f.aprof.value || null, method: f.amethod.value, format: f.aformat.value, auth: f.aauth.value, auth_name: f.aname.value.trim(), auth_prefix: f.aprefix.value,
       user: f.auser.value, secret: f.asecret.value, headers: headersOf(), body: f.abody.value, expect_status: f.astatus.value, verify_tls: f.averify.checked, timeout: f.atimeout.value, values: apiVals.get() });
     const snmpParams = () => ({ host: f.shost.value, port: f.sport.value, version: f.sver.value, community: f.community.value, user: f.suser.value, auth_proto: f.aproto.value, auth_pass: f.apass.value, priv_proto: f.pproto.value, priv_pass: f.ppass.value,
-      interfaces: f.sifs.value, profile_id: f.sprof.value || null, no_interfaces: f.snoif.checked, values: snmpVals.get() });
+      interfaces: f.sifs.value, if_labels: f.siflab.value, profile_id: f.sprof.value || null, no_interfaces: f.snoif.checked, values: snmpVals.get() });
     const apiPanel = kit.responsePanel({ probes: data.probes, preferIds: targetIds, format: () => f.aformat.value,
       jobBody: () => ({ kind: 'api_sample', test_id: x?.kind === 'api' ? x.id : src?.copy_from, params: { ...apiParams(), values: [] } }),
       onPick: c => apiVals.add(c), onDoc: fetch => { apiFetch = fetch; apiVals.refreshPreview(); } });
@@ -1747,6 +1766,7 @@ export function createProbesUI(ctx) {
           h('div', { class: 'ipam-two' }, field(t('Geräteprofil'), f.sprof, t('fertige Werte für CPU, Speicher, Sitzungen – unter „Geräteprofile“ erweiterbar')), chk(f.snoif, t('Keine Interfaces abfragen'), t('nur die Werte aus Profil und unten'))),
           profValues(f.sprof, snmpVals),
           f.snoif.checked ? null : field(t('Interfaces'), f.sifs, t('Name oder Index, mit Komma getrennt. Am Gerät nur Lesezugriff (z. B. eigener SNMP-Benutzer) freigeben – und nur für die IP der Probe.')),
+          f.snoif.checked ? null : field(t('Eigene Namen'), f.siflab, t('Index oder Name = Bezeichnung, mit Komma getrennt. Nur für die Anzeige – gemessen und gespeichert wird weiter je Index.')),
           h('details', { class: 'dhcp-howto' }, h('summary', {}, t('Interfaces holen und OIDs erkunden')), snmpPanel),
           h('div', { class: 'section-title' }, t('Eigene Werte (OIDs)')), snmpVals.el,
           helpBox(h('p', {}, t('Die Zugangsdaten werden verschlüsselt gespeichert, nie im Browser angezeigt und nur über die verschlüsselte Verbindung an die Probe gegeben. Die Probe braucht das Paket „snmp“ (bei neuen Probes schon dabei).')))] : null,
@@ -1946,7 +1966,7 @@ export function createProbesUI(ctx) {
         const keep = m.some(([v]) => v === r.metric.value) ? r.metric.value : (sv.metric && m.some(([v]) => v === sv.metric) ? sv.metric : m[0]?.[0] || 'avg');
         r.metric.replaceChildren(...m.map(([v, l]) => h('option', { value: v }, l))); r.metric.value = keep;
         const ifs = x?.last?.data?.interfaces || [];
-        r.iface.replaceChildren(...(ifs.length ? ifs.map(i => h('option', { value: String(i.idx) }, `${i.name}${i.alias ? ` (${i.alias})` : ''}`)) : [h('option', { value: '' }, t('noch keine Interfaces'))]));
+        r.iface.replaceChildren(...(ifs.length ? ifs.map(i => h('option', { value: String(i.idx) }, `${i.label ? `${i.label} · ${i.name}` : i.name}${i.alias && !i.label ? ` (${i.alias})` : ''}`)) : [h('option', { value: '' }, t('noch keine Interfaces'))]));
         if (sv.iface !== undefined && ifs.some(i => String(i.idx) === String(sv.iface))) r.iface.value = String(sv.iface);
         const vals = x?.value_cfg || [];
         r.value.replaceChildren(...(vals.length ? vals.map((v, i) => h('option', { value: String(i) }, v.label)) : [h('option', { value: '' }, '–')]));
@@ -2365,9 +2385,18 @@ export function createProbesUI(ctx) {
     else if (section === 'setup') main = setupView();
     else if (section === 'guide') main = guideView();
     else main = dashboardView();
-    const sc = container.querySelector('.ipam-detail')?.scrollTop || 0;
+    // Ansicht halten: Position sofort wieder setzen, und solange Diagramme noch laden, Platz freihalten –
+    // sonst wird die Seite kurz kürzer und springt nach oben
+    const old = container.querySelector('.ipam-detail');
+    const sc = old?.scrollTop || 0;
+    const oh = old?.scrollHeight || 0;
     container.replaceChildren(side, main);
-    if (sc) requestAnimationFrame(() => { const d = container.querySelector('.ipam-detail'); if (d) d.scrollTop = sc; });
+    const d = container.querySelector('.ipam-detail');
+    if (d && sc) {
+      const gap = oh - d.scrollHeight;
+      if (gap > 0) { const sp = h('div', { 'aria-hidden': 'true', style: { height: `${gap}px` } }); d.append(sp); setTimeout(() => sp.remove(), 2500); }
+      d.scrollTop = sc;
+    }
   }
 
   async function refresh() {

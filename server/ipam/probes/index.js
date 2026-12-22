@@ -443,7 +443,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       const version = String(p.version) === '3' ? '3' : '2c';
       const out = { host, port: Math.min(65535, Math.max(1, Math.round(Number(p.port) || 161))), version, timeout: Math.min(10, Math.max(1, Number(p.timeout) || 3)),
         interfaces: String(p.interfaces || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 64).join(', '),
-        no_interfaces: !!p.no_interfaces, values: cleanValues(p.values, 'snmp'), profile_id: profileRef(p.profile_id, 'snmp') };
+        no_interfaces: !!p.no_interfaces, values: cleanValues(p.values, 'snmp'), profile_id: profileRef(p.profile_id, 'snmp'), if_labels: cleanIfLabels(p.if_labels) };
       // Zugangsdaten verschlüsselt; leer beim Ändern = bisherigen Wert behalten
       const keep = (k, v) => (v ? enc(v) : cur[`${k}_enc`] || '');
       const clean = v => String(v || '').replace(/[\r\n]/g, '').slice(0, 200);
@@ -1624,24 +1624,53 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const cfgs = (t.kind === 'api' || t.kind === 'snmp') ? mergedParams(t.kind, json(t.params, {})).values || [] : [];
         const raw = levelOf(t, l, p.id);
         const as = alertStateOf(p.id, t.id);
-        return { ...pubTest(t), baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
+        return { ...pubTest(t), baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data: labelIfs(t, data) } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
           value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
       })
     };
   }
   // Verlauf eines Tests auf einer Probe: bis 2 Tage aus den Rohwerten (5/15 Minuten), darüber je Stunde/6 Stunden
   // SNMP je Interface: aus den Einzelwerten (so lange sie aufbewahrt werden) – Ein/Aus in bit/s und Auslastung
+  // Eigene Namen für Interfaces: „3 = Internet, igb1 = LAN“ – Schlüssel ist Index oder Name (Groß/klein egal)
+  function cleanIfLabels(v) {
+    const out = [];
+    for (const part of String(v || '').split(/[,\n]/)) {
+      const m = part.match(/^\s*([^=]+?)\s*=\s*(.+?)\s*$/);
+      if (!part.trim()) continue;
+      if (!m) fail(T('Eigene Namen: je Eintrag „Index oder Name = Bezeichnung“, z. B. 3 = Internet'));
+      if (m[1].length > 40 || m[2].length > 40) fail(T('Eigene Namen: höchstens 40 Zeichen je Teil'));
+      out.push(`${m[1]} = ${m[2].replace(/[<>]/g, '')}`);
+    }
+    return out.slice(0, 64).join(', ');
+  }
+  function ifLabelMap(t) {
+    const m = new Map();
+    for (const part of String(json(t.params, {}).if_labels || '').split(',')) {
+      const i = part.indexOf('=');
+      if (i > 0) m.set(part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim());
+    }
+    return m;
+  }
+  const ifLabel = (m, e) => (e && m.size ? m.get(String(e.idx).toLowerCase()) || m.get(String(e.name || '').toLowerCase()) || '' : '');
+  // eigene Namen in die Interfaces eines Messwerts eintragen (nur für die Anzeige)
+  function labelIfs(t, d) {
+    if (t.kind !== 'snmp' || !d?.interfaces?.length) return d;
+    const m = ifLabelMap(t);
+    if (m.size) for (const e of d.interfaces) { const l = ifLabel(m, e); if (l) e.label = l; }
+    return d;
+  }
   function ifaceSeries(p, t, h, iface) {
     const raw = settings().raw_days;
     const hh = Math.min(h, raw * 24);
     const bucketMs = hh <= 6 ? 60000 : hh <= 24 ? 5 * 60000 : hh <= 48 ? 15 * 60000 : hh <= 24 * 7 ? 3600000 : 3 * 3600000;
     const m = new Map();
+    const labels = ifLabelMap(t);
     let info = null;
     for (const r of db.prepare('SELECT at, ok, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? ORDER BY at').iterate(p.id, t.id, new Date(Date.now() - hh * 3600000).toISOString())) {
       const d = json(r.data, {});
       const e = (d.interfaces || []).find(x => String(x.idx) === String(iface));
       if (!e) continue;
-      info = { idx: e.idx, name: e.name, alias: e.alias, speed: e.speed };
+      info = { idx: e.idx, name: e.name, alias: e.alias, speed: e.speed, label: ifLabel(labels, e) };
       if (e.in_bps === null || e.in_bps === undefined) continue;
       const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
       const b = m.get(k) || m.set(k, { n: 0, in: 0, out: 0, inMax: 0, outMax: 0, util: [] }).get(k);
@@ -1780,7 +1809,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       }
       paths = paths.slice(-10);
     }
-    return { hours: h, bucketMs, test: pubTest(t), points, last: last ? { at: last.at, ok: !!last.ok, value: last.value, a1: last.a1, a2: last.a2, data: json(last.data, {}) } : null, level: levelOf(t, last, p.id), paths, ...baselineBand(t, p.id, points, bucketMs, h) };
+    return { hours: h, bucketMs, test: pubTest(t), points, last: last ? { at: last.at, ok: !!last.ok, value: last.value, a1: last.a1, a2: last.a2, data: labelIfs(t, json(last.data, {})) } : null, level: levelOf(t, last, p.id), paths, ...baselineBand(t, p.id, points, bucketMs, h) };
   }
   // ---------- Eigene Diagramme ----------
   // Messreihe: Probe + Test, bei SNMP ein Interface (ein/aus/Summe/Auslastung) oder ein eigener Wert, sonst der Hauptwert
@@ -1839,7 +1868,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const unit = ['in', 'out', 'inout'].includes(x.metric) ? 'bit/s' : x.metric === 'util' ? '%' : x.metric === 'value' ? sr.value?.unit || '' : x.metric === 'a1' && (t.kind === 'ping' || t.kind === 'p2p') ? '%' : x.metric === 'a1' && t.kind === 'speed' ? 'Mbit/s' : x.metric === 'a1' && t.kind === 'http' ? 'ms' : x.metric === 'a2' && t.kind === 'speed' ? 'ms' : UNIT_OF[t.kind] || '';
       const p = probeRow(x.probe_id);
       const ml = { avg: '', a1: t.kind === 'ping' || t.kind === 'p2p' ? T('Verlust') : t.kind === 'speed' ? T('Upload') : T('erstes Byte'), a2: '', in: T('Eingehend'), out: T('Ausgehend'), inout: T('ein + aus'), util: T('Auslastung'), value: sr.value?.label || '' }[x.metric];
-      const label = x.label || [p.name, t.name, sr.iface?.name, ml].filter(Boolean).join(' · ');
+      const label = x.label || [p.name, t.name, sr.iface?.label || sr.iface?.name, ml].filter(Boolean).join(' · ');
       got.push({ x, label, unit, bucketMs: sr.bucketMs, points: sr.points.map(q => ({ t: Date.parse(q.t), v: pick(q) })).filter(q => q.v !== null && q.v !== undefined), limited: !!sr.limited });
     }
     // gemeinsames Raster: das gröbste der Reihen
@@ -1909,7 +1938,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const top = (d.interfaces || []).filter(x => x.util !== null && x.util !== undefined).sort((a, b) => b.util - a.util)[0] || null;
         lines.push({ probe_id: p.id, probe: p.name, location_id: p.location_id, test_id: t.id, test: t.name, at: l?.at || null, level: levelOf(t, l, p.id), sysname: d.sysname || '', host: d.host || '',
           in_bps: d.in_bps ?? null, out_bps: d.out_bps ?? null, interfaces: (d.interfaces || []).length, down: d.down || 0, error: d.error || '',
-          top: top ? { idx: top.idx, name: top.name, alias: top.alias, util: top.util, in_bps: top.in_bps, out_bps: top.out_bps, speed: top.speed } : null });
+          top: top ? { idx: top.idx, name: top.name, alias: top.alias, label: ifLabel(ifLabelMap(t), top), util: top.util, in_bps: top.in_bps, out_bps: top.out_bps, speed: top.speed } : null });
       }
     }
     const order = { bad: 0, warn: 1 };

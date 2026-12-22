@@ -4486,5 +4486,10 @@ export default {
   'NTP-Pool Österreich': 'NTP pool Austria',
   'öffentlicher Zeitserver aus at.pool.ntp.org – Vergleich zu den eigenen': 'public time server from at.pool.ntp.org – comparison with your own',
   'DNS Quad9 (Vergleich)': 'DNS Quad9 (comparison)',
-  'öffentlicher Resolver 9.9.9.9 – Vergleich zu Cloudflare und dem eigenen': 'public resolver 9.9.9.9 – comparison with Cloudflare and your own'
+  'öffentlicher Resolver 9.9.9.9 – Vergleich zu Cloudflare und dem eigenen': 'public resolver 9.9.9.9 – comparison with Cloudflare and your own',
+  'z. B. 1 = Internet, igb1 = LAN, Gi1/0/48 = Uplink': 'e.g. 1 = Internet, igb1 = LAN, Gi1/0/48 = Uplink',
+  'Eigene Namen': 'Own names',
+  'Index oder Name = Bezeichnung, mit Komma getrennt. Nur für die Anzeige – gemessen und gespeichert wird weiter je Index.': 'Index or name = label, comma separated. Display only – measuring and storing still happens per index.',
+  'Eigene Namen: je Eintrag „Index oder Name = Bezeichnung“, z. B. 3 = Internet': 'Own names: each entry “index or name = label”, e.g. 3 = Internet',
+  'Eigene Namen: höchstens 40 Zeichen je Teil': 'Own names: at most 40 characters per part'
 };
