@@ -34,6 +34,17 @@ export function showTip(h, tip, spec, { x, top, width }) {
   if (typeof spec === 'string') tip.replaceChildren(h('div', { class: 'ct-title' }, spec));
   else tip.replaceChildren(...tipNodes(h, spec));
   tip.style.top = `${top}px`;
+  // Breite an neutraler Stelle messen (am Rand würde der Tooltip sonst zusammengedrückt und zu schmal gemessen)
+  tip.style.left = '0px';
+  tip.style.maxWidth = '';
   const w = tip.offsetWidth || 220;
-  tip.style.left = `${x + 14 + w > width ? Math.max(0, x - w - 14) : x + 14}px`;
+  let left = x + 14 + w > width ? x - w - 14 : x + 14;
+  // zusätzlich im sichtbaren Fenster halten (Diagramme, die breiter sind als der Bildschirm)
+  const pr = tip.offsetParent?.getBoundingClientRect?.();
+  if (pr) {
+    const maxLeft = window.innerWidth - 8 - w - pr.left;
+    if (left > maxLeft) left = Math.min(maxLeft, x - w - 14);
+    if (pr.left + left < 8) left = 8 - pr.left;
+  }
+  tip.style.left = `${Math.max(0, left)}px`;
 }
