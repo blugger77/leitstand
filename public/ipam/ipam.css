@@ -389,7 +389,7 @@
 .ipam-modes button { padding: 5px 12px; font-size: 13px; }
 @media (max-width: 1900px) { .ipam-modes button { padding: 5px 9px; font-size: 12.5px; } }
 .ipam-main[hidden] { display: none; }
-.ipam-main.other:has(> .ipam-detail.full) { grid-template-columns: 1fr; }
+.ipam-main.other:has(> .ipam-detail.full), .ipam-main.other:has(> .ipam-mode-root > .ipam-detail.full) { grid-template-columns: 1fr; }
 .reg-side-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 6px; }
 .reg-hint { padding: 8px 14px 14px; }
 
@@ -1893,3 +1893,4 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-chart .dhcp-days-svg .axis-tick.l { opacity: 0.75; }
 .probe-chart .dhcp-days-svg .axis-tick.m { opacity: 0.55; }
 .probe-chart .dhcp-days-svg .axis-tick.s { opacity: 0.4; }
+.ipam-mode-root { display: contents; }

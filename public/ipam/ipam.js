@@ -452,6 +452,16 @@ function createView(host, opts) {
     h('div', { class: 'ipam-side' }, h('div', { class: 'ipam-search-wrap' }, h('div', { class: 'search-line' }, h('div', { class: 'search-box' }, searchInput, clearBtn), guidesBtn), searchInfo), tree),
     splitter, detail);
   const mainOther = h('div', { class: 'ipam-main other' });
+  // Jeder nachgeladene Bereich (DNS, DHCP, Probes …) zeichnet in einen eigenen Behälter. Beim Wechsel wird nur der
+  // Behälter getauscht: Antworten, die für den vorigen Bereich noch unterwegs sind, landen dann ins Leere statt
+  // über dem neuen Bereich.
+  const modeRoots = {};
+  const modeRoot = (m, getUI) => {
+    const r = modeRoots[m] || (modeRoots[m] = h('div', { class: 'ipam-mode-root' }));
+    if (!r.childElementCount) r.append(h('div', { class: 'ipam-empty muted' }, t('Lade …')));
+    if (mainOther.firstChild !== r || mainOther.childElementCount !== 1) mainOther.replaceChildren(r);
+    getUI().then(ui => { if (mode === m && mainOther.firstChild === r) ui.render(r); });
+  };
   function paintModes() {
     paintTenantPick();
     // Gruppen: Netze | Verwaltung (Standorte … Zonen) | Attribute, Abgleich
@@ -4299,11 +4309,11 @@ function createView(host, opts) {
       else if (mode === 'vrfs') getRegistryUI().renderVrfs(mainOther);
       else if (mode === 'zones') getRegistryUI().renderZones(mainOther);
       else if (mode === 'fields') getRegistryUI().renderFields(mainOther);
-      else if (mode === 'sync') getSyncUI().then(ui => { if (mode === 'sync') ui.render(mainOther); });
-      else if (mode === 'dhcp') getDhcpUI().then(ui => { if (mode === 'dhcp') ui.render(mainOther); });
-      else if (mode === 'dns') getDnsUI().then(ui => { if (mode === 'dns') ui.render(mainOther); });
-      else if (mode === 'probes') getProbesUI().then(ui => { if (mode === 'probes') ui.render(mainOther); });
-      else if (mode === 'devices') getDevicesUI().then(ui => { if (mode === 'devices') ui.render(mainOther); });
+      else if (mode === 'sync') modeRoot('sync', getSyncUI);
+      else if (mode === 'dhcp') modeRoot('dhcp', getDhcpUI);
+      else if (mode === 'dns') modeRoot('dns', getDnsUI);
+      else if (mode === 'probes') modeRoot('probes', getProbesUI);
+      else if (mode === 'devices') modeRoot('devices', getDevicesUI);
       else getRegistryUI().renderAsns(mainOther);
     }
   }
