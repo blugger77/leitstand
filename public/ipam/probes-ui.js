@@ -1673,7 +1673,8 @@ export function createProbesUI(ctx) {
         store: hourlyOnly.checked ? 'hourly' : 'all'
       };
     };
-    const extra = isNew ? [] : [h('button', { class: 'btn', onclick: () => { m.close(); testDialog(null, null, { ...x, id: undefined, name: t('{0} (Kopie)', x.name), copy_from: x.id }); } }, t('Kopieren …')), h('button', { class: 'btn danger', onclick: async () => {
+    // aus „Aus Vorlage …“ gekommen: zurück zur Auswahl
+    const extra = isNew ? (tpl?.group ? [h('button', { class: 'btn', onclick: () => { m.close(); templatePicker(); } }, `← ${t('Zurück zu den Vorlagen')}`)] : []) : [h('button', { class: 'btn', onclick: () => { m.close(); testDialog(null, null, { ...x, id: undefined, name: t('{0} (Kopie)', x.name), copy_from: x.id }); } }, t('Kopieren …')), h('button', { class: 'btn danger', onclick: async () => {
       if (!(await confirmDialog({ title: t('Test löschen'), message: t('„{0}“ mit allen Messwerten löschen?', x.name) }))) return;
       m.close();
       run(() => api('DELETE', `${API}/probe-tests/${x.id}`), t('Gelöscht'), refresh);

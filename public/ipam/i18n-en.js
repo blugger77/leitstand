@@ -4357,5 +4357,6 @@ export default {
   'erreicht im Abschnitt': 'reached in this interval',
   'zusammen': 'total',
   'davon reserviert': 'of which reserved',
-  'belegt (max.)': 'in use (max.)'
+  'belegt (max.)': 'in use (max.)',
+  'Zurück zu den Vorlagen': 'Back to templates'
 };
