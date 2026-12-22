@@ -591,7 +591,10 @@ export function createProbesUI(ctx) {
         const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-tgt', 'c-val', 'c-det', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
         const table = items => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests fixed' }, cols(), thead(), h('tbody', {}, rowsOf(items))));
         // je Schicht ein eigener Block mit Abstand – oben L7, unten L3
-        const blocks = osiGroups ? OSI().map(g => { const items = list.filter(x => g.kinds.includes(x.kind)); return items.length ? h('div', { class: `probe-osi-block ${g.key}` }, groupHead(g, items), table(items)) : null; }).filter(Boolean) : [table(list)];
+        // „eine Liste“: ebenfalls nach Schicht geordnet (L7 oben … L3 unten), innerhalb der Schicht nach der gewählten Spalte
+        const osiRank = kind => { const i = OSI().findIndex(g => g.kinds.includes(kind)); return i < 0 ? 99 : i; };
+        const blocks = osiGroups ? OSI().map(g => { const items = list.filter(x => g.kinds.includes(x.kind)); return items.length ? h('div', { class: `probe-osi-block ${g.key}` }, groupHead(g, items), table(items)) : null; }).filter(Boolean)
+          : [table(list.slice().sort((a, b) => osiRank(a.kind) - osiRank(b.kind)))];
         put(holder, list.length ? h('div', { class: 'probe-osi-blocks' }, blocks) : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zur Suche.')));
         put(tools, search, h('span', { class: 'tb-space' }),
           h('span', { class: 'muted small' }, testQuery ? t('{0} von {1} Tests', list.length, d.tests.length) : t('{0} Tests', d.tests.length)),
@@ -1102,7 +1105,9 @@ export function createProbesUI(ctx) {
   const STEPS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map(m => m * MIN);
   function timeTicks(t0, t1, iw, padL) {
     const span = t1 - t0;
-    const step = STEPS.find(st => (iw * st) / span >= 52) || STEPS[STEPS.length - 1];
+    // über 24 h: Datum zu den Uhrzeiten – braucht mehr Platz je Beschriftung
+    const long = span > 26 * 3600000;
+    const step = STEPS.find(st => (iw * st) / span >= (long ? (st < 1440 * MIN ? 86 : 64) : 52)) || STEPS[STEPS.length - 1];
     const minor = step >= 10080 * MIN ? 1440 * MIN : step >= 1440 * MIN ? (step === 1440 * MIN ? 360 * MIN : 1440 * MIN) : step >= 360 * MIN ? 60 * MIN : step >= 120 * MIN ? 30 * MIN : step >= 60 * MIN ? 15 * MIN : step / 5 >= MIN ? step / 5 : MIN;
     const tz = new Date().getTimezoneOffset() * MIN;
     // auf Ortszeit ausrichten (Mitternacht, volle 3/6/12 Stunden), Wochen ab Montag
@@ -1116,7 +1121,10 @@ export function createProbesUI(ctx) {
     for (let tt = align(t0, step); tt <= t1; tt += step) {
       const d = new Date(tt);
       const midnight = d.getHours() === 0 && d.getMinutes() === 0;
-      const label = day || midnight ? d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }) : d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+      const dateTxt = d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' });
+      const wd = d.toLocaleDateString(locale(), { weekday: 'short' }).replace(/\.$/, '');
+      const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+      const label = day || midnight ? (long ? `${wd} ${dateTxt}` : dateTxt) : long ? `${dateTxt} ${hm}` : hm;
       out.push({ x: xOf(tt), label, day: day || midnight });
     }
     out.minor = [];
@@ -1265,7 +1273,7 @@ export function createProbesUI(ctx) {
       eta.warn === null && eta.crit === null && (warn !== undefined || crit !== undefined) ? t('Grenzwerte nicht in Sicht') : '', s.points.length < 12 ? t('wenig Werte – Prognose unsicher') : ''].filter(Boolean).join(' · ')) : null;
     if (fcNote) wrap.append(fcNote);
     if (!s.points.some(q => lines.some(l => q[l.key] !== null && q[l.key] !== undefined)) && !s.points.some(q => q.ok !== null && q.ok !== undefined && q.ok < 1)) {
-      put(box, h('div', { class: 'muted probe-empty' }, s.points.length ? t('Keine Werte im Zeitraum.') : t('Keine Messungen im Zeitraum ({0}).', rangeLabel())));
+      put(box, h('div', { class: 'muted probe-empty' }, s.points.length ? t('Keine Werte im Zeitraum.') : t('Keine Messungen im Zeitraum: {0}.', rangeLabel())));
       return wrap;
     }
     const draw = () => {

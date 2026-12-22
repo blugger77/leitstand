@@ -4610,5 +4610,6 @@ export default {
   '▴ {0} schließen': '▴ close {0}',
   'Keine Werte im Zeitraum.': 'No values in the range.',
   'Keine Messungen im Zeitraum ({0}).': 'No measurements in the range ({0}).',
-  '– im ganzen Zeitraum 0': '– 0 in the whole range'
+  '– im ganzen Zeitraum 0': '– 0 in the whole range',
+  'Keine Messungen im Zeitraum: {0}.': 'No measurements in the range: {0}.'
 };
