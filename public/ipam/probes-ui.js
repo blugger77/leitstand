@@ -747,14 +747,28 @@ export function createProbesUI(ctx) {
       out.push({ x: xOf(tt), label, day: day || midnight });
     }
     out.minor = [];
+    // Striche unten an der Achse: kurz (z. B. 5 min), mittel (z. B. halbe Stunde), lang an jeder Beschriftung
+    const px = st => (iw * st) / span;
+    const small = [5, 15, 60, 360, 1440].map(m => m * MIN).find(st => st < step && px(st) >= 4);
+    const mid = [30, 60, 180, 720, 1440].map(m => m * MIN).find(st => st < step && (!small || st > small) && px(st) >= 12 && step % st === 0);
+    out.marks = [];
+    const seen = new Set(out.map(tk => Math.round(tk.x * 2)));
+    for (const [st, size] of [[mid, 'm'], [small, 's']]) {
+      if (!st) continue;
+      for (let tt = align(t0, st); tt <= t1; tt += st) { const x = xOf(tt); const k = Math.round(x * 2); if (seen.has(k)) continue; seen.add(k); out.marks.push({ x, size }); }
+    }
     const majors = new Set(out.map(tk => Math.round(tk.x)));
     for (let tt = align(t0, minor); tt <= t1; tt += minor) { const x = xOf(tt); if (!majors.has(Math.round(x))) out.minor.push(x); }
     return out;
   }
   // senkrechte Hilfslinien (fein und je Beschriftung) unter die Kurven
-  function timeGrid(kids, ticks, top, bottom) {
+  function timeGrid(kids, ticks, top, bottom, axis = true) {
     for (const x of ticks.minor || []) kids.push(S('line', { x1: x, x2: x, y1: top, y2: bottom, class: 'grid v fine' }));
     for (const tk of ticks) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: top, y2: bottom, class: `grid v${tk.day ? ' day' : ''}` }));
+    if (!axis) return;
+    // Achsenstriche unter dem Diagramm: lang = Beschriftung, mittel = z. B. halbe Stunde, kurz = z. B. 5 Minuten
+    for (const m of ticks.marks || []) kids.push(S('line', { x1: m.x, x2: m.x, y1: bottom, y2: bottom + (m.size === 'm' ? 4 : 2), class: `axis-tick ${m.size}` }));
+    for (const tk of ticks) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: bottom, y2: bottom + 6, class: 'axis-tick l' }));
   }
 
 
@@ -840,7 +854,7 @@ export function createProbesUI(ctx) {
         const v = (top / 4) * i;
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmt(v)));
       }
-      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: pad.t + ih, y2: pad.t + ih + 4, class: 'tick' }), S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       // Auslastung dahinter
       if (overlay?.mode === 'bps') {
         // Durchsatz ein/aus als Linien auf der rechten Achse
@@ -940,7 +954,7 @@ export function createProbesUI(ctx) {
       const top = Math.max(key === 'a1' && title.includes('%') ? 5 : 1, ...s.points.map(q => q[key] ?? 0)) * 1.15;
       const y = v => pad.t + ih - (Math.min(top, v) / top) * ih;
       const kids = [S('line', { x1: pad.l, x2: W - pad.r, y1: y(0), y2: y(0), class: 'grid' }), S('text', { x: pad.l - 6, y: y(top / 1.15) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(top / 1.15))];
-      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih);
+      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false);
       for (const q of s.points) {
         const v = q[key];
         if (v === null || v <= 0) continue;

@@ -1889,3 +1889,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-chart .dhcp-days-svg .grid.v.day { opacity: 0.7; }
 .probe-chart .dhcp-days-svg .grid.v.fine { opacity: 0.14; }
 .ipam.is-loading .ipam-loadbar { display: none; } /* beim ersten Öffnen reicht der Kreisel */
+.probe-chart .dhcp-days-svg .axis-tick { stroke: var(--muted); stroke-width: 1; }
+.probe-chart .dhcp-days-svg .axis-tick.l { opacity: 0.75; }
+.probe-chart .dhcp-days-svg .axis-tick.m { opacity: 0.55; }
+.probe-chart .dhcp-days-svg .axis-tick.s { opacity: 0.4; }
