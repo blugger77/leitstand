@@ -718,9 +718,11 @@ export function createProbesUI(ctx) {
       }
       if (x.kind === 'trace' && s.last?.data?.hops) {
         const sh = hopShades(s);
+        // Maus auf einer Zeile/IP hebt denselben Hop im Diagramm hervor
+        const hopFocus = i => kids.find(k => k?.focusHop)?.focusHop(i);
         kids.push(h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-hops' },
           h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, t('Adresse')), h('th', { class: 'num' }, t('Verlust')), h('th', { class: 'num' }, t('Ø')), h('th', { class: 'num' }, t('Bester')), h('th', { class: 'num' }, t('Schlechtester')))),
-          h('tbody', {}, s.last.data.hops.map(hp => h('tr', {}, h('td', { class: 'num mono' }, String(hp.hop ?? '')), h('td', { class: 'mono' }, hopSw(sh, (hp.hop || 1) - 1, hp.ip), hp.ip || '*'),
+          h('tbody', {}, s.last.data.hops.map((hp, hi) => h('tr', { 'data-hop': (hp.hop || hi + 1) - 1, onmouseenter: () => hopFocus((hp.hop || hi + 1) - 1), onmouseleave: () => hopFocus(null) }, h('td', { class: 'num mono' }, String(hp.hop ?? '')), h('td', { class: 'mono' }, hopSw(sh, (hp.hop || 1) - 1, hp.ip), hp.ip || '*'),
             h('td', { class: `num mono${hp.loss > 0 ? ' warn-text' : ''}` }, pctText(hp.loss)), h('td', { class: 'num mono' }, msText(hp.avg)), h('td', { class: 'num mono' }, msText(hp.best)), h('td', { class: 'num mono' }, msText(hp.worst))))))));
         if ((s.paths || []).length > 1) {
           kids.push(h('div', { class: 'dns-rank' }, h('div', { class: 'dns-rank-head' }, icon('mdi-source-branch', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Wegwechsel')), h('span', { class: 'muted small' }, t('{0} verschiedene Wege im Zeitraum', s.paths.length))),
@@ -730,7 +732,7 @@ export function createProbesUI(ctx) {
               const first = before ? pa.hops.findIndex((ip, j) => ip !== before[j]) : -1;
               return h('div', { class: 'probe-path-row small' }, h('span', { class: 'muted nowrap' }, new Date(pa.at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
                 h('span', { class: 'mono probe-path' }, pa.hops.flatMap((ip, j) => [j ? h('span', { class: 'muted' }, ' › ') : null,
-                  h('span', { class: !before || ip === before[j] ? '' : 'path-new', title: !before ? '' : ip === before[j] ? t('wie beim Weg davor') : j === first ? t('hier weicht der Weg ab') : t('anders als beim Weg davor') }, hopSw(sh, j, ip), ip)]),
+                  h('span', { 'data-hop': j, onmouseenter: () => hopFocus(j), onmouseleave: () => hopFocus(null), class: !before || ip === before[j] ? '' : 'path-new', title: !before ? '' : ip === before[j] ? t('wie beim Weg davor') : j === first ? t('hier weicht der Weg ab') : t('anders als beim Weg davor') }, hopSw(sh, j, ip), ip)]),
                   before && before.length > pa.hops.length ? h('span', { class: 'path-new', title: t('Weg ist kürzer als davor') }, t(' (−{0} Hops)', before.length - pa.hops.length)) : null));
             }).reverse())));
         }
@@ -1493,6 +1495,8 @@ export function createProbesUI(ctx) {
       { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       const full = Math.max(3, xs(t0 + slot) - xs(t0) - 1);
       const bw = barWidth(full, t1 - t0, 0.45);
+      // bis 6 Stunden Balken je Messung, darüber gestapelte Flächen in denselben Farben
+      const areaMode = t1 - t0 > 7 * 3600000;
       hit = [];
       for (const q of pts) {
         const cx = xs(barTime(q, slot, s.bucketMs));
@@ -1502,22 +1506,51 @@ export function createProbesUI(ctx) {
         q.hp.forEach((hp, i) => {
           const r = hp.rtt === null || hp.rtt === undefined ? prev : Math.max(prev, hp.rtt);
           const hgt = Math.max(2, (r - prev) * k);
-          const noAnswer = !hp.ip;
           segs.push({ i, hp, y0: y - hgt, y1: y, add: r - prev });
-          kids.push(S('rect', { x: cx - bw / 2, width: bw, y: y - hgt, height: hgt, class: 'probe-hop', style: `fill:${noAnswer ? lossColor(null) : hopFill(sh, i, hp)}` }));
+          if (!areaMode) kids.push(S('rect', { x: cx - bw / 2, width: bw, y: y - hgt, height: hgt, class: 'probe-hop', 'data-hop': i, style: `fill:${!hp.ip ? lossColor(null) : hopFill(sh, i, hp)}` }));
           y -= hgt;
           prev = r;
         });
-        hit.push({ x0: cx - bw / 2 - 1, x1: cx + bw / 2 + 1, q, segs });
+        hit.push({ x0: cx - bw / 2 - 1, x1: cx + bw / 2 + 1, cx, q, segs });
       }
-      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      if (areaMode) {
+        // je Hop-Position eine Fläche zwischen ihrer Unter- und Oberkante; Lücken, wo Messungen fehlen
+        const gap = slot * 2.5;
+        const runs = [];
+        let run = [];
+        hit.forEach((b, n) => {
+          const prevB = hit[n - 1];
+          if (prevB && Date.parse(b.q.t) - Date.parse(prevB.q.t) > gap) { runs.push(run); run = []; }
+          run.push(b);
+        });
+        if (run.length) runs.push(run);
+        for (const r of runs) {
+          for (let i = 0; i < maxHops; i++) {
+            const pts2 = r.filter(b => b.segs[i]);
+            if (!pts2.length) continue;
+            const w = pts2.length === 1 ? 2 : 0;
+            const up = pts2.map((b, j) => `${j ? 'L' : 'M'}${(b.cx - w).toFixed(1)},${b.segs[i].y0.toFixed(1)}${w ? `L${(b.cx + w).toFixed(1)},${b.segs[i].y0.toFixed(1)}` : ''}`).join('');
+            const dn = pts2.slice().reverse().map(b => `${w ? `L${(b.cx + w).toFixed(1)},${b.segs[i].y1.toFixed(1)}` : ''}L${(b.cx - w).toFixed(1)},${b.segs[i].y1.toFixed(1)}`).join('');
+            const noAns = pts2.every(b => !b.segs[i].hp.ip);
+            kids.push(S('path', { d: `${up}${dn}Z`, class: 'probe-hop-area', 'data-hop': i, style: `fill:${noAns ? lossColor(null) : sh[Math.min(i, sh.length - 1)]}` }));
+          }
+          // Verlust: an den betroffenen Messungen das Stück dieses Hops gelb bis rot darüber
+          for (const b of r) for (const g of b.segs) if (g.hp.ip && g.hp.loss >= 5) {
+            const half = Math.max(1, Math.min(full / 2, 6));
+            kids.push(S('rect', { x: b.cx - half, width: half * 2, y: g.y0, height: g.y1 - g.y0, class: 'probe-hop', 'data-hop': g.i, style: `fill:${lossColor(g.hp.loss)}` }));
+          }
+        }
+      }
+      const svg = S('svg', { class: 'dhcp-days-svg probe-hops-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
       const at = e => { const r = svg.getBoundingClientRect(); return { mx: (e.clientX - r.left) * (W / r.width), my: (e.clientY - r.top) * (H / r.height) }; };
       svg.addEventListener('mousemove', e => {
         const { mx, my } = at(e);
-        const b = hit.find(z => mx >= z.x0 && mx <= z.x1) || hit.reduce((best, z) => { const d = Math.abs((z.x0 + z.x1) / 2 - mx); return d < 8 && (!best || d < best.d) ? { ...z, d } : best; }, null);
-        if (!b) { tip.hidden = true; return; }
+        // Balken: der getroffene; Flächen: die nächste Messung
+        const b = hit.find(z => mx >= z.x0 && mx <= z.x1) || hit.reduce((best, z) => { const d = Math.abs(z.cx - mx); return d < (areaMode ? Math.max(8, full * 1.5) : 8) && (!best || d < best.d) ? { ...z, d } : best; }, null);
+        if (!b) { tip.hidden = true; focusHop(null); return; }
         const seg = b.segs.find(g => my >= g.y0 - 0.5 && my <= g.y1 + 0.5);
+        focusHop(seg ? seg.i : null);
         const hops = b.q.hp;
         const rowOf = (hp, i, strong) => ({ sw: { color: hopFill(sh, i, hp) }, label: `${i + 1}. ${hp.ip || '*'}`, value: hp.rtt === null || hp.rtt === undefined ? '–' : msText(hp.rtt), note: hp.ip && hp.loss ? t('Verlust {0}', pctText(hp.loss)) : '', strong });
         const spec = seg
@@ -1529,8 +1562,19 @@ export function createProbesUI(ctx) {
         const r = box.getBoundingClientRect();
         showTip(h, tip, spec, { x: e.clientX - r.left, top: 24, width: r.width });
       });
-      svg.addEventListener('mouseleave', () => { tip.hidden = true; });
+      svg.addEventListener('mouseleave', () => { tip.hidden = true; focusHop(null); });
     };
+    // einen Hop hervorheben: im Diagramm alle seine Stücke über die Zeit, dazu die Zeilen in Hop-Tabelle und Wegwechseln
+    // (alles mit data-hop im selben Test-Kasten); null = alles normal
+    let focused = null;
+    const focusHop = i => {
+      if (i === focused) return;
+      focused = i;
+      const scope = wrap.closest('.probe-series') || wrap;
+      scope.classList.toggle('hop-focus', i !== null);
+      for (const el of scope.querySelectorAll('[data-hop]')) el.classList.toggle('hop-on', i !== null && Number(el.getAttribute('data-hop')) === i);
+    };
+    wrap.focusHop = focusHop;
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
     return wrap;

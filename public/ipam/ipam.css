@@ -2108,3 +2108,11 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dhcp-days-svg path.probe-ph-area { opacity: .85; }
 .dhcp-days-svg path.probe-ph-edge { fill: none; stroke: rgba(10, 12, 15, .55); stroke-width: .8; vector-effect: non-scaling-stroke; }
 .dhcp-days-svg line.probe-layer-sep { stroke: rgba(10, 12, 15, .6); stroke-width: 1; }
+
+/* Traceroute: Flächen ab 24 h, Hervorheben eines Hops (Diagramm, Tabelle, Wegwechsel) */
+.dhcp-days-svg path.probe-hop-area { stroke: none; opacity: .95; }
+.probe-series.hop-focus .probe-hops-svg [data-hop] { opacity: .22; transition: opacity .12s; }
+.probe-series.hop-focus .probe-hops-svg [data-hop].hop-on { opacity: 1; filter: brightness(1.12); }
+.probe-series.hop-focus .probe-hops tr[data-hop].hop-on td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.probe-series.hop-focus .probe-path span[data-hop].hop-on { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 3px; padding: 0 2px; }
+.probe-hops tr[data-hop], .probe-path span[data-hop] { cursor: default; }
