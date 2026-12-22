@@ -479,6 +479,32 @@ export function createProbesUI(ctx) {
           kv(t('Ort (laut Anbieter)'), [pub.city, pub.region, pub.country].filter(Boolean).join(', ') || '–'),
           kv(t('Meldet sich von'), pr.last_ip ? h('span', { class: 'mono' }, pr.last_ip) : '–'),
           kv(t('Hostname'), pr.hostname || '–')));
+      // Uhrzeit: Uhr der Probe (laufend, in ihrer Zeitzone), Abweichung zur Uhr des Leitstands, Zeitquelle und NTP-Server
+      const ck = hl.clock || null;
+      const skew = ck?.skew_ms;
+      const probeTz = (() => { try { new Intl.DateTimeFormat(locale(), { timeZone: ck?.tz }); return ck?.tz; } catch { return undefined; } })();
+      const clockEl = h('span', { class: 'mono' }, '–');
+      const tick = () => {
+        if (!ck || skew === undefined || skew === null) return;
+        clockEl.textContent = new Date(Date.now() + skew).toLocaleString(locale(), { timeZone: probeTz, weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      };
+      tick();
+      const clockTimer = setInterval(() => { if (!clockEl.isConnected) { clearInterval(clockTimer); return; } tick(); }, 1000);
+      const skewText = v => (v === null || v === undefined ? '–' : Math.abs(v) < 1000 ? `${v >= 0 ? '+' : '−'}${Math.abs(v)} ms` : `${v >= 0 ? '+' : '−'}${fmt(Math.abs(v) / 1000, 1)} s`);
+      const SRC = { chrony: 'chrony', timesyncd: 'systemd-timesyncd', host: t('Uhr des Hosts') };
+      const timeBox = h('div', { class: 'dhcp-conf probe-box' },
+        h('div', { class: 'dhcp-conf-head' }, h('span', { class: 'section-title' }, t('Uhrzeit')), h('span', { class: 'muted small' }, ck?.checked ? t('verglichen {0}', ago(ck.checked)) : t('ab Agent 1.5.3'))),
+        ck ? h('div', { class: 'dhcp-conf-grid' },
+          kv(t('Uhrzeit der Probe'), h('span', {}, clockEl, ck.tz ? h('span', { class: 'muted small' }, ` ${ck.tz}`) : null)),
+          kv(t('Abweichung zum Leitstand'), h('span', { class: Math.abs(skew || 0) >= 2000 ? 'warn-text' : '', title: t('Uhr der Probe minus Uhr des Leitstands beim Empfang der Meldung (die Laufzeit der Meldung ist enthalten)') }, skewText(skew))),
+          kv(t('Synchron'), ck.synced === true ? t('ja') : ck.synced === false ? h('span', { class: 'warn-text' }, t('nein')) : '–'),
+          kv(t('Zeitquelle'), [SRC[ck.source] || ck.source || '–', ck.virt ? t('(Container: {0})', ck.virt) : ''].filter(Boolean).join(' ')),
+          kv(t('NTP-Server'), ck.server_ip ? h('span', {}, h('span', { class: 'mono' }, ck.server_ip), ck.server ? h('span', { class: 'muted small' }, ` ${ck.server}`) : null) : '–'),
+          kv(t('Stratum'), ck.stratum !== null && ck.stratum !== undefined ? String(ck.stratum) : '–'),
+          kv(t('Abweichung zum NTP-Server'), ck.offset_ms !== null && ck.offset_ms !== undefined ? `${ck.offset_ms >= 0 ? '+' : '−'}${fmt(Math.abs(ck.offset_ms), 3)} ms` : '–'),
+          kv(t('Abfrage alle'), ck.poll_s ? durText(ck.poll_s) : '–')) : h('div', { class: 'muted small' }, t('Die Probe meldet Uhrzeit und NTP ab Agent 1.5.3.')),
+        ck?.source === 'host' ? h('div', { class: 'muted small' }, t('Im Container stellt der Host die Uhr (z. B. Proxmox) – NTP also dort einrichten und prüfen, im Container gibt es keinen eigenen Zeitdienst.')) : null,
+        ck && Math.abs(skew || 0) >= 2000 ? h('div', { class: 'dhcp-msg warn' }, t('Die Uhr der Probe weicht um {0} von der Uhr des Leitstands ab – Messzeiten und Diagramme sind entsprechend verschoben. Auf beiden Seiten NTP prüfen.', skewText(skew))) : null);
       const row = (label, value, sub, sp) => h('div', { class: 'dash-m' }, h('span', { class: 'info-key' }, label), h('span', { class: 'dash-mv' }, value, sub ? h('span', { class: 'muted small' }, ` ${sub}`) : null), sp);
       const hBox = h('div', { class: 'dhcp-conf probe-box' },
         h('div', { class: 'dhcp-conf-head' }, h('span', { class: 'section-title' }, t('Zustand')), h('span', { class: 'muted small' }, pr.last_seen ? t('zuletzt gemeldet {0}', ago(pr.last_seen)) : t('hat sich noch nie gemeldet'))),
@@ -487,7 +513,7 @@ export function createProbesUI(ctx) {
           row(t('Speicher'), pctText(mem), hl.mem_total ? t('von {0}', bytesText(hl.mem_total)) : '', spark(d.health, 'mem', { max: 100 })),
           row(t('Platte'), pctText(disk), hl.disk_free ? t('{0} frei', bytesText(hl.disk_free)) : '', spark(d.health, 'disk', { max: 100 })),
           row(t('Puffer'), t('{0} offen', hl.backlog ?? 0), hl.backlog && hl.backlog_oldest ? t('ältestes {0}', ago(hl.backlog_oldest)) : t('alles übertragen'), spark(d.health, 'backlog'))) : h('div', { class: 'muted small' }, t('Noch keine Werte – sie kommen mit der ersten Meldung der Probe.')),
-        hl.agent ? h('div', { class: 'muted small dash-sizes' }, [t('Agent {0}', hl.agent), hl.os, hl.uptime ? t('läuft seit {0}', durText(hl.uptime)) : '', hl.ntp === false ? '' : hl.ntp ? t('Uhrzeit synchron') : '', t('Datenbank {0}', bytesText(hl.db_size))].filter(Boolean).join(' · '),
+        hl.agent ? h('div', { class: 'muted small dash-sizes' }, [t('Agent {0}', hl.agent), hl.os, hl.uptime ? t('läuft seit {0}', durText(hl.uptime)) : '', hl.clock || hl.ntp === false ? '' : hl.ntp ? t('Uhrzeit synchron') : '', t('Datenbank {0}', bytesText(hl.db_size))].filter(Boolean).join(' · '),
           hl.ntp === false ? h('span', { class: 'warn-text' }, ` · ${t('Uhrzeit nicht synchron – Messwerte ungenau')}`) : null,
           hl.tools && !hl.tools.mtr ? h('span', { class: 'muted' }, ` · ${t('mtr fehlt – Traceroute mit traceroute')}`) : null,
           hl.tools && hl.tools.snmpbulkwalk === false && d.tests.some(x => x.kind === 'snmp') ? h('span', { class: 'warn-text' }, ` · ${t('für SNMP fehlt das Paket „snmp“ – im Container: apt install snmp')}`) : null,
@@ -555,7 +581,7 @@ export function createProbesUI(ctx) {
       put(wrap, wrap.firstChild,
         !pr.enrolled ? h('div', { class: 'dhcp-msg warn' }, pr.enroll_pending ? t('Noch nicht eingerichtet – Einrichtungscode gültig bis {0}.', new Date(pr.enroll_exp).toLocaleString(locale())) : t('Noch nicht eingerichtet und kein gültiger Code.'), ' ',
           data.canAdmin ? h('button', { class: 'link-btn', onclick: () => reEnrollDialog(pr) }, t('Einrichtungsbefehl anzeigen')) : null) : null,
-        h('div', { class: 'probe-top' }, posBox, hBox),
+        h('div', { class: 'probe-top' }, posBox, hBox, timeBox),
         h('div', { class: 'dash-sec' }, t('Tests auf dieser Probe')),
         testRows);
     }, err => put(wrap, wrap.firstChild, h('div', { class: 'kv-error' }, err.message)));

@@ -1722,7 +1722,8 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-prob-row { display: grid; grid-template-columns: 14px minmax(0, 320px) minmax(0, 1fr) 110px; gap: 12px; align-items: center; height: 32px; padding: 0 8px; border-radius: 7px; cursor: pointer; }
 .probe-prob-row:hover { background: rgba(255, 255, 255, 0.045); }
 .probe-prob-row .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.probe-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 4px 0 6px; align-items: stretch; }
+.probe-top { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 4px 0 6px; align-items: stretch; }
+@media (max-width: 1700px) { .probe-top { grid-template-columns: repeat(2, minmax(0, 1fr)); } .probe-top > :nth-child(3) { grid-column: 1 / -1; } }
 .probe-box .dash-ms { grid-template-columns: 1fr; }
 .probe-box .dhcp-conf-head .muted { margin-left: auto; }
 .probe-tests td { vertical-align: middle; }

@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.5.2'
+VERSION = '1.5.3'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -221,6 +221,70 @@ def run_cmd(cmd, timeout=30):
         return 124, 'Zeitüberschreitung'
 
 
+# ---------------------------------------------------------------- Uhrzeit und NTP der Probe
+# Woher hat die Probe ihre Zeit? chrony oder systemd-timesyncd (mit Server, Stratum, Offset), im Container meist vom Host.
+# Teuer genug, um es nur alle 5 Minuten zu fragen.
+_TIME_CACHE = {'at': 0, 'v': None}
+
+
+def _tz_name():
+    code, out = run_cmd(['timedatectl', 'show', '-p', 'Timezone', '--value'], 5)
+    if code == 0 and out.strip():
+        return out.strip()
+    try:
+        with open('/etc/timezone', encoding='utf-8') as f:
+            return f.read().strip()
+    except OSError:
+        return time.strftime('%Z')
+
+
+def _dur_s(txt):
+    # „34min 8s“, „1h 8min“, „32s“ → Sekunden
+    tot = 0.0
+    for num, unit in re.findall(r'([\d.]+)\s*(ms|us|µs|min|h|s)\b', txt or ''):
+        tot += float(num) * {'ms': 0.001, 'us': 1e-6, 'µs': 1e-6, 'min': 60, 'h': 3600, 's': 1}[unit]
+    return tot or None
+
+
+def time_sync():
+    if _TIME_CACHE['v'] is not None and time.time() - _TIME_CACHE['at'] < 300:
+        return _TIME_CACHE['v']
+    v = {'source': None, 'synced': None, 'server': None, 'server_ip': None, 'stratum': None, 'offset_ms': None, 'poll_s': None, 'tz': _tz_name(), 'virt': None}
+    code, out = run_cmd(['systemd-detect-virt', '-c'], 5)
+    if code == 0 and out.strip() and out.strip() != 'none':
+        v['virt'] = out.strip()
+    code, out = run_cmd(['timedatectl', 'show', '-p', 'NTPSynchronized', '--value'], 5)
+    if code == 0:
+        v['synced'] = out.strip() == 'yes'
+    # chrony: CSV – Referenz-ID, Name/IP, Stratum, Zeit, Abweichung der Systemuhr (s), …, Abfrageabstand (s), Leap
+    if shutil_which('chronyc'):
+        code, out = run_cmd(['chronyc', '-c', '-n', 'tracking'], 5)
+        f = out.strip().split(',') if code == 0 else []
+        if len(f) >= 13 and f[1] and f[1] != '0.0.0.0':
+            v.update(source='chrony', server_ip=f[1], stratum=int(f[2]) if f[2].isdigit() else None, offset_ms=round(float(f[4]) * 1000, 3), poll_s=float(f[12]))
+            code, out = run_cmd(['chronyc', '-c', 'tracking'], 5)
+            g = out.strip().split(',') if code == 0 else []
+            if len(g) > 1 and g[1] != f[1]:
+                v['server'] = g[1]
+    if not v['source']:
+        code, out = run_cmd(['timedatectl', 'timesync-status'], 5)
+        if code == 0 and 'Server' in out:
+            kv = {k.strip(): val.strip() for k, _, val in (ln.partition(':') for ln in out.splitlines()) if val}
+            m = re.match(r'([^\s(]+)\s*(?:\((.+)\))?', kv.get('Server', ''))
+            if m:
+                v.update(source='timesyncd', server_ip=m.group(1), server=m.group(2))
+            if kv.get('Stratum', '').isdigit():
+                v['stratum'] = int(kv['Stratum'])
+            off = re.match(r'([+-]?[\d.]+)\s*(ms|us|µs|s)', kv.get('Offset', ''))
+            if off:
+                v['offset_ms'] = round(float(off.group(1)) * {'ms': 1, 'us': 0.001, 'µs': 0.001, 's': 1000}[off.group(2)], 3)
+            v['poll_s'] = _dur_s(kv.get('Poll interval', '').split('(')[0])
+    if not v['source'] and v['virt']:
+        v['source'] = 'host'  # Container: die Uhr gehört dem Host (z. B. Proxmox), der Container stellt sie nicht selbst
+    _TIME_CACHE.update(at=time.time(), v=v)
+    return v
+
+
 def health():
     m = meminfo()
     st = os.statvfs(DATA_DIR if os.path.exists(DATA_DIR) else '/')
@@ -253,6 +317,8 @@ def health():
         'disk_total': st.f_blocks * st.f_frsize, 'disk_free': st.f_bavail * st.f_frsize,
         'db_size': os.path.getsize(DB_FILE) if os.path.exists(DB_FILE) else 0,
         'backlog': backlog, 'backlog_oldest': oldest, 'uptime': up, 'ntp': ntp,
+        # Uhr der Probe beim Melden – der Leitstand vergleicht sie mit seiner eigenen
+        'clock': {'now': round(time.time(), 3), **time_sync()},
         'tools': {t: bool(shutil_which(t)) for t in ('ping', 'mtr', 'traceroute', 'snmpbulkwalk')},
         'p2p': {'port': RESPONDER.port, 'answered': RESPONDER.count} if 'RESPONDER' in globals() else None,
     }

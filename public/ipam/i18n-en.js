@@ -4559,5 +4559,20 @@ export default {
   'Keine Fehler und keine verworfenen Pakete im Zeitraum.': 'No errors and no discarded packets in the range.',
   'Nur für SNMP-Tests': 'Only for SNMP tests',
   'je Hop ein Grünton': 'one green tone per hop',
-  'erster bis letzter Hop': 'first to last hop'
+  'erster bis letzter Hop': 'first to last hop',
+  'Uhr des Hosts': 'Host clock',
+  'ab Agent 1.5.3': 'from agent 1.5.3',
+  'Uhrzeit der Probe': 'Probe time',
+  'Abweichung zum Leitstand': 'Offset to Leitstand',
+  'Uhr der Probe minus Uhr des Leitstands beim Empfang der Meldung (die Laufzeit der Meldung ist enthalten)': 'Probe clock minus Leitstand clock when the report is received (includes the report\'s transit time)',
+  'Synchron': 'Synchronised',
+  'Zeitquelle': 'Time source',
+  '(Container: {0})': '(container: {0})',
+  'NTP-Server': 'NTP server',
+  'Stratum': 'Stratum',
+  'Abweichung zum NTP-Server': 'Offset to NTP server',
+  'Abfrage alle': 'Polled every',
+  'Die Probe meldet Uhrzeit und NTP ab Agent 1.5.3.': 'The probe reports time and NTP from agent 1.5.3.',
+  'Im Container stellt der Host die Uhr (z. B. Proxmox) – NTP also dort einrichten und prüfen, im Container gibt es keinen eigenen Zeitdienst.': 'In a container the host sets the clock (e.g. Proxmox) – so set up and check NTP there; the container has no time service of its own.',
+  'Die Uhr der Probe weicht um {0} von der Uhr des Leitstands ab – Messzeiten und Diagramme sind entsprechend verschoben. Auf beiden Seiten NTP prüfen.': 'The probe clock is {0} off from the Leitstand clock – measurement times and charts are shifted accordingly. Check NTP on both sides.'
 };

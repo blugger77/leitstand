@@ -958,6 +958,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         }
       }
       const h = b.health && typeof b.health === 'object' ? b.health : {};
+      // Uhr der Probe gegen die Uhr des Leitstands (beim Empfang; die Laufzeit der Meldung ist darin enthalten, meist wenige ms)
+      if (h.clock && Number.isFinite(Number(h.clock.now))) { h.clock.skew_ms = Math.round(Number(h.clock.now) * 1000 - Date.now()); h.clock.checked = nowIso(); }
       const hs = JSON.stringify(h).slice(0, 20000);
       const sets = ['last_seen = ?', 'last_ip = ?', 'agent = ?', 'health = ?', 'hostname = ?', 'last_seq = MAX(last_seq, ?)'];
       const vals = [nowIso(), ip, String(b.version || '').slice(0, 20), hs, String(h.hostname || p.hostname || '').slice(0, 100), ack];
