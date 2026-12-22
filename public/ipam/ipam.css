@@ -2147,3 +2147,4 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .ipam-table tr.probe-detail-row .ipam-table tr.probe-detail-row > td { box-shadow: none; border-bottom: 0; }
 /* Diagrammflächen im geöffneten Test: leicht durchsichtig heller, damit sie sich vom getönten Bereich abheben */
 .probe-detail-row .dhcp-chart-wrap, .probe-detail-row .dhcp-kpi, .probe-detail-row .ipam-table-wrap { background: rgba(255, 255, 255, 0.035); }
+.probe-ph.lay-unk, .probe-sw.lay-unk { fill: #7d838c; background: #7d838c; } .dhcp-days-svg path.probe-ph-area.lay-unk { fill: #7d838c; } .probe-line.lay-unk { stroke: #7d838c; stroke-dasharray: 2 3; } .probe-pt.lay-unk { fill: #7d838c; }

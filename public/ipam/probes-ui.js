@@ -1810,16 +1810,16 @@ export function createProbesUI(ctx) {
   // Farben je Schicht – überall gleich: Gateway grau, L3 blau, L4 ocker, L7 grün (in Abstufungen)
   const PHASES = () => ({
     http: [['dns', t('DNS-Auflösung'), 'lay-l7d'], ['connect', t('L4 TCP-Aufbau'), 'lay-l4'], ['tls', 'TLS', 'lay-l7c'], ['ttfb', t('Warten auf erstes Byte'), 'lay-l7'], ['download', t('Übertragung'), 'lay-l7b']],
-    dns: [['net', t('Netz (L3-Laufzeit)'), 'lay-l3'], ['server', t('Bearbeitung im Server'), 'lay-l7']],
-    radius: [['net', t('Netz (L3-Laufzeit)'), 'lay-l3'], ['server', t('Bearbeitung im Server'), 'lay-l7']],
-    ntp: [['net', t('Netz (L3-Laufzeit)'), 'lay-l3'], ['server', t('Bearbeitung im Server'), 'lay-l7']],
+    dns: [['net', t('Netz (L3-Laufzeit)'), 'lay-l3'], ['server', t('Bearbeitung im Server'), 'lay-l7'], ['whole', t('gesamt – Ziel antwortet nicht auf Ping'), 'lay-unk']],
+    radius: [['net', t('Netz (L3-Laufzeit)'), 'lay-l3'], ['server', t('Bearbeitung im Server'), 'lay-l7'], ['whole', t('gesamt – Ziel antwortet nicht auf Ping'), 'lay-unk']],
+    ntp: [['net', t('Netz (L3-Laufzeit)'), 'lay-l3'], ['server', t('Bearbeitung im Server'), 'lay-l7'], ['whole', t('gesamt – Ziel antwortet nicht auf Ping'), 'lay-unk']],
     ldap: [['connect', t('L4 TCP-Aufbau'), 'lay-l4'], ['bind', t('Anmeldung'), 'lay-l7'], ['search', t('Suche'), 'lay-l7b'], ['rest', t('Rest (TLS u. a.)'), 'lay-l7c']],
     smtp: [['connect', t('L4 TCP-Aufbau'), 'lay-l4'], ['banner', t('Begrüßung'), 'lay-l7'], ['dialog', t('EHLO, TLS, Anmeldung'), 'lay-l7b']],
     ssh: [['connect', t('L4 TCP-Aufbau'), 'lay-l4'], ['login', t('Anmeldung bis Eingabeaufforderung'), 'lay-l7'], ['command', t('Befehl'), 'lay-l7b']] });
   // Linienfarbe eines Tests nach seiner Schicht
   const layCls = kind => `lay-${osiOf(kind)}`;
   function phaseChart(s, x) {
-    const parts = PHASES()[x.kind] || [];
+    const parts = (PHASES()[x.kind] || []).filter(([k]) => k !== 'whole' || s.points.some(q => q.ph?.whole));
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const legend = h('div', { class: 'dns-types-leg small probe-legend' }, parts.map(([k, label, cls]) => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${cls}` }), label)));
@@ -1912,7 +1912,7 @@ export function createProbesUI(ctx) {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q?.ph) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
         // wie gestapelt: oberster Anteil zuerst
-        return { title: tipTime(tt), rows: parts.filter(([k]) => !(k === 'tls' && !q.ph[k])).map(([k, label, cls]) => ({ sw: cls, label, value: msText(q.ph[k]) })).reverse(),
+        return { title: tipTime(tt), rows: parts.filter(([k]) => !((k === 'tls' || k === 'whole' || ((k === 'net' || k === 'server') && q.ph.whole && !q.ph.net)) && !q.ph[k])).map(([k, label, cls]) => ({ sw: cls, label, value: msText(q.ph[k]) })).reverse(),
           total: { label: t('zusammen'), value: msText(tot(q)) }, foot: q.bl !== undefined && q.bl !== null ? t('Baseline (normal) {0} · 95 % {1}', msText(q.bl), msText(q.bl95)) : '' };
       } });
     };

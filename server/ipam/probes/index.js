@@ -2001,7 +2001,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       return Object.values(o).every(v => v !== null) ? o : null;
     }
     const net = L.l3?.ok ? Math.min(Number(L.l3.rtt) || 0, value) : null;
-    if (kind === 'dns' || kind === 'radius' || kind === 'ntp') return net === null ? null : { net, server: Math.max(0, value - net) };
+    // ohne Ping-Antwort (Ziel verwirft ICMP): ganze Antwortzeit als ein Anteil, damit die Messung nicht fehlt
+    if (kind === 'dns' || kind === 'radius' || kind === 'ntp') return net === null ? { whole: Math.max(0, value) } : { net, server: Math.max(0, value - net) };
     if (kind === 'ldap') {
       const c = L.l4?.ok ? pos(Number(L.l4.ms)) : null;
       if (c === null || d.bind === undefined || d.search === undefined) return null;

@@ -4611,5 +4611,6 @@ export default {
   'Keine Werte im Zeitraum.': 'No values in the range.',
   'Keine Messungen im Zeitraum ({0}).': 'No measurements in the range ({0}).',
   '– im ganzen Zeitraum 0': '– 0 in the whole range',
-  'Keine Messungen im Zeitraum: {0}.': 'No measurements in the range: {0}.'
+  'Keine Messungen im Zeitraum: {0}.': 'No measurements in the range: {0}.',
+  'gesamt – Ziel antwortet nicht auf Ping': 'total – target does not answer ping'
 };
