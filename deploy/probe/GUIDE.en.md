@@ -20,7 +20,7 @@ Probe (at the site)                              Leitstand
 ## Setting up the first probe
 
 1. In Leitstand: **Network plan › Probes › Setup › Add probe …** – choose name, tenant and site.
-2. Leitstand shows two commands with a **one-time code** (valid 24 hours, one setup only). The first is for the **Proxmox host** (web UI › node › Shell): it creates an unprivileged Debian LXC and installs the agent in it. The second only installs the agent, directly on a **Debian/Ubuntu machine** (e.g. Raspberry Pi, VM at the site).
+2. Leitstand shows three commands with a **one-time code** (valid 24 hours, one setup only). The first is for the **Proxmox host** (web UI › node › Shell): it creates an unprivileged Debian LXC and installs the agent in it. The second only installs the agent, directly on a **Debian/Ubuntu machine** (e.g. Raspberry Pi, VM at the site). The third starts the probe as a **Docker container** (see below).
 3. Run the command as root. For the LXC the script asks for container ID, IP, VLAN etc. (suggestion in square brackets, Enter accepts).
 4. After about a minute the probe reports in (green dot) and shows its **position in the network**: internal addresses, gateway, DNS servers, public address, provider and approximate location.
 
@@ -36,6 +36,30 @@ Without questions (everything given):
 ```
 bash <(curl -fsSL 'https://leitstand.example/probe-install/<CODE>/get.sh') --yes --ctid 160 --hostname probe1 --ip 192.168.5.60/24 --gw 192.168.5.1 --vlan 5
 ```
+
+### As a Docker container (Opengear, NAS, Docker host)
+
+The image `ghcr.io/blugger77/leitstand-probe` (amd64 and arm64) contains the agent with all tools. It suits devices that are at the site anyway and can run containers: **Opengear Operations Manager** (OM1200/OM2200, x86 with Docker), a NAS or any Docker host. Older Opengear console servers (ACM7000, IM7200, CM7100) have no Docker.
+
+```
+docker rm -f leitstand-probe 2>/dev/null
+docker run -d --name leitstand-probe --restart unless-stopped \
+  --network host --cap-add NET_RAW -v leitstand-probe:/data \
+  -e LEITSTAND_URL='https://leitstand.example' -e LEITSTAND_CODE='<CODE>' \
+  ghcr.io/blugger77/leitstand-probe:latest
+```
+
+- **`--network host`:** the probe measures from the device's network – with its addresses, gateway and DNS servers. In Docker's own network, gateway and DHCP tests would be meaningless.
+- **Rights:** the container starts as root, but the agent inside runs as its own user and only gets `CAP_NET_RAW` (ping, traceroute, DHCP test) – like the systemd service in the LXC.
+- **Volume `/data`:** key, settings and measurement buffer. It survives recreating the container.
+- **Set up again:** in Leitstand "Set up again …" and run the command shown. A **new** code sets the probe up again in the same volume; the same code on the next start changes nothing. If the code has expired, the probe keeps running with its previous setup.
+- **Self-signed certificate:** additionally `-e LEITSTAND_INSECURE_PIN=1` (the dialog adds it when the box is ticked).
+- **Updating:** with "Update agents automatically" the agent fetches new versions itself; `--restart unless-stopped` restarts it afterwards. A new image (`docker pull …` and run the command again) also brings new tools.
+- **State and log:** `docker exec leitstand-probe probe-info` · `docker logs -f leitstand-probe`
+- **Time:** in a container the host sets the clock; the probe therefore shows "host" as the source.
+- **Private image?** If the package on GitHub is private, first `docker login ghcr.io` with a token with the `read:packages` right. The image contains only the agent, no keys – you can also make the package public (GitHub › Packages › leitstand-probe › Package settings).
+
+On an **Opengear Operations Manager** run the command in the device shell as root or with `sudo`. With Lighthouse the same container can also be distributed centrally to several devices. Preferably only short tests (ping, DNS, HTTP, gateway) and rare speed tests – especially if the device is connected via LTE.
 
 ## The "Probes" view
 

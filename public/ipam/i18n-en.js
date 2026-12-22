@@ -4612,5 +4612,7 @@ export default {
   'Keine Messungen im Zeitraum ({0}).': 'No measurements in the range ({0}).',
   '– im ganzen Zeitraum 0': '– 0 in the whole range',
   'Keine Messungen im Zeitraum: {0}.': 'No measurements in the range: {0}.',
-  'gesamt – Ziel antwortet nicht auf Ping': 'total – target does not answer ping'
+  'gesamt – Ziel antwortet nicht auf Ping': 'total – target does not answer ping',
+  'Oder als Docker-Container (z. B. Opengear Operations Manager, NAS)': 'Oder als Docker-Container (z. B. Opengear Operations Manager, NAS)',
+  'Das Volume „leitstand-probe“ behält Schlüssel und Messpuffer; derselbe Befehl mit neuem Code richtet die Probe neu ein. Zustand: docker exec leitstand-probe probe-info': 'Das Volume „leitstand-probe“ behält Schlüssel und Messpuffer; derselbe Befehl mit neuem Code richtet die Probe neu ein. Zustand: docker exec leitstand-probe probe-info'
 };

@@ -20,7 +20,7 @@ Probe (am Standort)                              Leitstand
 ## Erste Probe einrichten
 
 1. Im Leitstand: **Netzplan › Probes › Einrichtung › Probe anlegen …** – Name, Mandant und Standort wählen.
-2. Der Leitstand zeigt zwei Befehle mit einem **Einmalcode** (24 Stunden gültig, nur für eine Einrichtung). Der erste ist für den **Proxmox-Host** (Weboberfläche › Knoten › Shell): er legt einen unprivilegierten Debian-LXC an und richtet den Agent darin ein. Der zweite richtet nur den Agent ein, direkt auf einem **Debian/Ubuntu-Rechner** (z. B. Raspberry Pi, VM am Standort).
+2. Der Leitstand zeigt drei Befehle mit einem **Einmalcode** (24 Stunden gültig, nur für eine Einrichtung). Der erste ist für den **Proxmox-Host** (Weboberfläche › Knoten › Shell): er legt einen unprivilegierten Debian-LXC an und richtet den Agent darin ein. Der zweite richtet nur den Agent ein, direkt auf einem **Debian/Ubuntu-Rechner** (z. B. Raspberry Pi, VM am Standort). Der dritte startet die Probe als **Docker-Container** (siehe unten).
 3. Befehl als root ausführen. Für den LXC fragt das Skript Container-ID, IP, VLAN usw. ab (Vorschlag in eckigen Klammern, Enter übernimmt).
 4. Nach etwa einer Minute meldet sich die Probe im Leitstand (grüner Punkt) und zeigt ihre **Position im Netz**: interne Adressen, Gateway, DNS-Server, öffentliche Adresse, Anbieter und ungefähren Ort.
 
@@ -36,6 +36,30 @@ Ohne Abfragen (alles angeben):
 ```
 bash <(curl -fsSL 'https://leitstand.example/probe-install/<CODE>/get.sh') --yes --ctid 160 --hostname probe1 --ip 192.168.5.60/24 --gw 192.168.5.1 --vlan 5
 ```
+
+### Als Docker-Container (Opengear, NAS, Docker-Host)
+
+Das Image `ghcr.io/blugger77/leitstand-probe` (amd64 und arm64) enthält den Agent mit allen Werkzeugen. Es eignet sich für Geräte, die ohnehin am Standort stehen und Container ausführen können: **Opengear Operations Manager** (OM1200/OM2200, x86 mit Docker), ein NAS oder einen beliebigen Docker-Host. Ältere Opengear-Konsolenserver (ACM7000, IM7200, CM7100) haben kein Docker.
+
+```
+docker rm -f leitstand-probe 2>/dev/null
+docker run -d --name leitstand-probe --restart unless-stopped \
+  --network host --cap-add NET_RAW -v leitstand-probe:/data \
+  -e LEITSTAND_URL='https://leitstand.example' -e LEITSTAND_CODE='<CODE>' \
+  ghcr.io/blugger77/leitstand-probe:latest
+```
+
+- **`--network host`:** Die Probe misst aus dem Netz des Geräts – mit dessen Adressen, Gateway und DNS-Servern. Im Docker-eigenen Netz wären Gateway- und DHCP-Tests sinnlos.
+- **Rechte:** Der Container startet als root, der Agent läuft darin aber als eigener Benutzer und bekommt nur `CAP_NET_RAW` (Ping, Traceroute, DHCP-Test) – wie der systemd-Dienst im LXC.
+- **Volume `/data`:** Schlüssel, Einstellungen und Messpuffer. Es bleibt beim Neuanlegen des Containers erhalten.
+- **Neu einrichten:** Im Leitstand „Neu einrichten …“ und den angezeigten Befehl ausführen. Ein **neuer** Code richtet die Probe im selben Volume neu ein; derselbe Code beim nächsten Start ändert nichts. Ist der Code abgelaufen, läuft die Probe mit der bisherigen Einrichtung weiter.
+- **Selbst signiertes Zertifikat:** zusätzlich `-e LEITSTAND_INSECURE_PIN=1` (setzt der Dialog, wenn das Häkchen gesetzt ist).
+- **Aktualisieren:** Mit „Agents automatisch aktualisieren“ holt sich der Agent neue Versionen selbst; `--restart unless-stopped` startet ihn danach neu. Ein neues Image (`docker pull …` und den Befehl erneut ausführen) bringt zusätzlich neue Werkzeuge.
+- **Zustand und Protokoll:** `docker exec leitstand-probe probe-info` · `docker logs -f leitstand-probe`
+- **Uhrzeit:** Im Container stellt der Host die Uhr; die Probe zeigt deshalb „Host“ als Quelle.
+- **Image privat?** Ist das Paket auf GitHub privat, vorher `docker login ghcr.io` mit einem Token mit dem Recht `read:packages`. Das Image enthält nur den Agent, keine Schlüssel – man kann das Paket auch öffentlich stellen (GitHub › Packages › leitstand-probe › Package settings).
+
+Auf einem **Opengear Operations Manager** läuft der Befehl in der Shell des Geräts als root bzw. mit `sudo`. Mit Lighthouse lässt sich derselbe Container auch zentral auf mehrere Geräte verteilen. Am besten nur kurze Tests (Ping, DNS, HTTP, Gateway) und Speedtests selten – besonders, wenn das Gerät über LTE angebunden ist.
 
 ## Die Ansicht „Probes“
 

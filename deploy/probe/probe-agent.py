@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.5.4'
+VERSION = '1.5.5'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -246,6 +246,15 @@ def _dur_s(txt):
     return tot or None
 
 
+def container_kind():
+    """Docker/Podman ohne systemd im Container: an den Markierungsdateien erkennen."""
+    if os.path.exists('/.dockerenv'):
+        return 'docker'
+    if os.path.exists('/run/.containerenv'):
+        return 'podman'
+    return None
+
+
 def time_sync():
     if _TIME_CACHE['v'] is not None and time.time() - _TIME_CACHE['at'] < 300:
         return _TIME_CACHE['v']
@@ -253,6 +262,8 @@ def time_sync():
     code, out = run_cmd(['systemd-detect-virt', '-c'], 5)
     if code == 0 and out.strip() and out.strip() != 'none':
         v['virt'] = out.strip()
+    elif container_kind():
+        v['virt'] = container_kind()
     code, out = run_cmd(['timedatectl', 'show', '-p', 'NTPSynchronized', '--value'], 5)
     if code == 0:
         v['synced'] = out.strip() == 'yes'

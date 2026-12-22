@@ -2868,9 +2868,17 @@ export function createProbesUI(ctx) {
     const k = insecure ? 'k' : '';
     const q = [insecure ? 'k=1' : '', pub ? 'pub=1' : ''].filter(Boolean).join('&');
     const url = `${base}/probe-install/${code}/get.sh${q ? `?${q}` : ''}`;
+    // Docker: gleicher Befehl für neu und „Neu einrichten“ – ein neuer Code richtet die Probe im selben Volume neu ein
+    const image = data.probeImage || 'ghcr.io/blugger77/leitstand-probe:latest';
+    const docker = ['docker rm -f leitstand-probe 2>/dev/null\ndocker run -d --name leitstand-probe --restart unless-stopped',
+      '--network host --cap-add NET_RAW -v leitstand-probe:/data',
+      `-e LEITSTAND_URL='${base}' -e LEITSTAND_CODE='${code}'`,
+      ...(insecure ? ['-e LEITSTAND_INSECURE_PIN=1'] : []),
+      image].join(' \\\n  ');
     return {
       proxmox: `bash <(curl -fsSL${k} '${url}')`,
-      debian: `curl -fsSL${k} '${url}' | bash -s -- --here`
+      debian: `curl -fsSL${k} '${url}' | bash -s -- --here`,
+      docker
     };
   }
   function enrollBox(p, enroll) {
@@ -2885,7 +2893,9 @@ export function createProbesUI(ctx) {
       const c = installCommands(enroll.code, pub ? pubUrl : location.origin, insecure.checked, pub);
       put(out,
         h('div', { class: 'section-title' }, t('Auf dem Proxmox-Host (legt einen LXC an)')), code(c.proxmox),
-        h('div', { class: 'section-title' }, t('Oder direkt auf einem Debian/Ubuntu-Rechner')), code(c.debian));
+        h('div', { class: 'section-title' }, t('Oder direkt auf einem Debian/Ubuntu-Rechner')), code(c.debian),
+        h('div', { class: 'section-title' }, t('Oder als Docker-Container (z. B. Opengear Operations Manager, NAS)')), code(c.docker),
+        h('p', { class: 'muted small' }, t('Das Volume „leitstand-probe“ behält Schlüssel und Messpuffer; derselbe Befehl mit neuem Code richtet die Probe neu ein. Zustand: docker exec leitstand-probe probe-info')));
     };
     insecure.addEventListener('change', draw);
     where.addEventListener('change', draw);

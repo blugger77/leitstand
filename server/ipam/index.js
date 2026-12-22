@@ -20,6 +20,9 @@ import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 import { parseCidr, parseAddr } from '../../public/ipcore.js';
 import { reverseZoneOfNet, zoneFor } from '../../public/ipam/dnsname.js';
 
+// Container-Image der Probe (Docker-Befehl im Einrichtungsdialog); eigene Registry über PROBE_IMAGE
+const PROBE_IMAGE = process.env.PROBE_IMAGE || 'ghcr.io/blugger77/leitstand-probe:latest';
+
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
@@ -808,7 +811,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const acc = accOf(req);
     const admin = probes.allowed(acc, 'admin', null) || Object.values(acc.tenants || {}).includes('admin');
     const canTests = admin || probes.allowed(acc, 'tests', null) || Object.values(acc.tenants || {}).some(v => v === 'tests' || v === 'rw' || v === 'admin');
-    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, canTests, publicUrl: admin ? probes.settings().public_url : '' };
+    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, canTests, publicUrl: admin ? probes.settings().public_url : '', probeImage: admin ? PROBE_IMAGE : '' };
   }));
   router.get('/probes/guide', (req, res) => {
     const f = path.join(path.dirname(new URL(import.meta.url).pathname), '../../deploy/probe', req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md');
