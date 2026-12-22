@@ -761,11 +761,16 @@ export function createProbesUI(ctx) {
             for (const [ca, cn] of cells) {
               ca.textContent = a.asn ? `AS${a.asn}` : '–';
               ca.classList.toggle('muted', !a.asn);
-              cn.textContent = a.asn ? [a.name, a.cc].filter(Boolean).join(' · ') : KINDS_TXT[a.kind] || '–';
-              if (a.prefix) cn.title = a.prefix;
+              // aus dem Netzplan: Hostname und Netz (bei internen Adressen statt „privates Netz“), dazu der Anbieter
+              const ip2 = a.ipam;
+              const own = ip2 ? [ip2.host, ip2.net_name ? `${ip2.net_name} (${ip2.net})` : ip2.net].filter(Boolean).join(' · ') : '';
+              const prov = a.asn ? [a.name, a.cc].filter(Boolean).join(' · ') : '';
+              cn.replaceChildren(...(own ? [h('span', { class: 'probe-hop-own' }, own), prov ? h('span', { class: 'muted' }, ` · ${prov}`) : null] : [prov || KINDS_TXT[a.kind] || '–']).filter(Boolean));
+              cn.classList.toggle('muted', !own && !a.asn);
+              cn.title = [ip2 ? t('aus dem Netzplan ({0})', ip2.space) : '', a.prefix ? t('Netz laut Anbieter: {0}', a.prefix) : ''].filter(Boolean).join(' · ');
             }
           }
-          for (const [ip, spans] of pathSpans) { const a = r.ips?.[ip] || {}; for (const sp of spans) sp.title = [sp.title, a.asn ? `AS${a.asn} ${a.name || ''}`.trim() : KINDS_TXT[a.kind] || ''].filter(Boolean).join(' · '); }
+          for (const [ip, spans] of pathSpans) { const a = r.ips?.[ip] || {}; for (const sp of spans) sp.title = [sp.title, a.ipam ? [a.ipam.host, a.ipam.net_name || a.ipam.net].filter(Boolean).join(' · ') : '', a.asn ? `AS${a.asn} ${a.name || ''}`.trim() : a.ipam ? '' : KINDS_TXT[a.kind] || ''].filter(Boolean).join(' · '); }
         }).catch(() => { for (const cells of asnCells.values()) for (const [ca] of cells) ca.textContent = '–'; });
         if ((s.paths || []).length > 1) {
           kids.push(h('div', { class: 'dns-rank' }, h('div', { class: 'dns-rank-head' }, icon('mdi-source-branch', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Wegwechsel')), h('span', { class: 'muted small' }, t('{0} verschiedene Wege im Zeitraum', s.paths.length))),

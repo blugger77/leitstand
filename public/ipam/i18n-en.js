@@ -4585,5 +4585,7 @@ export default {
   'CGNAT (Netz des Anbieters)': 'CGNAT (provider network)',
   'lokal': 'local',
   'reserviert (Dokumentation/Test)': 'reserved (documentation/test)',
-  'Anmeldung erforderlich': 'Sign-in required'
+  'Anmeldung erforderlich': 'Sign-in required',
+  'aus dem Netzplan ({0})': 'from the network plan ({0})',
+  'Netz laut Anbieter: {0}': 'Network according to provider: {0}'
 };

@@ -381,6 +381,25 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const full = [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail].map(g => g.padStart(4, '0')).join('');
     return `${full.split('').reverse().join('.')}.origin6.asn.cymru.com`;
   }
+  // Netzplan: Adresse (Hostname) und das kleinste Netz, das sie enthält – nur aus Bereichen, die der Benutzer sehen darf
+  function keyOfIp(ip) {
+    if (net.isIPv4(ip)) return ip.split('.').map(x => Number(x).toString(16).padStart(2, '0')).join('').padStart(32, '0');
+    const parts = ip.split('::');
+    const head = parts[0] ? parts[0].split(':') : [];
+    const tail = parts[1] ? parts[1].split(':') : [];
+    return [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail].map(g => g.padStart(4, '0')).join('').toLowerCase();
+  }
+  function ipamOf(acc, ip) {
+    const fam = net.isIPv4(ip) ? 4 : 6;
+    const k = keyOfIp(ip);
+    const vis = (tenant, spaceTenant) => allowed(acc, 'view', tenant ?? spaceTenant ?? null);
+    const a = db.prepare(`SELECT a.hostname, a.description, a.dns_name, s.name AS space, s.tenant_id AS st FROM addresses a JOIN spaces s ON s.id = a.space_id
+      WHERE a.family = ? AND a.skey = ? AND s.is_template = 0 ORDER BY (a.hostname = ''), s.sort, s.id`).all(fam, k).find(r => vis(null, r.st));
+    const n = db.prepare(`SELECT n.network, n.prefix, n.name, n.vlan_id, n.tenant_id AS nt, s.name AS space, s.tenant_id AS st FROM nets n JOIN spaces s ON s.id = n.space_id
+      WHERE n.family = ? AND n.skey <= ? AND n.ekey >= ? AND n.prefix >= ? AND s.is_template = 0 ORDER BY n.prefix DESC, s.sort, s.id LIMIT 20`).all(fam, k, k, fam === 4 ? 8 : 16).find(r => vis(r.nt, r.st));
+    if (!a && !n) return null;
+    return { host: a ? a.hostname || a.dns_name || a.description || '' : '', net: n ? `${n.network}/${n.prefix}` : '', net_name: n?.name || '', vlan: n?.vlan_id ?? null, space: (a || n).space };
+  }
   const withTimeout = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
   async function asnOf(acc, ipsRaw) {
     // nur öffentliche Angaben zu IPs, die angemeldete Benutzer ohnehin im Traceroute sehen
@@ -391,10 +410,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const todo = [];
     for (const ip of ips) {
       const pk = privKind(ip);
-      if (pk) { out[ip] = { kind: pk }; continue; }
+      const ipam = ipamOf(acc, ip);
+      if (pk) { out[ip] = { kind: pk, ...(ipam ? { ipam } : {}) }; continue; }
       const c = db.prepare('SELECT * FROM probe_asn WHERE ip = ? AND at > ?').get(ip, week);
-      if (c) out[ip] = { asn: c.asn, prefix: c.prefix, cc: c.cc, name: c.name, kind: c.kind || null };
-      else todo.push(ip);
+      if (c) out[ip] = { asn: c.asn, prefix: c.prefix, cc: c.cc, name: c.name, kind: c.kind || null, ...(ipam ? { ipam } : {}) };
+      else { todo.push(ip); if (ipam) out[ip] = { ipam }; }
     }
     await Promise.all(todo.map(async ip => {
       let r = { asn: null, prefix: '', cc: '', name: '', kind: 'unknown' };
@@ -416,7 +436,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       // nur echte Antworten aufheben; „nicht gefunden“ nach einer Stunde noch einmal versuchen
       db.prepare('INSERT OR REPLACE INTO probe_asn (ip, asn, prefix, cc, name, kind, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(ip, r.asn, r.prefix, r.cc, r.name, r.kind,
         r.asn ? nowIso() : new Date(Date.now() - 7 * 86400000 + 3600000).toISOString());
-      out[ip] = r;
+      out[ip] = { ...r, ...(out[ip]?.ipam ? { ipam: out[ip].ipam } : {}) };
     }));
     return { ips: out };
   }
