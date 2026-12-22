@@ -364,7 +364,7 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+  const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['probes', t('Probes')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
@@ -1268,6 +1268,12 @@ function createView(host, opts) {
       addressDialog(net, a);
     }
   })).then(ui => { dnsBusy = ui.isBusy; return ui; }));
+  // Probes (eigene Datei, erst bei Bedarf geladen)
+  let probesUI = null;
+  const getProbesUI = () => probesUI || (probesUI = import('./probes-ui.js').then(m => m.createProbesUI({
+    h, api, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago,
+    model: () => model, visibleTenant, tenantOptions, tenantNameOf, viewTenant: () => tenantView || '', busy: () => busyNow()
+  })).then(ui => { probesBusy = ui.isBusy; return ui; }));
   const netOfAddr = a => { const chain = chainFor(a.space.roots[a.family], a.v); return chain[chain.length - 1] || null; };
   // DNS-Domain: Adresse → innerstes Netz mit Domain → Bereich ('-' = kein DNS)
   function dnsDomainOf(item, { self = true } = {}) {
@@ -4265,6 +4271,7 @@ function createView(host, opts) {
       else if (mode === 'sync') getSyncUI().then(ui => { if (mode === 'sync') ui.render(mainOther); });
       else if (mode === 'dhcp') getDhcpUI().then(ui => { if (mode === 'dhcp') ui.render(mainOther); });
       else if (mode === 'dns') getDnsUI().then(ui => { if (mode === 'dns') ui.render(mainOther); });
+      else if (mode === 'probes') getProbesUI().then(ui => { if (mode === 'probes') ui.render(mainOther); });
       else if (mode === 'devices') getDevicesUI().then(ui => { if (mode === 'devices') ui.render(mainOther); });
       else getRegistryUI().renderAsns(mainOther);
     }
@@ -5944,12 +5951,14 @@ function createView(host, opts) {
     if (overlay.querySelector('td.editing, .bulk-bar')) return true;
     if (mode === 'dhcp' && dhcpUI && dhcpBusy()) return true;
     if (mode === 'dns' && dnsUI && dnsBusy()) return true;
+    if (mode === 'probes' && probesUI && probesBusy()) return true;
     if (mode === 'devices' && devicesUI && devicesBusy()) return true;
     if (mode === 'sync' && overlay.querySelector('.ipam-main.other .bulk-bar')) return true;
     return false;
   };
   let dhcpBusy = () => false;
   let dnsBusy = () => false;
+  let probesBusy = () => false;
   let devicesBusy = () => false;
   // Scrollstand über ein Neuzeichnen hinweg behalten. Ansichten, die ihren Inhalt nachladen (DNS, DHCP …),
   // sind zuerst kürzer – daher so lange nachstellen, bis der Inhalt wieder hoch genug ist (höchstens 3 s).

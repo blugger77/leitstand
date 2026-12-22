@@ -1,0 +1,797 @@
+import { t, locale, lang } from './i18n.js';
+import { ensureBarFade } from './barfade.js';
+import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
+
+// Probes im Netzplan: Messpunkte an Standorten. Dashboard (Zustand aller Probes, Probleme, Standorte),
+// je Probe Position im Netz, Zustand und Tests mit Verlauf, Tests anlegen/zuweisen, Standortgruppen, Einrichtung.
+// Wird erst geladen, wenn der Bereich gebraucht wird.
+
+const SECTION_KEY = 'leitstand.ipam.probes';
+const S = (tag, attrs = {}, ...kids) => {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) n.setAttribute(k, v);
+  kids.flat().forEach(k => { if (k !== null && k !== undefined) n.append(k); });
+  return n;
+};
+const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+const fmt = (v, d = 1) => (v === null || v === undefined ? '–' : Number(v).toLocaleString(locale(), { maximumFractionDigits: v < 10 ? d : 0 }));
+const msText = v => (v === null || v === undefined ? '–' : v >= 1000 ? `${fmt(v / 1000, 2)} s` : `${fmt(v, v < 1 ? 2 : 1)} ms`);
+const pctText = v => (v === null || v === undefined ? '–' : `${fmt(v)} %`);
+const bytesText = b => (!b ? '–' : b >= 2 ** 30 ? `${fmt(b / 2 ** 30)} GB` : b >= 2 ** 20 ? `${fmt(b / 2 ** 20)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const durText = sec => { if (!sec && sec !== 0) return '–'; const m = Math.floor(sec / 60); const d = Math.floor(m / 1440); const hh = Math.floor((m % 1440) / 60); return d ? t('{0} T {1} h', d, hh) : hh ? t('{0} h {1} min', hh, m % 60) : t('{0} min', m % 60); };
+const everyText = sec => (sec < 60 ? `${sec} s` : sec < 3600 ? `${Math.round(sec / 60)} min` : sec % 3600 ? `${fmt(sec / 3600)} h` : `${sec / 3600} h`);
+const KIND = () => ({ ping: t('Ping'), dns: 'DNS', trace: 'Traceroute', http: 'HTTP' });
+const KIND_ICON = { ping: 'mdi-access-point', dns: 'mdi-dns', trace: 'mdi-routes', http: 'mdi-web' };
+const LEVEL = () => ({ ok: t('in Ordnung'), warn: t('Warnung'), bad: t('Fehler'), none: t('noch kein Ergebnis') });
+
+export function createProbesUI(ctx) {
+  ensureBarFade();
+  const { h, api, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, ago, visibleTenant, tenantOptions, tenantNameOf } = ctx;
+  const model = () => ctx.model();
+  let data = { probes: [], tests: [], groups: [], canAdmin: false, agentLatest: '' };
+  let section = (() => { try { return localStorage.getItem(SECTION_KEY) || 'dash'; } catch { return 'dash'; } })();
+  let openTest = null; // in der Probe aufgeklappter Test
+  let range = 24;
+  let container = null;
+  let timer = null;
+  const setSection = s => { section = s; openTest = null; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
+
+  const probes = () => data.probes.filter(p => visibleTenant(p.tenant_id));
+  const tests = () => data.tests.filter(x => visibleTenant(x.tenant_id));
+  const groups = () => data.groups.filter(g => visibleTenant(g.tenant_id));
+  const locName = id => { const l = id ? model().locations.get(id) : null; return l ? (l.code ? `${l.name} (${l.code})` : l.name) : ''; };
+  const locOptions = tid => [['', t('ohne Standort')], ...[...model().locations.values()].filter(l => !l.tenant_id || l.tenant_id === (tid ?? null)).sort((a, b) => a.name.localeCompare(b.name)).map(l => [String(l.id), l.code ? `${l.name} (${l.code})` : l.name])];
+
+  const run = async (fn, okMsg, after) => {
+    try {
+      const r = await fn();
+      if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg);
+      if (after) await after(r);
+      return r;
+    } catch (err) { toast(err.message, 'error'); return null; }
+  };
+  const busyBtn = (label, fn, cls = 'btn small-btn') => {
+    const b = h('button', { class: cls }, label);
+    b.addEventListener('click', async e => {
+      e.stopPropagation();
+      if (b.disabled) return;
+      b.disabled = true;
+      const old = b.textContent;
+      b.textContent = t('Bitte warten …');
+      try { await fn(); } finally { if (b.isConnected) { b.disabled = false; b.textContent = old; } }
+    });
+    return b;
+  };
+  const helpBox = (...kids) => h('div', { class: 'dns-help' }, icon('mdi-information-outline', '', 'sm'), h('div', {}, ...kids));
+  const code = text => {
+    const pre = h('pre', { class: 'dns-code' }, text);
+    const copy = h('button', { class: 'icon-btn dns-copy', title: t('Kopieren'), onclick: async () => { try { await navigator.clipboard.writeText(text); toast(t('Kopiert')); } catch { toast(t('Kopieren nicht möglich'), 'error'); } } }, svgIcon('copy'));
+    return h('div', { class: 'dns-code-wrap' }, pre, copy);
+  };
+  const modal = (title, body, okLabel, onOk, opts = {}) => {
+    const m = openModal({ title, body, wide: opts.wide });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, okLabel, () => onOk(m), opts.extra || [])));
+    return m;
+  };
+  const dot = p => {
+    const st = !p.enrolled ? 'unknown' : p.disabled ? 'unknown' : p.online ? 'ok' : 'err';
+    return h('span', { class: `dns-dot ${st}`, title: !p.enrolled ? t('noch nicht eingerichtet') : p.online ? t('meldet sich') : t('meldet sich nicht') });
+  };
+  const lvDot = lv => h('span', { class: `probe-lv ${lv}`, title: LEVEL()[lv] });
+  const kpi = (label, value, sub, onclick, cls = '') => h(onclick ? 'button' : 'div', { class: `dhcp-kpi${cls}`, onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
+  const tenantChip = tid => (tid ? h('span', { class: 'chip tiny', title: t('Mandant') }, tenantNameOf(tid)) : null);
+
+  async function load() { data = await api('GET', `${API}/probes`); }
+  // Letzte Antwort je Adresse sofort zeigen (kein „Lade …“-Flackern beim Aktualisieren), dann frisch holen
+  const cache = new Map();
+  function loadInto(el, url, fill, onErr) {
+    const c = cache.get(url);
+    if (c) fill(c.d);
+    api('GET', url).then(d => {
+      const same = c && c.s === JSON.stringify(d);
+      cache.set(url, { d, s: JSON.stringify(d) });
+      if (el.isConnected && !same) fill(d);
+    }).catch(err => { if (el.isConnected) onErr(err); });
+  }
+
+  // Hauptwert eines Ergebnisses lesbar
+  function valueText(kind, last) {
+    if (!last) return '–';
+    if (kind === 'ping') return last.ok ? msText(last.value) : t('keine Antwort');
+    if (kind === 'trace') return last.data?.reached ? t('{0} Hops · {1}', last.data.hops?.length ?? '?', msText(last.value)) : t('Ziel nicht erreicht');
+    return last.ok || last.value !== null ? msText(last.value) : '–';
+  }
+  function extraText(kind, last) {
+    if (!last) return '';
+    const d = last.data || {};
+    if (d.error) return d.error;
+    if (kind === 'ping') return t('Verlust {0} · Jitter {1}', pctText(d.loss), msText(d.jitter));
+    if (kind === 'dns') return [d.rcode, d.answers?.length ? d.answers.slice(0, 2).join(', ') : '', d.server ? t('über {0}', d.server) : ''].filter(Boolean).join(' · ');
+    if (kind === 'http') return [d.status ? `HTTP ${d.status}` : '', d.ttfb !== undefined ? t('erstes Byte {0}', msText(d.ttfb)) : '', d.cert_days !== null && d.cert_days !== undefined ? t('Zertifikat noch {0} Tage', Math.floor(d.cert_days)) : ''].filter(Boolean).join(' · ');
+    if (kind === 'trace') return d.dest ? t('Ziel {0}', d.dest) : '';
+    return '';
+  }
+  function targetText(x) {
+    const p = x.params || {};
+    if (x.kind === 'dns') return `${p.uncached ? '*.' : ''}${p.name} ${p.type}${p.server ? ` @${p.server}` : ''}`;
+    if (x.kind === 'http') return p.url;
+    return p.target;
+  }
+  function assignText(x) {
+    const tg = x.target || {};
+    if (tg.all) return t('alle Probes');
+    const parts = [];
+    if (tg.probes?.length) parts.push(tg.probes.map(id => data.probes.find(p => p.id === id)?.name || '?').join(', '));
+    if (tg.locations?.length) parts.push(tg.locations.map(locName).join(', '));
+    if (tg.groups?.length) parts.push(tg.groups.map(id => data.groups.find(g => g.id === id)?.name || '?').join(', '));
+    return parts.join(' · ') || t('keiner Probe zugewiesen');
+  }
+
+  // kleine Verlaufskurve (ohne Achsen)
+  function spark(series, key, { max = null } = {}) {
+    const pts = series.map(x => x[key]).filter(v => v !== null && v !== undefined);
+    if (pts.length < 2) return h('span', { class: 'dash-spark none', title: t('Verlauf ab dem nächsten Wert (alle 5 Minuten)') });
+    const top = max ?? Math.max(...pts, 1e-9) * 1.15;
+    const W = 120;
+    const H = 26;
+    const step = W / (series.length - 1 || 1);
+    let d = '';
+    series.forEach((x, i) => { const v = x[key]; if (v === null || v === undefined) return; d += `${d ? 'L' : 'M'}${(i * step).toFixed(1)},${(H - (Math.min(top, v) / top) * (H - 2) - 1).toFixed(1)}`; });
+    return S('svg', { class: 'dash-spark', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' }, S('path', { d, class: 'ln' }), S('path', { d: `${d}L${W},${H}L0,${H}Z`, class: 'ar' }));
+  }
+  const lastOf = (series, key) => { for (let i = series.length - 1; i >= 0; i--) if (series[i][key] !== null && series[i][key] !== undefined) return series[i][key]; return null; };
+
+  // ---------- Dashboard ----------
+
+  function probeTile(p) {
+    const hl = p.health || {};
+    const ser = p.healthSeries || [];
+    const pub = p.position?.public || {};
+    const mem = hl.mem_total ? (1 - hl.mem_avail / hl.mem_total) * 100 : null;
+    const disk = hl.disk_total ? (1 - hl.disk_free / hl.disk_total) * 100 : null;
+    const warn = [];
+    if (p.enrolled && !p.online) warn.push(p.last_seen ? t('meldet sich nicht seit {0}', ago(p.last_seen)) : t('hat sich noch nie gemeldet'));
+    if (hl.backlog > 100) warn.push(t('{0} Messungen noch nicht übertragen', hl.backlog));
+    if (hl.ntp === false) warn.push(t('Uhrzeit nicht synchron'));
+    if (disk !== null && disk > 90) warn.push(t('Platte fast voll'));
+    const lv = p.levels || {};
+    const row = (label, value, sub, sp) => h('div', { class: 'dash-m' }, h('span', { class: 'info-key' }, label), h('span', { class: 'dash-mv' }, value, sub ? h('span', { class: 'muted small' }, ` ${sub}`) : null), sp);
+    return h('div', { class: `dash-srv${warn.length || lv.bad ? ' bad' : ''}`, onclick: () => setSection(`p:${p.id}`) },
+      h('div', { class: 'dash-srv-head' }, dot(p), h('strong', {}, p.name), locName(p.location_id) ? h('span', { class: 'chip tiny' }, locName(p.location_id)) : null, tenantChip(p.tenant_id), h('span', { class: 'tb-space' }),
+        p.agentOld ? h('span', { class: 'chip tiny warn', title: t('Agent {0} – neu: {1}', p.agent, p.agentLatest) }, t('Update')) : null,
+        h('span', { class: `dash-state ${warn.length || lv.bad ? 'bad' : 'ok'}` }, !p.enrolled ? t('nicht eingerichtet') : p.online ? t('meldet sich') : t('offline'))),
+      h('div', { class: 'muted small dash-srv-meta' }, [pub.ip ? t('öffentlich {0}', pub.ip) : '', pub.org || '', [pub.city, pub.country].filter(Boolean).join(', '),
+        p.last_seen ? t('zuletzt {0}', ago(p.last_seen)) : ''].filter(Boolean).join(' · ')),
+      h('div', { class: 'probe-levels small' }, t('{0} Tests', p.tests || 0), lv.ok ? h('span', { class: 'probe-lv-n ok' }, `${lv.ok} ✓`) : null, lv.warn ? h('span', { class: 'probe-lv-n warn' }, `${lv.warn} !`) : null, lv.bad ? h('span', { class: 'probe-lv-n bad' }, `${lv.bad} ✕`) : null),
+      warn.length ? h('div', { class: 'dhcp-msg err small' }, warn.join(' · ')) : null,
+      hl.agent ? h('div', { class: 'dash-ms dash-ms3' },
+        row(t('CPU'), pctText(hl.cpu), hl.ncpu ? t('{0} Kerne', hl.ncpu) : '', spark(ser, 'cpu', { max: 100 })),
+        row(t('Speicher'), pctText(mem), hl.mem_total ? t('von {0}', bytesText(hl.mem_total)) : '', spark(ser, 'mem', { max: 100 })),
+        row(t('Platte'), pctText(disk), hl.disk_free ? t('{0} frei', bytesText(hl.disk_free)) : '', spark(ser, 'disk', { max: 100 }))) : null);
+  }
+
+  function dashboardView() {
+    const wrap = h('div', { class: 'ipam-detail dns-dash' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-view-dashboard-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Probes-Dashboard'))),
+        h('div', { class: 'net-chips' }, data.canAdmin ? h('button', { class: 'btn small-btn', onclick: () => createProbeDialog() }, t('Probe anlegen …')) : null,
+          h('button', { class: 'btn small-btn', onclick: () => testDialog() }, t('Test anlegen …')))));
+    if (!data.probes.length) {
+      wrap.append(h('div', { class: 'ipam-empty' }, h('p', {}, t('Noch keine Probe. Eine Probe ist ein kleiner Messpunkt (LXC oder Rechner) an einem Standort, der von dort aus misst und an den Leitstand meldet.')),
+        data.canAdmin ? h('button', { class: 'btn primary', onclick: () => setSection('setup') }, t('Einrichtung öffnen')) : null));
+      return wrap;
+    }
+    const body = h('div', {}, h('div', { class: 'muted dns-loading' }, t('Lade …')));
+    wrap.append(body);
+    loadInto(wrap, `${API}/probes/dashboard`, d => {
+      const ps = d.probes.filter(p => visibleTenant(p.tenant_id));
+      const shown = new Set(ps.map(p => p.id));
+      const problems = d.problems.filter(x => shown.has(x.probe_id));
+      const backlog = ps.reduce((n, p) => n + (p.health?.backlog || 0), 0);
+      const locs = new Map();
+      for (const p of ps) {
+        const k = p.location_id || 0;
+        const e = locs.get(k) || locs.set(k, { id: p.location_id, probes: 0, online: 0, ok: 0, warn: 0, bad: 0, none: 0 }).get(k);
+        e.probes++; if (p.online) e.online++;
+        for (const lv of ['ok', 'warn', 'bad', 'none']) e[lv] += p.levels?.[lv] || 0;
+      }
+      const lvBar = e => {
+        const tot = e.ok + e.warn + e.bad + e.none;
+        return tot ? h('div', { class: 'dns-types-bar probe-lvbar' }, ['ok', 'warn', 'bad', 'none'].filter(k => e[k]).map(k => h('span', { class: `lv-${k}`, style: { width: `${(e[k] / tot) * 100}%` }, title: `${LEVEL()[k]}: ${e[k]}` }))) : h('span', { class: 'muted small' }, '–');
+      };
+      // Standortgruppen: Zusammenfassung über ihre Standorte
+      const grpRows = groups().map(g => {
+        const e = { ok: 0, warn: 0, bad: 0, none: 0, probes: 0, online: 0 };
+        for (const p of ps.filter(x => x.location_id && g.location_ids.includes(x.location_id))) {
+          e.probes++; if (p.online) e.online++;
+          for (const lv of ['ok', 'warn', 'bad', 'none']) e[lv] += p.levels?.[lv] || 0;
+        }
+        return { g, e };
+      });
+      put(body,
+        h('div', { class: 'dhcp-kpis' },
+          kpi(t('Probes'), `${ps.filter(p => p.online).length} / ${ps.length}`, t('melden sich')),
+          kpi(t('Tests'), String(ps.reduce((n, p) => n + (p.tests || 0), 0)), t('Messungen auf allen Probes')),
+          kpi(t('Probleme'), String(problems.length), problems.length ? t('Fehler oder Warnung im letzten Ergebnis') : t('alles in Ordnung'), null, problems.some(x => x.level === 'bad') ? ' warn' : problems.length ? ' pend' : ''),
+          kpi(t('Nicht übertragen'), String(backlog), t('Messungen warten auf der Probe'), null, backlog > 100 ? ' pend' : '')),
+        h('div', { class: 'dash-sec' }, t('Probes')),
+        h('div', { class: 'dash-srvs' }, ps.map(probeTile)),
+        problems.length ? h('div', { class: 'dns-rank dash-top' },
+          h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Probleme')), h('span', { class: 'muted small' }, t('letztes Ergebnis je Test – Klick öffnet den Verlauf'))),
+          h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTest = x.test_id; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
+            lvDot(x.level), h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.test), h('span', { class: 'dns-rank-ip' }, x.probe)),
+            h('span', { class: `small ${x.level === 'bad' ? 'warn-text' : 'muted'}` }, x.error || (x.kind === 'ping' && x.a1 ? t('Verlust {0}', pctText(x.a1)) : msText(x.value))),
+            h('span', { class: 'muted small num' }, x.at ? ago(x.at) : ''))))) : null,
+        h('div', { class: 'dash-sec' }, t('Standorte')),
+        h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-loc-table' },
+          h('thead', {}, h('tr', {}, h('th', {}, t('Standort')), h('th', { class: 'num' }, t('Probes')), h('th', {}, t('Tests')), h('th', { class: 'num' }, t('Fehler')), h('th', { class: 'num' }, t('Warnungen')))),
+          h('tbody', {},
+            [...locs.values()].sort((a, b) => locName(a.id).localeCompare(locName(b.id))).map(e => h('tr', {},
+              h('td', {}, e.id ? locName(e.id) : h('span', { class: 'muted' }, t('ohne Standort'))), h('td', { class: 'num mono' }, `${e.online}/${e.probes}`), h('td', {}, lvBar(e)),
+              h('td', { class: `num mono${e.bad ? ' warn-text' : ''}` }, String(e.bad)), h('td', { class: 'num mono' }, String(e.warn)))),
+            grpRows.map(({ g, e }) => h('tr', { class: 'probe-grp-row' },
+              h('td', {}, icon('mdi-folder-outline', '', 'sm'), ' ', g.name, h('span', { class: 'muted small' }, ` · ${t('{0} Standorte', g.location_ids.length)}`)), h('td', { class: 'num mono' }, `${e.online}/${e.probes}`), h('td', {}, lvBar(e)),
+              h('td', { class: `num mono${e.bad ? ' warn-text' : ''}` }, String(e.bad)), h('td', { class: 'num mono' }, String(e.warn))))))));
+    }, err => put(body, h('div', { class: 'kv-error' }, err.message)));
+    return wrap;
+  }
+
+  // ---------- Probe ----------
+
+  function probeView(p) {
+    const wrap = h('div', { class: 'ipam-detail dns-dash' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, dot(p), h('span', { class: 'dt-net' }, p.name), h('span', { class: 'dt-name' }, [locName(p.location_id), p.description].filter(Boolean).join(' · ')), tenantChip(p.tenant_id)),
+        h('div', { class: 'net-chips' },
+          p.enrolled ? busyBtn(t('Position neu ermitteln'), () => run(() => api('POST', `${API}/probes/${p.id}/position`), t('Kommt mit der nächsten Meldung der Probe'))) : null,
+          data.canAdmin && p.agentOld ? busyBtn(t('Agent aktualisieren ({0} → {1})', p.agent, p.agentLatest), () => run(() => api('POST', `${API}/probes/${p.id}/update`), t('Die Probe holt sich die neue Version mit der nächsten Meldung'), refresh)) : null,
+          data.canAdmin ? h('button', { class: 'btn small-btn', onclick: () => probeDialog(p) }, t('Bearbeiten …')) : null,
+          data.canAdmin ? h('button', { class: 'btn small-btn', onclick: () => reEnrollDialog(p) }, p.enrolled ? t('Neu einrichten …') : t('Einrichtungsbefehl …')) : null)),
+      h('div', { class: 'muted dns-loading' }, t('Lade …')));
+    loadInto(wrap, `${API}/probes/${p.id}`, d => {
+      const pr = d.probe;
+      const hl = pr.health || {};
+      const pos = pr.position || {};
+      const pub = pos.public || {};
+      const kv = (k, v) => h('div', { class: 'info-item' }, h('span', { class: 'info-key' }, k), h('span', { class: 'info-val' }, v ?? '–'));
+      const mem = hl.mem_total ? (1 - hl.mem_avail / hl.mem_total) * 100 : null;
+      const disk = hl.disk_total ? (1 - hl.disk_free / hl.disk_total) * 100 : null;
+      const posBox = h('div', { class: 'dhcp-conf probe-box' },
+        h('div', { class: 'dhcp-conf-head' }, h('span', { class: 'section-title' }, t('Position im Netz')), h('span', { class: 'muted small' }, pr.position_at ? t('ermittelt {0}', ago(pr.position_at)) : t('noch nicht gemeldet'))),
+        h('div', { class: 'dhcp-conf-grid' },
+          kv(t('Interne Adressen'), (pos.interfaces || []).length ? h('span', { class: 'mono' }, (pos.interfaces || []).map(i => h('div', {}, `${i.addrs.join(', ')} `, h('span', { class: 'muted small' }, i.name)))) : '–'),
+          kv(t('Gateway'), pos.gateway?.via ? h('span', { class: 'mono' }, pos.gateway.via) : '–'),
+          kv(t('DNS-Server der Probe'), (pos.resolvers || []).length ? h('span', { class: 'mono' }, pos.resolvers.join(', ')) : '–'),
+          kv(t('Öffentliche Adresse'), pub.ip ? h('span', {}, h('span', { class: 'mono' }, pub.ip), pub.nat ? h('span', { class: 'chip tiny', title: t('Die öffentliche Adresse liegt nicht auf der Probe – sie geht über NAT ins Internet') }, 'NAT') : null) : pub.error ? h('span', { class: 'warn-text small', title: pub.error }, t('nicht ermittelbar – Internet oder Dienst nicht erreichbar')) : '–'),
+          kv(t('Anbieter'), pub.org || '–'),
+          kv(t('Ort (laut Anbieter)'), [pub.city, pub.region, pub.country].filter(Boolean).join(', ') || '–'),
+          kv(t('Meldet sich von'), pr.last_ip ? h('span', { class: 'mono' }, pr.last_ip) : '–'),
+          kv(t('Hostname'), pr.hostname || '–')));
+      const row = (label, value, sub, sp) => h('div', { class: 'dash-m' }, h('span', { class: 'info-key' }, label), h('span', { class: 'dash-mv' }, value, sub ? h('span', { class: 'muted small' }, ` ${sub}`) : null), sp);
+      const hBox = h('div', { class: 'dhcp-conf probe-box' },
+        h('div', { class: 'dhcp-conf-head' }, h('span', { class: 'section-title' }, t('Zustand')), h('span', { class: 'muted small' }, pr.last_seen ? t('zuletzt gemeldet {0}', ago(pr.last_seen)) : t('hat sich noch nie gemeldet'))),
+        hl.agent ? h('div', { class: 'dash-ms' },
+          row(t('CPU'), pctText(hl.cpu), hl.load !== null && hl.load !== undefined ? t('Last {0}', fmt(hl.load, 2)) : '', spark(d.health, 'cpu', { max: 100 })),
+          row(t('Speicher'), pctText(mem), hl.mem_total ? t('von {0}', bytesText(hl.mem_total)) : '', spark(d.health, 'mem', { max: 100 })),
+          row(t('Platte'), pctText(disk), hl.disk_free ? t('{0} frei', bytesText(hl.disk_free)) : '', spark(d.health, 'disk', { max: 100 })),
+          row(t('Puffer'), t('{0} offen', hl.backlog ?? 0), hl.backlog && hl.backlog_oldest ? t('ältestes {0}', ago(hl.backlog_oldest)) : t('alles übertragen'), spark(d.health, 'backlog'))) : h('div', { class: 'muted small' }, t('Noch keine Werte – sie kommen mit der ersten Meldung der Probe.')),
+        hl.agent ? h('div', { class: 'muted small dash-sizes' }, [t('Agent {0}', hl.agent), hl.os, hl.uptime ? t('läuft seit {0}', durText(hl.uptime)) : '', hl.ntp === false ? '' : hl.ntp ? t('Uhrzeit synchron') : '', t('Datenbank {0}', bytesText(hl.db_size))].filter(Boolean).join(' · '),
+          hl.ntp === false ? h('span', { class: 'warn-text' }, ` · ${t('Uhrzeit nicht synchron – Messwerte ungenau')}`) : null,
+          hl.tools && !hl.tools.mtr ? h('span', { class: 'muted' }, ` · ${t('mtr fehlt – Traceroute mit traceroute')}`) : null) : null);
+      // Tests
+      const testRows = d.tests.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests' },
+        h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Test')), h('th', {}, t('Ziel')), h('th', { class: 'num' }, t('Letzter Wert')), h('th', {}, t('Details')), h('th', {}, t('Letzte 24 h')), h('th', { class: 'num' }, t('Zuletzt')))),
+        h('tbody', {}, d.tests.flatMap(x => {
+          const tr = h('tr', { class: `row${openTest === x.id ? ' picked' : ''}`, title: t('Verlauf öffnen'), onclick: () => { openTest = openTest === x.id ? null : x.id; paint(); } },
+            h('td', { class: 'pick' }, lvDot(x.level)),
+            h('td', {}, h('div', {}, icon(KIND_ICON[x.kind], '', 'sm'), ' ', x.name), h('div', { class: 'muted small' }, `${KIND()[x.kind]} · ${t('alle {0}', everyText(x.interval))}`)),
+            h('td', { class: 'mono small' }, targetText(x)),
+            h('td', { class: 'num mono' }, valueText(x.kind, x.last)),
+            h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}` }, extraText(x.kind, x.last)),
+            h('td', {}, spark(x.spark, 'avg')),
+            h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
+          if (openTest !== x.id) return [tr];
+          return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 }, seriesBox(pr, x)))];
+        })))) : h('div', { class: 'ipam-empty muted' }, t('Dieser Probe ist noch kein Test zugewiesen.'), ' ', h('button', { class: 'link-btn', onclick: () => testDialog(null, { probes: [pr.id] }) }, t('Test anlegen …')));
+      put(wrap, wrap.firstChild,
+        !pr.enrolled ? h('div', { class: 'dhcp-msg warn' }, pr.enroll_pending ? t('Noch nicht eingerichtet – Einrichtungscode gültig bis {0}.', new Date(pr.enroll_exp).toLocaleString(locale())) : t('Noch nicht eingerichtet und kein gültiger Code.'), ' ',
+          data.canAdmin ? h('button', { class: 'link-btn', onclick: () => reEnrollDialog(pr) }, t('Einrichtungsbefehl anzeigen')) : null) : null,
+        h('div', { class: 'probe-top' }, posBox, hBox),
+        h('div', { class: 'dash-sec' }, t('Tests auf dieser Probe')),
+        testRows);
+    }, err => put(wrap, wrap.firstChild, h('div', { class: 'kv-error' }, err.message)));
+    return wrap;
+  }
+
+  // Verlauf eines Tests: Linie (Durchschnitt) mit Bereich Min–Max, Fehlschläge als Marken; Ping zusätzlich Verlust als Balken
+  function seriesBox(p, x) {
+    const box = h('div', { class: 'probe-series' });
+    const ranges = h('div', { class: 'seg' }, [[6, '6 h'], [24, '24 h'], [168, t('7 Tage')], [720, t('30 Tage')]].map(([v, l]) => h('button', { class: range === v ? 'on' : '', onclick: e => { e.stopPropagation(); range = v; paint(); } }, l)));
+    put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), ranges), h('div', { class: 'muted small' }, t('Lade …')));
+    loadInto(box, `${API}/probes/${p.id}/series/${x.id}?hours=${range}`, s => {
+      const unit = x.kind === 'trace' ? t('Antwortzeit letzter Hop') : x.kind === 'http' ? t('Gesamtzeit') : x.kind === 'dns' ? t('Antwortzeit') : t('Laufzeit (RTT)');
+      const okRate = s.points.length ? s.points.reduce((a, q) => a + (q.ok ?? 0) * q.n, 0) / Math.max(1, s.points.reduce((a, q) => a + q.n, 0)) * 100 : null;
+      const vals = s.points.map(q => q.avg).filter(v => v !== null);
+      const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      const kids = [
+        h('div', { class: 'dhcp-kpis probe-series-kpis' },
+          kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', s.points.reduce((a, q) => a + q.n, 0)), null, okRate !== null && okRate < 99 ? ' warn' : ''),
+          kpi(t('Durchschnitt'), msText(avg), unit),
+          kpi(t('Bester Wert'), msText(vals.length ? Math.min(...s.points.map(q => q.min ?? q.avg).filter(v => v !== null)) : null), ''),
+          kpi(t('Schlechtester Wert'), msText(vals.length ? Math.max(...s.points.map(q => q.max ?? q.avg).filter(v => v !== null)) : null), '')),
+        lineChart(s, x),
+        x.kind === 'ping' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v)) : null,
+        x.kind === 'http' ? barChart(s, 'a1', t('Zeit bis zum ersten Byte'), v => msText(v)) : null
+      ];
+      if (x.kind === 'trace' && s.last?.data?.hops) {
+        kids.push(h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-hops' },
+          h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, t('Adresse')), h('th', { class: 'num' }, t('Verlust')), h('th', { class: 'num' }, t('Ø')), h('th', { class: 'num' }, t('Bester')), h('th', { class: 'num' }, t('Schlechtester')))),
+          h('tbody', {}, s.last.data.hops.map(hp => h('tr', {}, h('td', { class: 'num mono' }, String(hp.hop ?? '')), h('td', { class: 'mono' }, hp.ip || '*'),
+            h('td', { class: `num mono${hp.loss > 0 ? ' warn-text' : ''}` }, pctText(hp.loss)), h('td', { class: 'num mono' }, msText(hp.avg)), h('td', { class: 'num mono' }, msText(hp.best)), h('td', { class: 'num mono' }, msText(hp.worst))))))));
+        if ((s.paths || []).length > 1) {
+          kids.push(h('div', { class: 'dns-rank' }, h('div', { class: 'dns-rank-head' }, icon('mdi-source-branch', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Wegwechsel')), h('span', { class: 'muted small' }, t('{0} verschiedene Wege im Zeitraum', s.paths.length))),
+            h('div', { class: 'dns-rank-list' }, s.paths.slice().reverse().map(pa => h('div', { class: 'probe-path-row small' }, h('span', { class: 'muted nowrap' }, new Date(pa.at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })), h('span', { class: 'mono' }, pa.hops.join(' › ')))))));
+        }
+      }
+      put(box, box.firstChild, ...kids);
+    }, err => put(box, box.firstChild, h('div', { class: 'kv-error' }, err.message)));
+    return box;
+  }
+
+  // Zeitachse: Beschriftung passend zum Zeitraum
+  function timeTicks(t0, t1, iw, padL) {
+    const span = t1 - t0;
+    const HOUR = 3600000;
+    const step = span <= 6 * HOUR ? HOUR : span <= 26 * HOUR ? 3 * HOUR : span <= 8 * 24 * HOUR ? 24 * HOUR : 5 * 24 * HOUR;
+    const out = [];
+    const start = new Date(t0);
+    start.setMinutes(0, 0, 0);
+    if (step >= 24 * HOUR) start.setHours(0);
+    for (let tt = start.getTime(); tt <= t1; tt += step) {
+      if (tt < t0) continue;
+      const d = new Date(tt);
+      const x = padL + ((tt - t0) / span) * iw;
+      const label = step >= 24 * HOUR || d.getHours() === 0 ? d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }) : String(d.getHours()).padStart(2, '0');
+      out.push({ x, label, day: step >= 24 * HOUR || d.getHours() === 0 });
+    }
+    return out;
+  }
+
+  function lineChart(s, x) {
+    const box = h('div', { class: 'dhcp-days-box probe-chart' });
+    const tip = h('div', { class: 'dhcp-tip', hidden: true });
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, box, tip);
+    const H = 170;
+    const pad = { l: 56, r: 14, t: 10, b: 26 };
+    const t1 = Date.now();
+    const t0 = t1 - s.hours * 3600000;
+    const draw = () => {
+      const W = Math.max(320, box.clientWidth || 800);
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+      const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
+      const th = x.thresholds || {};
+      const maxV = Math.max(0.01, ...s.points.map(q => q.max ?? q.avg ?? 0), th.warn ?? 0);
+      const top = maxV * 1.15;
+      const y = v => pad.t + ih - (Math.min(top, v) / top) * ih;
+      const kids = [];
+      for (let i = 0; i <= 4; i++) {
+        const v = (top / 4) * i;
+        kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, msText(v)));
+      }
+      for (const tk of timeTicks(t0, t1, iw, pad.l)) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: pad.t + ih, y2: pad.t + ih + 4, class: 'tick' }), S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label));
+      if (th.warn !== undefined) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(th.warn), y2: y(th.warn), class: 'warn-line' }));
+      const gap = s.bucketMs * 2.5;
+      let band = '';
+      let line = '';
+      let prevT = null;
+      const segs = [];
+      let cur = [];
+      for (const q of s.points) {
+        const tt = Date.parse(q.t) + s.bucketMs / 2;
+        if (q.avg === null) { if (cur.length) segs.push(cur); cur = []; prevT = null; continue; }
+        if (prevT !== null && tt - prevT > gap) { segs.push(cur); cur = []; }
+        cur.push({ x: xs(tt), q });
+        prevT = tt;
+      }
+      if (cur.length) segs.push(cur);
+      for (const sg of segs) {
+        line += sg.map((pt, i) => `${i ? 'L' : 'M'}${pt.x.toFixed(1)},${y(pt.q.avg).toFixed(1)}`).join('');
+        if (sg.length > 1) band += `${sg.map((pt, i) => `${i ? 'L' : 'M'}${pt.x.toFixed(1)},${y(pt.q.max ?? pt.q.avg).toFixed(1)}`).join('')}${sg.slice().reverse().map(pt => `L${pt.x.toFixed(1)},${y(pt.q.min ?? pt.q.avg).toFixed(1)}`).join('')}Z`;
+        if (sg.length === 1) kids.push(S('circle', { cx: sg[0].x, cy: y(sg[0].q.avg), r: 2, class: 'probe-pt' }));
+      }
+      if (band) kids.push(S('path', { d: band, class: 'probe-band' }));
+      if (line) kids.push(S('path', { d: line, class: 'probe-line' }));
+      // Fehlschläge unten markieren
+      for (const q of s.points) if (q.ok !== null && q.ok < 1) {
+        const tt = Date.parse(q.t);
+        kids.push(S('rect', { x: xs(tt), width: Math.max(2, xs(tt + s.bucketMs) - xs(tt)), y: pad.t + ih - 4, height: 4, class: `probe-fail${q.ok === 0 ? ' all' : ''}` }));
+      }
+      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      svg.addEventListener('mousemove', e => {
+        const r = svg.getBoundingClientRect();
+        const mx = (e.clientX - r.left) * (W / r.width);
+        const tt = t0 + ((mx - pad.l) / iw) * (t1 - t0);
+        let best = null;
+        for (const q of s.points) { const d = Math.abs(Date.parse(q.t) + s.bucketMs / 2 - tt); if (!best || d < best.d) best = { d, q }; }
+        if (!best || best.d > s.bucketMs * 2) { tip.hidden = true; return; }
+        const q = best.q;
+        tip.hidden = false;
+        tip.textContent = `${new Date(q.t).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} – Ø ${msText(q.avg)} (${msText(q.min)}–${msText(q.max)}) · ${t('{0} von {1} erfolgreich', Math.round((q.ok ?? 0) * q.n), q.n)}`;
+        tip.style.left = `${Math.min(W - 300, Math.max(0, mx + 12))}px`;
+        tip.style.top = '24px';
+      });
+      svg.addEventListener('mouseleave', () => { tip.hidden = true; });
+      box.replaceChildren(svg);
+    };
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
+    return wrap;
+  }
+
+  function barChart(s, key, title, fmtV) {
+    if (!s.points.some(q => q[key] !== null)) return null;
+    const box = h('div', { class: 'dhcp-days-box probe-chart small' });
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'section-title dash-chart-title' }, title), box);
+    const H = 90;
+    const pad = { l: 56, r: 14, t: 6, b: 6 };
+    const t1 = Date.now();
+    const t0 = t1 - s.hours * 3600000;
+    const draw = () => {
+      const W = Math.max(320, box.clientWidth || 800);
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+      const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
+      const top = Math.max(key === 'a1' && title.includes('%') ? 5 : 1, ...s.points.map(q => q[key] ?? 0)) * 1.15;
+      const y = v => pad.t + ih - (Math.min(top, v) / top) * ih;
+      const kids = [S('line', { x1: pad.l, x2: W - pad.r, y1: y(0), y2: y(0), class: 'grid' }), S('text', { x: pad.l - 6, y: y(top / 1.15) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(top / 1.15))];
+      for (const q of s.points) {
+        const v = q[key];
+        if (v === null || v <= 0) continue;
+        const tt = Date.parse(q.t);
+        const x0 = xs(tt);
+        const bw = Math.max(1.5, xs(tt + s.bucketMs) - x0 - 1);
+        kids.push(S('rect', { x: x0, width: bw, y: y(v), height: Math.max(1, y(0) - y(v)), class: `b ${key === 'a1' && fmtV === pctText ? 'warn' : 'ok'}` }, S('title', {}, `${new Date(q.t).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}: ${fmtV(v)}`)));
+      }
+      box.replaceChildren(S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids));
+    };
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
+    return wrap;
+  }
+
+  // ---------- Tests ----------
+
+  function testsView() {
+    const list = tests();
+    const wrap = h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-clipboard-pulse-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Tests')), h('span', { class: 'dt-name' }, t('was die Probes messen'))),
+        h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => testDialog() }, t('Test anlegen …')))),
+      helpBox(h('p', {}, t('Ein Test läuft auf allen Probes, denen er zugewiesen ist – direkt, über ihren Standort oder über eine Standortgruppe. Die Probe misst selbst und hält die Ergebnisse vor, bis der Leitstand sie hat.'))),
+      list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, t('Test')), h('th', {}, t('Art')), h('th', {}, t('Ziel')), h('th', {}, t('Abstand')), h('th', {}, t('Läuft auf')), h('th', {}, t('Grenzwerte')))),
+        h('tbody', {}, list.map(x => h('tr', { class: `row${x.enabled ? '' : ' muted'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
+          h('td', {}, x.name, tenantChip(x.tenant_id), x.enabled ? null : h('span', { class: 'chip tiny' }, t('aus'))),
+          h('td', {}, icon(KIND_ICON[x.kind], '', 'sm'), ' ', KIND()[x.kind]),
+          h('td', { class: 'mono small' }, targetText(x)),
+          h('td', { class: 'nowrap' }, everyText(x.interval)),
+          h('td', { class: 'small' }, assignText(x)),
+          h('td', { class: 'small muted' }, [x.thresholds.warn !== undefined ? t('Warnung ab {0}', msText(x.thresholds.warn)) : '', x.thresholds.crit !== undefined ? t('Fehler ab {0}', msText(x.thresholds.crit)) : '',
+            x.kind === 'ping' ? t('Verlust ab {0} / {1}', pctText(x.thresholds.loss_warn ?? 1), pctText(x.thresholds.loss_crit ?? 20)) : ''].filter(Boolean).join(' · ') || '–')))))) : h('div', { class: 'ipam-empty muted' }, t('Noch kein Test.')));
+    return wrap;
+  }
+
+  function testDialog(x = null, preset = null) {
+    const isNew = !x;
+    const kind = selectEl([['ping', t('Ping – Laufzeit, Verlust, Jitter')], ['dns', t('DNS – Antwortzeit eines DNS-Servers')], ['http', t('HTTP – Webseite/Dienst mit Zeiten')], ['trace', t('Traceroute – Weg ins Ziel')]], x?.kind || 'ping');
+    if (!isNew) kind.disabled = true;
+    const name = input(x?.name || '', { placeholder: t('z. B. Ping Gateway') });
+    const tenant = selectEl(tenantOptions(), String(x?.tenant_id ?? (ctx.viewTenant?.() || '')));
+    const interval = input(String(x?.interval ?? 60), { type: 'number', min: 30, class: 'dns-num' });
+    const enabled = h('input', { type: 'checkbox', checked: x ? x.enabled : true });
+    const desc = input(x?.description || '', { placeholder: t('optional') });
+    const pv = x?.params || {};
+    const thr = x?.thresholds || {};
+    const warn = input(thr.warn ?? '', { type: 'number', min: 0, class: 'dns-num', placeholder: 'ms' });
+    const crit = input(thr.crit ?? '', { type: 'number', min: 0, class: 'dns-num', placeholder: 'ms' });
+    const lossW = input(thr.loss_warn ?? '', { type: 'number', min: 0, max: 100, class: 'dns-num', placeholder: '1' });
+    const lossC = input(thr.loss_crit ?? '', { type: 'number', min: 0, max: 100, class: 'dns-num', placeholder: '20' });
+    // Felder je Testart
+    const f = {
+      target: input(pv.target || '', { class: 'mono', placeholder: '8.8.8.8' }),
+      count: input(String(pv.count ?? 10), { type: 'number', min: 1, max: 50, class: 'dns-num' }),
+      pint: input(String(pv.interval ?? 0.5), { type: 'number', min: 0.2, max: 5, step: 0.1, class: 'dns-num' }),
+      size: input(String(pv.size ?? 56), { type: 'number', min: 16, max: 1472, class: 'dns-num' }),
+      family: selectEl([['', t('automatisch')], ['4', 'IPv4'], ['6', 'IPv6']], pv.family || ''),
+      dname: input(pv.name || '', { class: 'mono', placeholder: 'example.com' }),
+      server: input(pv.server || '', { class: 'mono', placeholder: t('leer = DNS-Server der Probe') }),
+      dtype: selectEl(['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'].map(v => [v, v]), pv.type || 'A'),
+      uncached: h('input', { type: 'checkbox', checked: !!pv.uncached }),
+      tcp: h('input', { type: 'checkbox', checked: !!pv.tcp }),
+      expect: input(pv.expect || '', { class: 'mono', placeholder: t('optional, z. B. 93.184.') }),
+      url: input(pv.url || '', { class: 'mono', placeholder: 'https://example.com/' }),
+      status: input(pv.expect_status || '', { class: 'mono', placeholder: t('leer = 200–399') }),
+      contains: input(pv.contains || '', { placeholder: t('optional: Text, der vorkommen muss') }),
+      verify: h('input', { type: 'checkbox', checked: pv.verify_tls !== false }),
+      follow: h('input', { type: 'checkbox', checked: pv.follow !== false }),
+      hops: input(String(pv.max_hops ?? 30), { type: 'number', min: 1, max: 64, class: 'dns-num' }),
+      tcount: input(String(pv.count ?? 3), { type: 'number', min: 1, max: 10, class: 'dns-num' })
+    };
+    const chk = (i, label, help) => h('label', { class: 'check-row' }, i, h('span', {}, label, help ? h('div', { class: 'muted small' }, help) : null));
+    const kindBox = h('div', {});
+    const paintKind = () => {
+      const k = kind.value;
+      interval.min = k === 'trace' ? 300 : 30;
+      if (isNew) interval.value = k === 'trace' ? '900' : '60';
+      put(kindBox,
+        k === 'ping' ? [field(t('Ziel'), f.target, t('IP-Adresse oder Name')), h('div', { class: 'ipam-two' }, field(t('Pakete je Messung'), f.count), field(t('Abstand der Pakete (s)'), f.pint)), h('div', { class: 'ipam-two' }, field(t('Paketgröße (Byte)'), f.size), field(t('Adressfamilie'), f.family))] : null,
+        k === 'dns' ? [field(t('Name'), f.dname), h('div', { class: 'ipam-two' }, field(t('DNS-Server'), f.server, t('IP des Servers, den die Probe direkt fragt (ohne ihren eigenen Cache)')), field(t('Typ'), f.dtype)),
+          chk(f.uncached, t('Ohne Cache messen'), t('fragt einen zufälligen Namen unter dieser Domain – der Server muss dafür wirklich auflösen (zeigt die echte Auflösezeit)')),
+          chk(f.tcp, t('Über TCP statt UDP')), field(t('Erwartete Antwort'), f.expect, t('optional: Teil der Antwort, z. B. eine IP – sonst reicht eine Antwort'))] : null,
+        k === 'http' ? [field(t('Adresse'), f.url), h('div', { class: 'ipam-two' }, field(t('Erwarteter Status'), f.status), field(t('Muss enthalten'), f.contains)),
+          chk(f.follow, t('Weiterleitungen folgen')), chk(f.verify, t('Zertifikat prüfen'), t('aus nur für eigene Geräte mit selbst signiertem Zertifikat'))] : null,
+        k === 'trace' ? [field(t('Ziel'), f.target, t('IP-Adresse oder Name')), h('div', { class: 'ipam-two' }, field(t('Höchstens Hops'), f.hops), field(t('Pakete je Hop'), f.tcount))] : null,
+        h('div', { class: 'section-title' }, t('Grenzwerte')),
+        h('div', { class: 'ipam-two' }, field(t('Warnung ab (ms)'), warn), field(t('Fehler ab (ms)'), crit)),
+        k === 'ping' ? h('div', { class: 'ipam-two' }, field(t('Verlust: Warnung ab (%)'), lossW), field(t('Verlust: Fehler ab (%)'), lossC)) : null);
+    };
+    kind.addEventListener('change', paintKind);
+    paintKind();
+    // Zuweisung
+    const tg = x?.target || preset || {};
+    const all = h('input', { type: 'checkbox', checked: !!tg.all });
+    const pick = (items, sel) => {
+      const set = new Set(sel || []);
+      const el = h('div', { class: 'cfg-list probe-pick' }, items.length ? items.map(([id, label]) => h('label', { class: 'cfg-row' }, h('input', { type: 'checkbox', checked: set.has(id), onchange: e => (e.target.checked ? set.add(id) : set.delete(id)) }), h('span', {}, label))) : h('span', { class: 'muted small' }, t('keine')));
+      return { el, set };
+    };
+    const pProbes = pick(data.probes.map(p => [p.id, p.name]), tg.probes);
+    const usedLocs = [...new Set(data.probes.map(p => p.location_id).filter(Boolean))];
+    const pLocs = pick([...model().locations.values()].filter(l => usedLocs.includes(l.id) || (tg.locations || []).includes(l.id)).map(l => [l.id, locName(l.id)]), tg.locations);
+    const pGroups = pick(data.groups.map(g => [g.id, g.name]), tg.groups);
+    const body = h('div', { class: 'dns-form' },
+      h('div', { class: 'ipam-two' }, field(t('Art'), kind), field(t('Name'), name)),
+      h('div', { class: 'ipam-two' }, field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval, t('Ping/DNS/HTTP ab 30 s, Traceroute ab 300 s'))),
+      kindBox,
+      h('div', { class: 'section-title' }, t('Läuft auf')),
+      chk(all, t('Allen Probes (des Mandanten)')),
+      h('div', { class: 'dns-three' }, field(t('Probes'), pProbes.el), field(t('Standorte'), pLocs.el), field(t('Standortgruppen'), pGroups.el)),
+      field(t('Beschreibung'), desc),
+      chk(enabled, t('Eingeschaltet')));
+    const collect = () => {
+      const k = kind.value;
+      const params = k === 'ping' ? { target: f.target.value, count: f.count.value, interval: f.pint.value, size: f.size.value, family: f.family.value }
+        : k === 'dns' ? { name: f.dname.value, server: f.server.value, type: f.dtype.value, uncached: f.uncached.checked, tcp: f.tcp.checked, expect: f.expect.value }
+          : k === 'http' ? { url: f.url.value, expect_status: f.status.value, contains: f.contains.value, follow: f.follow.checked, verify_tls: f.verify.checked }
+            : { target: f.target.value, max_hops: f.hops.value, count: f.tcount.value };
+      return {
+        kind: k, name: name.value, tenant_id: tenant.value || null, interval: Number(interval.value), params, enabled: enabled.checked, description: desc.value,
+        target: { all: all.checked, probes: [...pProbes.set], locations: [...pLocs.set], groups: [...pGroups.set] },
+        thresholds: { warn: warn.value, crit: crit.value, loss_warn: lossW.value, loss_crit: lossC.value }
+      };
+    };
+    const extra = isNew ? [] : [h('button', { class: 'btn danger', onclick: async () => {
+      if (!(await confirmDialog({ title: t('Test löschen'), message: t('„{0}“ mit allen Messwerten löschen?', x.name) }))) return;
+      m.close();
+      run(() => api('DELETE', `${API}/probe-tests/${x.id}`), t('Gelöscht'), refresh);
+    } }, t('Löschen …'))];
+    const m = modal(isNew ? t('Test anlegen') : t('Test bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-tests` : `${API}/probe-tests/${x.id}`, collect()), t('Gespeichert – die Probes übernehmen ihn mit der nächsten Meldung'), async () => { mm.close(); await refresh(); }), { wide: true, extra });
+  }
+
+  // ---------- Standortgruppen ----------
+
+  function groupsView() {
+    const list = groups();
+    return h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-folder-multiple-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Standortgruppen')), h('span', { class: 'dt-name' }, t('Sicht über mehrere Standorte'))),
+        h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => groupDialog() }, t('Gruppe anlegen …')))),
+      helpBox(h('p', {}, t('Fasst Standorte zusammen, z. B. „Filialen Süd“. Das Dashboard zeigt je Gruppe den Zustand ihrer Probes; Tests lassen sich einer ganzen Gruppe zuweisen.'))),
+      list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, t('Gruppe')), h('th', {}, t('Standorte')), h('th', { class: 'num' }, t('Probes')))),
+        h('tbody', {}, list.map(g => h('tr', { class: 'row', onclick: () => groupDialog(g) }, h('td', {}, g.name, tenantChip(g.tenant_id)), h('td', { class: 'small' }, g.location_ids.map(locName).join(', ') || '–'),
+          h('td', { class: 'num mono' }, String(data.probes.filter(p => p.location_id && g.location_ids.includes(p.location_id)).length))))))) : h('div', { class: 'ipam-empty muted' }, t('Noch keine Gruppe.')));
+  }
+  function groupDialog(g = null) {
+    const name = input(g?.name || '');
+    const tenant = selectEl(tenantOptions(), String(g?.tenant_id ?? ''));
+    const set = new Set(g?.location_ids || []);
+    const locs = h('div', { class: 'cfg-list probe-pick tall' }, [...model().locations.values()].sort((a, b) => a.name.localeCompare(b.name)).map(l => h('label', { class: 'cfg-row' },
+      h('input', { type: 'checkbox', checked: set.has(l.id), onchange: e => (e.target.checked ? set.add(l.id) : set.delete(l.id)) }), h('span', {}, locName(l.id)))));
+    const extra = g ? [h('button', { class: 'btn danger', onclick: async () => {
+      if (!(await confirmDialog({ title: t('Gruppe löschen'), message: t('„{0}“ löschen? Standorte und Probes bleiben.', g.name) }))) return;
+      m.close();
+      run(() => api('DELETE', `${API}/probe-groups/${g.id}`), t('Gelöscht'), refresh);
+    } }, t('Löschen …'))] : [];
+    const m = modal(g ? t('Gruppe bearbeiten') : t('Gruppe anlegen'), h('div', { class: 'dns-form' }, h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)), field(t('Standorte'), locs)),
+      t('Speichern'), mm => run(() => api(g ? 'PUT' : 'POST', g ? `${API}/probe-groups/${g.id}` : `${API}/probe-groups`, { name: name.value, tenant_id: tenant.value || null, location_ids: [...set] }), t('Gespeichert'), async () => { mm.close(); await refresh(); }), { extra });
+  }
+
+  // ---------- Einrichtung ----------
+
+  function installCommands(code, base, insecure) {
+    const k = insecure ? 'k' : '';
+    const url = `${base}/probe-install/${code}/get.sh${insecure ? '?k=1' : ''}`;
+    return {
+      proxmox: `bash <(curl -fsSL${k} '${url}')`,
+      debian: `curl -fsSL${k} '${url}' | bash -s -- --here`
+    };
+  }
+  function enrollBox(p, enroll) {
+    const base = data.publicUrl || location.origin;
+    const insecure = h('input', { type: 'checkbox' });
+    const out = h('div', {});
+    const draw = () => {
+      const c = installCommands(enroll.code, base, insecure.checked);
+      put(out,
+        h('div', { class: 'section-title' }, t('Auf dem Proxmox-Host (legt einen LXC an)')), code(c.proxmox),
+        h('div', { class: 'section-title' }, t('Oder direkt auf einem Debian/Ubuntu-Rechner')), code(c.debian));
+    };
+    insecure.addEventListener('change', draw);
+    draw();
+    return h('div', { class: 'dns-form' },
+      helpBox(h('p', {}, t('Als root ausführen. Der Code gilt bis {0} und nur für eine Einrichtung; danach hat die Probe ihren eigenen Schlüssel.', new Date(enroll.expires).toLocaleString(locale()))),
+        h('p', {}, t('Die Probe erreicht den Leitstand unter {0}.', base), data.publicUrl ? null : h('span', { class: 'warn-text' }, ` ${t('Für Standorte außerhalb: unter Einrichtung die öffentliche Adresse eintragen.')}`))),
+      h('label', { class: 'check-row' }, insecure, h('span', {}, t('Leitstand hat ein selbst signiertes Zertifikat'), h('div', { class: 'muted small' }, t('Die Probe merkt sich beim Einrichten den Fingerabdruck und nimmt danach nur noch genau dieses Zertifikat an.')))),
+      out);
+  }
+  function showEnroll(p, enroll) {
+    const m = openModal({ title: t('Probe „{0}“ einrichten', p.name), body: enrollBox(p, enroll), wide: true });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, h('span', { class: 'tb-space' }), h('button', { class: 'btn primary', onclick: () => m.close() }, t('Fertig'))));
+  }
+  function createProbeDialog() {
+    const name = input('', { placeholder: 'probe1' });
+    const tenant = selectEl(tenantOptions(), String(ctx.viewTenant?.() || ''));
+    let loc = selectEl(locOptions(tenant.value ? Number(tenant.value) : null), '');
+    const locHolder = h('div', {}, loc);
+    // Standorte passend zum Mandanten
+    tenant.addEventListener('change', () => { loc = selectEl(locOptions(tenant.value ? Number(tenant.value) : null), ''); locHolder.replaceChildren(loc); });
+    const desc = input('', { placeholder: t('optional, z. B. im Rack auf proxmox') });
+    const body = h('div', { class: 'dns-form' }, h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)), field(t('Standort'), locHolder), field(t('Beschreibung'), desc));
+    modal(t('Probe anlegen'), body, t('Anlegen'), mm => run(() => api('POST', `${API}/probes`, { name: name.value, tenant_id: tenant.value || null, location_id: loc.value || null, description: desc.value }), null, async r => {
+      mm.close();
+      await refresh();
+      showEnroll(r.probe, r.enroll);
+    }));
+  }
+  function probeDialog(p) {
+    const name = input(p.name);
+    const tenant = selectEl(tenantOptions(), String(p.tenant_id ?? ''));
+    const loc = selectEl(locOptions(p.tenant_id), String(p.location_id ?? ''));
+    const desc = input(p.description || '');
+    const disabled = h('input', { type: 'checkbox', checked: p.disabled });
+    const extra = [h('button', { class: 'btn danger', onclick: async () => {
+      if (!(await confirmDialog({ title: t('Probe löschen'), message: t('„{0}“ mit allen Messwerten löschen? Der Agent auf der Probe wird danach abgewiesen – den Container selbst löschst du auf dem Proxmox-Host.', p.name) }))) return;
+      m.close();
+      run(() => api('DELETE', `${API}/probes/${p.id}`), t('Gelöscht'), async () => { section = 'dash'; await refresh(); });
+    } }, t('Löschen …'))];
+    const m = modal(t('Probe bearbeiten'), h('div', { class: 'dns-form' }, h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)), field(t('Standort'), loc), field(t('Beschreibung'), desc),
+      h('label', { class: 'check-row' }, disabled, h('span', {}, t('Gesperrt'), h('div', { class: 'muted small' }, t('Meldungen dieser Probe werden abgewiesen (z. B. Gerät verloren).'))))),
+    t('Speichern'), mm => run(() => api('PUT', `${API}/probes/${p.id}`, { name: name.value, tenant_id: tenant.value || null, location_id: loc.value || null, description: desc.value, disabled: disabled.checked }), t('Gespeichert'), async () => { mm.close(); await refresh(); }), { extra });
+  }
+  function reEnrollDialog(p) {
+    const revoke = h('input', { type: 'checkbox' });
+    modal(p.enrolled ? t('Probe neu einrichten') : t('Einrichtungsbefehl'), h('div', { class: 'dns-form' },
+      h('p', {}, p.enrolled ? t('Erzeugt einen neuen Einrichtungscode (24 Stunden gültig), z. B. für einen neu aufgesetzten Container. Die Messwerte bleiben.') : t('Erzeugt einen neuen Einrichtungscode (24 Stunden gültig).')),
+      p.enrolled ? h('label', { class: 'check-row' }, revoke, h('span', {}, t('Bisherigen Schlüssel sofort sperren'), h('div', { class: 'muted small' }, t('Die laufende Probe wird abgewiesen, bis sie neu eingerichtet ist – z. B. wenn der Schlüssel in falsche Hände geraten sein könnte.')))) : null),
+    t('Code erzeugen'), mm => run(() => api('POST', `${API}/probes/${p.id}/enroll`, { revoke: revoke.checked }), null, async r => { mm.close(); await refresh(); showEnroll(p, r); }));
+  }
+
+  function setupView() {
+    const wrap = h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-cog-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Einrichtung')), h('span', { class: 'dt-name' }, t('Probes anlegen, Erreichbarkeit, Aufbewahrung'))),
+        h('div', { class: 'net-chips' }, data.canAdmin ? h('button', { class: 'btn small-btn primary', onclick: () => createProbeDialog() }, t('Probe anlegen …')) : null)),
+      h('div', { class: 'muted dns-loading' }, t('Lade …')));
+    if (!data.canAdmin) { put(wrap, wrap.firstChild, h('div', { class: 'ipam-empty muted' }, t('Nur für Administratoren.'))); return wrap; }
+    api('GET', `${API}/probes/settings`).then(st => {
+      if (!wrap.isConnected) return;
+      const pub = input(st.public_url || '', { class: 'mono', placeholder: 'https://probes.example.com' });
+      const posUrl = input(st.position_url || '', { class: 'mono' });
+      const sync = input(String(st.sync_s), { type: 'number', min: 15, max: 900, class: 'dns-num' });
+      const keep = input(String(st.retention_days), { type: 'number', min: 1, max: 90, class: 'dns-num' });
+      const raw = input(String(st.raw_days), { type: 'number', min: 2, max: 60, class: 'dns-num' });
+      const pending = data.probes.filter(p => !p.enrolled);
+      put(wrap, wrap.firstChild,
+        helpBox(h('p', {}, t('So funktioniert es: Eine Probe ist ein kleiner LXC (oder Rechner) mit dem Leitstand Probe-Agent. Sie baut die Verbindung zum Leitstand immer selbst auf (HTTPS, ausgehend), misst nach den zugewiesenen Tests und hält alle Ergebnisse lokal vor, bis der Leitstand sie bestätigt hat – auch tagelange Ausfälle gehen so nicht verloren.')),
+          h('p', {}, t('Ablauf: „Probe anlegen …“ → angezeigten Befehl auf dem Proxmox-Host (oder direkt auf dem Rechner) ausführen → die Probe meldet sich hier.'))),
+        h('div', { class: 'section-title' }, t('Erreichbarkeit')),
+        h('div', { class: 'dns-form' },
+          field(t('Adresse des Leitstands für Probes'), pub, t('Leer = die Adresse, unter der du den Leitstand gerade öffnest (reicht für Probes im eigenen Netz). Für Standorte außerhalb die öffentliche Adresse, z. B. über Nginx Proxy Manager.')),
+          helpBox(h('p', {}, t('Von außen dürfen nur diese zwei Pfade erreichbar sein – alles andere (Anmeldung, Netzplan, Startseite) bleibt intern:')),
+            code('/api/probe-agent/\n/probe-install/'),
+            h('p', {}, t('Beide kennen nur den Einmalcode bzw. den Schlüssel der jeweiligen Probe, begrenzen Fehlversuche je Adresse und geben sonst nichts heraus. Die Anleitung zeigt die passende Einstellung für Nginx Proxy Manager.')))),
+        h('div', { class: 'section-title' }, t('Messung und Aufbewahrung')),
+        h('div', { class: 'dns-form' },
+          h('div', { class: 'dns-three' }, field(t('Meldung alle (Sekunden)'), sync, t('15 bis 900 – wie oft die Probes Ergebnisse schicken')), field(t('Puffer auf der Probe (Tage)'), keep, t('so lange hält die Probe Messungen, die der Leitstand noch nicht hat')), field(t('Einzelwerte im Leitstand (Tage)'), raw, t('danach bleiben Stundenwerte (gut ein Jahr)'))),
+          field(t('Dienst für öffentliche Adresse und Ort'), posUrl, t('Die Probe fragt ihn alle 30 Minuten (JSON wie ipinfo.io). Leer = nicht abfragen.')),
+          h('div', { class: 'dns-row' }, busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/probes/settings`, { public_url: pub.value, position_url: posUrl.value, sync_s: sync.value, retention_days: keep.value, raw_days: raw.value }), t('Gespeichert'), refresh), 'btn primary'))),
+        pending.length ? h('div', { class: 'section-title' }, t('Noch nicht eingerichtet')) : null,
+        pending.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' }, h('tbody', {}, pending.map(p => h('tr', {},
+          h('td', {}, p.name), h('td', { class: 'small muted' }, p.enroll_pending ? t('Code gültig bis {0}', new Date(p.enroll_exp).toLocaleString(locale())) : t('kein gültiger Code')),
+          h('td', {}, h('button', { class: 'link-btn', onclick: () => reEnrollDialog(p) }, t('Einrichtungsbefehl …')))))))) : null);
+    }).catch(err => put(wrap, wrap.firstChild, h('div', { class: 'kv-error' }, err.message)));
+    return wrap;
+  }
+
+  // ---------- Anleitung ----------
+  let guideCache = null;
+  let guideChapter = '';
+  function guideView() {
+    const nav = h('nav', { class: 'help-nav' });
+    const content = h('div', { class: 'help-content dns-guide' }, h('div', { class: 'muted dns-loading' }, t('Lade Anleitung …')));
+    const wrap = h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-book-open-variant', '', 'sm'), h('span', { class: 'dt-net' }, t('Anleitung')), h('span', { class: 'dt-name' }, t('Probes einrichten und von außen sicher erreichbar machen')))),
+      h('div', { class: 'help-layout dns-guide-layout' }, nav, content));
+    const l = lang();
+    const show = doc => {
+      const ch = doc.chapters.find(c => c.title === guideChapter) || doc.chapters[0];
+      guideChapter = ch.title;
+      put(nav, doc.chapters.map(c => h('button', { class: `help-link${c === ch ? ' on' : ''}`, onclick: () => { guideChapter = c.title; show(doc); } }, c.title)));
+      put(content, ch === doc.chapters[0] ? h('div', { class: 'help-intro' }, mdBlocks(h, doc.intro)) : null, h('h3', {}, ch.title), ...mdBlocks(h, ch.lines));
+      content.querySelectorAll('pre.help-code').forEach(pre => pre.replaceWith(code(pre.textContent)));
+      content.scrollTop = 0;
+    };
+    (guideCache?.lang === l ? Promise.resolve(guideCache.doc) : fetch(`${API}/probes/guide?lang=${l}`, { credentials: 'same-origin' }).then(r => { if (!r.ok) throw new Error(t('Anleitung konnte nicht geladen werden')); return r.text(); })
+      .then(text => { const doc = mdChapters(text); guideCache = { lang: l, doc }; return doc; }))
+      .then(show).catch(err => put(content, h('div', { class: 'kv-error' }, err.message)));
+    return wrap;
+  }
+
+  // ---------- Seitenleiste ----------
+
+  function paint() {
+    if (!container?.isConnected) return;
+    const ps = probes();
+    if (section.startsWith('p:') && !ps.some(p => `p:${p.id}` === section)) section = 'dash';
+    const item = (id, label, sub, iconName, extra = null) => h('div', { class: `ipam-row k-space${section === id ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(id) },
+      h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), sub !== null && sub !== undefined ? h('span', { class: 'ipam-sub' }, String(sub)) : null, extra);
+    const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
+    const side = h('div', { class: 'ipam-side' },
+      h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, t('Probes'))),
+      h('div', { class: 'ipam-tree' },
+        item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline'),
+        group(t('Probes')),
+        ...ps.map(p => h('div', { class: `ipam-row k-net${section === `p:${p.id}` ? ' sel' : ''}`, style: { '--d': 1 }, onclick: () => setSection(`p:${p.id}`), title: [locName(p.location_id), p.last_seen ? t('zuletzt {0}', ago(p.last_seen)) : ''].filter(Boolean).join(' · ') },
+          h('span', { class: 'caret none' }), dot(p), h('span', { class: 'ipam-label' }, p.name), h('span', { class: 'dhcp-side-name' }, locName(p.location_id)),
+          p.agentOld ? h('span', { class: 'mode-badge muted', title: t('Agent-Update verfügbar') }, '↑') : null)),
+        ps.length ? null : h('div', { class: 'muted small reg-hint' }, t('noch keine')),
+        group(t('Messungen')),
+        item('tests', t('Tests'), tests().length, 'mdi-clipboard-pulse-outline'),
+        item('groups', t('Standortgruppen'), groups().length, 'mdi-folder-multiple-outline'),
+        group(t('Verwaltung')),
+        data.canAdmin ? item('setup', t('Einrichtung'), null, 'mdi-cog-outline') : null,
+        item('guide', t('Anleitung'), null, 'mdi-book-open-variant')),
+      h('div', { class: 'muted small reg-hint' }, t('Probes melden sich selbst beim Leitstand und puffern ihre Messungen, wenn er nicht erreichbar ist.')));
+    let main;
+    if (section.startsWith('p:')) main = probeView(ps.find(p => `p:${p.id}` === section));
+    else if (section === 'tests') main = testsView();
+    else if (section === 'groups') main = groupsView();
+    else if (section === 'setup') main = setupView();
+    else if (section === 'guide') main = guideView();
+    else main = dashboardView();
+    const sc = container.querySelector('.ipam-detail')?.scrollTop || 0;
+    container.replaceChildren(side, main);
+    if (sc) requestAnimationFrame(() => { const d = container.querySelector('.ipam-detail'); if (d) d.scrollTop = sc; });
+  }
+
+  async function refresh() {
+    try { await load(); paint(); } catch (err) { toast(err.message, 'error'); }
+  }
+  // Selbst aktualisieren (alle 30 s), solange der Bereich offen ist und niemand gerade etwas tut
+  function startTimer() {
+    clearInterval(timer);
+    timer = setInterval(async () => {
+      if (!container?.isConnected) { clearInterval(timer); return; }
+      if (document.hidden || ctx.busy?.() || document.querySelector('.overlay .modal')) return;
+      if (section === 'setup' || section === 'guide') return;
+      try { await load(); paint(); } catch { /* nächster Versuch */ }
+    }, 30000);
+  }
+
+  return {
+    render: el => { if (container !== el || !el.childElementCount) el.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Lade …'))); container = el; refresh(); startTimer(); },
+    isBusy: () => section === 'setup'
+  };
+}

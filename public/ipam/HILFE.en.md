@@ -500,6 +500,18 @@ Upload existing zone files (BIND format). Every record is classified (hostname o
 - **Pi-hole only sees 192.168.5.53 as client:** devices already ask ns1, and ns1 forwards to Pi-hole. Who asks what is now shown in DNS › Query log. Once the filters in Leitstand fit, switch the forwarder (DNS › Setup › forwarding) to the upstream – then Pi-hole can go.
 - **Pi-hole log with a “Reply” column:** BIND only logs the question; response time and upstream are not in the query log.
 
+## Probes (measuring points)
+
+View **Probes** (top, next to “DNS”). A probe is a small LXC or machine at a site running the Leitstand probe agent. It measures from there and reports to Leitstand – the probe always opens the connection (HTTPS, outbound). Measurements stay on the probe until Leitstand has confirmed them; it catches up on outages of the line or of Leitstand by itself.
+
+- **Setup › Create probe …:** name, tenant, site → command with a one-time code (24 hours, one setup) for the Proxmox host (creates an LXC) or directly for a Debian/Ubuntu machine. Afterwards the probe has its own key; Leitstand only stores its hash.
+- **Dashboard:** probes with state (reporting, CPU, memory, disk, measurements not transferred yet), public address and provider, problems (last result error or warning), overview per site and per site group.
+- **Probe:** position in the network (internal addresses, gateway, DNS servers, public address, NAT, provider, location), state with history, all tests with last value and history (6 h to 30 days; line = average, area = best to worst value, marks at the bottom = failures). Ping also shows the loss, HTTP the time to first byte, traceroute the hops and path changes.
+- **Tests:** ping (round-trip time, loss, jitter), DNS (response time of a specific server – the probe asks it directly, without its own cache; “measure without cache” asks a random name so the server really has to resolve), HTTP (DNS, connect, TLS, first byte, total, status, certificate), traceroute. Assign to probes, sites, site groups or all probes; thresholds for warning and error.
+- **Site groups:** group sites – view in the dashboard, tests for the whole group.
+- **From outside:** only expose `/api/probe-agent/` and `/probe-install/` (e.g. a separate proxy host in Nginx Proxy Manager); everything else stays internal. The guide in the view shows the settings.
+- **Permissions:** probes, tests and groups belong to a tenant or are global. Read: whoever sees the tenant; maintain tests: write permission; set up, disable and delete probes and settings: administration (admin) of the tenant or global.
+
 ## Permissions
 
 An admin sets who may do what in the network plan under **Account → Users & permissions**:

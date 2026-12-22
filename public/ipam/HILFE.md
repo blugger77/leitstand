@@ -498,6 +498,18 @@ Bestehende Zonendateien (BIND-Format) hochladen. Jeder Eintrag wird eingeordnet 
 - **Pi-hole sieht nur noch 192.168.5.53 als Client:** Die Geräte fragen bereits ns1, und ns1 leitet an Pi-hole weiter. Wer was fragt, zeigt jetzt DNS › Abfrage-Log. Wenn die Filter im Leitstand passen, den Forwarder (DNS › Einrichtung › Weiterleitung) auf den Upstream umstellen – danach kann Pi-hole weg.
 - **Pi-hole-Log mit „Reply“-Spalte:** BIND protokolliert nur die Frage; Antwortzeit und Upstream gibt es im Abfrage-Log nicht.
 
+## Probes (Messpunkte)
+
+Ansicht **Probes** (oben neben „DNS“). Eine Probe ist ein kleiner LXC oder Rechner mit dem Leitstand Probe-Agent an einem Standort. Sie misst von dort aus und meldet an den Leitstand – die Verbindung baut immer die Probe auf (HTTPS, ausgehend). Messungen bleiben auf der Probe, bis der Leitstand sie bestätigt hat; Ausfälle der Leitung oder des Leitstands holt sie von selbst nach.
+
+- **Einrichtung › Probe anlegen …:** Name, Mandant, Standort → Befehl mit Einmalcode (24 Stunden, eine Einrichtung) für den Proxmox-Host (legt einen LXC an) oder direkt für einen Debian/Ubuntu-Rechner. Danach hat die Probe einen eigenen Schlüssel; im Leitstand liegt nur seine Prüfsumme.
+- **Dashboard:** Probes mit Zustand (meldet sich, CPU, Speicher, Platte, nicht übertragene Messungen), öffentliche Adresse und Anbieter, Probleme (letztes Ergebnis Fehler oder Warnung), Übersicht je Standort und je Standortgruppe.
+- **Probe:** Position im Netz (interne Adressen, Gateway, DNS-Server, öffentliche Adresse, NAT, Anbieter, Ort), Zustand mit Verlauf, alle Tests mit letztem Wert und Verlauf (6 h bis 30 Tage; Linie = Durchschnitt, Fläche = bester bis schlechtester Wert, Marken unten = Fehlschläge). Ping zeigt zusätzlich den Verlust, HTTP die Zeit bis zum ersten Byte, Traceroute die Hops und Wegwechsel.
+- **Tests:** Ping (Laufzeit, Verlust, Jitter), DNS (Antwortzeit eines bestimmten Servers – die Probe fragt ihn direkt, ohne eigenen Cache; „ohne Cache messen“ fragt einen zufälligen Namen, damit der Server wirklich auflösen muss), HTTP (DNS, Verbindung, TLS, erstes Byte, gesamt, Status, Zertifikat), Traceroute. Zuweisen an Probes, Standorte, Standortgruppen oder alle Probes; Grenzwerte für Warnung und Fehler.
+- **Standortgruppen:** fassen Standorte zusammen – Sicht im Dashboard, Tests für die ganze Gruppe.
+- **Von außen:** nur `/api/probe-agent/` und `/probe-install/` freigeben (z. B. eigener Proxy-Host im Nginx Proxy Manager); alles andere bleibt intern. Die Anleitung in der Ansicht zeigt die Einstellungen.
+- **Rechte:** Probes, Tests und Gruppen gehören einem Mandanten oder sind global. Lesen: wer den Mandanten sieht; Tests pflegen: Schreibrecht; Probes einrichten, sperren, löschen und Einstellungen: Verwaltung (Admin) des Mandanten bzw. global.
+
 ## Rechte
 
 Wer was im Netzplan darf, legt ein Admin unter **Konto → Benutzer & Rechte** fest:

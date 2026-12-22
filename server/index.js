@@ -70,6 +70,10 @@ const MONITORS = ['none', 'http', 'ping'];
 
 const app = express();
 app.disable('x-powered-by');
+// Endpunkt für die Probes – vor Sitzung, Accounting und den allgemeinen Parsern: kennt nur Einmalcode bzw.
+// Schlüssel der Probe (eigene Größengrenzen, Fehlversuche je Adresse begrenzt). Darf von außen erreichbar sein.
+app.use('/api/probe-agent', ipam.probeAgent);
+app.use('/probe-install', ipam.probeInstall);
 // Netzplan-Import (große DDI-Exporte, z. B. 45.000 Hosts) darf größer sein, sonst 5 MB
 const jsonSmall = express.json({ limit: '5mb' });
 const jsonImport = express.json({ limit: '80mb' });

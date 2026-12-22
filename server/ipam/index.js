@@ -14,6 +14,7 @@ import { createSync } from './sync/index.js';
 import { createDhcp, DHCP_SCHEMA } from './dhcp/index.js';
 import { createDns, DNS_SCHEMA, DNS_COLUMNS } from './dns/index.js';
 import { createDevices, DEVICE_SCHEMA, DEVICE_COLUMNS } from './devices.js';
+import { createProbes } from './probes/index.js';
 import { translate, langOf, T } from './i18n.js';
 import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 import { parseCidr, parseAddr } from '../../public/ipcore.js';
@@ -194,6 +195,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   dhcp.start();
   dns.start();
   const acl = createAccess(db);
+  const probes = createProbes({ db, logger, accounting, acl, AccessError, fail: store.internal.fail, isUserError: e => store.isUserError(e) });
   journal.setScoper(id => { const sc = acl.scopesOfBatch(id); accounting?.addScopes(sc); return sc; });
   const router = express.Router();
 
@@ -786,6 +788,35 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     res.send(store.exportCsv(null, what, visible));
   });
 
+  // ---------- Probes (Messpunkte an Standorten) ----------
+  // Rechte prüft das Modul selbst (view/tests/admin je Mandant); nicht im Rückgängig-Journal (wie DNS-Zonen)
+  router.get('/probes', read(req => {
+    const acc = accOf(req);
+    const admin = probes.allowed(acc, 'admin', null) || Object.values(acc.tenants || {}).includes('admin');
+    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, publicUrl: admin ? probes.settings().public_url : '' };
+  }));
+  router.get('/probes/guide', (req, res) => {
+    const f = path.join(path.dirname(new URL(import.meta.url).pathname), '../../deploy/probe', req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md');
+    res.type('text/markdown; charset=utf-8').sendFile(f, err => { if (err && !res.headersSent) res.status(404).json({ error: 'nicht gefunden' }); });
+  });
+  router.get('/probes/dashboard', read(req => probes.dashboard(accOf(req))));
+  router.get('/probes/settings', read(req => { if (!probes.allowed(accOf(req), 'admin', null)) throw new AccessError(T('Keine Berechtigung')); return probes.settings(); }));
+  router.put('/probes/settings', read(req => probes.putSettings(accOf(req), body(req))));
+  router.post('/probes', read(req => probes.create(accOf(req), body(req))));
+  router.get('/probes/:id', read(req => probes.probeDetail(accOf(req), req.params.id)));
+  router.put('/probes/:id', read(req => probes.update(accOf(req), req.params.id, body(req))));
+  router.delete('/probes/:id', read(req => probes.remove(accOf(req), req.params.id)));
+  router.post('/probes/:id/enroll', read(req => probes.reEnroll(accOf(req), req.params.id, { revoke: !!body(req).revoke })));
+  router.post('/probes/:id/update', read(req => probes.requestUpdate(accOf(req), req.params.id)));
+  router.post('/probes/:id/position', read(req => probes.requestPosition(accOf(req), req.params.id)));
+  router.get('/probes/:id/series/:test', read(req => probes.series(accOf(req), req.params.id, req.params.test, req.query.hours)));
+  router.post('/probe-tests', read(req => probes.saveTest(accOf(req), null, body(req))));
+  router.put('/probe-tests/:id', read(req => probes.saveTest(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-tests/:id', read(req => probes.removeTest(accOf(req), req.params.id)));
+  router.post('/probe-groups', read(req => probes.saveGroup(accOf(req), null, body(req))));
+  router.put('/probe-groups/:id', read(req => probes.saveGroup(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-groups/:id', read(req => probes.removeGroup(accOf(req), req.params.id)));
+
   // Mandanten für die Benutzerverwaltung des Gastgebers
   const tenants = () => db.prepare('SELECT id, name, autark FROM tenants ORDER BY sort, id').all().map(x => ({ ...x, autark: !!x.autark }));
 
@@ -808,5 +839,5 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     }
   });
 
-  return { router, store, tenants, install };
+  return { router, store, tenants, install, probeAgent: probes.agentRouter, probeInstall: probes.installRouter };
 }

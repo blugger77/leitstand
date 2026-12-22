@@ -12,6 +12,8 @@ COPY server ./server
 COPY public ./public
 # DNS-Agent und Installationsskripte (Download im Netzplan, Agent-Update auf Knopfdruck)
 COPY deploy/dns ./deploy/dns
+# Probe-Agent und Installationsskripte (Einrichtung mit Einmalcode, Agent-Update)
+COPY deploy/probe ./deploy/probe
 
 # Aktuelle MAC-Herstellerliste mitliefern (wird zur Laufzeit monatlich aktualisiert).
 # Schlägt der Download fehl, wird der Build trotzdem fertig – der Server lädt die Liste dann selbst.
