@@ -104,6 +104,50 @@ export const PROBE_SCHEMA = `
     PRIMARY KEY (probe_id, at)
   );
   CREATE TABLE IF NOT EXISTS probe_settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+  -- Grenzwert-Profile: Warnung/Fehler, Richtung, Verlust, wie lange verletzt bis Alarm und wie lange gut bis Entwarnung
+  CREATE TABLE IF NOT EXISTS probe_thresholds (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id  INTEGER,
+    name       TEXT NOT NULL,
+    data       TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+  );
+  -- Stundenwerte je einzelnem Wert (API/SNMP-Werte) für Kennzahlen und Prognose über lange Zeit
+  CREATE TABLE IF NOT EXISTS probe_value_hourly (
+    probe_id INTEGER NOT NULL,
+    test_id  INTEGER NOT NULL,
+    idx      INTEGER NOT NULL,
+    hour     TEXT NOT NULL,
+    n        INTEGER NOT NULL DEFAULT 0,
+    sum      REAL NOT NULL DEFAULT 0,
+    min      REAL,
+    max      REAL,
+    PRIMARY KEY (probe_id, test_id, idx, hour)
+  );
+  -- Alarmzustand je Probe und Test: bestätigte Stufe und ein Wechsel, der noch läuft (Alarm- bzw. Entwarn-Dauer)
+  CREATE TABLE IF NOT EXISTS probe_alert_state (
+    probe_id   INTEGER NOT NULL,
+    test_id    INTEGER NOT NULL,
+    level      TEXT NOT NULL DEFAULT 'ok',
+    since      TEXT,
+    cand       TEXT,
+    cand_since TEXT,
+    alert_id   INTEGER,
+    PRIMARY KEY (probe_id, test_id)
+  );
+  -- Alarme: von bis, höchste Stufe, Spitzenwert
+  CREATE TABLE IF NOT EXISTS probe_alerts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    probe_id   INTEGER NOT NULL,
+    test_id    INTEGER NOT NULL,
+    level      TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at   TEXT,
+    peak       REAL,
+    last_value REAL,
+    message    TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS probe_alerts_open ON probe_alerts (ended_at, started_at);
   -- Geräteprofile: welche Werte (OIDs bzw. Pfade) von einer Geräteart abgefragt werden; mitgelieferte (builtin) und eigene
   CREATE TABLE IF NOT EXISTS probe_profiles (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -151,6 +195,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   for (const [col, def] of Object.entries({ position_req: 'INTEGER NOT NULL DEFAULT 0', update_at: 'TEXT' })) {
     if (!db.prepare('PRAGMA table_info(probes)').all().some(c => c.name === col)) db.exec(`ALTER TABLE probes ADD COLUMN ${col} ${def}`);
   }
+  // store: 'all' = Einzelwerte aufbewahren, 'hourly' = nur Stundenwerte (Einzelwerte nur 2 Stunden)
+  if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'store')) db.exec("ALTER TABLE probe_tests ADD COLUMN store TEXT NOT NULL DEFAULT 'all'");
 
   const note = (action, detail, tid) => accounting?.note(action, detail, { scopes: [tKey(tid ?? null)] });
 
@@ -331,7 +377,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const testRow = id => db.prepare('SELECT * FROM probe_tests WHERE id = ?').get(Number(id)) || fail(T('Test nicht gefunden'));
   const pubTest = t => ({
     id: t.id, tenant_id: t.tenant_id ?? null, name: t.name, kind: t.kind, params: maskParams(t.kind, json(t.params, {})), interval: t.interval_s,
-    target: json(t.target, {}), thresholds: json(t.thresholds, {}), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at
+    target: json(t.target, {}), thresholds: json(t.thresholds, {}), effective: effTh(t), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at, store: t.store || 'all'
   });
   const tests = acc => db.prepare('SELECT * FROM probe_tests ORDER BY kind, lower(name)').all().filter(t => allowed(acc, 'view', t.tenant_id)).map(pubTest);
   const hostOk = v => /^[A-Za-z0-9.:_\-[\]]{1,253}$/.test(v) && !v.startsWith('-');
@@ -482,11 +528,66 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     for (const g of grps) { const gr = groupRow(g); if (tid && gr.tenant_id && gr.tenant_id !== tid) fail(T('Die Gruppe gehört zu einem anderen Mandanten')); }
     return { all: !!t.all, probes, locations, groups: grps };
   }
-  function cleanThresholds(th) {
+  function cleanThresholds(th, tid) {
     th = th || {};
     const out = {};
     for (const k of ['warn', 'crit', 'loss_warn', 'loss_crit']) { const v = num(th[k]); if (v !== null && v >= 0) out[k] = v; }
+    for (const k of ['breach_s', 'clear_s']) { const v = num(th[k]); if (v !== null && v >= 0) out[k] = Math.min(7 * 86400, Math.round(v)); }
+    if (th.dir === 'above' || th.dir === 'below') out.dir = th.dir;
+    if (th.profile_id) {
+      const pr = db.prepare('SELECT id, tenant_id, name FROM probe_thresholds WHERE id = ?').get(Number(th.profile_id)) || fail(T('Grenzwert-Profil nicht gefunden'));
+      if (pr.tenant_id && pr.tenant_id !== (tid ?? null)) fail(T('Profil „{0}“ gehört zu einem anderen Mandanten', raw(pr.name)));
+      out.profile_id = pr.id;
+    }
     return out;
+  }
+  // wirksame Grenzwerte: Profil, darüber die eigenen Werte des Tests
+  function effTh(t) {
+    const own = json(t?.thresholds, {});
+    const prof = own.profile_id ? json(db.prepare('SELECT data FROM probe_thresholds WHERE id = ?').get(own.profile_id)?.data, {}) : {};
+    const out = { ...prof };
+    for (const [k, v] of Object.entries(own)) if (k !== 'profile_id' && v !== undefined && v !== null && v !== '') out[k] = v;
+    if (!out.dir) out.dir = t?.kind === 'speed' ? 'below' : 'above';
+    return out;
+  }
+
+  // ---------- Grenzwert-Profile ----------
+  const pubThProfile = r => ({ id: r.id, tenant_id: r.tenant_id, name: r.name, ...json(r.data, {}),
+    used: db.prepare("SELECT COUNT(*) AS n FROM probe_tests WHERE json_extract(thresholds, '$.profile_id') = ?").get(r.id).n });
+  function thProfiles(acc) { return db.prepare('SELECT * FROM probe_thresholds ORDER BY lower(name)').all().filter(r => allowed(acc, 'view', r.tenant_id)).map(pubThProfile); }
+  function saveThProfile(acc, id, b) {
+    const cur = id ? db.prepare('SELECT * FROM probe_thresholds WHERE id = ?').get(Number(id)) || fail(T('Grenzwert-Profil nicht gefunden')) : null;
+    const tid = 'tenant_id' in b ? (b.tenant_id ? Number(b.tenant_id) : null) : cur?.tenant_id ?? null;
+    if (cur) need(acc, 'tests', cur.tenant_id);
+    need(acc, 'tests', tid);
+    const name = String(b.name ?? cur?.name ?? '').trim().slice(0, 80) || fail(T('Name fehlt'));
+    const d = cleanThresholds({ ...b, profile_id: null });
+    d.description = String(b.description || '').slice(0, 300);
+    if (cur) db.prepare('UPDATE probe_thresholds SET tenant_id = ?, name = ?, data = ?, updated_at = ? WHERE id = ?').run(tid, name, JSON.stringify(d), nowIso(), cur.id);
+    else id = Number(db.prepare('INSERT INTO probe_thresholds (tenant_id, name, data, updated_at) VALUES (?, ?, ?, ?)').run(tid, name, JSON.stringify(d), nowIso()).lastInsertRowid);
+    note(cur ? 'Grenzwert-Profil geändert' : 'Grenzwert-Profil angelegt', name, tid);
+    return pubThProfile(db.prepare('SELECT * FROM probe_thresholds WHERE id = ?').get(id));
+  }
+  function removeThProfile(acc, id) {
+    const r = db.prepare('SELECT * FROM probe_thresholds WHERE id = ?').get(Number(id)) || fail(T('Grenzwert-Profil nicht gefunden'));
+    need(acc, 'tests', r.tenant_id);
+    const n = pubThProfile(r).used;
+    if (n) fail(T('Profil wird noch von {0} Test(s) verwendet', n));
+    db.prepare('DELETE FROM probe_thresholds WHERE id = ?').run(r.id);
+    note('Grenzwert-Profil gelöscht', r.name, r.tenant_id);
+    return { ok: true };
+  }
+  // ein paar sinnvolle Profile zum Start (nur wenn noch keine da sind)
+  if (!db.prepare('SELECT 1 FROM probe_thresholds LIMIT 1').get()) {
+    const ins = db.prepare('INSERT INTO probe_thresholds (tenant_id, name, data, updated_at) VALUES (NULL, ?, ?, ?)');
+    for (const [n, d] of [
+      ['LAN streng', { warn: 5, crit: 20, loss_warn: 1, loss_crit: 5, breach_s: 120, clear_s: 300, description: 'Ping im eigenen Netz: 5/20 ms, Verlust 1/5 %; Alarm nach 2 min, Entwarnung nach 5 min' }],
+      ['Internet normal', { warn: 50, crit: 150, loss_warn: 2, loss_crit: 10, breach_s: 300, clear_s: 600, description: 'Ziele im Internet: 50/150 ms, Verlust 2/10 %; Alarm nach 5 min, Entwarnung nach 10 min' }],
+      ['DNS', { warn: 50, crit: 500, breach_s: 180, clear_s: 300, description: 'Antwortzeit 50/500 ms; Alarm nach 3 min' }],
+      ['Webseite', { warn: 1500, crit: 5000, breach_s: 300, clear_s: 600, description: 'Ladezeit 1,5/5 s; Alarm nach 5 min' }],
+      ['Leitung Auslastung', { warn: 80, crit: 95, breach_s: 900, clear_s: 900, description: 'SNMP-Auslastung 80/95 %; Alarm erst nach 15 min durchgehend' }],
+      ['Speedtest Glasfaser', { warn: 200, crit: 50, dir: 'below', breach_s: 0, clear_s: 0, description: 'Download unter 200 bzw. 50 Mbit/s' }]
+    ]) ins.run(n, JSON.stringify(d), nowIso());
   }
   function saveTest(acc, id, b) {
     const cur = id ? testRow(id) : null;
@@ -503,15 +604,16 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (kind === 'p2p' && tid) { const peer = probeRow(params.peer_id); if (peer.tenant_id !== tid) fail(T('Probe „{0}“ gehört zu einem anderen Mandanten', raw(peer.name))); }
     const interval = Math.min(86400, Math.max(MIN_INTERVAL[kind], Math.round(Number(b.interval ?? cur?.interval_s) || 60)));
     const target = cleanTarget(b.target ?? json(cur?.target, {}), tid);
-    const thresholds = cleanThresholds(b.thresholds ?? json(cur?.thresholds, {}));
+    const thresholds = cleanThresholds(b.thresholds ?? json(cur?.thresholds, {}), tid);
+    const store = ['all', 'hourly'].includes(b.store) ? b.store : cur?.store || 'all';
     const enabled = 'enabled' in b ? (b.enabled ? 1 : 0) : cur ? cur.enabled : 1;
     const desc = String(b.description ?? cur?.description ?? '').slice(0, 500);
     if (cur) {
-      db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ? WHERE id = ?')
-        .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), cur.id);
+      db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ? WHERE id = ?')
+        .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, cur.id);
     } else {
-      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso()).lastInsertRowid);
+      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store).lastInsertRowid);
     }
     note(cur ? 'Probe-Test geändert' : 'Probe-Test angelegt', name, tid);
     return pubTest(testRow(id));
@@ -519,7 +621,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   function removeTest(acc, id) {
     const t = testRow(id);
     need(acc, 'tests', t.tenant_id);
-    for (const tb of ['probe_results', 'probe_hourly', 'probe_last']) db.prepare(`DELETE FROM ${tb} WHERE test_id = ?`).run(t.id);
+    for (const tb of ['probe_results', 'probe_hourly', 'probe_last', 'probe_value_hourly', 'probe_alert_state', 'probe_alerts']) db.prepare(`DELETE FROM ${tb} WHERE test_id = ?`).run(t.id);
     db.prepare('DELETE FROM probe_tests WHERE id = ?').run(t.id);
     note('Probe-Test gelöscht', t.name, t.tenant_id);
     return { ok: true };
@@ -626,7 +728,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (p.disabled) fail(T('Probe ist gesperrt'));
     const b = body || {};
     const now = Date.now();
-    const kinds = new Map(db.prepare('SELECT id, kind FROM probe_tests').all().map(t => [t.id, t.kind]));
+    const testsById = new Map(db.prepare('SELECT * FROM probe_tests').all().map(t => [t.id, t]));
+    const kinds = new Map([...testsById].map(([id, t]) => [id, t.kind]));
+    const vh = db.prepare(`INSERT INTO probe_value_hourly (probe_id, test_id, idx, hour, n, sum, min, max) VALUES (?, ?, ?, ?, 1, ?, ?, ?)
+      ON CONFLICT (probe_id, test_id, idx, hour) DO UPDATE SET n = n + 1, sum = sum + excluded.sum,
+        min = CASE WHEN min IS NULL OR excluded.min < min THEN excluded.min ELSE min END, max = CASE WHEN max IS NULL OR excluded.max > max THEN excluded.max ELSE max END`);
     const results = Array.isArray(b.results) ? b.results.slice(0, 5000) : [];
     let ack = 0;
     let stored = 0;
@@ -654,6 +760,13 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
           stored++;
           uh.run(p.id, Number(r.test_id), iso.slice(0, 13), ok, value === null ? 0 : 1, value ?? 0, value, value, a1 === null ? 0 : 1, a1 ?? 0, a2 === null ? 0 : 1, a2 ?? 0);
           ul.run(p.id, Number(r.test_id), iso, ok, value, a1, a2, ds);
+          const t = testsById.get(Number(r.test_id));
+          (data.values || []).forEach((v, i) => { if (typeof v?.value === 'number' && Number.isFinite(v.value)) vh.run(p.id, t.id, i, iso.slice(0, 13), v.value, v.value, v.value); });
+          try {
+            const last = { ok, value, a1, a2, data };
+            const lv = levelOf(t, last);
+            evalAlert(p, t, iso, lv, value, lv === 'ok' ? '' : data.error || valueProblem(t, { data: ds }) || thresholdText(t, last, lv));
+          } catch (err) { logger.warn?.('Probe-Alarm:', err.message); }
         }
       }
       const h = b.health && typeof b.health === 'object' ? b.health : {};
@@ -966,21 +1079,18 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   const levelOf = (t, last) => {
     if (!last) return 'none';
     if (!last.ok) return 'bad';
-    const th = t ? json(t.thresholds, {}) : {};
+    const th = t ? effTh(t) : {};
+    const below = th.dir === 'below';
+    const hit = (v, x) => x !== undefined && x !== null && v !== null && v !== undefined && (below ? v <= x : v >= x);
     if (t && (t.kind === 'api' || t.kind === 'snmp')) {
       const lv = valueLevels(t, json(last.data, last.data || {})).reduce((a, b) => (ORDER[b] > ORDER[a] ? b : a), 'ok');
       if (t.kind === 'api' || json(t.params, {}).no_interfaces) return lv;
       if (lv === 'bad') return 'bad';
-      if (lv === 'warn') return json(last.data, last.data || {}).down > 0 || (last.value !== null && last.value >= (th.crit ?? 95)) ? 'bad' : 'warn';
-    }
-    if (t?.kind === 'speed') {
-      if (last.value !== null && th.crit !== undefined && last.value <= th.crit) return 'bad';
-      if (last.value !== null && th.warn !== undefined && last.value <= th.warn) return 'warn';
-      return 'ok';
+      if (lv === 'warn') return json(last.data, last.data || {}).down > 0 || hit(last.value, th.crit ?? 95) ? 'bad' : 'warn';
     }
     if (t?.kind === 'snmp') {
-      if (last.value !== null && last.value >= (th.crit ?? 95)) return 'bad';
-      if (last.value !== null && last.value >= (th.warn ?? 80)) return 'warn';
+      if (hit(last.value, th.crit ?? 95)) return 'bad';
+      if (hit(last.value, th.warn ?? 80)) return 'warn';
       if (json(last.data, last.data || {}).down > 0) return 'warn';
       return 'ok';
     }
@@ -988,13 +1098,152 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       if (last.a1 >= (th.loss_crit ?? 20)) return 'bad';
       if (last.a1 >= (th.loss_warn ?? 1)) return 'warn';
     }
-    if (last.value !== null) {
-      if (th.crit !== undefined && last.value >= th.crit) return 'bad';
-      if (th.warn !== undefined && last.value >= th.warn) return 'warn';
-    }
+    if (hit(last.value, th.crit)) return 'bad';
+    if (hit(last.value, th.warn)) return 'warn';
     if (t?.kind === 'http' && last.a2 !== null && last.a2 < 14) return 'warn';
     return 'ok';
   };
+
+  // Kurzer Text, welcher Grenzwert verletzt ist (für Alarme ohne Fehlermeldung)
+  function thresholdText(t, last, lv) {
+    const th = effTh(t);
+    const r = x => +Number(x).toFixed(2);
+    if ((t.kind === 'ping' || t.kind === 'p2p') && last.a1 !== null && last.a1 >= (lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1)) return T('Verlust {0} % (Grenze {1} %)', r(last.a1), lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1);
+    const x = lv === 'bad' ? th.crit : th.warn;
+    if (last.value === null || x === undefined) return '';
+    return T('Wert {0} {1} Grenze {2}', r(last.value), th.dir === 'below' ? '≤' : '≥', r(x));
+  }
+  // ---------- Alarme: erst nach der Alarm-Dauer, Entwarnung erst nach der Entwarn-Dauer ----------
+  const LV = { ok: 0, warn: 1, bad: 2 };
+  function evalAlert(p, t, at, level, value, message) {
+    if (level === 'none') return;
+    const th = effTh(t);
+    const breach = (th.breach_s ?? 0) * 1000;
+    const clear = (th.clear_s ?? 0) * 1000;
+    const atMs = Date.parse(at);
+    let st = db.prepare('SELECT * FROM probe_alert_state WHERE probe_id = ? AND test_id = ?').get(p.id, t.id);
+    if (!st) { st = { probe_id: p.id, test_id: t.id, level: 'ok', since: at, cand: null, cand_since: null, alert_id: null }; }
+    if (st.since && atMs < Date.parse(st.since)) return; // älter als der bekannte Zustand (nachgereichte Werte)
+    if (level === st.level) { st.cand = null; st.cand_since = null; }
+    else {
+      const up = LV[level] > LV[st.level];
+      const candUp = st.cand ? LV[st.cand] > LV[st.level] : null;
+      if (!st.cand || candUp !== up) st.cand_since = at;
+      st.cand = up ? (st.cand && candUp ? (LV[level] > LV[st.cand] ? level : st.cand) : level) : level;
+      if (atMs - Date.parse(st.cand_since) >= (up ? breach : clear)) {
+        const to = up ? st.cand : level;
+        if (to === 'ok') {
+          if (st.alert_id) db.prepare('UPDATE probe_alerts SET ended_at = ?, last_value = ? WHERE id = ?').run(at, value, st.alert_id);
+          st.alert_id = null;
+        } else if (!st.alert_id) {
+          st.alert_id = Number(db.prepare('INSERT INTO probe_alerts (probe_id, test_id, level, started_at, peak, last_value, message) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(p.id, t.id, to, st.cand_since, value, value, String(message || '').slice(0, 300)).lastInsertRowid);
+        } else if (LV[to] > LV[db.prepare('SELECT level FROM probe_alerts WHERE id = ?').get(st.alert_id)?.level || 'ok']) {
+          db.prepare('UPDATE probe_alerts SET level = ?, message = ? WHERE id = ?').run(to, String(message || '').slice(0, 300), st.alert_id);
+        }
+        st.level = to; st.since = at; st.cand = null; st.cand_since = null;
+      }
+    }
+    if (st.alert_id && value !== null && value !== undefined) {
+      const below = th.dir === 'below';
+      db.prepare(`UPDATE probe_alerts SET last_value = ?, peak = CASE WHEN peak IS NULL OR ? ${below ? '<' : '>'} peak THEN ? ELSE peak END WHERE id = ?`).run(value, value, value, st.alert_id);
+    }
+    db.prepare(`INSERT INTO probe_alert_state (probe_id, test_id, level, since, cand, cand_since, alert_id) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (probe_id, test_id) DO UPDATE SET level = excluded.level, since = excluded.since, cand = excluded.cand, cand_since = excluded.cand_since, alert_id = excluded.alert_id`)
+      .run(p.id, t.id, st.level, st.since, st.cand, st.cand_since, st.alert_id);
+  }
+  function alertStateOf(probeId, testId) {
+    const st = db.prepare('SELECT * FROM probe_alert_state WHERE probe_id = ? AND test_id = ?').get(probeId, testId);
+    if (!st) return null;
+    const a = st.alert_id ? db.prepare('SELECT * FROM probe_alerts WHERE id = ?').get(st.alert_id) : null;
+    return { level: st.level, since: st.since, pending: st.cand, pending_since: st.cand_since, alert: a ? { id: a.id, level: a.level, started_at: a.started_at, peak: a.peak, message: a.message } : null };
+  }
+  function alerts(acc, q = {}) {
+    const days = Math.min(400, Math.max(1, Number(q.days) || 30));
+    const since = new Date(Date.now() - days * 86400000).toISOString();
+    const rows = db.prepare(`SELECT a.*, p.name AS probe, p.tenant_id AS ptid, t.name AS test, t.kind FROM probe_alerts a JOIN probes p ON p.id = a.probe_id JOIN probe_tests t ON t.id = a.test_id
+      WHERE (a.ended_at IS NULL OR a.started_at >= ?) ${q.probe ? 'AND a.probe_id = ?' : ''} ORDER BY a.ended_at IS NOT NULL, a.started_at DESC LIMIT 1000`).all(...[since, ...(q.probe ? [Number(q.probe)] : [])]);
+    return rows.filter(r => allowed(acc, 'view', r.ptid)).map(r => ({ id: r.id, probe_id: r.probe_id, probe: r.probe, test_id: r.test_id, test: r.test, kind: r.kind, level: r.level,
+      started_at: r.started_at, ended_at: r.ended_at, peak: r.peak, last_value: r.last_value, message: r.message,
+      duration_s: Math.round(((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000) }));
+  }
+
+  // ---------- Kennzahlen: Stunden-, Tages-, Wochenwerte (Max, Ø, Min) mit Überschreitungen und Prognose ----------
+  // Lineare Regression über die Perioden; Band = Streuung der Abweichungen. Gibt Werte für die nächsten Perioden und
+  // wann die Linie voraussichtlich einen Grenzwert erreicht.
+  function regression(pts) {
+    const n = pts.length;
+    if (n < 3) return null;
+    const mx = pts.reduce((a, q) => a + q.x, 0) / n;
+    const my = pts.reduce((a, q) => a + q.y, 0) / n;
+    let sxx = 0; let sxy = 0;
+    for (const q of pts) { sxx += (q.x - mx) ** 2; sxy += (q.x - mx) * (q.y - my); }
+    if (!sxx) return null;
+    const slope = sxy / sxx;
+    const icpt = my - slope * mx;
+    const sd = Math.sqrt(pts.reduce((a, q) => a + (q.y - (icpt + slope * q.x)) ** 2, 0) / Math.max(1, n - 2));
+    return { slope, icpt, sd, at: x => icpt + slope * x };
+  }
+  function kpi(acc, probeId, testId, q = {}) {
+    const p = probeRow(probeId);
+    need(acc, 'view', p.tenant_id);
+    const t = testRow(testId);
+    const period = ['hour', 'day', 'week'].includes(q.period) ? q.period : 'day';
+    const stat = ['max', 'avg', 'min'].includes(q.stat) ? q.stat : 'max';
+    const tz = Math.max(-840, Math.min(840, Number(q.tz) || 0)); // Minuten wie getTimezoneOffset()
+    const days = Math.min(period === 'hour' ? 31 : 400, Math.max(1, Number(q.days) || (period === 'hour' ? 7 : period === 'day' ? 60 : 365)));
+    const sinceHour = new Date(Date.now() - days * 86400000).toISOString().slice(0, 13);
+    const vi = q.value !== undefined && q.value !== '' ? Number(q.value) : null;
+    const rows = vi !== null
+      ? db.prepare('SELECT hour, n AS vn, sum AS vsum, min AS vmin, max AS vmax FROM probe_value_hourly WHERE probe_id = ? AND test_id = ? AND idx = ? AND hour >= ? ORDER BY hour').all(p.id, t.id, vi, sinceHour)
+      : db.prepare('SELECT hour, v_n AS vn, v_sum AS vsum, v_min AS vmin, v_max AS vmax, n, ok_n FROM probe_hourly WHERE probe_id = ? AND test_id = ? AND hour >= ? ORDER BY hour').all(p.id, t.id, sinceHour);
+    const len = period === 'hour' ? 3600000 : period === 'day' ? 86400000 : 7 * 86400000;
+    // Periodenbeginn in Ortszeit des Browsers (Wochen ab Montag)
+    const startOf = ms => {
+      const local = ms - tz * 60000;
+      if (period === 'hour') return Math.floor(ms / 3600000) * 3600000;
+      const day = Math.floor(local / 86400000) * 86400000;
+      if (period === 'day') return day + tz * 60000;
+      const dow = (new Date(day).getUTCDay() + 6) % 7;
+      return day - dow * 86400000 + tz * 60000;
+    };
+    const m = new Map();
+    for (const r of rows) {
+      const k = startOf(Date.parse(`${r.hour}:00:00Z`));
+      const b = m.get(k) || m.set(k, { n: 0, sum: 0, min: null, max: null, tn: 0, ok: 0 }).get(k);
+      b.n += r.vn; b.sum += r.vsum;
+      if (r.vmin !== null && (b.min === null || r.vmin < b.min)) b.min = r.vmin;
+      if (r.vmax !== null && (b.max === null || r.vmax > b.max)) b.max = r.vmax;
+      b.tn += r.n ?? r.vn; b.ok += r.ok_n ?? r.vn;
+    }
+    const cfg = vi !== null ? (mergedParams(t.kind, json(t.params, {})).values || [])[vi] || {} : null;
+    const th = cfg ? { warn: cfg.warn, crit: cfg.crit, dir: cfg.dir || 'above' } : effTh(t);
+    const below = th.dir === 'below';
+    const hit = (v, x) => x !== undefined && x !== null && v !== null && (below ? v <= x : v >= x);
+    const buckets = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => {
+      const v = !b.n ? null : stat === 'max' ? b.max : stat === 'min' ? b.min : b.sum / b.n;
+      return { t: new Date(k).toISOString(), v, n: b.n, ok: b.tn ? b.ok / b.tn : null, level: hit(v, th.crit) ? 'bad' : hit(v, th.warn) ? 'warn' : v === null ? 'none' : 'ok' };
+    });
+    const vals = buckets.map(b => b.v).filter(v => v !== null);
+    const now = Date.now();
+    const reg = regression(buckets.filter(b => b.v !== null).map(b => ({ x: (Date.parse(b.t) - now) / len, y: b.v })));
+    const ahead = period === 'hour' ? 24 : period === 'day' ? 14 : 8;
+    let forecast = null;
+    if (reg) {
+      const last = Date.parse(buckets[buckets.length - 1].t);
+      const fc = [];
+      for (let i = 1; i <= ahead; i++) { const tt = last + i * len; const x = (tt - now) / len; fc.push({ t: new Date(tt).toISOString(), v: reg.at(x), lo: reg.at(x) - reg.sd, hi: reg.at(x) + reg.sd }); }
+      // wann erreicht die Trendlinie den Grenzwert (höchstens ein Jahr voraus)?
+      const eta = x => { if (x === undefined || x === null || !reg.slope) return null; const k = (x - reg.icpt) / reg.slope; if (k <= 0 || k * len > 365 * 86400000) return null; if (below ? reg.slope >= 0 : reg.slope <= 0) return null; return new Date(now + k * len).toISOString(); };
+      forecast = { points: fc, slope: reg.slope, sd: reg.sd, warn_at: hit(reg.at(0), th.warn) ? 'now' : eta(th.warn), crit_at: hit(reg.at(0), th.crit) ? 'now' : eta(th.crit) };
+    }
+    return {
+      period, stat, days, value: cfg ? { index: vi, label: cfg.label, unit: cfg.unit, kind: cfg.kind } : null, thresholds: th, buckets, forecast,
+      summary: { max: vals.length ? Math.max(...vals) : null, min: vals.length ? Math.min(...vals) : null, avg: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null,
+        warn: buckets.filter(b => b.level === 'warn').length, bad: buckets.filter(b => b.level === 'bad').length, periods: buckets.length },
+      test: pubTest(t)
+    };
+  }
   // Ergebnisse einer Probe: je Test der letzte Wert und ein kurzer Verlauf (24 h, je Stunde)
   function probeDetail(acc, id) {
     const p = probeRow(id);
@@ -1022,7 +1271,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const l = lasts.get(t.id);
         const data = l ? json(l.data, {}) : {};
         const cfgs = (t.kind === 'api' || t.kind === 'snmp') ? mergedParams(t.kind, json(t.params, {})).values || [] : [];
-        return { ...pubTest(t), last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data } : null, level: levelOf(t, l), spark: byTest.get(t.id) || [],
+        const raw = levelOf(t, l);
+        const as = alertStateOf(p.id, t.id);
+        return { ...pubTest(t), last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
           value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
       })
     };
@@ -1133,9 +1384,14 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const levels = { ok: 0, warn: 0, bad: 0, none: 0 };
       for (const t of ts) {
         const l = lasts.get(t.id);
-        const lv = levelOf(t, l);
+        const raw = levelOf(t, l);
+        const as = alertStateOf(p.id, t.id);
+        // bestätigte Stufe (nach Alarm- bzw. Entwarn-Dauer); ohne Alarmzustand die aktuelle
+        const lv = as && raw !== 'none' ? as.level : raw;
         levels[lv]++;
-        if (lv === 'bad' || lv === 'warn') problems.push({ probe_id: p.id, probe: p.name, test_id: t.id, test: t.name, kind: t.kind, level: lv, at: l?.at, value: l?.value ?? null, a1: l?.a1 ?? null, error: json(l?.data, {}).error || valueProblem(t, l) });
+        const base = { probe_id: p.id, probe: p.name, test_id: t.id, test: t.name, kind: t.kind, at: l?.at, value: l?.value ?? null, a1: l?.a1 ?? null, error: json(l?.data, {}).error || valueProblem(t, l) };
+        if (lv === 'bad' || lv === 'warn') problems.push({ ...base, level: lv, since: as?.alert?.started_at || as?.since || null, pending_ok: as?.pending === 'ok' ? as.pending_since : null });
+        else if (as?.pending && as.pending !== 'ok') problems.push({ ...base, level: as.pending, pending: true, since: as.pending_since, alert_after_s: effTh(t).breach_s ?? 0 });
       }
       const health = db.prepare('SELECT at, data FROM probe_health WHERE probe_id = ? AND at >= ? ORDER BY at').all(p.id, since)
         .map(r => { const d = json(r.data, {}); return { t: r.at, cpu: d.cpu ?? null, mem: d.mem_total ? (1 - d.mem_avail / d.mem_total) * 100 : null, disk: d.disk_total ? (1 - d.disk_free / d.disk_total) * 100 : null }; });
@@ -1158,9 +1414,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       }
     }
     const order = { bad: 0, warn: 1 };
-    problems.sort((a, b) => order[a.level] - order[b.level] || a.probe.localeCompare(b.probe));
+    problems.sort((a, b) => (a.pending ? 1 : 0) - (b.pending ? 1 : 0) || order[a.level] - order[b.level] || a.probe.localeCompare(b.probe));
     return {
-      probes, problems: problems.slice(0, 50), problemCount: problems.length, locations: [...byLoc.values()], tests: testCount, lines,
+      probes, problems: problems.slice(0, 50), problemCount: problems.filter(x => !x.pending).length,
+      activeAlerts: db.prepare('SELECT a.id, p.tenant_id FROM probe_alerts a JOIN probes p ON p.id = a.probe_id WHERE a.ended_at IS NULL').all().filter(r => allowed(acc, 'view', r.tenant_id)).length, locations: [...byLoc.values()], tests: testCount, lines,
       backlog: probes.reduce((n, p) => n + (p.health?.backlog || 0), 0), settings: allowed(acc, 'admin', null) ? settings() : { sync_s: settings().sync_s },
       unused: [...tmap.values()].filter(t => allowed(acc, 'view', t.tenant_id) && !ps.some(p => testsFor(p).some(x => x.id === t.id))).length
     };
@@ -1175,6 +1432,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     db.prepare('DELETE FROM probe_hourly WHERE hour < ?').run(new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 13));
     db.prepare('DELETE FROM probe_health WHERE at < ?').run(new Date(Date.now() - 8 * 86400000).toISOString());
     db.prepare('DELETE FROM probe_jobs WHERE created_at < ?').run(new Date(Date.now() - 3600000).toISOString());
+    db.prepare('DELETE FROM probe_value_hourly WHERE hour < ?').run(new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 13));
+    db.prepare('DELETE FROM probe_alerts WHERE ended_at IS NOT NULL AND ended_at < ?').run(new Date(Date.now() - 400 * 86400000).toISOString());
+    // Tests mit „nur Stundenwerte“: Einzelwerte nur zwei Stunden (für die Kurzansicht)
+    db.prepare("DELETE FROM probe_results WHERE at < ? AND test_id IN (SELECT id FROM probe_tests WHERE store = 'hourly')").run(new Date(Date.now() - 2 * 3600000).toISOString());
     db.prepare("UPDATE probes SET enroll_sha256 = NULL, enroll_exp = NULL WHERE enroll_exp IS NOT NULL AND enroll_exp < ?").run(nowIso());
   }
   setInterval(() => { try { cleanup(); } catch (err) { logger.warn?.('Probes aufräumen:', err.message); } }, 3600000).unref?.();
@@ -1182,7 +1443,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, series, dashboard, agentRouter, installRouter, allowed, agentInfo,
-    profiles, saveProfile, removeProfile, createJob, job,
+    profiles, saveProfile, removeProfile, createJob, job, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };
 }

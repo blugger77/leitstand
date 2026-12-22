@@ -794,7 +794,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/probes', read(req => {
     const acc = accOf(req);
     const admin = probes.allowed(acc, 'admin', null) || Object.values(acc.tenants || {}).includes('admin');
-    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, publicUrl: admin ? probes.settings().public_url : '' };
+    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, publicUrl: admin ? probes.settings().public_url : '' };
   }));
   router.get('/probes/guide', (req, res) => {
     const f = path.join(path.dirname(new URL(import.meta.url).pathname), '../../deploy/probe', req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md');
@@ -814,6 +814,12 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/probes/:id/jobs', read(req => probes.createJob(accOf(req), req.params.id, body(req))));
   router.get('/probe-jobs/:id', read(req => probes.job(accOf(req), req.params.id)));
   router.get('/probe-profiles', read(req => probes.profiles(accOf(req))));
+  router.get('/probes/:id/kpi/:test', read(req => probes.kpi(accOf(req), req.params.id, req.params.test, req.query)));
+  router.get('/probe-alerts', read(req => probes.alerts(accOf(req), req.query)));
+  router.get('/probe-thresholds', read(req => probes.thProfiles(accOf(req))));
+  router.post('/probe-thresholds', read(req => probes.saveThProfile(accOf(req), null, body(req))));
+  router.put('/probe-thresholds/:id', read(req => probes.saveThProfile(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-thresholds/:id', read(req => probes.removeThProfile(accOf(req), req.params.id)));
   router.post('/probe-profiles', read(req => probes.saveProfile(accOf(req), null, body(req))));
   router.put('/probe-profiles/:id', read(req => probes.saveProfile(accOf(req), req.params.id, body(req))));
   router.delete('/probe-profiles/:id', read(req => probes.removeProfile(accOf(req), req.params.id)));

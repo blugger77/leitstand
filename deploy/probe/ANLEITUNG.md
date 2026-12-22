@@ -101,6 +101,14 @@ Misst Download, Upload und Latenz ohne Last gegen speed.cloudflare.com (oder ein
 
 Neue oder geänderte Tests holen sich die Probes mit ihrer nächsten Meldung (Standard: jede Minute).
 
+## Grenzwerte, Alarme, Kennzahlen, Prognose
+
+- **Grenzwert-Profile** (*Probes › Grenzwert-Profile*): Warnung, Fehler, Richtung, Verlust, Alarm-Dauer und Entwarn-Dauer für viele Tests auf einmal. Im Test leer gelassene Felder kommen aus dem Profil.
+- **Alarm-Dauer:** so lange muss ein Grenzwert durchgehend verletzt sein, bevor ein Alarm entsteht – kurze Ausreißer lösen so nichts aus. **Entwarn-Dauer:** so lange muss alles wieder in Ordnung sein, bevor der Alarm endet – so flattert ein Alarm nicht.
+- **Alarme** (*Probes › Alarme*): aktive und vergangene Alarme mit Dauer und Spitzenwert. Eine Benachrichtigung per Mail oder Push gibt es noch nicht.
+- **Prognose:** im Verlauf „Prognose“ einschalten – Trendlinie mit Schwankungsband in die Zukunft, dazu „Warnung in etwa …“.
+- **Kennzahlen:** im Verlauf auf „Kennzahlen“ umschalten – Stunden-, Tages- oder Wochenmaximum (oder Ø, Min) mit Überschreitungen und Prognose der nächsten Perioden. Die Stundenwerte bleiben 400 Tage; mit „Nur Stundenwerte aufbewahren“ speichert der Leitstand für diesen Test keine Einzelwerte über 2 Stunden hinaus.
+
 ## Von außen erreichbar machen (Standorte außerhalb)
 
 Für Probes **im eigenen Netz** ist nichts zu tun. Für Probes an anderen Standorten muss der Leitstand aus dem Internet erreichbar sein – aber **nur** für die Probes:

@@ -9,6 +9,7 @@ import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
 
 const SECTION_KEY = 'leitstand.ipam.probes';
 const SHORT_KEY = 'leitstand.ipam.probes.short';
+const FORECAST_KEY = 'leitstand.ipam.probes.forecast';
 const S = (tag, attrs = {}, ...kids) => {
   const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) n.setAttribute(k, v);
@@ -279,16 +280,16 @@ export function createProbesUI(ctx) {
         h('div', { class: 'dhcp-kpis' },
           kpi(t('Probes'), `${ps.filter(p => p.online).length} / ${ps.length}`, t('melden sich')),
           kpi(t('Tests'), String(ps.reduce((n, p) => n + (p.tests || 0), 0)), t('Messungen auf allen Probes')),
-          kpi(t('Probleme'), String(problems.length), problems.length ? t('Fehler oder Warnung im letzten Ergebnis') : t('alles in Ordnung'), null, problems.some(x => x.level === 'bad') ? ' warn' : problems.length ? ' pend' : ''),
+          kpi(t('Alarme'), String(problems.filter(x => !x.pending).length), problems.some(x => x.pending) ? t('{0} Verletzungen noch unter der Alarm-Dauer', problems.filter(x => x.pending).length) : problems.length ? t('Fehler oder Warnung bestätigt') : t('alles in Ordnung'), () => setSection('alerts'), problems.some(x => x.level === 'bad' && !x.pending) ? ' warn' : problems.length ? ' pend' : ''),
           kpi(t('Nicht übertragen'), String(backlog), t('Messungen warten auf der Probe'), null, backlog > 100 ? ' pend' : '')),
         h('div', { class: 'dash-sec' }, t('Probes')),
         h('div', { class: 'dash-srvs' }, ps.map(probeTile)),
         problems.length ? h('div', { class: 'dns-rank dash-top' },
-          h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Probleme')), h('span', { class: 'muted small' }, t('letztes Ergebnis je Test – Klick öffnet den Verlauf'))),
+          h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Probleme')), h('span', { class: 'muted small' }, t('Alarme und laufende Verletzungen – Klick öffnet den Verlauf'))),
           h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTests.clear(); openTests.add(x.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
             lvDot(x.level), h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.test), h('span', { class: 'dns-rank-ip' }, x.probe)),
             h('span', { class: `small ${x.level === 'bad' ? 'warn-text' : 'muted'}` }, x.error || ((x.kind === 'ping' || x.kind === 'p2p') && x.a1 ? t('Verlust {0}', pctText(x.a1)) : x.kind === 'snmp' ? t('{0} Auslastung', pctText(x.value)) : x.kind === 'speed' ? `↓ ${mbpsText(x.value)}` : msText(x.value))),
-            h('span', { class: 'muted small num' }, x.at ? ago(x.at) : ''))))) : null,
+            h('span', { class: 'muted small num nowrap' }, x.pending ? t('verletzt seit {0} · Alarm nach {1}', durText(Math.max(0, (Date.now() - Date.parse(x.since)) / 1000)), durText(x.alert_after_s)) : x.since ? t('seit {0}', durText(Math.max(0, (Date.now() - Date.parse(x.since)) / 1000))) : x.at ? ago(x.at) : ''))))) : null,
         linesBox(d.lines.filter(l => shown.has(l.probe_id))),
         h('div', { class: 'dash-sec' }, t('Standorte')),
         h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-loc-table' },
@@ -406,7 +407,7 @@ export function createProbesUI(ctx) {
               h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
               h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
             if (!open) return [tr];
-            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 }, seriesBox(pr, x, d.tests)))];
+            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 }, alertLine(x), boxMode[x.id] === 'kpi' ? kpiBox(pr, x) : seriesBox(pr, x, d.tests)))];
           })))) : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zur Suche.')));
         put(tools, search, h('span', { class: 'tb-space' }),
           h('span', { class: 'muted small' }, testQuery ? t('{0} von {1} Tests', list.length, d.tests.length) : t('{0} Tests', d.tests.length)),
@@ -435,8 +436,38 @@ export function createProbesUI(ctx) {
   const speedText = mbit => (!mbit ? '–' : mbit >= 1000 ? `${fmt(mbit / 1000)} Gbit/s` : `${fmt(mbit)} Mbit/s`);
   let compare = null; // { testId, iface } – Auslastung einer Leitung im Verlauf mit anzeigen
 
-  function rangeSeg() {
-    return h('div', { class: 'seg' }, [[6, '6 h'], [24, '24 h'], [168, t('7 Tage')], [720, t('30 Tage')]].map(([v, l]) => h('button', { class: range === v ? 'on' : '', onclick: e => { e.stopPropagation(); range = v; paint(); } }, l)));
+  // Kopf eines Verlaufs: Verlauf/Kennzahlen, Zeitraum, Prognose ein/aus
+  let forecastOn = (() => { try { return localStorage.getItem(FORECAST_KEY) === '1'; } catch { return false; } })();
+  const boxMode = {}; // Test → 'series' | 'kpi'
+  function rangeSeg(x = null) {
+    const stop = e => e.stopPropagation();
+    const mode = x ? boxMode[x.id] || 'series' : 'series';
+    return h('div', { class: 'probe-range', onclick: stop },
+      x ? h('div', { class: 'seg' }, [['series', t('Verlauf')], ['kpi', t('Kennzahlen')]].map(([v, l]) => h('button', { class: mode === v ? 'on' : '', onclick: () => { boxMode[x.id] = v; paint(); } }, l))) : null,
+      mode === 'series' ? h('div', { class: 'seg' }, [[6, '6 h'], [24, '24 h'], [168, t('7 Tage')], [720, t('30 Tage')]].map(([v, l]) => h('button', { class: range === v ? 'on' : '', onclick: () => { range = v; paint(); } }, l))) : null,
+      mode === 'series' ? h('button', { class: `chip probe-fc-toggle${forecastOn ? ' on' : ''}`, title: t('Trendlinie aus den Werten im Zeitraum, in die Zukunft verlängert'), onclick: () => { forecastOn = !forecastOn; try { localStorage.setItem(FORECAST_KEY, forecastOn ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Prognose')) : null);
+  }
+  // Lineare Regression (wie im Leitstand für Kennzahlen): Steigung, Achsenabschnitt, Streuung
+  function regression(pts) {
+    const n = pts.length;
+    if (n < 4) return null;
+    const mx = pts.reduce((a, q) => a + q.x, 0) / n;
+    const my = pts.reduce((a, q) => a + q.y, 0) / n;
+    let sxx = 0; let sxy = 0;
+    for (const q of pts) { sxx += (q.x - mx) ** 2; sxy += (q.x - mx) * (q.y - my); }
+    if (!sxx) return null;
+    const slope = sxy / sxx;
+    const icpt = my - slope * mx;
+    const sd = Math.sqrt(pts.reduce((a, q) => a + (q.y - (icpt + slope * q.x)) ** 2, 0) / Math.max(1, n - 2));
+    return { slope, icpt, sd, at: xx => icpt + slope * xx };
+  }
+  // Zeitpunkt, an dem die Trendlinie einen Grenzwert erreicht (null = nicht in Sicht)
+  function etaOf(reg, x0, limit, below, maxAhead) {
+    if (!reg || limit === undefined || limit === null || !reg.slope) return null;
+    if (below ? reg.slope >= 0 : reg.slope <= 0) return null;
+    const xx = (limit - reg.icpt) / reg.slope;
+    if (xx <= x0) return 'now';
+    return xx - x0 <= maxAhead ? xx : null;
   }
   function seriesBox(p, x, all = []) {
     if (x.kind === 'api' || (x.kind === 'snmp' && !(x.last?.data?.interfaces || []).length && (x.last?.data?.values || []).length)) return valuesBox(p, x);
@@ -451,7 +482,7 @@ export function createProbesUI(ctx) {
     const hint = x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '';
     const hintEl = hint ? h('div', { class: 'dhcp-msg warn' }, `${x.last.data.error}: ${hint}`) : null;
     put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }),
-      cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit Auslastung'), cmpSel) : null, rangeSeg()),
+      cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit Auslastung'), cmpSel) : null, rangeSeg(x)),
       hintEl, h('div', { class: 'muted small' }, t('Lade …')));
     const cmpOk = compare && snmpTests.some(y => y.id === compare.testId);
     const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?hours=${range}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
@@ -470,7 +501,7 @@ export function createProbesUI(ctx) {
           kpi(t('Upload'), mbpsText(avgOf('a1')), t('Durchschnitt im Zeitraum')),
           kpi(t('Latenz ohne Last'), msText(avgOf('a2')), t('Durchschnitt im Zeitraum')),
           kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', n), null, okRate !== null && okRate < 99 ? ' warn' : '')),
-        seriesChart(s, { lines: [{ key: 'avg', cls: '', label: t('Download') }, { key: 'a1', cls: 'l2', label: t('Upload') }], fmt: mbpsText, warn: x.thresholds?.warn, overlay }));
+        seriesChart(s, { lines: [{ key: 'avg', cls: '', label: t('Download') }, { key: 'a1', cls: 'l2', label: t('Upload') }], fmt: mbpsText, warn: x.effective?.warn ?? x.thresholds?.warn, crit: x.effective?.crit, below: true, overlay, forecast: true }));
       } else {
         const unit = x.kind === 'trace' ? t('Antwortzeit letzter Hop') : x.kind === 'http' ? t('Gesamtzeit') : x.kind === 'dns' ? t('Antwortzeit') : t('Laufzeit (RTT)');
         kids.push(h('div', { class: 'dhcp-kpis probe-series-kpis' },
@@ -495,6 +526,110 @@ export function createProbesUI(ctx) {
       put(box, box.firstChild, hintEl, ...kids);
     }), err => put(box, box.firstChild, h('div', { class: 'kv-error' }, err.message)));
     return box;
+  }
+
+  // Alarmzustand eines Tests: bestätigter Alarm (seit, Spitze) oder Verletzung, die noch unter der Alarm-Dauer liegt
+  function alertLine(x) {
+    const a = x.alert;
+    if (!a) return null;
+    const since = v => durText(Math.max(0, (Date.now() - Date.parse(v)) / 1000));
+    if (a.alert) return h('div', { class: `dhcp-msg ${a.alert.level === 'bad' ? 'err' : 'warn'}` }, t('Alarm ({0}) seit {1}', LEVEL()[a.alert.level], since(a.alert.started_at)), a.alert.message ? ` – ${a.alert.message}` : '',
+      a.pending === 'ok' ? h('span', { class: 'muted' }, ` · ${t('wieder in Ordnung seit {0} – Entwarnung nach {1}', since(a.pending_since), durText(x.effective?.clear_s ?? 0))}`) : null);
+    if (a.pending && a.pending !== 'ok') return h('div', { class: 'dhcp-msg' }, t('Grenzwert verletzt seit {0} – Alarm, wenn es {1} anhält', since(a.pending_since), durText(x.effective?.breach_s ?? 0)));
+    return null;
+  }
+
+  // Kennzahlen: Stunden-/Tages-/Wochenwert (Max, Ø, Min) mit Grenzwerten, Überschreitungen und Prognose
+  const kpiState = {}; // Test → { period, stat, value }
+  function kpiBox(p, x) {
+    const st = kpiState[x.id] || (kpiState[x.id] = { period: 'day', stat: 'max', value: (x.kind === 'api' || (x.value_cfg || []).length) ? 0 : null });
+    const box = h('div', { class: 'probe-series' });
+    const seg = (opts, key) => h('div', { class: 'seg' }, opts.map(([v, l]) => h('button', { class: st[key] === v ? 'on' : '', onclick: e => { e.stopPropagation(); st[key] = v; paint(); } }, l)));
+    const valSel = (x.value_cfg || []).length ? selectEl([...(x.kind === 'snmp' ? [['', t('Hauptwert (Auslastung)')]] : []), ...x.value_cfg.map((c, i) => [String(i), c.label])], st.value === null ? '' : String(st.value)) : null;
+    valSel?.addEventListener('click', e => e.stopPropagation());
+    valSel?.addEventListener('change', () => { st.value = valSel.value === '' ? null : Number(valSel.value); paint(); });
+    const head = h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), valSel,
+      seg([['hour', t('Stunde')], ['day', t('Tag')], ['week', t('Woche')]], 'period'), seg([['max', 'Max'], ['avg', 'Ø'], ['min', 'Min']], 'stat'), rangeSeg(x));
+    put(box, head, h('div', { class: 'muted small' }, t('Lade …')));
+    const url = `${API}/probes/${p.id}/kpi/${x.id}?period=${st.period}&stat=${st.stat}&tz=${new Date().getTimezoneOffset()}${st.value !== null ? `&value=${st.value}` : ''}`;
+    const fmtV = v => (st.value !== null ? valText(v, x.value_cfg?.[st.value]?.unit) : x.kind === 'snmp' ? pctText(v) : x.kind === 'speed' ? mbpsText(v) : msText(v));
+    loadInto(box, url, k => {
+      const pl = { hour: t('Stunde'), day: t('Tag'), week: t('Woche') }[k.period];
+      const statL = { max: t('Maximum'), avg: t('Durchschnitt'), min: t('Minimum') }[k.stat];
+      const fc = k.forecast;
+      const etaT = v => (v === 'now' ? t('schon erreicht') : v ? new Date(v).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' }) : t('nicht in Sicht'));
+      const kids = [
+        h('div', { class: 'dhcp-kpis probe-series-kpis' },
+          kpi(t('{0} je {1}', statL, pl), fmtV(k.summary.max), t('höchster Wert in {0} Perioden', k.summary.periods)),
+          kpi(t('Durchschnitt'), fmtV(k.summary.avg), t('über alle Perioden')),
+          kpi(t('Über Grenzwert'), t('{0} / {1}', k.summary.warn + k.summary.bad, k.summary.periods), t('{0} Warnung · {1} Fehler', k.summary.warn, k.summary.bad), null, k.summary.bad ? ' warn' : k.summary.warn ? ' pend' : ''),
+          kpi(t('Prognose'), fc ? `${fc.slope >= 0 ? '+' : ''}${fmtV(fc.slope)}` : '–', fc ? t('je {0} · Warnung {1} · Fehler {2}', pl, etaT(fc.warn_at), etaT(fc.crit_at)) : t('zu wenig Perioden'), null, fc?.crit_at ? ' warn' : fc?.warn_at ? ' pend' : '')),
+        kpiChart(k, fmtV),
+        k.buckets.length ? h('details', { class: 'dhcp-howto' }, h('summary', {}, t('Werte je {0}', pl)),
+          h('div', { class: 'ipam-table-wrap pv-walk' }, h('table', { class: 'ipam-table' },
+            h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, pl), h('th', { class: 'num' }, statL), h('th', { class: 'num' }, t('Messungen')))),
+            h('tbody', {}, k.buckets.slice().reverse().map(b => h('tr', {}, h('td', { class: 'pick' }, lvDot(b.level)), h('td', { class: 'nowrap' }, periodLabel(b.t, k.period)),
+              h('td', { class: 'num mono' }, fmtV(b.v)), h('td', { class: 'num muted' }, String(b.n)))))))) : null,
+        h('div', { class: 'muted small' }, t('Aus den Stundenwerten (bis 400 Tage). Prognose: Trend über alle Perioden, gestrichelt die nächsten Perioden mit Schwankungsband.'))];
+      put(box, head, ...kids);
+    }, err => put(box, head, h('div', { class: 'kv-error' }, err.message)));
+    return box;
+  }
+  const periodLabel = (iso, period) => {
+    const d = new Date(iso);
+    if (period === 'hour') return d.toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    if (period === 'day') return d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+    return t('Woche ab {0}', d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' }));
+  };
+  // Balken je Periode (Farbe = Stufe), Grenzwerte als Linien, Prognose gestrichelt mit Band
+  function kpiChart(k, fmtV) {
+    if (!k.buckets.length) return h('div', { class: 'muted' }, t('Noch keine Stundenwerte – sie entstehen mit den Messungen.'));
+    const box = h('div', { class: 'dhcp-days-box probe-chart' });
+    const tip = h('div', { class: 'dhcp-tip', hidden: true });
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, box, tip);
+    const H = 180;
+    const pad = { l: 64, r: 14, t: 10, b: 26 };
+    const len = k.period === 'hour' ? 3600000 : k.period === 'day' ? 86400000 : 7 * 86400000;
+    const fcp = k.forecast?.points || [];
+    const t0 = Date.parse(k.buckets[0].t);
+    const t1 = Math.max(Date.parse(k.buckets[k.buckets.length - 1].t), ...fcp.map(q => Date.parse(q.t))) + len;
+    const th = k.thresholds || {};
+    const draw = () => {
+      const W = Math.max(320, box.clientWidth || 800);
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+      const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
+      const dataTop = Math.max(1e-6, ...k.buckets.map(b => b.v ?? 0), ...fcp.map(q => q.hi));
+      const near = x => (x !== undefined && x !== null && x <= dataTop * 2.5 ? x : 0);
+      const top = Math.max(dataTop, near(th.warn), near(th.crit)) * 1.12;
+      const y = v => pad.t + ih - (Math.min(top, Math.max(0, v)) / top) * ih;
+      const kids = [];
+      for (let i = 0; i <= 4; i++) { const v = (top / 4) * i; kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(v))); }
+      for (const tk of timeTicks(t0, t1, iw, pad.l)) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label));
+      const bw = Math.max(1.5, xs(t0 + len) - xs(t0) - 2);
+      for (const b of k.buckets) { if (b.v === null) continue; const x0 = xs(Date.parse(b.t)) + 1; kids.push(S('rect', { x: x0, width: bw, y: y(b.v), height: Math.max(1, y(0) - y(b.v)), class: `b kpi-${b.level}` })); }
+      if (fcp.length) {
+        let d = ''; let band = '';
+        fcp.forEach((q, i) => { d += `${i ? 'L' : 'M'}${(xs(Date.parse(q.t)) + bw / 2).toFixed(1)},${y(q.v).toFixed(1)}`; });
+        band = fcp.map((q, i) => `${i ? 'L' : 'M'}${(xs(Date.parse(q.t)) + bw / 2).toFixed(1)},${y(q.hi).toFixed(1)}`).join('') + fcp.slice().reverse().map(q => `L${(xs(Date.parse(q.t)) + bw / 2).toFixed(1)},${y(q.lo).toFixed(1)}`).join('') + 'Z';
+        kids.push(S('rect', { x: xs(Date.parse(fcp[0].t)), y: pad.t, width: xs(t1) - xs(Date.parse(fcp[0].t)), height: ih, class: 'probe-future' }));
+        kids.push(S('path', { d: band, class: 'probe-fc-band' }), S('path', { d, class: 'probe-fc-line' }));
+      }
+      if (th.warn !== undefined && th.warn !== null && th.warn <= top) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(th.warn), y2: y(th.warn), class: 'warn-line' }));
+      if (th.crit !== undefined && th.crit !== null && th.crit <= top) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(th.crit), y2: y(th.crit), class: 'warn-line crit' }));
+      kids.unshift(S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, fill: 'transparent' }));
+      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      box.replaceChildren(svg);
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
+        const f = fcp.find(q => tt >= Date.parse(q.t) && tt < Date.parse(q.t) + len);
+        if (f) return `${t('Prognose')} ${periodLabel(f.t, k.period)}: ${fmtV(f.v)} (${fmtV(f.lo)}–${fmtV(f.hi)})`;
+        const b = k.buckets.find(q => tt >= Date.parse(q.t) && tt < Date.parse(q.t) + len);
+        return b ? `${periodLabel(b.t, k.period)}: ${fmtV(b.v)} · ${t('{0} Messungen', b.n)}` : '';
+      } });
+    };
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
+    return wrap;
   }
 
   // Werte (API, eigene SNMP-Werte): Tabelle mit Stufe, Klick zeigt den Verlauf des Werts
@@ -523,7 +658,7 @@ export function createProbesUI(ctx) {
         const unit = s.value?.unit || '';
         const isText = s.value?.kind === 'text';
         put(holder, isText ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: (1 - (q.ok ?? 1)) * 100 })) }, 'a1', t('{0} – Abweichungen je Abschnitt', s.value?.label || ''), v => pctText(v))
-          : seriesChart(s, { lines: [{ key: 'avg', cls: '', label: s.value?.label || t('Wert') }], band: true, fmt: v => valText(v, unit), warn: s.value?.warn, title: s.value?.label }),
+          : seriesChart(s, { lines: [{ key: 'avg', cls: '', label: s.value?.label || t('Wert') }], band: true, fmt: v => valText(v, unit), warn: s.value?.warn, crit: s.value?.crit, below: s.value?.dir === 'below', title: s.value?.label, forecast: true }),
         s.limited ? h('div', { class: 'muted small' }, t('Je Wert gibt es einen Verlauf nur für die Aufbewahrung der Einzelwerte ({0} Tage).', Math.round(s.hours / 24))) : null);
       }, err => put(holder, h('div', { class: 'kv-error' }, err.message)));
     }
@@ -532,7 +667,7 @@ export function createProbesUI(ctx) {
   function valuesBox(p, x) {
     const box = h('div', { class: 'probe-series' });
     const d = x.last?.data || {};
-    const head = h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), rangeSeg());
+    const head = h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), rangeSeg(x));
     if (!(d.values || []).length) { put(box, head, h('div', { class: d.error ? 'kv-error' : 'muted' }, d.error || t('Noch keine Werte – die erste Abfrage kommt gleich.'))); return box; }
     const holder = h('div', {}, h('div', { class: 'muted small' }, t('Lade …')));
     put(box, head,
@@ -546,7 +681,7 @@ export function createProbesUI(ctx) {
   let snmpIface = {};
   function snmpBox(p, x) {
     const box = h('div', { class: 'probe-series' });
-    put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), rangeSeg()), h('div', { class: 'muted small' }, t('Lade …')));
+    put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), rangeSeg(x)), h('div', { class: 'muted small' }, t('Lade …')));
     const d = x.last?.data || {};
     const ifs = d.interfaces || [];
     if (!ifs.length) { put(box, box.firstChild, h('div', { class: 'muted' }, d.error || t('Noch keine Werte – die erste Abfrage kommt gleich.'))); return box; }
@@ -649,7 +784,7 @@ export function createProbesUI(ctx) {
   };
   const tipTime = tt => new Date(tt).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-  function seriesChart(s, { lines, fmt = msText, band = false, warn, fails = true, overlay = null, title = null }) {
+  function seriesChart(s, { lines, fmt = msText, band = false, warn, crit, below = false, fails = true, overlay = null, title = null, forecast = false }) {
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const legend = lines.length > 1 || overlay ? h('div', { class: 'dns-types-leg small probe-legend' }, lines.map(l => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label)),
@@ -657,15 +792,28 @@ export function createProbesUI(ctx) {
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, title ? h('div', { class: 'section-title dash-chart-title' }, title) : null, legend, box, tip);
     const H = 170;
     const pad = { l: 64, r: overlay ? 46 : 14, t: 10, b: 26 };
-    const t1 = Date.now();
-    const t0 = t1 - s.hours * 3600000;
+    const now = Date.now();
+    const t0 = now - s.hours * 3600000;
+    // Prognose: Trend der ersten Linie, 30 % des Zeitraums in die Zukunft
+    const fkey = lines[0]?.key;
+    const reg = forecast && forecastOn ? regression(s.points.filter(q => q[fkey] !== null && q[fkey] !== undefined).map(q => ({ x: (Date.parse(q.t) + s.bucketMs / 2 - now) / 3600000, y: q[fkey] }))) : null;
+    const t1 = reg ? now + (now - t0) * 0.3 : now;
+    const eta = reg ? { warn: etaOf(reg, 0, warn, below, 24 * 365), crit: etaOf(reg, 0, crit, below, 24 * 365) } : null;
+    const etaText = v => (v === 'now' ? t('schon erreicht') : v === null ? null : t('in etwa {0}', durText(v * 3600)));
+    const fcNote = reg ? h('div', { class: 'muted small probe-fc-note' }, [t('Trend {0} je Tag', `${reg.slope >= 0 ? '+' : ''}${fmt(reg.slope * 24)}`), eta.warn !== null && warn !== undefined ? t('Warnung {0}', etaText(eta.warn)) : '', eta.crit !== null && crit !== undefined ? t('Fehler {0}', etaText(eta.crit)) : '',
+      eta.warn === null && eta.crit === null && (warn !== undefined || crit !== undefined) ? t('Grenzwerte nicht in Sicht') : '', s.points.length < 12 ? t('wenig Werte – Prognose unsicher') : ''].filter(Boolean).join(' · ')) : null;
+    if (fcNote) wrap.append(fcNote);
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
       const iw = W - pad.l - pad.r;
       const ih = H - pad.t - pad.b;
       const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
       const vals = s.points.flatMap(q => lines.map(l => (band && l.key === 'avg' ? q.max ?? q.avg : q[l.key]))).filter(v => v !== null && v !== undefined);
-      const top = Math.max(fmt === msText ? 0.01 : 1, ...vals, warn ?? 0) * 1.15;
+      if (reg) vals.push(reg.at((t1 - now) / 3600000) + reg.sd);
+      // Grenzwerte nur in die Skala, wenn sie in der Nähe der Werte liegen (sonst wären die Werte nur ein Strich)
+      const dataTop = Math.max(fmt === msText ? 0.01 : 1e-6, ...vals);
+      const near = x => (x !== undefined && x !== null && x <= dataTop * 2.5 ? x : 0);
+      const top = Math.max(dataTop, near(warn), reg ? near(crit) : 0) * 1.15;
       const y = v => pad.t + ih - (Math.min(top, Math.max(0, v)) / top) * ih;
       const kids = [];
       for (let i = 0; i <= 4; i++) {
@@ -685,7 +833,19 @@ export function createProbesUI(ctx) {
         }
         for (const v of [0, 50, 100]) kids.push(S('text', { x: W - pad.r + 6, y: yu(v) + 4, class: 'lbl', 'text-anchor': 'start' }, `${v} %`));
       }
-      if (warn !== undefined && warn !== null) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(warn), y2: y(warn), class: 'warn-line' }));
+      if (warn !== undefined && warn !== null && warn <= top) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(warn), y2: y(warn), class: 'warn-line' }));
+      if (reg) {
+        // Zukunft leicht abgesetzt, Trendlinie über den ganzen Zeitraum, Band ± Streuung in der Zukunft
+        kids.push(S('rect', { x: xs(now), y: pad.t, width: xs(t1) - xs(now), height: ih, class: 'probe-future' }));
+        const yr = tt => y(reg.at((tt - now) / 3600000));
+        const steps = 24;
+        let band2 = '';
+        for (let i = 0; i <= steps; i++) { const tt = now + ((t1 - now) * i) / steps; band2 += `${i ? 'L' : 'M'}${xs(tt).toFixed(1)},${y(reg.at((tt - now) / 3600000) + reg.sd).toFixed(1)}`; }
+        for (let i = steps; i >= 0; i--) { const tt = now + ((t1 - now) * i) / steps; band2 += `L${xs(tt).toFixed(1)},${y(reg.at((tt - now) / 3600000) - reg.sd).toFixed(1)}`; }
+        kids.push(S('path', { d: `${band2}Z`, class: 'probe-fc-band' }));
+        kids.push(S('line', { x1: xs(t0), y1: yr(t0), x2: xs(t1), y2: yr(t1), class: 'probe-fc-line' }));
+        if (crit !== undefined && crit !== null && crit <= top) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(crit), y2: y(crit), class: 'warn-line crit' }));
+      }
       const gap = s.bucketMs * 2.5;
       for (const l of lines) {
         let d = '';
@@ -718,6 +878,7 @@ export function createProbesUI(ctx) {
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
+        if (reg && tt > now) return `${t('Prognose')} ${tipTime(tt)}: ${fmt(reg.at((tt - now) / 3600000))} (± ${fmt(reg.sd)})`;
         const q = nearest(s.points, tt, s.bucketMs);
         const ov = overlay ? nearest(overlay.points, tt, overlay.bucketMs) : null;
         return [title ? `${title} – ${tipTime(tt)}` : tipTime(tt),
@@ -730,7 +891,7 @@ export function createProbesUI(ctx) {
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
     return wrap;
   }
-  const lineChart = (s, x, overlay = null) => seriesChart(s, { lines: [{ key: 'avg', cls: '', label: t('Durchschnitt') }], band: true, warn: x.thresholds?.warn, overlay });
+  const lineChart = (s, x, overlay = null) => seriesChart(s, { lines: [{ key: 'avg', cls: '', label: t('Durchschnitt') }], band: true, warn: x.effective?.warn ?? x.thresholds?.warn, crit: x.effective?.crit, below: x.effective?.dir === 'below', overlay, forecast: true });
 
   function barChart(s, key, title, fmtV) {
     if (!s.points.some(q => q[key] !== null)) return null;
@@ -829,6 +990,23 @@ export function createProbesUI(ctx) {
     const crit = input(thr.crit ?? '', { type: 'number', min: 0, class: 'dns-num', placeholder: 'ms' });
     const lossW = input(thr.loss_warn ?? '', { type: 'number', min: 0, max: 100, class: 'dns-num', placeholder: '1' });
     const lossC = input(thr.loss_crit ?? '', { type: 'number', min: 0, max: 100, class: 'dns-num', placeholder: '20' });
+    // Grenzwert-Profil, Richtung, Alarm- und Entwarn-Dauer (Minuten), Aufbewahrung
+    const thProf = selectEl([['', t('ohne Profil – nur die Werte hier')], ...(data.thresholdProfiles || []).map(q => [String(q.id), q.name])], String(thr.profile_id ?? ''));
+    const dir = selectEl([['', t('wie im Profil bzw. üblich')], ['above', t('Alarm, wenn Wert darüber')], ['below', t('Alarm, wenn Wert darunter (z. B. Speedtest)')]], thr.dir || '');
+    const breach = input(thr.breach_s !== undefined ? String(thr.breach_s / 60) : '', { type: 'number', min: 0, step: 0.5, class: 'dns-num' });
+    const clear = input(thr.clear_s !== undefined ? String(thr.clear_s / 60) : '', { type: 'number', min: 0, step: 0.5, class: 'dns-num' });
+    const hourlyOnly = h('input', { type: 'checkbox', checked: src?.store === 'hourly' });
+    const profHint = h('div', { class: 'muted small' });
+    const paintProf = () => {
+      const pr = (data.thresholdProfiles || []).find(q => String(q.id) === thProf.value);
+      const ph = (el, v, d) => { el.placeholder = v !== undefined && v !== null ? String(v) : d; };
+      const k = kind.value;
+      ph(warn, pr?.warn, k === 'snmp' ? '80' : k === 'speed' ? '50' : 'ms'); ph(crit, pr?.crit, k === 'snmp' ? '95' : k === 'speed' ? '20' : 'ms');
+      ph(lossW, pr?.loss_warn, '1'); ph(lossC, pr?.loss_crit, '20');
+      ph(breach, pr?.breach_s !== undefined ? pr.breach_s / 60 : undefined, '0'); ph(clear, pr?.clear_s !== undefined ? pr.clear_s / 60 : undefined, '0');
+      put(profHint, pr ? [pr.description || '', t('Leere Felder nehmen die Werte des Profils, ausgefüllte überschreiben sie.')].filter(Boolean).join(' ') : '');
+    };
+    thProf.addEventListener('change', paintProf);
     // Felder je Testart
     const f = {
       target: input(pv.target || '', { class: 'mono', placeholder: '8.8.8.8' }),
@@ -997,11 +1175,18 @@ export function createProbesUI(ctx) {
           h('div', { class: 'section-title' }, t('Antwort ansehen')), apiPanel,
           h('div', { class: 'section-title' }, t('Werte')), apiVals.el,
           helpBox(h('p', {}, t('Pfade: Punkt für Unterobjekte (data.cpu), [0] für einen Eintrag, [*] für alle, [?status=online] bzw. [?status!=online] zum Filtern. XML wie JSON: Attribute mit @, Text mit #text. „Zusammenfassen“ macht aus mehreren Treffern einen Wert.')))] : null,
-        k === 'api' ? null : h('div', { class: 'section-title' }, t('Grenzwerte')),
+        h('div', { class: 'section-title' }, t('Grenzwerte und Alarm')),
+        h('div', { class: 'ipam-two' }, field(t('Grenzwert-Profil'), thProf, t('unter „Grenzwert-Profile“ anlegen und für viele Tests verwenden')), k === 'api' ? h('div', {}) : field(t('Richtung'), dir)),
+        profHint,
         k === 'api' ? null : k === 'speed' ? h('div', { class: 'ipam-two' }, field(t('Warnung unter (Mbit/s Download)'), warn), field(t('Fehler unter (Mbit/s Download)'), crit))
           : k === 'snmp' ? h('div', { class: 'ipam-two' }, field(t('Warnung ab Auslastung (%)'), warn), field(t('Fehler ab Auslastung (%)'), crit))
             : h('div', { class: 'ipam-two' }, field(t('Warnung ab (ms)'), warn), field(t('Fehler ab (ms)'), crit)),
-        k === 'ping' || k === 'p2p' ? h('div', { class: 'ipam-two' }, field(t('Verlust: Warnung ab (%)'), lossW), field(t('Verlust: Fehler ab (%)'), lossC)) : null);
+        k === 'ping' || k === 'p2p' ? h('div', { class: 'ipam-two' }, field(t('Verlust: Warnung ab (%)'), lossW), field(t('Verlust: Fehler ab (%)'), lossC)) : null,
+        k === 'api' ? h('div', { class: 'muted small' }, t('Warnung und Fehler legst du bei API-Tests je Wert fest (oben); hier gelten Alarm- und Entwarn-Dauer.')) : null,
+        h('div', { class: 'ipam-two' }, field(t('Alarm nach (Minuten)'), breach, t('so lange muss der Grenzwert durchgehend verletzt sein, bevor ein Alarm entsteht – 0 = sofort')),
+          field(t('Entwarnung nach (Minuten)'), clear, t('so lange muss alles wieder in Ordnung sein, bevor der Alarm endet – 0 = sofort'))),
+        chk(hourlyOnly, t('Nur Stundenwerte aufbewahren'), t('spart Platz: Einzelwerte nur 2 Stunden, danach Stundenwerte (Min, Ø, Max) für Kennzahlen und Prognose – bis 400 Tage')));
+      paintProf();
     };
     kind.addEventListener('change', paintKind);
     f.sver.addEventListener('change', paintKind);
@@ -1043,7 +1228,9 @@ export function createProbesUI(ctx) {
       return {
         kind: k, name: name.value, tenant_id: tenant.value || null, copy_from: isNew && src?.copy_from && src.kind === k ? src.copy_from : undefined, interval: Number(interval.value), params, enabled: enabled.checked, description: desc.value,
         target: { all: all.checked, probes: [...pProbes.set], locations: [...pLocs.set], groups: [...pGroups.set] },
-        thresholds: { warn: warn.value, crit: crit.value, loss_warn: lossW.value, loss_crit: lossC.value }
+        thresholds: { warn: warn.value, crit: crit.value, loss_warn: lossW.value, loss_crit: lossC.value, profile_id: thProf.value || null, dir: dir.value || undefined,
+          breach_s: breach.value === '' ? undefined : Math.round(Number(breach.value) * 60), clear_s: clear.value === '' ? undefined : Math.round(Number(clear.value) * 60) },
+        store: hourlyOnly.checked ? 'hourly' : 'all'
       };
     };
     const extra = isNew ? [] : [h('button', { class: 'btn', onclick: () => { m.close(); testDialog(null, null, { ...x, id: undefined, name: t('{0} (Kopie)', x.name), copy_from: x.id }); } }, t('Kopieren …')), h('button', { class: 'btn danger', onclick: async () => {
@@ -1052,6 +1239,91 @@ export function createProbesUI(ctx) {
       run(() => api('DELETE', `${API}/probe-tests/${x.id}`), t('Gelöscht'), refresh);
     } }, t('Löschen …'))];
     const m = modal(isNew ? (src?.copy_from ? t('Test kopieren') : tpl ? t('Test aus Vorlage') : t('Test anlegen')) : t('Test bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-tests` : `${API}/probe-tests/${x.id}`, collect()), t('Gespeichert – die Probes übernehmen ihn mit der nächsten Meldung'), async () => { mm.close(); await refresh(); }), { wide: true, extra });
+  }
+
+  // ---------- Alarme: aktive und vergangene ----------
+  let alertDays = 7;
+  let alertOnlyActive = false;
+  function alertsView() {
+    const wrap = h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-bell-alert-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Alarme')), h('span', { class: 'dt-name' }, t('bestätigte Grenzwert-Verletzungen'))),
+        h('div', { class: 'net-chips' },
+          h('button', { class: `chip${alertOnlyActive ? ' on' : ''}`, onclick: () => { alertOnlyActive = !alertOnlyActive; paint(); } }, t('nur aktive')),
+          h('div', { class: 'seg' }, [[1, '24 h'], [7, t('7 Tage')], [30, t('30 Tage')], [90, t('90 Tage')]].map(([v, l]) => h('button', { class: alertDays === v ? 'on' : '', onclick: () => { alertDays = v; paint(); } }, l))))),
+      helpBox(h('p', {}, t('Ein Alarm entsteht, wenn ein Grenzwert länger als die Alarm-Dauer des Tests verletzt ist, und endet, wenn alles länger als die Entwarn-Dauer wieder in Ordnung ist. Beides legst du im Test oder im Grenzwert-Profil fest.'))),
+      h('div', { class: 'muted small' }, t('Lade …')));
+    loadInto(wrap, `${API}/probe-alerts?days=${alertDays}`, list => {
+      const rows = list.filter(a => (!alertOnlyActive || !a.ended_at) && visibleTenant(data.probes.find(p => p.id === a.probe_id)?.tenant_id ?? null));
+      const active = rows.filter(a => !a.ended_at);
+      const fmtAt = v => new Date(v).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const open = a => { section = `p:${a.probe_id}`; openTests.clear(); openTests.add(a.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
+      put(wrap, wrap.firstChild, wrap.children[1],
+        h('div', { class: 'dhcp-kpis' },
+          kpi(t('Aktiv'), String(active.length), active.length ? t('{0} Fehler · {1} Warnung', active.filter(a => a.level === 'bad').length, active.filter(a => a.level === 'warn').length) : t('kein aktiver Alarm'), null, active.some(a => a.level === 'bad') ? ' warn' : active.length ? ' pend' : ''),
+          kpi(t('Im Zeitraum'), String(rows.length), t('Alarme gesamt')),
+          kpi(t('Dauer gesamt'), durText(rows.reduce((n, a) => n + a.duration_s, 0)), t('Summe aller Alarme')),
+          kpi(t('Häufigster Test'), (() => { const m = new Map(); for (const a of rows) m.set(`${a.test} · ${a.probe}`, (m.get(`${a.test} · ${a.probe}`) || 0) + 1); const top = [...m].sort((a, b) => b[1] - a[1])[0]; return top ? top[0] : '–'; })(), t('mit den meisten Alarmen'))),
+        rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
+          h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Test')), h('th', {}, t('Probe')), h('th', {}, t('Beginn')), h('th', {}, t('Ende')), h('th', { class: 'num' }, t('Dauer')), h('th', { class: 'num' }, t('Spitze')), h('th', {}, t('Meldung')))),
+          h('tbody', {}, rows.map(a => h('tr', { class: 'row', title: t('Verlauf öffnen'), onclick: () => open(a) },
+            h('td', { class: 'pick' }, lvDot(a.level)),
+            h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[a.kind], '', 'sm'), h('span', {}, a.test))),
+            h('td', {}, a.probe),
+            h('td', { class: 'nowrap small' }, fmtAt(a.started_at)),
+            h('td', { class: 'nowrap small' }, a.ended_at ? fmtAt(a.ended_at) : h('span', { class: 'chip tiny warn' }, t('läuft'))),
+            h('td', { class: 'num nowrap' }, durText(a.duration_s)),
+            h('td', { class: 'num mono small' }, a.peak === null ? '–' : fmt(a.peak, 2)),
+            h('td', { class: 'small muted' }, a.message || '')))))) : h('div', { class: 'ipam-empty muted' }, t('Keine Alarme im Zeitraum.')));
+    }, err => put(wrap, wrap.firstChild, h('div', { class: 'kv-error' }, err.message)));
+    return wrap;
+  }
+
+  // ---------- Grenzwert-Profile ----------
+  function thresholdsView() {
+    const list = (data.thresholdProfiles || []).filter(q => !q.tenant_id || visibleTenant(q.tenant_id));
+    const v = x => (x === undefined || x === null ? '–' : fmt(x, 2));
+    return h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-tune-variant', '', 'sm'), h('span', { class: 'dt-net' }, t('Grenzwert-Profile')), h('span', { class: 'dt-name' }, t('Grenzwerte und Alarm-Dauer für viele Tests'))),
+        h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => thresholdDialog() }, t('Profil anlegen …')))),
+      helpBox(h('p', {}, t('Ein Profil legt Warnung und Fehler, die Richtung, den Verlust (Ping), die Alarm-Dauer und die Entwarn-Dauer fest. Im Test wählst du es aus; was im Test selbst eingetragen ist, gilt vorrangig. Änderungen am Profil wirken sofort auf alle Tests damit.'))),
+      list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, t('Profil')), h('th', { class: 'num' }, t('Warnung')), h('th', { class: 'num' }, t('Fehler')), h('th', {}, t('Richtung')), h('th', { class: 'num' }, t('Verlust')), h('th', { class: 'num' }, t('Alarm nach')), h('th', { class: 'num' }, t('Entwarnung nach')), h('th', { class: 'num' }, t('Tests')), h('th', {}))),
+        h('tbody', {}, list.map(q => h('tr', { class: 'row', title: t('Bearbeiten'), onclick: () => thresholdDialog(q) },
+          h('td', {}, h('div', {}, q.name, tenantChip(q.tenant_id)), q.description ? h('div', { class: 'muted small' }, q.description) : null),
+          h('td', { class: 'num mono' }, v(q.warn)), h('td', { class: 'num mono' }, v(q.crit)),
+          h('td', { class: 'small' }, q.dir === 'below' ? t('darunter') : q.dir === 'above' ? t('darüber') : t('üblich')),
+          h('td', { class: 'num mono small' }, q.loss_warn !== undefined || q.loss_crit !== undefined ? `${v(q.loss_warn)} / ${v(q.loss_crit)} %` : '–'),
+          h('td', { class: 'num nowrap' }, q.breach_s ? durText(q.breach_s) : t('sofort')),
+          h('td', { class: 'num nowrap' }, q.clear_s ? durText(q.clear_s) : t('sofort')),
+          h('td', { class: 'num' }, String(q.used || 0)),
+          h('td', { class: 'nowrap' }, h('button', { class: 'link-btn', onclick: e => { e.stopPropagation(); thresholdDialog({ ...q, id: null, name: t('{0} (Kopie)', q.name) }); } }, t('Kopieren')))))))) : h('div', { class: 'ipam-empty muted' }, t('Noch kein Profil.')));
+  }
+  function thresholdDialog(q = null) {
+    const isNew = !q?.id;
+    const num = (val, ph) => input(val ?? '', { type: 'number', min: 0, step: 'any', class: 'dns-num', placeholder: ph });
+    const name = input(q?.name || '', { placeholder: t('z. B. Filiale WAN') });
+    const tenant = selectEl(tenantOptions(), String(q?.tenant_id ?? (ctx.viewTenant?.() || '')));
+    const desc = input(q?.description || '', { placeholder: t('optional') });
+    const warn = num(q?.warn, ''); const crit = num(q?.crit, '');
+    const dir = selectEl([['', t('üblich (Speedtest: darunter, sonst darüber)')], ['above', t('Alarm, wenn Wert darüber')], ['below', t('Alarm, wenn Wert darunter')]], q?.dir || '');
+    const lw = num(q?.loss_warn, '1'); const lc = num(q?.loss_crit, '20');
+    const br = num(q?.breach_s !== undefined ? q.breach_s / 60 : '', '0'); const cl = num(q?.clear_s !== undefined ? q.clear_s / 60 : '', '0');
+    const body = h('div', { class: 'dns-form' },
+      h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)),
+      field(t('Beschreibung'), desc),
+      h('div', { class: 'ipam-three dns-three' }, field(t('Warnung ab'), warn, t('in der Einheit des Tests: ms, %, Mbit/s')), field(t('Fehler ab'), crit), field(t('Richtung'), dir)),
+      h('div', { class: 'ipam-two' }, field(t('Verlust: Warnung ab (%)'), lw, t('nur Ping und Probe zu Probe')), field(t('Verlust: Fehler ab (%)'), lc)),
+      h('div', { class: 'ipam-two' }, field(t('Alarm nach (Minuten)'), br, t('so lange muss der Grenzwert durchgehend verletzt sein – 0 = sofort')), field(t('Entwarnung nach (Minuten)'), cl, t('so lange muss alles wieder in Ordnung sein – 0 = sofort'))));
+    const mins = el => (el.value === '' ? undefined : Math.round(Number(el.value) * 60));
+    const collect = () => ({ name: name.value, tenant_id: tenant.value || null, description: desc.value, warn: warn.value, crit: crit.value, dir: dir.value || undefined, loss_warn: lw.value, loss_crit: lc.value, breach_s: mins(br), clear_s: mins(cl) });
+    const extra = isNew ? [] : [h('button', { class: 'btn danger', onclick: async () => {
+      if (!(await confirmDialog({ title: t('Profil löschen'), message: t('„{0}“ löschen?', q.name) }))) return;
+      m.close();
+      run(() => api('DELETE', `${API}/probe-thresholds/${q.id}`), t('Gelöscht'), refresh);
+    } }, t('Löschen …'))];
+    const m = modal(isNew ? t('Grenzwert-Profil anlegen') : t('Grenzwert-Profil bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-thresholds` : `${API}/probe-thresholds/${q.id}`, collect()), t('Gespeichert'), async () => { mm.close(); await refresh(); }), { wide: true, extra });
   }
 
   // ---------- Geräteprofile: fertige Werte für eine Geräteart (mitgeliefert oder eigene) ----------
@@ -1310,6 +1582,7 @@ export function createProbesUI(ctx) {
         h('button', { class: `chip tiny probe-short${shortLoc ? ' on' : ''}`, title: shortLoc ? t('Standorte mit vollem Namen zeigen') : t('Standorte nur mit Kurzname zeigen'), onclick: () => { shortLoc = !shortLoc; try { localStorage.setItem(SHORT_KEY, shortLoc ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Kurzname'))),
       h('div', { class: 'ipam-tree' },
         item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline'),
+        item('alerts', t('Alarme'), null, 'mdi-bell-alert-outline'),
         group(t('Probes')),
         ...ps.map(p => h('div', { class: `ipam-row k-net${section === `p:${p.id}` ? ' sel' : ''}`, style: { '--d': 1 }, onclick: () => setSection(`p:${p.id}`), title: [locName(p.location_id), p.last_seen ? t('zuletzt {0}', ago(p.last_seen)) : ''].filter(Boolean).join(' · ') },
           h('span', { class: 'caret none' }), dot(p), h('span', { class: 'ipam-label' }, p.name), h('span', { class: 'dhcp-side-name probe-side-loc', title: locName(p.location_id) }, sideLoc(p.location_id)),
@@ -1320,6 +1593,7 @@ export function createProbesUI(ctx) {
         item('tests', t('Tests'), tests().length, 'mdi-clipboard-pulse-outline'),
         item('groups', t('Standortgruppen'), groups().length, 'mdi-folder-multiple-outline'),
         item('profiles', t('Geräteprofile'), kit.profilesNow().length || null, 'mdi-file-cog-outline'),
+        item('thresholds', t('Grenzwert-Profile'), (data.thresholdProfiles || []).length || null, 'mdi-tune-variant'),
         group(t('Verwaltung')),
         data.canAdmin ? item('setup', t('Einrichtung'), null, 'mdi-cog-outline') : null,
         item('guide', t('Anleitung'), null, 'mdi-book-open-variant')),
@@ -1329,6 +1603,8 @@ export function createProbesUI(ctx) {
     else if (section === 'tests') main = testsView();
     else if (section === 'groups') main = groupsView();
     else if (section === 'profiles') main = profilesView();
+    else if (section === 'thresholds') main = thresholdsView();
+    else if (section === 'alerts') main = alertsView();
     else if (section === 'setup') main = setupView();
     else if (section === 'guide') main = guideView();
     else main = dashboardView();

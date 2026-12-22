@@ -101,6 +101,14 @@ Measures download, upload and idle latency against speed.cloudflare.com (or your
 
 Probes pick up new or changed tests with their next report (default: every minute).
 
+## Thresholds, alerts, KPIs, forecast
+
+- **Threshold profiles** (*Probes › Threshold profiles*): warning, error, direction, loss, alert delay and all-clear delay for many tests at once. Fields left empty in the test come from the profile.
+- **Alert delay:** the threshold must be violated this long without interruption before an alert is raised – short spikes trigger nothing. **All-clear delay:** everything must be OK again this long before the alert ends – so alerts do not flap.
+- **Alerts** (*Probes › Alerts*): active and past alerts with duration and peak. Notification by mail or push does not exist yet.
+- **Forecast:** switch on “Forecast” in the history – trend line with spread band into the future, plus “warning in about …”.
+- **KPIs:** switch the history to “KPIs” – hourly, daily or weekly maximum (or average, min) with violations and a forecast of the next periods. Hourly values are kept 400 days; with “Keep hourly values only” Leitstand keeps no single values beyond 2 hours for that test.
+
 ## Make it reachable from outside (remote sites)
 
 For probes **in your own network** nothing is needed. For probes at other sites Leitstand has to be reachable from the internet – but **only** for the probes:
