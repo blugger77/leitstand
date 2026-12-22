@@ -1728,7 +1728,16 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-box .dhcp-conf-head .muted { margin-left: auto; }
 .probe-tests td { vertical-align: middle; }
 .probe-tests tr.picked > td { background: rgba(255, 255, 255, 0.035); }
-.probe-detail-row > td { padding: 4px 8px 14px !important; background: rgba(0, 0, 0, 0.12); }
+.probe-detail-row > td { padding: 4px 8px 14px !important; background: color-mix(in srgb, var(--accent) 5%, rgba(0, 0, 0, 0.18)); }
+/* geöffneter Test als Block: Akzentleiste links über Kopfzeile und Verlauf, getönt, klarer Abstand zum nächsten Test */
+.probe-osi-blocks tr.row.picked > td, .ipam-table tr.row.picked > td { background: color-mix(in srgb, var(--accent) 12%, transparent); border-top: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.ipam-table tr.row.picked > td:first-child, .ipam-table tr.probe-detail-row > td { box-shadow: inset 4px 0 0 var(--accent); }
+.ipam-table tr.probe-detail-row > td { border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.ipam-table tr.probe-detail-row + tr.row > td { border-top: 14px solid transparent; }
+.probe-caret { display: inline-block; width: 1em; color: var(--muted, #8a8f98); font-size: .85em; }
+.probe-caret.open { color: var(--accent); }
+.probe-detail-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
+.probe-empty { padding: 40px 0; text-align: center; }
 .probe-series { display: grid; gap: 10px; }
 .probe-series-head { display: flex; align-items: center; gap: 10px; }
 .probe-series-kpis { margin: 0; }
@@ -2131,3 +2140,4 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dhcp-days-svg path.probe-line.ext-max { stroke-width: 1; opacity: .75; stroke-dasharray: 4 2; }
 .dhcp-days-svg path.probe-line.ext-min { stroke-width: 1; opacity: .55; }
 .probe-sw.ext-max { opacity: .75; } .probe-sw.ext-min { opacity: .55; }
+.probe-zero { padding: 8px 12px; }

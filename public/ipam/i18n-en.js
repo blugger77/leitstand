@@ -4606,5 +4606,9 @@ export default {
   'Alle wieder einblenden': 'Show all again',
   'Zeitraum oder Messungen angeben': 'Specify a range or measurements',
   'schnellstes Paket': 'fastest packet',
-  'langsamstes Paket': 'slowest packet'
+  'langsamstes Paket': 'slowest packet',
+  '▴ {0} schließen': '▴ close {0}',
+  'Keine Werte im Zeitraum.': 'No values in the range.',
+  'Keine Messungen im Zeitraum ({0}).': 'No measurements in the range ({0}).',
+  '– im ganzen Zeitraum 0': '– 0 in the whole range'
 };

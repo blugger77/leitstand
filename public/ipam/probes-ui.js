@@ -568,14 +568,17 @@ export function createProbesUI(ctx) {
             const open = openTests.has(x.id);
             const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openTests.delete(x.id); else openTests.add(x.id); renderTable(); } },
               h('td', { class: 'pick' }, lvDot(x.level)),
-              h('td', {}, h('div', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name)), h('div', { class: 'muted small' }, `${KIND()[x.kind]} · ${t('alle {0}', everyText(x.interval))}`)),
+              h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name)), h('div', { class: 'muted small' }, `${KIND()[x.kind]} · ${t('alle {0}', everyText(x.interval))}`)),
               h('td', { class: 'mono small' }, targetText(x, pr)),
               h('td', { class: 'num mono' }, valueText(x.kind, x.last ? { ...x.last, levels: x.value_levels } : null)),
               h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}`, title: x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '' }, extraText(x.kind, x.last), x.kind === 'dns' && x.last?.data?.error && dnsHint(x.last.data) ? h('span', { class: 'muted' }, ' ⓘ') : null),
               h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
               h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
             if (!open) return [tr];
-            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 }, alertLine(x), boxMode[x.id] === 'kpi' ? kpiBox(pr, x) : seriesBox(pr, x, d.tests)))];
+            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 },
+              alertLine(x), boxMode[x.id] === 'kpi' ? kpiBox(pr, x) : seriesBox(pr, x, d.tests),
+              // unten: Schließen, damit man nach dem Lesen nicht zurück nach oben muss
+              h('div', { class: 'probe-detail-foot' }, h('button', { class: 'link-btn small', title: t('Verlauf schließen'), onclick: e => { e.stopPropagation(); openTests.delete(x.id); renderTable(); } }, t('▴ {0} schließen', x.name)))))];
           });
         const groupHead = (g, items) => {
           const bad = items.filter(x => x.level === 'bad').length;
@@ -1261,6 +1264,10 @@ export function createProbesUI(ctx) {
     const fcNote = reg ? h('div', { class: 'muted small probe-fc-note' }, [t('Trend {0} je Tag', `${reg.slope >= 0 ? '+' : ''}${fmt(reg.slope * 24)}`), eta.warn !== null && warn !== undefined ? t('Warnung {0}', etaText(eta.warn)) : '', eta.crit !== null && crit !== undefined ? t('Fehler {0}', etaText(eta.crit)) : '',
       eta.warn === null && eta.crit === null && (warn !== undefined || crit !== undefined) ? t('Grenzwerte nicht in Sicht') : '', s.points.length < 12 ? t('wenig Werte – Prognose unsicher') : ''].filter(Boolean).join(' · ')) : null;
     if (fcNote) wrap.append(fcNote);
+    if (!s.points.some(q => lines.some(l => q[l.key] !== null && q[l.key] !== undefined)) && !s.points.some(q => q.ok !== null && q.ok !== undefined && q.ok < 1)) {
+      put(box, h('div', { class: 'muted probe-empty' }, s.points.length ? t('Keine Werte im Zeitraum.') : t('Keine Messungen im Zeitraum ({0}).', rangeLabel())));
+      return wrap;
+    }
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
       const iw = W - pad.l - pad.r;
@@ -1930,7 +1937,9 @@ export function createProbesUI(ctx) {
   };
 
   function barChart(s, key, title, fmtV) {
-    if (!s.points.some(q => q[key] !== null)) return null;
+    if (!s.points.some(q => q[key] !== null && q[key] !== undefined)) return null;
+    // alles 0 (z. B. kein Paketverlust): nur eine Zeile statt einer leeren Achse
+    if (!s.points.some(q => q[key])) return h('div', { class: 'dhcp-chart-wrap dhcp-days probe-zero' }, h('span', { class: 'section-title dash-chart-title' }, title), h('span', { class: 'muted small' }, ` ${t('– im ganzen Zeitraum 0')}`));
     const box = h('div', { class: 'dhcp-days-box probe-chart small' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'section-title dash-chart-title' }, title), box, tip);
