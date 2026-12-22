@@ -7,6 +7,8 @@
 // Mandanten: Probe, Tests und Standortgruppen gehören einem Mandanten (oder global). Rechte (für ein späteres IAM
 // an einer Stelle): view = lesen, tests = Tests pflegen (schreiben), admin = Probes einrichten/löschen (Verwaltung).
 import crypto from 'node:crypto';
+import dnsP from 'node:dns/promises';
+import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
@@ -201,7 +203,7 @@ const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(
 
 export function createProbes({ db, logger = console, accounting = null, acl, AccessError, fail, isUserError, secrets = null }) {
   db.exec(PROBE_SCHEMA);
-  for (const [col, def] of Object.entries({ position_req: 'INTEGER NOT NULL DEFAULT 0', update_at: 'TEXT' })) {
+  for (const [col, def] of Object.entries({ position_req: 'INTEGER NOT NULL DEFAULT 0', update_at: 'TEXT', reset_at: 'TEXT' })) {
     if (!db.prepare('PRAGMA table_info(probes)').all().some(c => c.name === col)) db.exec(`ALTER TABLE probes ADD COLUMN ${col} ${def}`);
   }
   // store: 'all' = Einzelwerte aufbewahren, 'hourly' = nur Stundenwerte (Einzelwerte nur 2 Stunden)
@@ -349,6 +351,93 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     db.prepare('DELETE FROM probes WHERE id = ?').run(p.id);
     note('Probe gelöscht', p.name, p.tenant_id);
     return { ok: true };
+  }
+  // ---------- ASN und Anbieter je IP (für Traceroute-Hops) ----------
+  // Über den DNS-Dienst von Team Cymru: <IP rückwärts>.origin.asn.cymru.com → „ASN | Netz | Land | RIR | Datum“,
+  // AS<n>.asn.cymru.com → Name. Ergebnis eine Woche aufheben; private Netze ohne Abfrage.
+  db.exec('CREATE TABLE IF NOT EXISTS probe_asn (ip TEXT PRIMARY KEY, asn INTEGER, prefix TEXT, cc TEXT, name TEXT, kind TEXT, at TEXT NOT NULL)');
+  const asnNames = new Map();
+  function privKind(ip) {
+    if (net.isIPv4(ip)) {
+      const [a, b] = ip.split('.').map(Number);
+      if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return 'private';
+      if (a === 100 && b >= 64 && b <= 127) return 'cgnat';
+      if (a === 127 || (a === 169 && b === 254)) return 'local';
+      if ((a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19 || b === 51)) || (a === 203 && b === 0) || a >= 224) return 'reserved';
+      return null;
+    }
+    const x = ip.toLowerCase();
+    if (x === '::1' || x.startsWith('fe80')) return 'local';
+    if (x.startsWith('fc') || x.startsWith('fd')) return 'private';
+    if (x.startsWith('2001:db8')) return 'reserved';
+    return null;
+  }
+  function revName(ip) {
+    if (net.isIPv4(ip)) return `${ip.split('.').reverse().join('.')}.origin.asn.cymru.com`;
+    // IPv6: alle 32 Halbbytes rückwärts
+    const parts = ip.split('::');
+    const head = parts[0] ? parts[0].split(':') : [];
+    const tail = parts[1] ? parts[1].split(':') : [];
+    const full = [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail].map(g => g.padStart(4, '0')).join('');
+    return `${full.split('').reverse().join('.')}.origin6.asn.cymru.com`;
+  }
+  const withTimeout = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  async function asnOf(acc, ipsRaw) {
+    // nur öffentliche Angaben zu IPs, die angemeldete Benutzer ohnehin im Traceroute sehen
+    if (!acc) fail(T('Anmeldung erforderlich'));
+    const ips = [...new Set(String(ipsRaw || '').split(',').map(x => x.trim()).filter(x => net.isIP(x)))].slice(0, 64);
+    const out = {};
+    const week = new Date(Date.now() - 7 * 86400000).toISOString();
+    const todo = [];
+    for (const ip of ips) {
+      const pk = privKind(ip);
+      if (pk) { out[ip] = { kind: pk }; continue; }
+      const c = db.prepare('SELECT * FROM probe_asn WHERE ip = ? AND at > ?').get(ip, week);
+      if (c) out[ip] = { asn: c.asn, prefix: c.prefix, cc: c.cc, name: c.name, kind: c.kind || null };
+      else todo.push(ip);
+    }
+    await Promise.all(todo.map(async ip => {
+      let r = { asn: null, prefix: '', cc: '', name: '', kind: 'unknown' };
+      try {
+        const txt = (await withTimeout(dnsP.resolveTxt(revName(ip)), 3000)).map(a => a.join(''))[0] || '';
+        const [asn, prefix, cc] = txt.split('|').map(x => x.trim());
+        const n = Number(String(asn).split(' ')[0]);
+        if (n) {
+          r = { asn: n, prefix: prefix || '', cc: cc || '', name: '', kind: null };
+          if (!asnNames.has(n)) {
+            try {
+              const t2 = (await withTimeout(dnsP.resolveTxt(`AS${n}.asn.cymru.com`), 3000)).map(a => a.join(''))[0] || '';
+              asnNames.set(n, (t2.split('|')[4] || '').trim());
+            } catch { asnNames.set(n, ''); }
+          }
+          r.name = asnNames.get(n) || '';
+        }
+      } catch { r.kind = 'unknown'; }
+      // nur echte Antworten aufheben; „nicht gefunden“ nach einer Stunde noch einmal versuchen
+      db.prepare('INSERT OR REPLACE INTO probe_asn (ip, asn, prefix, cc, name, kind, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(ip, r.asn, r.prefix, r.cc, r.name, r.kind,
+        r.asn ? nowIso() : new Date(Date.now() - 7 * 86400000 + 3600000).toISOString());
+      out[ip] = r;
+    }));
+    return { ips: out };
+  }
+  // Messwerte zurücksetzen: alles Gemessene dieser Probe im Leitstand löschen (Einzel- und Stundenwerte, letzter Stand,
+  // Zustand, Alarme, Baselines, Aufträge). Tests, Grenzwerte und Einrichtung bleiben. Die Probe verwirft beim nächsten
+  // Melden ihren Puffer bis zu diesem Zeitpunkt, ältere Werte, die trotzdem noch kommen, nimmt der Leitstand nicht mehr an.
+  function resetStats(acc, id) {
+    const p = probeRow(id);
+    need(acc, 'admin', p.tenant_id);
+    const at = nowIso();
+    const n = db.prepare('SELECT COUNT(*) AS n FROM probe_results WHERE probe_id = ?').get(p.id).n;
+    db.exec('BEGIN');
+    try {
+      for (const tb of ['probe_results', 'probe_hourly', 'probe_last', 'probe_health', 'probe_value_hourly', 'probe_alert_state', 'probe_alerts', 'probe_baselines', 'probe_jobs']) db.prepare(`DELETE FROM ${tb} WHERE probe_id = ?`).run(p.id);
+      db.prepare('UPDATE probes SET reset_at = ? WHERE id = ?').run(at, p.id);
+      db.exec('COMMIT');
+    } catch (err) { db.exec('ROLLBACK'); throw err; }
+    rollCache.clear(); volCache.clear();
+    dirty = true;
+    note('Probe: Messwerte zurückgesetzt', `${p.name}: ${n} Einzelwerte gelöscht`, p.tenant_id);
+    return { ok: true, deleted: n, reset_at: at };
   }
   // Neu einrichten: neuer Einmalcode; der alte Schlüssel gilt bis zur neuen Einrichtung weiter (oder sofort nicht mehr)
   function reEnroll(acc, id, { revoke = false } = {}) {
@@ -936,6 +1025,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         // unbekannte (gelöschte) Tests und unplausible Zeiten nur bestätigen, nicht speichern
         if (!kind || !Number.isFinite(at) || at > now + 3600000 || at < now - 90 * 86400000) continue;
         const iso = new Date(at).toISOString();
+        // nach „Messwerte zurücksetzen“: ältere Werte aus dem Puffer der Probe nicht mehr annehmen (nur bestätigen)
+        if (p.reset_at && iso < p.reset_at) continue;
         const ok = r.ok ? 1 : 0;
         const data = r.data && typeof r.data === 'object' ? r.data : {};
         const value = applyBw(testsById.get(Number(r.test_id)), data, num(r.value));
@@ -975,6 +1066,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const ver = sha256(JSON.stringify(tl)).slice(0, 16);
     const out = { ack, config_version: ver, settings: { sync_s: st.sync_s, retention_days: st.retention_days, public_url: st.position_url, position_s: 1800, p2p_port: st.p2p_port || 0, p2p_key: st.p2p_port ? p2pKey() : '' } };
     if (b.config_version !== ver) out.tests = tl;
+    // die Probe verwirft ihren Puffer bis zum Zurücksetzen (einmal, sie merkt sich den Zeitpunkt)
+    if (p.reset_at) out.purge_before = p.reset_at;
     {
       const ai = agentInfo();
       const old = ai.version && cmpVersion(b.version || '0', ai.version) < 0;
@@ -2102,7 +2195,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
 
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
-    tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, dashboard, agentRouter, installRouter, allowed, agentInfo,
+    tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };

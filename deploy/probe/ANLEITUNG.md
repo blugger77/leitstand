@@ -345,6 +345,7 @@ Für **Azure** misst man üblicherweise gegen Blob-Storage einer Region (TCP 443
 - **Traceroute ab 24 Stunden:** statt Balken gestapelte Flächen in denselben Farben (dunkel erster Hop bis hell letzter); Verlust ab 5 % liegt als gelbes bis rotes Stück an der betroffenen Messung darüber. Bis 6 Stunden bleiben es Balken je Messung.
 - **Einen Hop verfolgen:** Maus auf einen Grünbereich – dieser Hop wird über den ganzen Zeitraum hervorgehoben, die anderen treten zurück; gleichzeitig ist er in der Hop-Tabelle und bei den Wegwechseln markiert. Umgekehrt hebt die Maus auf einer Tabellenzeile oder einer IP bei den Wegwechseln den Hop im Diagramm hervor.
 - **Wegwechsel:** je Weg die Hops mit ihrer Farbmarke; was sich gegenüber dem Weg davor geändert hat, ist hervorgehoben (Tooltip: „hier weicht der Weg ab“).
+- **ASN und Anbieter:** in der Hop-Tabelle je Hop die ASN und der Anbieter (z. B. `AS8447 · A1 Telekom Austria AG · AT`), bei den Wegwechseln im Tooltip der IP. Der Leitstand schlägt das beim öffentlichen DNS-Dienst von Team Cymru nach (`origin.asn.cymru.com`) und merkt es sich eine Woche. Private Netze, CGNAT (100.64.0.0/10) und reservierte Netze werden ohne Abfrage erkannt. Braucht DNS-Auflösung ins Internet auf dem Leitstand-Host.
 - **Grenzwerte** stehen als gestrichelte Linie im Diagramm, wenn sie in der Nähe der Werte liegen.
 - **Baseline:** heller Band-Bereich (normal bis 95 %) mit gestrichelter Linie für den Normalwert (siehe „Baseline“).
 - **Prognose:** „Prognose“ einschalten – siehe „Kennzahlen und Prognose“.
@@ -542,6 +543,7 @@ Erreichen die Probes den Leitstand nur über ein selbst signiertes Zertifikat, i
 
 ## Probe ersetzen oder entfernen
 
+- **Messwerte zurücksetzen …** (bei der Probe, nach Bestätigung): löscht alle Messwerte dieser Probe – Einzel- und Stundenwerte, letzten Stand, Zustand, Alarme und Baselines. Tests, Grenzwerte und Einrichtung bleiben. Die Probe verwirft beim nächsten Melden auch ihren Puffer bis zu diesem Zeitpunkt (ab Agent 1.5.4) und vergisst die SNMP-Zählerstände; ältere Werte, die trotzdem noch ankommen, nimmt der Leitstand nicht mehr an. So beginnt alles sauber bei 0 – z. B. nach dem Einrichten oder nach einem Umbau am Standort.
 - **Neu aufgesetzt:** bei der Probe „Neu einrichten …“ → neuen Befehl ausführen. Die Messwerte im Leitstand bleiben.
 - **Schlüssel verloren oder Gerät gestohlen:** „Neu einrichten …“ mit „Bisherigen Schlüssel sofort sperren“ – die alte Probe wird sofort abgewiesen. Oder bei der Probe „Gesperrt“ setzen.
 - **Entfernen:** Probe im Leitstand löschen (mit allen Messwerten), dann den Container auf dem Proxmox-Host löschen: `pct stop <CTID> && pct destroy <CTID>`.

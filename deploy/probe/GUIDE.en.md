@@ -345,6 +345,7 @@ For **Azure** one usually measures against blob storage in a region (TCP 443 or 
 - **Traceroute from 24 hours:** instead of bars stacked areas in the same colours (dark first hop to light last); loss from 5 % lies as a yellow to red piece on top at the affected measurement. Up to 6 hours it stays bars per measurement.
 - **Follow a hop:** mouse on a green area – this hop is highlighted across the whole range, the others fade back; at the same time it is marked in the hop table and in the path changes. Conversely the mouse on a table row or an IP in the path changes highlights the hop in the chart.
 - **Path changes:** the hops of each path with their colour mark; what changed compared with the path before is highlighted (tooltip: "here the path differs").
+- **ASN and provider:** in the hop table the ASN and provider per hop (e.g. `AS8447 · A1 Telekom Austria AG · AT`), in the path changes in the IP's tooltip. Leitstand looks this up at Team Cymru's public DNS service (`origin.asn.cymru.com`) and remembers it for a week. Private networks, CGNAT (100.64.0.0/10) and reserved networks are recognised without a lookup. Needs DNS resolution to the internet on the Leitstand host.
 - **Thresholds** appear as a dashed line when they are near the values.
 - **Baseline:** a light band (normal up to 95 %) with a dashed line for the normal value (see "Baseline").
 - **Forecast:** switch on "Forecast" – see "KPIs and forecast".
@@ -542,6 +543,7 @@ If the probes only reach Leitstand through a self-signed certificate, tick "Leit
 
 ## Replacing or removing a probe
 
+- **Reset measurements …** (on the probe, after confirmation): deletes all measurements of this probe – raw and hourly values, last state, health, alerts and baselines. Tests, thresholds and setup remain. On its next report the probe also discards its buffer up to that time (from agent 1.5.4) and forgets the SNMP counter readings; older values that still arrive are no longer accepted by Leitstand. So everything starts cleanly from 0 – e.g. after setting up or after changes at the site.
 - **Reinstalled:** "Set up again …" on the probe → run the new command. The measurements in Leitstand remain.
 - **Key lost or device stolen:** "Set up again …" with "Revoke the current key immediately" – the old probe is rejected at once. Or set the probe to "Disabled".
 - **Remove:** delete the probe in Leitstand (with all measurements), then delete the container on the Proxmox host: `pct stop <CTID> && pct destroy <CTID>`.

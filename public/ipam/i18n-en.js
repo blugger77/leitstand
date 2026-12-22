@@ -4574,5 +4574,16 @@ export default {
   'Abfrage alle': 'Polled every',
   'Die Probe meldet Uhrzeit und NTP ab Agent 1.5.3.': 'The probe reports time and NTP from agent 1.5.3.',
   'Im Container stellt der Host die Uhr (z. B. Proxmox) – NTP also dort einrichten und prüfen, im Container gibt es keinen eigenen Zeitdienst.': 'In a container the host sets the clock (e.g. Proxmox) – so set up and check NTP there; the container has no time service of its own.',
-  'Die Uhr der Probe weicht um {0} von der Uhr des Leitstands ab – Messzeiten und Diagramme sind entsprechend verschoben. Auf beiden Seiten NTP prüfen.': 'The probe clock is {0} off from the Leitstand clock – measurement times and charts are shifted accordingly. Check NTP on both sides.'
+  'Die Uhr der Probe weicht um {0} von der Uhr des Leitstands ab – Messzeiten und Diagramme sind entsprechend verschoben. Auf beiden Seiten NTP prüfen.': 'The probe clock is {0} off from the Leitstand clock – measurement times and charts are shifted accordingly. Check NTP on both sides.',
+  'alle Messwerte dieser Probe löschen – im Leitstand und im Puffer der Probe': 'delete all measurements of this probe – in Leitstand and in the probe\'s buffer',
+  'Messwerte zurücksetzen': 'Reset measurements',
+  'Alle Messwerte von „{0}“ löschen: Einzel- und Stundenwerte, letzter Stand, Zustand, Alarme und Baselines – im Leitstand und im Puffer der Probe. Tests, Grenzwerte und Einrichtung bleiben. Das lässt sich nicht rückgängig machen.': 'Delete all measurements of “{0}”: raw and hourly values, last state, health, alerts and baselines – in Leitstand and in the probe\'s buffer. Tests, thresholds and setup remain. This cannot be undone.',
+  'Messwerte gelöscht – die Probe beginnt bei 0': 'Measurements deleted – the probe starts from 0',
+  'Messwerte zurücksetzen …': 'Reset measurements …',
+  'Anbieter / Netz': 'Provider / network',
+  'privates Netz': 'private network',
+  'CGNAT (Netz des Anbieters)': 'CGNAT (provider network)',
+  'lokal': 'local',
+  'reserviert (Dokumentation/Test)': 'reserved (documentation/test)',
+  'Anmeldung erforderlich': 'Sign-in required'
 };

@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.5.3'
+VERSION = '1.5.4'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -2452,6 +2452,12 @@ class Agent:
                         self.cfg_version = resp.get('config_version', 0)
                         kv_set(con, 'tests', self.tests)
                         kv_set(con, 'config_version', self.cfg_version)
+                    # „Messwerte zurücksetzen“ im Leitstand: Puffer bis dahin verwerfen, Zählerstände vergessen (einmal je Zeitpunkt)
+                    pb = resp.get('purge_before')
+                    if pb and kv_get(con, 'purged_before', '') != pb:
+                        con.execute('DELETE FROM results WHERE at < ?', (str(pb),))
+                        SNMP_STATE.clear()
+                        kv_set(con, 'purged_before', pb)
                     if 'settings' in resp:
                         self.settings = resp['settings'] or {}
                         kv_set(con, 'settings', self.settings)

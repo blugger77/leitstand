@@ -476,7 +476,13 @@ export function createProbesUI(ctx) {
           p.updating ? updateChip(p) : p.update_failed ? h('span', { class: 'chip warn', title: t('Im Container: journalctl -u leitstand-probe -n 50') }, t('Update auf {0} lief nicht an – Probe arbeitet mit {1} weiter', p.update_failed.version, p.agent)) : null,
           !p.updating && data.canAdmin && p.agentOld ? busyBtn(p.update_failed ? t('Noch einmal versuchen') : t('Agent aktualisieren ({0} → {1})', p.agent, p.agentLatest), () => run(() => api('POST', `${API}/probes/${p.id}/update`), t('Update angefordert – die Probe holt es mit der nächsten Meldung'), refresh)) : null,
           data.canAdmin ? h('button', { class: 'btn small-btn', onclick: () => probeDialog(p) }, t('Bearbeiten …')) : null,
-          data.canAdmin ? h('button', { class: 'btn small-btn', onclick: () => reEnrollDialog(p) }, p.enrolled ? t('Neu einrichten …') : t('Einrichtungsbefehl …')) : null)),
+          data.canAdmin ? h('button', { class: 'btn small-btn', onclick: () => reEnrollDialog(p) }, p.enrolled ? t('Neu einrichten …') : t('Einrichtungsbefehl …')) : null,
+          data.canAdmin ? h('button', { class: 'btn small-btn danger', title: t('alle Messwerte dieser Probe löschen – im Leitstand und im Puffer der Probe'), onclick: async () => {
+            const ok = await confirmDialog({ title: t('Messwerte zurücksetzen'), confirmText: t('Zurücksetzen'), cancelText: t('Abbrechen'),
+              message: t('Alle Messwerte von „{0}“ löschen: Einzel- und Stundenwerte, letzter Stand, Zustand, Alarme und Baselines – im Leitstand und im Puffer der Probe. Tests, Grenzwerte und Einrichtung bleiben. Das lässt sich nicht rückgängig machen.', p.name) });
+            if (!ok) return;
+            run(() => api('POST', `${API}/probes/${p.id}/reset-stats`), t('Messwerte gelöscht – die Probe beginnt bei 0'), async () => { openTests.load(); await load(); paint(); });
+          } }, t('Messwerte zurücksetzen …')) : null)),
       h('div', { class: 'muted dns-loading' }, t('Lade …')));
     loadInto(wrap, `${API}/probes/${p.id}`, d => {
       const pr = d.probe;
@@ -738,10 +744,29 @@ export function createProbesUI(ctx) {
         const sh = hopShades(s);
         // Maus auf einer Zeile/IP hebt denselben Hop im Diagramm hervor
         const hopFocus = i => kids.find(k => k?.focusHop)?.focusHop(i);
+        // ASN und Anbieter je Hop (vom Leitstand nachgeschlagen, eine Woche gemerkt) – Zellen füllen sich nach dem Laden
+        const asnCells = new Map();
+        const asnCell = ip => { const c = [h('td', { class: 'mono small muted' }, ip && ip !== '*' ? '…' : ''), h('td', { class: 'small muted' }, '')]; if (ip && ip !== '*') (asnCells.get(ip) || asnCells.set(ip, []).get(ip)).push(c); return c; };
         kids.push(h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-hops' },
-          h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, t('Adresse')), h('th', { class: 'num' }, t('Verlust')), h('th', { class: 'num' }, t('Ø')), h('th', { class: 'num' }, t('Bester')), h('th', { class: 'num' }, t('Schlechtester')))),
+          h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, t('Adresse')), h('th', {}, 'ASN'), h('th', {}, t('Anbieter / Netz')), h('th', { class: 'num' }, t('Verlust')), h('th', { class: 'num' }, t('Ø')), h('th', { class: 'num' }, t('Bester')), h('th', { class: 'num' }, t('Schlechtester')))),
           h('tbody', {}, s.last.data.hops.map((hp, hi) => h('tr', { 'data-hop': (hp.hop || hi + 1) - 1, onmouseenter: () => hopFocus((hp.hop || hi + 1) - 1), onmouseleave: () => hopFocus(null) }, h('td', { class: 'num mono' }, String(hp.hop ?? '')), h('td', { class: 'mono' }, hopSw(sh, (hp.hop || 1) - 1, hp.ip), hp.ip || '*'),
+            ...asnCell(hp.ip),
             h('td', { class: `num mono${hp.loss > 0 ? ' warn-text' : ''}` }, pctText(hp.loss)), h('td', { class: 'num mono' }, msText(hp.avg)), h('td', { class: 'num mono' }, msText(hp.best)), h('td', { class: 'num mono' }, msText(hp.worst))))))));
+        const pathSpans = new Map(); // IP → Spans bei den Wegwechseln (Tooltip mit ASN)
+        const KINDS_TXT = { private: t('privates Netz'), cgnat: t('CGNAT (Netz des Anbieters)'), local: t('lokal'), reserved: t('reserviert (Dokumentation/Test)'), unknown: t('nicht gefunden') };
+        const asnIps = [...new Set([...s.last.data.hops.map(hp => hp.ip), ...(s.paths || []).flatMap(pa => pa.hops)].filter(ip => ip && ip !== '*'))];
+        if (asnIps.length) api('GET', `${API}/probe-asn?ips=${encodeURIComponent(asnIps.slice(0, 64).join(','))}`).then(r => {
+          for (const [ip, cells] of asnCells) {
+            const a = r.ips?.[ip] || {};
+            for (const [ca, cn] of cells) {
+              ca.textContent = a.asn ? `AS${a.asn}` : '–';
+              ca.classList.toggle('muted', !a.asn);
+              cn.textContent = a.asn ? [a.name, a.cc].filter(Boolean).join(' · ') : KINDS_TXT[a.kind] || '–';
+              if (a.prefix) cn.title = a.prefix;
+            }
+          }
+          for (const [ip, spans] of pathSpans) { const a = r.ips?.[ip] || {}; for (const sp of spans) sp.title = [sp.title, a.asn ? `AS${a.asn} ${a.name || ''}`.trim() : KINDS_TXT[a.kind] || ''].filter(Boolean).join(' · '); }
+        }).catch(() => { for (const cells of asnCells.values()) for (const [ca] of cells) ca.textContent = '–'; });
         if ((s.paths || []).length > 1) {
           kids.push(h('div', { class: 'dns-rank' }, h('div', { class: 'dns-rank-head' }, icon('mdi-source-branch', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Wegwechsel')), h('span', { class: 'muted small' }, t('{0} verschiedene Wege im Zeitraum', s.paths.length))),
             // je Hop: gleich wie beim Weg davor leicht grün, ab der ersten Änderung abgesetzt
@@ -750,7 +775,7 @@ export function createProbesUI(ctx) {
               const first = before ? pa.hops.findIndex((ip, j) => ip !== before[j]) : -1;
               return h('div', { class: 'probe-path-row small' }, h('span', { class: 'muted nowrap' }, new Date(pa.at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
                 h('span', { class: 'mono probe-path' }, pa.hops.flatMap((ip, j) => [j ? h('span', { class: 'muted' }, ' › ') : null,
-                  h('span', { 'data-hop': j, onmouseenter: () => hopFocus(j), onmouseleave: () => hopFocus(null), class: !before || ip === before[j] ? '' : 'path-new', title: !before ? '' : ip === before[j] ? t('wie beim Weg davor') : j === first ? t('hier weicht der Weg ab') : t('anders als beim Weg davor') }, hopSw(sh, j, ip), ip)]),
+                  ((el) => { (pathSpans.get(ip) || pathSpans.set(ip, []).get(ip)).push(el); return el; })(h('span', { 'data-hop': j, onmouseenter: () => hopFocus(j), onmouseleave: () => hopFocus(null), class: !before || ip === before[j] ? '' : 'path-new', title: !before ? '' : ip === before[j] ? t('wie beim Weg davor') : j === first ? t('hier weicht der Weg ab') : t('anders als beim Weg davor') }, hopSw(sh, j, ip), ip))]),
                   before && before.length > pa.hops.length ? h('span', { class: 'path-new', title: t('Weg ist kürzer als davor') }, t(' (−{0} Hops)', before.length - pa.hops.length)) : null));
             }).reverse())));
         }
