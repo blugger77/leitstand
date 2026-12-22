@@ -2089,7 +2089,9 @@ export function createDnsUI(ctx) {
       ranksHolder);
     // Ranglisten: ganzer Zeitraum oder nur die angeklickte Säule
     const ranks = (nr, dr, total) => [
-      blPick ? h('div', { class: 'dns-pick-bar' }, h('span', { class: 'chip on' }, t('Nur {0}–{1}', fmtPick(blPick.from), fmtPick(blPick.to, true))), h('button', { class: 'link-btn small', onclick: () => { blPick = null; drawBlocked(body, cfg, st, reload); } }, t('ganzen Zeitraum zeigen'))) : null,
+      blPick ? h('div', { class: 'dns-pick-bar' }, h('span', { class: 'chip on' }, t('Nur {0}–{1}', fmtPick(blPick.from), fmtPick(blPick.to, true))), h('button', { class: 'link-btn small', onclick: () => { blPick = null; drawBlocked(body, cfg, st, reload); } }, t('ganzen Zeitraum zeigen')))
+        : h('div', { class: 'dns-pick-bar' }, h('span', { class: 'chip' }, t('Ganzer Zeitraum wie im Diagramm: {0} – jetzt', fmtPick(Date.now() - st.hours * 3600000))),
+          h('span', { class: 'muted small' }, t('Klick auf eine Säule zeigt nur diesen Abschnitt.'))),
       h('div', { class: 'dns-ranks two' },
         rankBox({ title: t('Geblockte Namen'), sub: t('Sperren · Anteil an allen Sperren'), ico: 'mdi-shield-off-outline', rows: nr, kind: 'blocked', total }),
         rankBox({ title: t('Geräte mit den meisten Sperren'), sub: t('Sperren · von Anfragen · Anteil'), ico: 'mdi-devices', rows: dr, kind: 'devices', total, cls: 'bar-share' }))];
