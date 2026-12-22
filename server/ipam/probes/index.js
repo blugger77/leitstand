@@ -183,7 +183,7 @@ export const PROBE_SCHEMA = `
 `;
 
 export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp', 'ssh'];
-const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60, tcp: 30, ssh: 60 };
+const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 600, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60, tcp: 30, ssh: 60 };
 const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
 const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
@@ -443,7 +443,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       const version = String(p.version) === '3' ? '3' : '2c';
       const out = { host, port: Math.min(65535, Math.max(1, Math.round(Number(p.port) || 161))), version, timeout: Math.min(10, Math.max(1, Number(p.timeout) || 3)),
         interfaces: String(p.interfaces || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 64).join(', '),
-        no_interfaces: !!p.no_interfaces, values: cleanValues(p.values, 'snmp'), profile_id: profileRef(p.profile_id, 'snmp'), if_labels: cleanIfLabels(p.if_labels) };
+        no_interfaces: !!p.no_interfaces, values: cleanValues(p.values, 'snmp'), profile_id: profileRef(p.profile_id, 'snmp'), if_labels: cleanIfLabels(p.if_labels), if_bw: cleanIfBw(p.if_bw) };
       // Zugangsdaten verschlüsselt; leer beim Ändern = bisherigen Wert behalten
       const keep = (k, v) => (v ? enc(v) : cur[`${k}_enc`] || '');
       const clean = v => String(v || '').replace(/[\r\n]/g, '').slice(0, 200);
@@ -618,6 +618,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     for (const k of ['warn', 'crit', 'loss_warn', 'loss_crit']) { const v = num(th[k]); if (v !== null && v >= 0) out[k] = v; }
     for (const k of ['breach_s', 'clear_s']) { const v = num(th[k]); if (v !== null && v >= 0) out[k] = Math.min(7 * 86400, Math.round(v)); }
     if (th.dir === 'above' || th.dir === 'below') out.dir = th.dir;
+    // Grenzwert-Linien im Diagramm: auto (Warnung, wenn in der Nähe der Werte), warn, crit, both, none
+    if (['warn', 'crit', 'both', 'none'].includes(th.lines)) out.lines = th.lines;
     // Baseline: gegen den Normalwert dieser Stunde prüfen (eigene Probe oder Referenz-Probe)
     if (th.bl && typeof th.bl === 'object') {
       const b = th.bl;
@@ -935,8 +937,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         if (!kind || !Number.isFinite(at) || at > now + 3600000 || at < now - 90 * 86400000) continue;
         const iso = new Date(at).toISOString();
         const ok = r.ok ? 1 : 0;
-        const value = num(r.value);
         const data = r.data && typeof r.data === 'object' ? r.data : {};
+        const value = applyBw(testsById.get(Number(r.test_id)), data, num(r.value));
         let ds = JSON.stringify(data);
         if (ds.length > 16000) ds = JSON.stringify({ error: data.error ? String(data.error).slice(0, 300) : '', truncated: true });
         const [a1, a2] = extract(kind, { data });
@@ -1643,6 +1645,46 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     }
     return out.slice(0, 64).join(', ');
   }
+  // Bandbreite je Interface (Vertrag statt Port), Mbit/s ein/aus: „igb0 = 300/50“, „1 = 1000“ (beide gleich)
+  function cleanIfBw(v) {
+    const out = [];
+    for (const part of String(v || '').split(/[,\n]/)) {
+      if (!part.trim()) continue;
+      const m = part.match(/^\s*([^=]{1,40}?)\s*=\s*([\d.]+)\s*(?:\/\s*([\d.]+))?\s*$/);
+      if (!m || !(Number(m[2]) > 0) || (m[3] !== undefined && !(Number(m[3]) > 0))) fail(T('Bandbreite: je Eintrag „Index oder Name = ein/aus“ in Mbit/s, z. B. igb0 = 300/50'));
+      out.push(`${m[1]} = ${Number(m[2])}/${Number(m[3] ?? m[2])}`);
+    }
+    return out.slice(0, 64).join(', ');
+  }
+  function ifBwMap(t) {
+    const m = new Map();
+    for (const part of String(json(t.params, {}).if_bw || '').split(',')) {
+      const x = part.match(/^\s*(.+?)\s*=\s*([\d.]+)\/([\d.]+)\s*$/);
+      if (x) m.set(x[1].toLowerCase(), { in: Number(x[2]), out: Number(x[3]) });
+    }
+    return m;
+  }
+  const ifBw = (m, e) => (e && m.size ? m.get(String(e.idx).toLowerCase()) || m.get(String(e.name || '').toLowerCase()) || null : null);
+  // beim Speichern: Auslastung gegen die eingetragene Bandbreite (je Richtung) statt gegen die Port-Geschwindigkeit
+  function applyBw(t, d, value) {
+    if (t?.kind !== 'snmp' || !d?.interfaces?.length) return value;
+    const m = ifBwMap(t);
+    if (!m.size) return value;
+    let worst = null;
+    for (const e of d.interfaces) {
+      const bw = ifBw(m, e);
+      if (bw) {
+        e.bw_in = bw.in; e.bw_out = bw.out;
+        if (typeof e.in_bps === 'number') {
+          const ui = e.in_bps / (bw.in * 1e6) * 100;
+          const uo = typeof e.out_bps === 'number' ? e.out_bps / (bw.out * 1e6) * 100 : 0;
+          e.util = Math.round(Math.max(ui, uo) * 100) / 100;
+        }
+      }
+      if (typeof e.util === 'number') worst = worst === null ? e.util : Math.max(worst, e.util);
+    }
+    return json(t.params, {}).no_interfaces ? value : worst ?? value;
+  }
   function ifLabelMap(t) {
     const m = new Map();
     for (const part of String(json(t.params, {}).if_labels || '').split(',')) {
@@ -1656,7 +1698,11 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   function labelIfs(t, d) {
     if (t.kind !== 'snmp' || !d?.interfaces?.length) return d;
     const m = ifLabelMap(t);
-    if (m.size) for (const e of d.interfaces) { const l = ifLabel(m, e); if (l) e.label = l; }
+    const bw = ifBwMap(t);
+    for (const e of d.interfaces) {
+      const l = ifLabel(m, e); if (l) e.label = l;
+      const b = ifBw(bw, e); if (b) { e.bw_in = b.in; e.bw_out = b.out; }
+    }
     return d;
   }
   function ifaceSeries(p, t, h, iface) {
@@ -1665,12 +1711,13 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const bucketMs = hh <= 6 ? 60000 : hh <= 24 ? 5 * 60000 : hh <= 48 ? 15 * 60000 : hh <= 24 * 7 ? 3600000 : 3 * 3600000;
     const m = new Map();
     const labels = ifLabelMap(t);
+    const bws = ifBwMap(t);
     let info = null;
     for (const r of db.prepare('SELECT at, ok, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? ORDER BY at').iterate(p.id, t.id, new Date(Date.now() - hh * 3600000).toISOString())) {
       const d = json(r.data, {});
       const e = (d.interfaces || []).find(x => String(x.idx) === String(iface));
       if (!e) continue;
-      info = { idx: e.idx, name: e.name, alias: e.alias, speed: e.speed, label: ifLabel(labels, e) };
+      info = { idx: e.idx, name: e.name, alias: e.alias, speed: e.speed, label: ifLabel(labels, e), bw: ifBw(bws, e) };
       if (e.in_bps === null || e.in_bps === undefined) continue;
       const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
       const b = m.get(k) || m.set(k, { n: 0, in: 0, out: 0, inMax: 0, outMax: 0, util: [] }).get(k);

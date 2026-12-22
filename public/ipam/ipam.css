@@ -2050,3 +2050,18 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-ph-chips .chip { cursor: pointer; }
 /* Meldungen im Verlauf eines Tests: umbrechen, ohne den Kasten breiter zu machen */
 .probe-series > .dhcp-msg, .probe-series > .muted.small { width: 0; min-width: 100%; box-sizing: border-box; white-space: normal; }
+
+/* Ein/Aus-Diagramm: Download/eingehend blau, Upload/ausgehend ocker – gedämpft; Fläche und Balken in der Farbe der Linie */
+.probe-line.io-in { stroke: #8fb3c9; }
+.probe-line.io-out { stroke: #c9b07e; }
+.probe-sw.io-in { background: #8fb3c9; }
+.probe-sw.io-out { background: #c9b07e; }
+.probe-sw.io-l7 { background: var(--lay-l7); }
+.dhcp-days-svg path.probe-io-area { stroke: none; }
+.dhcp-days-svg path.probe-io-area.io-in { fill: #8fb3c9; fill-opacity: .18; }
+.dhcp-days-svg path.probe-io-area.io-out { fill: #c9b07e; fill-opacity: .18; }
+.probe-io-bar { opacity: .8; }
+.dhcp-days-svg rect.probe-io-bar.io-in { fill: #8fb3c9; }
+.dhcp-days-svg rect.probe-io-bar.io-out { fill: #c9b07e; }
+.dhcp-days-svg rect.probe-io-bar.io-l7 { fill: var(--lay-l7); }
+.probe-io-axis { stroke: var(--muted, #8a8f98); stroke-width: 1; opacity: .7; }
