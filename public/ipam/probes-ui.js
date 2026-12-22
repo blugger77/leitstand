@@ -842,7 +842,7 @@ export function createProbesUI(ctx) {
       const iw = W - pad.l - pad.r;
       const ih = H - pad.t - pad.b;
       const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
-      const vals = s.points.flatMap(q => lines.map(l => (band && l.key === 'avg' ? q.max ?? q.avg : q[l.key]))).filter(v => v !== null && v !== undefined);
+      const vals = s.points.flatMap(q => lines.map(l => q[l.key])).filter(v => v !== null && v !== undefined);
       if (reg) vals.push(reg.at((t1 - now) / 3600000) + reg.sd);
       // Grenzwerte nur in die Skala, wenn sie in der Nähe der Werte liegen (sonst wären die Werte nur ein Strich)
       const dataTop = Math.max(fmt === msText ? 0.01 : 1e-6, ...vals);
@@ -893,12 +893,10 @@ export function createProbesUI(ctx) {
       const gap = s.bucketMs * 2.5;
       for (const l of lines) {
         let d = '';
-        let bd = '';
         let seg = [];
         const flush = () => {
           if (!seg.length) return;
           d += seg.map((pt, i) => `${i ? 'L' : 'M'}${pt.x.toFixed(1)},${y(pt.v).toFixed(1)}`).join('');
-          if (band && l.key === 'avg' && seg.length > 1) bd += `${seg.map((pt, i) => `${i ? 'L' : 'M'}${pt.x.toFixed(1)},${y(pt.q.max ?? pt.v).toFixed(1)}`).join('')}${seg.slice().reverse().map(pt => `L${pt.x.toFixed(1)},${y(pt.q.min ?? pt.v).toFixed(1)}`).join('')}Z`;
           if (seg.length === 1) kids.push(S('circle', { cx: seg[0].x, cy: y(seg[0].v), r: 2, class: `probe-pt ${l.cls}` }));
           seg = [];
         };
@@ -912,7 +910,7 @@ export function createProbesUI(ctx) {
           prevT = tt;
         }
         flush();
-        if (bd) kids.push(S('path', { d: bd, class: 'probe-band' }));
+
         if (d) kids.push(S('path', { d, class: `probe-line ${l.cls}` }));
       }
       if (fails) for (const q of s.points) if (q.ok !== null && q.ok !== undefined && q.ok < 1) {
@@ -942,8 +940,8 @@ export function createProbesUI(ctx) {
     const box = h('div', { class: 'dhcp-days-box probe-chart small' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'section-title dash-chart-title' }, title), box, tip);
-    const H = 90;
-    const pad = { l: 64, r: 14, t: 6, b: 6 }; // gleicher linker Rand wie der Verlauf darüber – Zeiten liegen übereinander
+    const H = 110;
+    const pad = { l: 64, r: 14, t: 8, b: 6 }; // gleicher linker Rand wie der Verlauf darüber – Zeiten liegen übereinander
     const t1 = Date.now();
     const t0 = t1 - s.hours * 3600000;
     const draw = () => {
@@ -951,9 +949,18 @@ export function createProbesUI(ctx) {
       const iw = W - pad.l - pad.r;
       const ih = H - pad.t - pad.b;
       const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
-      const top = Math.max(key === 'a1' && title.includes('%') ? 5 : 1, ...s.points.map(q => q[key] ?? 0)) * 1.15;
-      const y = v => pad.t + ih - (Math.min(top, v) / top) * ih;
-      const kids = [S('line', { x1: pad.l, x2: W - pad.r, y1: y(0), y2: y(0), class: 'grid' }), S('text', { x: pad.l - 6, y: y(top / 1.15) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(top / 1.15))];
+      // runde Skala (1/2/2,5/5 × 10^n) mit 3–4 beschrifteten Stufen und feinen waagrechten Linien dazwischen
+      const peak = Math.max(key === 'a1' && title.includes('%') ? 5 : 1e-6, ...s.points.map(q => q[key] ?? 0));
+      const raw = peak / 3;
+      const p10 = 10 ** Math.floor(Math.log10(raw));
+      const step = [1, 2, 2.5, 5, 10].map(f => f * p10).find(v => v >= raw);
+      const top = Math.ceil(peak / step) * step || step;
+      const y = v => Math.round(pad.t + ih - (Math.min(top, v) / top) * ih) + 0.5;
+      const kids = [];
+      for (let v = 0; v <= top + step * 1e-6; v += step) {
+        kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v ? 'grid' : 'grid base' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(v)));
+        if (v + step <= top + step * 1e-6) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v + step / 2), y2: y(v + step / 2), class: 'grid h-fine' }));
+      }
       timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false);
       for (const q of s.points) {
         const v = q[key];

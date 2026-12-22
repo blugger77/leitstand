@@ -959,7 +959,8 @@ tr:hover .res-add { visibility: visible; }
 .dhcp-kpi { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 14px; text-align: left; color: var(--text);
   border-radius: var(--radius-sm, 10px); border: 1px solid var(--line); background: rgba(0, 0, 0, 0.12); cursor: pointer; font: inherit; }
 .dhcp-kpi:disabled { cursor: default; }
-.dhcp-kpi:not(:disabled):hover { border-color: var(--accent); }
+button.dhcp-kpi:not(:disabled):hover { border-color: var(--accent); }
+div.dhcp-kpi { cursor: default; }
 .dhcp-kpi strong { font-size: 20px; font-weight: 600; }
 .dhcp-kpi.warn strong { color: #c48f86; }
 .dhcp-kpi.pend strong { color: #c2ad83; }
@@ -1700,7 +1701,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dhcp-days-svg rect.b.full-ok, .dhcp-chart rect.b.full-ok { --c: var(--a-dhcp); }
 .dhcp-days-svg rect.b.res, .dhcp-chart rect.b.res { --c: var(--a-reserved); }
 .dhcp-days-svg rect.b.picked, .dhcp-chart rect.b.on { --c: var(--accent); fill: var(--c); }
-.dhcp-days-svg rect.b:hover { --c: var(--text); }
+
 .dhcp-days-svg rect.b, .dhcp-chart rect.b, .dns-chart .bar { fill: color-mix(in srgb, var(--c) 85%, transparent); }
 
 /* Probes */
@@ -1731,7 +1732,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-series-head { display: flex; align-items: center; gap: 10px; }
 .probe-series-kpis { margin: 0; }
 .probe-chart { height: 170px; }
-.probe-chart.small { height: 90px; }
+.probe-chart.small { height: 110px; }
 .probe-line { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .probe-band { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: none; }
 .probe-pt { fill: var(--accent); }
@@ -1894,3 +1895,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-chart .dhcp-days-svg .axis-tick.m { opacity: 0.55; }
 .probe-chart .dhcp-days-svg .axis-tick.s { opacity: 0.4; }
 .ipam-mode-root { display: contents; }
+
+.dhcp-days-svg .grid.h-fine { opacity: 0.35; stroke-dasharray: 2 3; }
+.dhcp-days-svg .grid.base { opacity: 1; }
+.dhcp-days-box:not(.probe-chart) .dhcp-days-svg rect.b:hover { --c: var(--text); }
