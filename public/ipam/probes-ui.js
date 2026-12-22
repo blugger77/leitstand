@@ -608,7 +608,7 @@ export function createProbesUI(ctx) {
       const y = v => pad.t + ih - (Math.min(top, Math.max(0, v)) / top) * ih;
       const kids = [];
       for (let i = 0; i <= 4; i++) { const v = (top / 4) * i; kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(v))); }
-      for (const tk of timeTicks(t0, t1, iw, pad.l)) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label));
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       const bw = Math.max(1.5, xs(t0 + len) - xs(t0) - 2);
       for (const b of k.buckets) { if (b.v === null) continue; const x0 = xs(Date.parse(b.t)) + 1; kids.push(S('rect', { x: x0, width: bw, y: y(b.v), height: Math.max(1, y(0) - y(b.v)), class: `b kpi-${b.level}` })); }
       if (fcp.length) {
@@ -724,23 +724,39 @@ export function createProbesUI(ctx) {
   }
 
   // Zeitachse: Beschriftung passend zum Zeitraum
+  // Zeitachse: Abstand der Beschriftung passend zur Breite (mind. ~52 px), dazu feine Hilfslinien dazwischen
+  const MIN = 60000;
+  const STEPS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map(m => m * MIN);
   function timeTicks(t0, t1, iw, padL) {
     const span = t1 - t0;
-    const HOUR = 3600000;
-    const step = span <= 6 * HOUR ? HOUR : span <= 26 * HOUR ? 3 * HOUR : span <= 8 * 24 * HOUR ? 24 * HOUR : 5 * 24 * HOUR;
+    const step = STEPS.find(st => (iw * st) / span >= 52) || STEPS[STEPS.length - 1];
+    const minor = step >= 10080 * MIN ? 1440 * MIN : step >= 1440 * MIN ? (step === 1440 * MIN ? 360 * MIN : 1440 * MIN) : step >= 360 * MIN ? 60 * MIN : step >= 120 * MIN ? 30 * MIN : step >= 60 * MIN ? 15 * MIN : step / 5 >= MIN ? step / 5 : MIN;
+    const tz = new Date().getTimezoneOffset() * MIN;
+    // auf Ortszeit ausrichten (Mitternacht, volle 3/6/12 Stunden), Wochen ab Montag
+    const align = (tt, st) => {
+      if (st === 10080 * MIN) { const d = new Date(tt); d.setHours(0, 0, 0, 0); const back = (d.getDay() + 6) % 7; d.setDate(d.getDate() - back); let x = d.getTime(); while (x < tt) x += st; return x; }
+      return Math.ceil((tt - tz) / st) * st + tz;
+    };
+    const xOf = tt => padL + ((tt - t0) / span) * iw;
     const out = [];
-    const start = new Date(t0);
-    start.setMinutes(0, 0, 0);
-    if (step >= 24 * HOUR) start.setHours(0);
-    for (let tt = start.getTime(); tt <= t1; tt += step) {
-      if (tt < t0) continue;
+    const day = step >= 1440 * MIN;
+    for (let tt = align(t0, step); tt <= t1; tt += step) {
       const d = new Date(tt);
-      const x = padL + ((tt - t0) / span) * iw;
-      const label = step >= 24 * HOUR || d.getHours() === 0 ? d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }) : String(d.getHours()).padStart(2, '0');
-      out.push({ x, label, day: step >= 24 * HOUR || d.getHours() === 0 });
+      const midnight = d.getHours() === 0 && d.getMinutes() === 0;
+      const label = day || midnight ? d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }) : d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+      out.push({ x: xOf(tt), label, day: day || midnight });
     }
+    out.minor = [];
+    const majors = new Set(out.map(tk => Math.round(tk.x)));
+    for (let tt = align(t0, minor); tt <= t1; tt += minor) { const x = xOf(tt); if (!majors.has(Math.round(x))) out.minor.push(x); }
     return out;
   }
+  // senkrechte Hilfslinien (fein und je Beschriftung) unter die Kurven
+  function timeGrid(kids, ticks, top, bottom) {
+    for (const x of ticks.minor || []) kids.push(S('line', { x1: x, x2: x, y1: top, y2: bottom, class: 'grid v fine' }));
+    for (const tk of ticks) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: top, y2: bottom, class: `grid v${tk.day ? ' day' : ''}` }));
+  }
+
 
   // Verlauf als Linien: je Linie ein Wert (key) der Punkte, optional Fläche min–max, Grenzwert, Fehlschläge unten,
   // dahinter optional die Auslastung einer Leitung (overlay, 0–100 %, rechte Achse) – zum Vergleichen
@@ -824,7 +840,7 @@ export function createProbesUI(ctx) {
         const v = (top / 4) * i;
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmt(v)));
       }
-      for (const tk of timeTicks(t0, t1, iw, pad.l)) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: pad.t + ih, y2: pad.t + ih + 4, class: 'tick' }), S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label));
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: pad.t + ih, y2: pad.t + ih + 4, class: 'tick' }), S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       // Auslastung dahinter
       if (overlay?.mode === 'bps') {
         // Durchsatz ein/aus als Linien auf der rechten Achse
@@ -913,7 +929,7 @@ export function createProbesUI(ctx) {
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'section-title dash-chart-title' }, title), box, tip);
     const H = 90;
-    const pad = { l: 56, r: 14, t: 6, b: 6 };
+    const pad = { l: 64, r: 14, t: 6, b: 6 }; // gleicher linker Rand wie der Verlauf darüber – Zeiten liegen übereinander
     const t1 = Date.now();
     const t0 = t1 - s.hours * 3600000;
     const draw = () => {
@@ -924,6 +940,7 @@ export function createProbesUI(ctx) {
       const top = Math.max(key === 'a1' && title.includes('%') ? 5 : 1, ...s.points.map(q => q[key] ?? 0)) * 1.15;
       const y = v => pad.t + ih - (Math.min(top, v) / top) * ih;
       const kids = [S('line', { x1: pad.l, x2: W - pad.r, y1: y(0), y2: y(0), class: 'grid' }), S('text', { x: pad.l - 6, y: y(top / 1.15) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(top / 1.15))];
+      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih);
       for (const q of s.points) {
         const v = q[key];
         if (v === null || v <= 0) continue;
@@ -1292,7 +1309,7 @@ export function createProbesUI(ctx) {
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yl(v), y2: yl(v), class: 'grid' }), S('text', { x: pad.l - 6, y: yl(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fl(v)));
         if (right) kids.push(S('text', { x: W - pad.r + 6, y: yr((topR / 4) * i) + 4, class: 'lbl', 'text-anchor': 'start' }, fr((topR / 4) * i)));
       }
-      for (const tk of timeTicks(t0, t1, iw, pad.l)) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label));
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       const gap = cd.bucketMs * 2.5;
       series.forEach((x, i) => {
         const y = x.unit === right ? yr : yl;

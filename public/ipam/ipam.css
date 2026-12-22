@@ -1885,3 +1885,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .ipam-loading .btn { pointer-events: auto; }
 .ipam-loading-text { text-align: center; color: var(--muted); display: grid; gap: 6px; justify-items: center; }
 .ipam-spinner { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.12); border-top-color: rgba(160, 190, 210, 0.85); animation: probe-spin 0.9s linear infinite; }
+.probe-chart .dhcp-days-svg .grid.v { opacity: 0.38; }
+.probe-chart .dhcp-days-svg .grid.v.day { opacity: 0.7; }
+.probe-chart .dhcp-days-svg .grid.v.fine { opacity: 0.14; }
+.ipam.is-loading .ipam-loadbar { display: none; } /* beim ersten Öffnen reicht der Kreisel */
