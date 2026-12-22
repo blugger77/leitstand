@@ -301,6 +301,22 @@ Measures download, upload and idle latency against speed.cloudflare.com (or your
   - Delete: only the package (tests remain as single tests) or "Delete with tests" (including measurements).
 - **Placeholders** for values that differ per site: `{gateway}` (the probe's gateway), `{dns1}` and `{dns2}` (the probe's DNS servers). Each probe fills in its own values – "ping `{gateway}`" pings the local gateway at every site. In the test dialog, **Target** and **DNS server** have quick-select buttons ("Gateway of the probe", "DNS server of the probe", "2nd DNS server of the probe"); an address you type overrides them. On a probe's page the filled-in value is shown, e.g. "192.168.5.1 (Gateway of the probe)". The values come from the probe's **position in the network** (gateway from the default route, DNS servers from `/etc/resolv.conf`). The templates "Ping gateway", "Ping DNS server of the probe" and "DNS server of the probe" already use them.
 
+### Targets on the internet and in the cloud
+
+Under "From template …" › **Internet and cloud** there are ready-made targets you can measure deliberately:
+
+| Target | Test | what it shows |
+|---|---|---|
+| `https://dynamodb.eu-central-1.amazonaws.com/ping` | HTTP, must contain "healthy" | round trip to the AWS region Frankfurt; for other regions replace the name (e.g. `eu-west-1`) |
+| `https://one.one.one.one/cdn-cgi/trace` | HTTP, must contain "colo=" | which Cloudflare data centre answers (line `colo=VIE` etc.) – shows whether the path into the CDN is right |
+| `https://www.gstatic.com/generate_204` | HTTP, status 204 | the internet check of Android/Chrome |
+| `http://www.msftconnecttest.com/connecttest.txt` | HTTP, must contain "Microsoft Connect Test" | the internet check of Windows |
+| `https://login.microsoftonline.com/` | HTTP, status 200 or 302 | sign-in page of Microsoft 365 / Entra ID |
+| `at.pool.ntp.org` | NTP | public time server for comparison with your own |
+| `9.9.9.9`, `1.1.1.1`, `8.8.8.8` | DNS | public resolvers for comparison with your own |
+
+For **Azure** one usually measures against blob storage in a region (TCP 443 or HTTPS to a storage account of your own), for **Google Cloud** against a small service in the region – most reliably with a small endpoint of your own in the region you actually use.
+
 ## Reading the charts
 
 - **Range:** 6 h, 24 h, 7 days, 30 days. Up to 48 hours the history shows intervals of 1 minute (6 h), 5 minutes (24 h) or 15 minutes (48 h), beyond that hours (up to 14 days) or 6 hours.

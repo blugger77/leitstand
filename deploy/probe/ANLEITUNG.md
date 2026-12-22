@@ -301,6 +301,22 @@ Misst Download, Upload und Latenz ohne Last gegen speed.cloudflare.com (oder ein
   - Löschen: nur das Paket (Tests bleiben als einzelne Tests) oder „Mit Tests löschen“ (samt Messwerten).
 - **Platzhalter** für Werte, die an jedem Standort anders sind: `{gateway}` (Gateway der Probe), `{dns1}` und `{dns2}` (DNS-Server der Probe). Jede Probe setzt ihre eigenen Werte ein – „Ping auf `{gateway}`“ pingt an jedem Standort das dortige Gateway. Im Test-Dialog stehen unter **Ziel** bzw. **DNS-Server** Knöpfe zur Schnellwahl („Gateway der Probe“, „DNS-Server der Probe“, „2. DNS-Server der Probe“); eine eingetippte Adresse überschreibt das. Auf der Seite einer Probe steht dann der eingesetzte Wert, z. B. „192.168.5.1 (Gateway der Probe)“. Die Werte kommen aus der **Position im Netz** der Probe (Gateway laut Standardroute, DNS-Server aus `/etc/resolv.conf`). Die Vorlagen „Ping Gateway“, „Ping DNS-Server der Probe“ und „DNS-Server der Probe“ nutzen sie schon.
 
+### Ziele im Internet und in der Cloud
+
+Unter „Aus Vorlage …“ › **Internet und Cloud** gibt es fertige Ziele, die man bewusst messen kann:
+
+| Ziel | Test | was es zeigt |
+|---|---|---|
+| `https://dynamodb.eu-central-1.amazonaws.com/ping` | HTTP, muss „healthy“ enthalten | Laufzeit zur AWS-Region Frankfurt; für andere Regionen den Namen ersetzen (z. B. `eu-west-1`) |
+| `https://one.one.one.one/cdn-cgi/trace` | HTTP, muss „colo=“ enthalten | welches Cloudflare-Rechenzentrum antwortet (Zeile `colo=VIE` usw.) – zeigt, ob der Weg ins CDN stimmt |
+| `https://www.gstatic.com/generate_204` | HTTP, Status 204 | die Internet-Prüfung von Android/Chrome |
+| `http://www.msftconnecttest.com/connecttest.txt` | HTTP, muss „Microsoft Connect Test“ enthalten | die Internet-Prüfung von Windows |
+| `https://login.microsoftonline.com/` | HTTP, Status 200 oder 302 | Anmeldeseite von Microsoft 365 / Entra ID |
+| `at.pool.ntp.org` | NTP | öffentlicher Zeitserver zum Vergleich mit den eigenen |
+| `9.9.9.9`, `1.1.1.1`, `8.8.8.8` | DNS | öffentliche Resolver zum Vergleich mit dem eigenen |
+
+Für **Azure** misst man üblicherweise gegen Blob-Storage einer Region (TCP 443 bzw. HTTPS auf ein eigenes Speicherkonto), für **Google Cloud** gegen einen kleinen Dienst in der Region – am verlässlichsten mit einem eigenen kleinen Endpunkt in der Region, die man wirklich nutzt.
+
 ## Diagramme lesen
 
 - **Zeitraum:** 6 h, 24 h, 7 Tage, 30 Tage. Bis 48 Stunden zeigt der Verlauf Abschnitte von 1 Minute (6 h), 5 Minuten (24 h) bzw. 15 Minuten (48 h), darüber Stunden (bis 14 Tage) bzw. 6 Stunden.

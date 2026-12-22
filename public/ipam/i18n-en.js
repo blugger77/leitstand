@@ -4471,5 +4471,20 @@ export default {
   'Muster für die Eingabeaufforderung ungültig': 'Pattern for the prompt is invalid',
   'Privater Schlüssel im OpenSSH- oder PEM-Format (-----BEGIN … PRIVATE KEY-----)': 'Private key in OpenSSH or PEM format (-----BEGIN … PRIVATE KEY-----)',
   'Privaten Schlüssel angeben': 'Enter the private key',
-  'alles über Probes: Tests, Schichten, Diagramme, Grenzwerte, Baseline, Daten, Betrieb': 'everything about probes: tests, layers, charts, thresholds, baseline, data, operation'
+  'alles über Probes: Tests, Schichten, Diagramme, Grenzwerte, Baseline, Daten, Betrieb': 'everything about probes: tests, layers, charts, thresholds, baseline, data, operation',
+  'Internet und Cloud': 'Internet and cloud',
+  'AWS Frankfurt (eu-central-1)': 'AWS Frankfurt (eu-central-1)',
+  'Antwort des DynamoDB-Endpunkts – zeigt Laufzeit zur AWS-Region': 'Response of the DynamoDB endpoint – shows round trip to the AWS region',
+  'Cloudflare-Rechenzentrum': 'Cloudflare data centre',
+  '/cdn-cgi/trace – zeigt im Inhalt, welches Cloudflare-Rechenzentrum (colo) antwortet': '/cdn-cgi/trace – shows in the content which Cloudflare data centre (colo) answers',
+  'Google Erreichbarkeit': 'Google reachability',
+  'generate_204 – die Prüfung, die Android für „Internet da?“ nutzt': 'generate_204 – the check Android uses for “is there internet?”',
+  'Microsoft Erreichbarkeit': 'Microsoft reachability',
+  'connecttest – die Prüfung, die Windows für „Internet da?“ nutzt': 'connecttest – the check Windows uses for “is there internet?”',
+  'Microsoft 365 Anmeldung': 'Microsoft 365 sign-in',
+  'Anmeldeseite von Entra ID (login.microsoftonline.com)': 'Sign-in page of Entra ID (login.microsoftonline.com)',
+  'NTP-Pool Österreich': 'NTP pool Austria',
+  'öffentlicher Zeitserver aus at.pool.ntp.org – Vergleich zu den eigenen': 'public time server from at.pool.ntp.org – comparison with your own',
+  'DNS Quad9 (Vergleich)': 'DNS Quad9 (comparison)',
+  'öffentlicher Resolver 9.9.9.9 – Vergleich zu Cloudflare und dem eigenen': 'public resolver 9.9.9.9 – comparison with Cloudflare and your own'
 };
