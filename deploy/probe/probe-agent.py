@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import http.client
 import ipaddress
+import math
 import json
 import os
 import pty
@@ -38,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.5.1'
+VERSION = '1.5.2'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -97,12 +98,12 @@ def kv_set(con, k, v):
     con.execute('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', (k, json.dumps(v)))
 
 
-def store_result(test_id, ok, value, data):
+def store_result(test_id, ok, value, data, at=None):
     with LOCK:
         con = db()
         try:
             con.execute('INSERT INTO results (test_id, at, ok, value, data) VALUES (?, ?, ?, ?, ?)',
-                        (int(test_id), now_iso(), 1 if ok else 0, None if value is None else float(value), json.dumps(data)[:16000]))
+                        (int(test_id), at or now_iso(), 1 if ok else 0, None if value is None else float(value), json.dumps(data)[:16000]))
         finally:
             con.close()
 
@@ -2141,6 +2142,8 @@ RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test
 
 
 def run_test(t):
+    # Zeitpunkt der Messung = Start (ein Traceroute oder Speedtest dauert sonst bis zu einer Minute länger)
+    started = now_iso()
     try:
         if t['kind'] in ('snmp', 'api', 'ssh'):
             ok, value, data = RUNNERS[t['kind']](t.get('params') or {}, t['id'])
@@ -2148,7 +2151,7 @@ def run_test(t):
             ok, value, data = RUNNERS[t['kind']](t.get('params') or {})
     except Exception as e:  # noqa: BLE001 – Fehler gehört zum Ergebnis
         ok, value, data = False, None, {'error': str(e)[:300]}
-    store_result(t['id'], ok, value, data)
+    store_result(t['id'], ok, value, data, started)
 
 
 # ---------------------------------------------------------------- Probelauf nach einem Update
@@ -2298,6 +2301,20 @@ class Agent:
         self.jobs_seen = set()
         self.fast_until = 0  # solange im Leitstand jemand Aufträge stellt: öfter melden
 
+    @staticmethod
+    def slot_offset(test_id, iv):
+        # fester kleiner Versatz je Test (gleich nach jedem Neustart): nicht alle Tests in derselben Sekunde,
+        # aber nahe am Raster – höchstens 4 % des Abstands und nie mehr als 10 s
+        span = min(10.0, iv * 0.04)
+        h = int(hashlib.sha1(f'slot{test_id}'.encode()).hexdigest()[:8], 16)
+        return (h % 1000) / 1000 * span
+
+    @classmethod
+    def next_slot(cls, test_id, iv, now):
+        # Start auf dem Raster der Uhr: alle 5 Minuten also um :00, :05, :10 … (plus Versatz des Tests)
+        off = cls.slot_offset(test_id, iv)
+        return (math.floor((now - off) / iv) + 1) * iv + off
+
     def schedule_loop(self):
         sem = threading.Semaphore(8)
         while not self.stop.is_set():
@@ -2309,12 +2326,15 @@ class Agent:
                 key = (t['id'], iv)
                 due = self.next_run.get(key)
                 if due is None:
-                    # gestaffelt starten, damit nicht alle Tests gleichzeitig laufen
-                    self.next_run[key] = now + random.uniform(1, min(iv, 30))
+                    self.next_run[key] = self.next_slot(t['id'], iv, now)
                     continue
-                if now < due or t['id'] in self.running:
+                if now < due:
                     continue
-                self.next_run[key] = due + iv if due + iv > now else now + iv
+                if t['id'] in self.running:
+                    # läuft noch (länger als der Abstand): diesen Termin auslassen, nächster auf dem Raster
+                    self.next_run[key] = self.next_slot(t['id'], iv, now)
+                    continue
+                self.next_run[key] = self.next_slot(t['id'], iv, now)
 
                 def job(tt=t):
                     with sem:
