@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -351,7 +351,34 @@ def resolve(name, family=None):
     try:
         return socket.getaddrinfo(q, None, fam, socket.SOCK_STREAM)[0][4][0]
     except OSError as e:
-        raise ValueError(f'Name {name} nicht auflösbar ({e.strerror or e})') from None
+        raise ValueError(f'Name {name} nicht auflösbar ({e.strerror or e}){_why_unresolved(name)}') from None
+
+
+def _why_unresolved(name):
+    """Warum ein Name nicht auflösbar ist: den DNS-Server der Probe direkt fragen und dessen Antwortcode nennen
+    (NXDOMAIN = gibt es nicht oder vom Filter gesperrt, SERVFAIL = Server kommt selbst nicht weiter)."""
+    try:
+        servers = system_resolvers()
+        if not servers or '.' not in name:
+            return ''
+        server = servers[0]
+        _ms, d = dns_query(server, name.rstrip('.'), 'A', 2.0)
+        rc = d.get('rcode')
+        if rc == 'NXDOMAIN':
+            return f' – {server} antwortet NXDOMAIN: Name unbekannt oder im DNS-Filter gesperrt'
+        if rc == 'SERVFAIL':
+            return f' – {server} antwortet SERVFAIL: der DNS-Server kann den Namen selbst nicht auflösen (Forwarder?)'
+        if rc == 'REFUSED':
+            return f' – {server} verweigert die Antwort (REFUSED): Probe darf diesen Server nicht fragen'
+        if rc == 'NOERROR' and not d.get('count'):
+            return f' – {server} kennt den Namen, aber ohne Adresse (kein A-Eintrag)'
+        if rc == 'NOERROR':
+            return f' – {server} antwortet jetzt {", ".join(d.get("answers", [])[:2])} (vorübergehend?)'
+        return f' – {server} antwortet {rc}'
+    except (socket.timeout, TimeoutError):
+        return f' – DNS-Server {servers[0]} antwortet nicht'
+    except Exception:  # noqa: BLE001 – nur ein Hinweis
+        return ''
 
 
 def test_ping(p):
