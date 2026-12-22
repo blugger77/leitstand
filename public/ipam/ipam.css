@@ -2073,10 +2073,11 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-io-axis { stroke: var(--muted, #8a8f98); stroke-width: 1; opacity: .7; }
 
 /* Traceroute: Segmente je Hop, dunkle Trennlinie dazwischen */
-.dhcp-days-svg rect.probe-hop { stroke: #0b0d10; stroke-width: 1; opacity: .9; }
-.dhcp-days-svg rect.probe-hop:hover { opacity: 1; }
+.dhcp-days-svg rect.probe-hop { stroke: none; opacity: .95; }
+.dhcp-days-svg rect.probe-hop:hover { opacity: 1; filter: brightness(1.15); }
+/* Farbmarke je Hop-IP in Tabelle und Wegwechseln */
+.probe-hop-sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 /* Wegwechsel: gleiche Hops leicht grün, geänderte abgesetzt */
-.probe-path .path-same { color: color-mix(in srgb, #86ad84 75%, var(--text)); }
 .probe-path .path-new { color: #d2b27a; font-weight: 600; }
 
 /* Werte je Richtung unter dem Ein/Aus-Diagramm: Spalten untereinander bündig */

@@ -683,7 +683,7 @@ export function createProbesUI(ctx) {
           kpi(t('Schlechtester Wert'), msText(vals.length ? Math.max(...s.points.map(q => q.max ?? q.avg).filter(v => v !== null)) : null), '')),
         ...(hasLayers(s) ? [hasPhases(s) && phaseMode ? phaseChart(s, x) : layerChart(s, x, overlay), layerStrip(s, x)]
           : x.kind === 'dhcp' ? [(() => { const o = thOpts(x); return ioChart(s, { up: { key: 'avg', cls: 'io-l7', label: t('Zeit bis zum Angebot') }, fmt: msText, bars: true, intervalMs: (x.interval || 0) * 1000, upTh: { warn: o.warnLine ? o.warn : undefined, crit: o.critLine ? o.crit : undefined } }); })()]
-            : [lineChart(s, x, overlay), x.kind === 'trace' ? traceChart(s, x) : null]),
+            : [lineChart(s, x, overlay), x.kind === 'trace' ? traceChart(s, x, hopColors(s)) : null]),
         x.kind === 'ntp' ? barChart(s, 'off', t('Zeitabweichung (Betrag)'), v => msText(v)) : null,
         x.kind === 'dhcp' ? dhcpOffers(s.last?.data) : null,
         x.kind === 'ping' || x.kind === 'p2p' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v)) : null,
@@ -691,9 +691,10 @@ export function createProbesUI(ctx) {
         x.kind === 'http' ? barChart(s, 'a1', t('Zeit bis zum ersten Byte'), v => msText(v)) : null);
       }
       if (x.kind === 'trace' && s.last?.data?.hops) {
+        const colors = hopColors(s);
         kids.push(h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-hops' },
           h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, t('Adresse')), h('th', { class: 'num' }, t('Verlust')), h('th', { class: 'num' }, t('Ø')), h('th', { class: 'num' }, t('Bester')), h('th', { class: 'num' }, t('Schlechtester')))),
-          h('tbody', {}, s.last.data.hops.map(hp => h('tr', {}, h('td', { class: 'num mono' }, String(hp.hop ?? '')), h('td', { class: 'mono' }, hp.ip || '*'),
+          h('tbody', {}, s.last.data.hops.map(hp => h('tr', {}, h('td', { class: 'num mono' }, String(hp.hop ?? '')), h('td', { class: 'mono' }, hopSw(colors, hp.ip), hp.ip || '*'),
             h('td', { class: `num mono${hp.loss > 0 ? ' warn-text' : ''}` }, pctText(hp.loss)), h('td', { class: 'num mono' }, msText(hp.avg)), h('td', { class: 'num mono' }, msText(hp.best)), h('td', { class: 'num mono' }, msText(hp.worst))))))));
         if ((s.paths || []).length > 1) {
           kids.push(h('div', { class: 'dns-rank' }, h('div', { class: 'dns-rank-head' }, icon('mdi-source-branch', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Wegwechsel')), h('span', { class: 'muted small' }, t('{0} verschiedene Wege im Zeitraum', s.paths.length))),
@@ -703,7 +704,7 @@ export function createProbesUI(ctx) {
               const first = before ? pa.hops.findIndex((ip, j) => ip !== before[j]) : -1;
               return h('div', { class: 'probe-path-row small' }, h('span', { class: 'muted nowrap' }, new Date(pa.at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
                 h('span', { class: 'mono probe-path' }, pa.hops.flatMap((ip, j) => [j ? h('span', { class: 'muted' }, ' › ') : null,
-                  h('span', { class: !before ? '' : ip === before[j] ? 'path-same' : 'path-new', title: !before ? '' : ip === before[j] ? t('wie beim Weg davor') : j === first ? t('hier weicht der Weg ab') : t('anders als beim Weg davor') }, ip)]),
+                  h('span', { class: !before || ip === before[j] ? '' : 'path-new', title: !before ? '' : ip === before[j] ? t('wie beim Weg davor') : j === first ? t('hier weicht der Weg ab') : t('anders als beim Weg davor') }, hopSw(colors, ip), ip)]),
                   before && before.length > pa.hops.length ? h('span', { class: 'path-new', title: t('Weg ist kürzer als davor') }, t(' (−{0} Hops)', before.length - pa.hops.length)) : null));
             }).reverse())));
         }
@@ -1198,7 +1199,8 @@ export function createProbesUI(ctx) {
         kids.push(S('line', { x1: xs(t0), y1: yr(t0), x2: xs(t1), y2: yr(t1), class: 'probe-fc-line' }));
         if (crit !== undefined && crit !== null && crit <= top) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(crit), y2: y(crit), class: 'warn-line crit' }));
       }
-      const gap = s.bucketMs * 2.5;
+      // Lücke erst, wenn deutlich mehr Zeit als der Abstand des Tests zwischen zwei Werten liegt
+      const gap = Math.max(s.bucketMs, (s.test?.interval || 0) * 1000) * 2.5;
       for (const l of lines) {
         let d = '';
         let seg = [];
@@ -1404,13 +1406,30 @@ export function createProbesUI(ctx) {
     const c = f < 0.5 ? mix(a, mid, f * 2) : mix(mid, b, (f - 0.5) * 2);
     return `rgb(${c.join(',')})`;
   };
-  function traceChart(s, x) {
+  // Grüntöne je Hop-IP: dieselbe IP hat überall dieselbe Farbe (Balken, Hop-Tabelle, Wegwechsel).
+  // Abwechselnd hell/dunkel, damit benachbarte Hops sich ohne Trennlinie unterscheiden.
+  const HOP_GREENS = ['#4f7a55', '#9cc497', '#6b9a66', '#bcd9b0', '#3f6b4c', '#86b38f', '#5a8a72', '#a9cf9e', '#4a7f63', '#cfe3c2', '#628f58', '#93bba6'];
+  function hopColors(s) {
+    const order = [];
+    const seen = new Set();
+    const add = (ip, i) => { if (ip && ip !== '*' && !seen.has(ip)) { seen.add(ip); order.push([i, order.length, ip]); } };
+    for (const q of s.points || []) (q.hp || []).forEach((hp, i) => add(hp.ip, i));
+    (s.last?.data?.hops || []).forEach((hp, i) => add(hp.ip, i));
+    for (const pa of s.paths || []) pa.hops.forEach((ip, i) => add(ip, i));
+    // nach Hop-Position ordnen, damit die Farben von unten nach oben abwechseln
+    order.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return new Map(order.map(([, , ip], k) => [ip, HOP_GREENS[k % HOP_GREENS.length]]));
+  }
+  // Farbe eines Hop-Segments: Verlust ab 5 % färbt gelb bis rot, sonst der Grünton der IP, ohne Antwort grau
+  const hopFill = (colors, hp) => (!hp.ip ? lossColor(null) : hp.loss >= 5 ? lossColor(hp.loss) : colors.get(hp.ip) || HOP_GREENS[0]);
+  const hopSw = (colors, ip) => h('span', { class: 'probe-hop-sw', style: { background: ip && ip !== '*' ? colors.get(ip) || HOP_GREENS[0] : lossColor(null) } });
+  function traceChart(s, x, colors = hopColors(s)) {
     const pts = s.points.filter(q => (q.hp || []).length);
     if (!pts.length) return s.hours > 48 ? h('div', { class: 'muted small' }, t('Hops je Messung gibt es bis 48 Stunden (aus den Einzelwerten).')) : null;
     const box = h('div', { class: 'dhcp-days-box probe-chart tall' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const legend = h('div', { class: 'dns-types-leg small probe-legend' },
-      h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(0) } }), t('kein Verlust')),
+      h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: `linear-gradient(90deg, ${HOP_GREENS[0]}, ${HOP_GREENS[1]}, ${HOP_GREENS[2]}, ${HOP_GREENS[3]})` } }), t('je Hop ein Grünton')),
       h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(25) } }), t('etwas Verlust')),
       h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(100) } }), t('viel Verlust')),
       h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(null) } }), t('antwortet nicht')));
@@ -1437,7 +1456,7 @@ export function createProbesUI(ctx) {
       for (let i = 0; i <= 4; i++) { const v = (top / 4) * i; const yy = pad.t + ih - v * k; kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yy, y2: yy, class: 'grid' }), S('text', { x: pad.l - 6, y: yy + 4, class: 'lbl', 'text-anchor': 'end' }, msText(v))); }
       { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       const full = Math.max(3, xs(t0 + slot) - xs(t0) - 1);
-      const bw = Math.max(3, Math.min(40, full * 0.8));
+      const bw = Math.max(3, Math.min(14, full * 0.45));
       hit = [];
       for (const q of pts) {
         const tt = Date.parse(q.t);
@@ -1450,7 +1469,7 @@ export function createProbesUI(ctx) {
           const hgt = Math.max(2, (r - prev) * k);
           const noAnswer = !hp.ip;
           segs.push({ i, hp, y0: y - hgt, y1: y, add: r - prev });
-          kids.push(S('rect', { x: cx - bw / 2, width: bw, y: y - hgt, height: hgt, class: 'probe-hop', style: `fill:${noAnswer ? lossColor(null) : lossColor(hp.loss)}` }));
+          kids.push(S('rect', { x: cx - bw / 2, width: bw, y: y - hgt, height: hgt, class: 'probe-hop', style: `fill:${noAnswer ? lossColor(null) : hopFill(colors, hp)}` }));
           y -= hgt;
           prev = r;
         });
@@ -1465,10 +1484,10 @@ export function createProbesUI(ctx) {
         if (!b) { tip.hidden = true; return; }
         const seg = b.segs.find(g => my >= g.y0 - 0.5 && my <= g.y1 + 0.5);
         const hops = b.q.hp;
-        const rowOf = (hp, i, strong) => ({ sw: { color: hp.ip ? lossColor(hp.loss) : lossColor(null) }, label: `${i + 1}. ${hp.ip || '*'}`, value: hp.rtt === null || hp.rtt === undefined ? '–' : msText(hp.rtt), note: hp.ip && hp.loss ? t('Verlust {0}', pctText(hp.loss)) : '', strong });
+        const rowOf = (hp, i, strong) => ({ sw: { color: hopFill(colors, hp) }, label: `${i + 1}. ${hp.ip || '*'}`, value: hp.rtt === null || hp.rtt === undefined ? '–' : msText(hp.rtt), note: hp.ip && hp.loss ? t('Verlust {0}', pctText(hp.loss)) : '', strong });
         const spec = seg
           ? { title: t('Hop {0} von {1}', seg.i + 1, hops.length), sub: tipTime(Date.parse(b.q.t)),
-            rows: [{ sw: { color: seg.hp.ip ? lossColor(seg.hp.loss) : lossColor(null) }, label: seg.hp.ip || t('antwortet nicht'), value: seg.hp.rtt === null || seg.hp.rtt === undefined ? '–' : msText(seg.hp.rtt), strong: true },
+            rows: [{ sw: { color: hopFill(colors, seg.hp) }, label: seg.hp.ip || t('antwortet nicht'), value: seg.hp.rtt === null || seg.hp.rtt === undefined ? '–' : msText(seg.hp.rtt), strong: true },
               { label: t('dazu an diesem Hop'), value: msText(seg.add), muted: true }, { label: t('Verlust'), value: seg.hp.loss === null || seg.hp.loss === undefined ? '–' : pctText(seg.hp.loss), muted: true }] }
           // ober- oder neben dem Balken: alle Hops, oben der letzte (wie im Balken)
           : { title: tipTime(Date.parse(b.q.t)), sub: t('{0} Hops', hops.length), rows: hops.map((hp, i) => rowOf(hp, i, i === hops.length - 1)).reverse().slice(0, 18) };

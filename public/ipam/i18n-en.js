@@ -4557,5 +4557,6 @@ export default {
   'Verworfen': 'Discarded',
   'Fehler und verworfene Pakete': 'Errors and discarded packets',
   'Keine Fehler und keine verworfenen Pakete im Zeitraum.': 'No errors and no discarded packets in the range.',
-  'Nur für SNMP-Tests': 'Only for SNMP tests'
+  'Nur für SNMP-Tests': 'Only for SNMP tests',
+  'je Hop ein Grünton': 'one green tone per hop'
 };
