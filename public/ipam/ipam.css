@@ -2157,3 +2157,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .io-stop-top.io-l7, .io-stop-base.io-l7 { stop-color: #86ad84; }
 .io-stop-top.io-err, .io-stop-base.io-err { stop-color: #c48f86; }
 .io-stop-top.io-disc, .io-stop-base.io-disc { stop-color: #a99bc2; }
+/* Ansicht „nach Schicht“: mehr Luft zwischen den Schichten, feine Trennlinie darüber */
+.probe-osi-blocks { gap: 40px; }
+.probe-osi-block + .probe-osi-block { position: relative; }
+.probe-osi-block + .probe-osi-block::before { content: ''; position: absolute; left: -3px; right: 0; top: -21px; border-top: 1px solid var(--line); opacity: .7; }
