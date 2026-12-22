@@ -35,6 +35,8 @@ done
 if [[ $APT -eq 1 ]]; then
   info "Pakete installieren (Python, Ping, mtr, traceroute) …"
   export DEBIAN_FRONTEND=noninteractive
+  # frischer Container: Sprache des Proxmox-Hosts (z. B. en_US.UTF-8) gibt es dort nicht – Warnungen vermeiden
+  export LANG=C.UTF-8 LC_ALL=C.UTF-8
   apt-get update -qq
   apt-get install -y -qq python3 iputils-ping mtr-tiny traceroute iproute2 ca-certificates curl >/dev/null
   # Uhrzeit ist für Messungen wichtig: im Container kommt sie vom Host, sonst per NTP
