@@ -2120,6 +2120,23 @@ export function createDnsUI(ctx) {
   const fmtPick = (ms, timeOnly = false) => { const d = new Date(ms); const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }); return timeOnly ? hm : `${d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm}`; };
 
   // Letzte Abfragen: Tabelle mit Filtern, erlaubt grün / geblockt rot
+  // Grund der Sperre je Name (welche Liste) – im Browser 10 Minuten gemerkt, der Server fragt den DNS-Agenten gesammelt
+  const whyKnown = new Map();
+  async function fillWhy(root, names) {
+    const now = Date.now();
+    const miss = [...new Set(names)].filter(n => { const c = whyKnown.get(n); return !c || now - c.at > 600000; });
+    if (miss.length) {
+      try {
+        const r = await api('POST', `${API}/dns/filter/why-many`, { names: miss });
+        for (const n of miss) whyKnown.set(n, { at: now, v: r.names?.[n.toLowerCase()] || null });
+      } catch { for (const n of miss) whyKnown.set(n, { at: now - 540000, v: null }); }
+    }
+    for (const cell of root.querySelectorAll('.q-why[data-n]')) {
+      const v = whyKnown.get(cell.dataset.n)?.v;
+      const by = (v?.by || []).filter(x => !/^erlaubt/.test(x));
+      put(cell, v ? by.length ? by.map(x => h('span', { class: 'chip tiny q-list', title: x }, x === 'eigene Sperrliste' ? t('eigene Sperrliste') : x)) : h('span', { class: 'muted small', title: t('Jetzt in keiner Liste mehr – z. B. inzwischen erlaubt oder Liste geändert') }, t('in keiner Liste mehr')) : h('span', { class: 'muted small' }, '–'));
+    }
+  }
   function drawList(body, cfg, rows, reload) {
     const c = cfg.config;
     const setF = (k, v) => { qFilter[k] = v; saveQF(); paint(); };
@@ -2154,18 +2171,28 @@ export function createDnsUI(ctx) {
         h('span', { class: 'muted small' }, t('{0} Abfragen, davon {1} geblockt', numText(rows.length), numText(nb))),
         anyF ? h('button', { class: 'link-btn small', onclick: () => { qFilter = { ...QF_EMPTY }; saveQF(); paint(); } }, t('Filter zurücksetzen')) : null),
       rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dns-qtable' },
-        h('thead', {}, h('tr', {}, ...[t('Zeit'), t('Client'), t('Name'), t('Typ'), t('Antwort'), t('Server'), ''].map(x => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ...[t('Zeit'), t('Client'), t('Name'), t('Typ'), t('Antwort'), t('Grund'), t('Server'), ''].map(x => h('th', {}, x)))),
         h('tbody', {}, rows.map(r => h('tr', { class: `row ${r.blocked ? 'q-bl' : 'q-ok'}` },
           h('td', { class: 'nowrap mono small', title: r.at }, new Date(r.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' })),
           h('td', { class: 'nowrap q-click', onclick: () => setF('client', r.client), title: t('Nur diesen Client zeigen') }, who(r)),
           h('td', { class: 'mono dns-data q-click', onclick: () => { search.value = r.name; setF('name', r.name); }, title: t('Nur diesen Namen zeigen') }, r.name),
           h('td', { class: 'mono small' }, r.qtype),
           h('td', {}, r.blocked ? h('span', { class: 'q-chip bl', title: r.via }, icon('mdi-shield-off-outline', '', 'xs'), t('geblockt')) : h('span', { class: 'q-chip ok' }, icon('mdi-check', '', 'xs'), t('erlaubt'))),
+          r.blocked ? h('td', { class: 'q-why small', 'data-n': r.name }, whyCell(r.name)) : h('td', {}),
           h('td', { class: 'small muted' }, r.server),
           h('td', { class: 'nowrap q-act' }, c.blocking.enabled ? quickBtn(r.name, !!r.blocked, reload) : null, r.blocked ? whyBtn(r.name) : null))))))
         : h('div', { class: 'ipam-empty muted' }, c.query_log ? t('Keine Abfragen in diesem Zeitraum.') : t('Noch nichts aufgezeichnet.')),
-      h('p', { class: 'muted small' }, t('Die letzten 500 – neueste oben, alle 15 Sekunden aktualisiert. Fragt ein Gerät beide Server, steht die Anfrage zweimal da (ns1 und ns2).')));
+      h('p', { class: 'muted small' }, t('Die letzten 500 – neueste oben, alle 15 Sekunden aktualisiert. Fragt ein Gerät beide Server, steht die Anfrage zweimal da (ns1 und ns2). „Grund“ zeigt, welche Liste den Namen jetzt sperrt.')));
+    const bl = rows.filter(r => r.blocked).map(r => r.name);
+    if (bl.length) fillWhy(body, bl);
   }
+  // bekannter Grund gleich beim Zeichnen (kein Flackern beim Aktualisieren)
+  const whyCell = n => {
+    const v = whyKnown.get(n)?.v;
+    if (!v) return h('span', { class: 'muted small' }, '…');
+    const by = (v.by || []).filter(x => !/^erlaubt/.test(x));
+    return by.length ? by.map(x => h('span', { class: 'chip tiny q-list', title: x }, x === 'eigene Sperrliste' ? t('eigene Sperrliste') : x)) : h('span', { class: 'muted small' }, t('in keiner Liste mehr'));
+  };
 
   // ---------- Filter (Blocklisten wie Pi-hole) ----------
 

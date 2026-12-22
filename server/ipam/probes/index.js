@@ -182,8 +182,8 @@ export const PROBE_SCHEMA = `
   );
 `;
 
-export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api'];
-const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900, api: 30 };
+export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp'];
+const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60 };
 const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
 const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
@@ -206,6 +206,12 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   }
   // store: 'all' = Einzelwerte aufbewahren, 'hourly' = nur Stundenwerte (Einzelwerte nur 2 Stunden)
   if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'store')) db.exec("ALTER TABLE probe_tests ADD COLUMN store TEXT NOT NULL DEFAULT 'all'");
+
+  // Schichten (DNS/HTTP): Zeiten Gateway/L3/L4 und je Schicht erreicht ja/nein (NULL = nicht gemessen)
+  const addCols = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, d] of Object.entries(cols)) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); };
+  addCols('probe_results', { g_ms: 'REAL', l3_ms: 'REAL', l4_ms: 'REAL', g_ok: 'INTEGER', l3_ok: 'INTEGER', l4_ok: 'INTEGER' });
+  const HL = ['g_ms_n', 'g_ms_sum', 'l3_ms_n', 'l3_ms_sum', 'l4_ms_n', 'l4_ms_sum', 'g_n', 'g_okn', 'l3_n', 'l3_okn', 'l4_n', 'l4_okn'];
+  addCols('probe_hourly', Object.fromEntries(HL.map(c => [c, c.endsWith('sum') ? 'REAL NOT NULL DEFAULT 0' : 'INTEGER NOT NULL DEFAULT 0'])));
 
   const note = (action, detail, tid) => accounting?.note(action, detail, { scopes: [tKey(tid ?? null)] });
 
@@ -408,7 +414,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       const type = DNS_TYPES.includes(String(p.type || 'A').toUpperCase()) ? String(p.type || 'A').toUpperCase() : fail(T('Typ nicht unterstützt'));
       const port = Math.round(Number(p.port) || 53);
       if (port < 1 || port > 65535) fail(T('Port zwischen 1 und 65535'));
-      return { name, server: server.slice(0, 1).join(''), port, type, uncached: !!p.uncached, tcp: !!p.tcp, timeout: Math.min(10, Math.max(1, Number(p.timeout) || 3)), expect: String(p.expect || '').trim().slice(0, 200) };
+      return { name, server: server.slice(0, 1).join(''), port, type, uncached: !!p.uncached, tcp: !!p.tcp, timeout: Math.min(10, Math.max(1, Number(p.timeout) || 3)), expect: String(p.expect || '').trim().slice(0, 200), layers: p.layers !== false };
     }
     if (kind === 'trace') {
       const target = String(p.target || '').trim();
@@ -420,7 +426,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       if (!/^https?:\/\/[^\s/]+(\/\S*)?$/i.test(url)) fail(T('Adresse mit http(s):// angeben'));
       const st = String(p.expect_status || '').trim();
       if (st && !/^\d{3}(\s*,\s*\d{3})*$/.test(st)) fail(T('Erwarteter Status: z. B. 200 oder 200, 301'));
-      return { url, method: p.method === 'HEAD' ? 'HEAD' : 'GET', timeout: Math.min(60, Math.max(1, Number(p.timeout) || 10)), expect_status: st, contains: String(p.contains || '').slice(0, 200), follow: p.follow !== false, verify_tls: p.verify_tls !== false };
+      return { url, method: p.method === 'HEAD' ? 'HEAD' : 'GET', timeout: Math.min(60, Math.max(1, Number(p.timeout) || 10)), expect_status: st, contains: String(p.contains || '').slice(0, 200), follow: p.follow !== false, verify_tls: p.verify_tls !== false, layers: p.layers !== false };
     }
     if (kind === 'snmp') {
       const host = String(p.host || '').trim();
@@ -479,6 +485,46 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       if (auth !== 'none' && !out.secret_enc) fail(T('Schlüssel bzw. Kennwort angeben'));
       return out;
     }
+    const port = (v, d) => { const n = Math.round(Number(v) || d); if (n < 1 || n > 65535) fail(T('Port zwischen 1 und 65535')); return n; };
+    const host = (v, what) => { const x = String(v || '').trim(); if (!hostOk(x)) fail(T('{0}: IP-Adresse oder Name', what)); return x; };
+    const clean = (v, n = 200) => String(v || '').replace(/[\r\n]/g, '').slice(0, n);
+    // Geheimnis verschlüsselt; leer beim Ändern = bisherigen Wert behalten
+    const keep = (k, v) => (v ? enc(clean(v)) : cur[`${k}_enc`] || '');
+    const tmo = (v, d, max) => Math.min(max, Math.max(1, Number(v) || d));
+    if (kind === 'ntp') {
+      return { server: host(p.server, T('Zeitserver')), port: port(p.port, 123), timeout: tmo(p.timeout, 3, 10), max_offset: Math.max(0, Number(p.max_offset) || 0), layers: p.layers !== false };
+    }
+    if (kind === 'dhcp') {
+      const iface = String(p.interface || '').trim();
+      if (iface && !/^[A-Za-z0-9_.@-]{1,15}$/.test(iface)) fail(T('Netzwerkkarte: z. B. eth0'));
+      const exp = String(p.expect_server || '').split(/[\s,;]+/).filter(Boolean);
+      for (const x of exp) if (!/^[\d.]+$/.test(x) || !ipOk(x)) fail(T('DHCP-Server: „{0}“ ist keine IPv4-Adresse', raw(x)));
+      return { interface: iface, expect_server: exp.join(', '), random_mac: !!p.random_mac, timeout: tmo(p.timeout, 4, 15) };
+    }
+    if (kind === 'ldap') {
+      const tls = ['none', 'ldaps', 'starttls'].includes(p.tls) ? p.tls : 'none';
+      const filter = String(p.filter || '').trim();
+      if (filter && !/^\([A-Za-z0-9;.-]+=[^()]*\)$/.test(filter)) fail(T('Filter: einfache Form (attr=wert) oder (attr=*)'));
+      const out = { host: host(p.host, T('Server')), port: port(p.port, tls === 'ldaps' ? 636 : 389), tls, verify_tls: p.verify_tls !== false, bind_dn: clean(p.bind_dn, 300),
+        base: clean(p.base, 300), scope: ['base', 'one', 'sub'].includes(p.scope) ? p.scope : 'base', filter, min_entries: Math.max(0, Math.round(Number(p.min_entries) || 0)), timeout: tmo(p.timeout, 5, 30), layers: p.layers !== false };
+      out.secret_enc = out.bind_dn ? keep('secret', p.secret) : '';
+      return out;
+    }
+    if (kind === 'radius') {
+      const out = { server: host(p.server, T('Server')), port: port(p.port, 1812), user: clean(p.user, 120), expect: p.expect === 'reject' ? 'reject' : 'accept', timeout: tmo(p.timeout, 3, 15), layers: p.layers !== false };
+      if (!out.user) fail(T('Benutzer angeben'));
+      out.secret_enc = keep('secret', p.secret);
+      out.password_enc = keep('password', p.password);
+      if (!out.secret_enc) fail(T('Shared Secret angeben'));
+      return out;
+    }
+    if (kind === 'smtp') {
+      const tls = ['none', 'ssl', 'starttls'].includes(p.tls) ? p.tls : 'starttls';
+      const out = { host: host(p.host, T('Server')), port: port(p.port, tls === 'ssl' ? 465 : 25), tls, verify_tls: p.verify_tls !== false, user: clean(p.user, 120), timeout: tmo(p.timeout, 10, 60), layers: p.layers !== false };
+      out.secret_enc = out.user ? keep('secret', p.secret) : '';
+      if (out.user && !out.secret_enc) fail(T('Kennwort angeben'));
+      return out;
+    }
     return fail(T('Unbekannte Testart'));
   }
   // Wert-Festlegungen (API: Pfad, SNMP: OID): Bezeichnung, Quelle, Art, Zusammenfassen, Faktor, Teiler, Grenzwerte
@@ -510,7 +556,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   }
   // Für den Browser: Zugangsdaten nie mitschicken, nur ob sie gesetzt sind
   function maskParams(kind, p) {
-    if (kind === 'api') { const { secret_enc: x, ...rest } = p; return { ...rest, has_secret: !!x }; }
+    if (['api', 'ldap', 'smtp', 'radius'].includes(kind)) { const { secret_enc: x, password_enc: pw, ...rest } = p; return { ...rest, has_secret: !!x, ...(kind === 'radius' ? { has_password: !!pw } : {}) }; }
     if (kind !== 'snmp') return p;
     const { community_enc: c, auth_pass_enc: a, priv_pass_enc: v, ...rest } = p;
     return { ...rest, has_community: !!c, has_auth: !!a, has_priv: !!v };
@@ -657,6 +703,10 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       const { secret_enc: x, ...rest } = mergedParams('api', pr);
       return { ...rest, ...(x ? { secret: dec(x) } : {}) };
     }
+    if (['ldap', 'smtp', 'radius'].includes(t.kind)) {
+      const { secret_enc: x, password_enc: pw, ...rest } = pr;
+      return { ...rest, ...(x ? { secret: dec(x) } : {}), ...(pw ? { password: dec(pw) } : {}) };
+    }
     if (t.kind === 'p2p') {
       const peer = db.prepare('SELECT id, name, position FROM probes WHERE id = ?').get(pr.peer_id);
       const pos = json(peer?.position, {});
@@ -704,7 +754,19 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (kind === 'p2p') return [num(d.loss), num(d.jitter)];
     if (kind === 'speed') return [num(d.up_mbps), num(d.latency)];
     if (kind === 'api') return [num(d.ms), num(d.status)];
+    if (kind === 'ntp') return [num(d.offset), num(d.stratum)];
+    if (kind === 'dhcp') return [Array.isArray(d.servers) ? d.servers.length : null, null];
+    if (kind === 'ldap') return [num(d.bind), num(d.cert_days)];
+    if (kind === 'smtp') return [num(d.banner_ms), num(d.cert_days)];
     return [null, null];
+  }
+  // [g_ms, l3_ms, l4_ms, g_ok, l3_ok, l4_ok]
+  function layersOf(kind, data) {
+    const L = data?.layers;
+    if (!L) return [null, null, null, null, null, null];
+    const okOf = x => (!x || x.skipped || x.ok === undefined ? null : x.ok ? 1 : 0);
+    const msOf = (x, k) => (okOf(x) === 1 ? num(x[k]) : null);
+    return [msOf(L.gw, 'rtt'), msOf(L.l3, 'rtt'), msOf(L.l4, 'ms'), okOf(L.gw), okOf(L.l3), okOf(L.l4)];
   }
   function enroll(body, ip) {
     const code = String(body?.code || '');
@@ -723,13 +785,14 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (!token || !/^[\w-]{30,60}$/.test(token)) return null;
     return db.prepare('SELECT * FROM probes WHERE token_sha256 = ?').get(sha256(token)) || null;
   }
-  const insRes = () => db.prepare('INSERT OR IGNORE INTO probe_results (probe_id, seq, test_id, at, ok, value, a1, a2, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const upHour = () => db.prepare(`INSERT INTO probe_hourly (probe_id, test_id, hour, n, ok_n, v_n, v_sum, v_min, v_max, a1_n, a1_sum, a2_n, a2_sum)
-    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const insRes = () => db.prepare('INSERT OR IGNORE INTO probe_results (probe_id, seq, test_id, at, ok, value, a1, a2, data, g_ms, l3_ms, l4_ms, g_ok, l3_ok, l4_ok) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const upHour = () => db.prepare(`INSERT INTO probe_hourly (probe_id, test_id, hour, n, ok_n, v_n, v_sum, v_min, v_max, a1_n, a1_sum, a2_n, a2_sum, ${HL.join(', ')})
+    VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${HL.map(() => '?').join(', ')})
     ON CONFLICT (probe_id, test_id, hour) DO UPDATE SET n = n + 1, ok_n = ok_n + excluded.ok_n, v_n = v_n + excluded.v_n, v_sum = v_sum + excluded.v_sum,
       v_min = CASE WHEN excluded.v_min IS NULL THEN v_min WHEN v_min IS NULL OR excluded.v_min < v_min THEN excluded.v_min ELSE v_min END,
       v_max = CASE WHEN excluded.v_max IS NULL THEN v_max WHEN v_max IS NULL OR excluded.v_max > v_max THEN excluded.v_max ELSE v_max END,
-      a1_n = a1_n + excluded.a1_n, a1_sum = a1_sum + excluded.a1_sum, a2_n = a2_n + excluded.a2_n, a2_sum = a2_sum + excluded.a2_sum`);
+      a1_n = a1_n + excluded.a1_n, a1_sum = a1_sum + excluded.a1_sum, a2_n = a2_n + excluded.a2_n, a2_sum = a2_sum + excluded.a2_sum,
+      ${HL.map(c => `${c} = ${c} + excluded.${c}`).join(', ')}`);
   const upLast = () => db.prepare(`INSERT INTO probe_last (probe_id, test_id, at, ok, value, a1, a2, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (probe_id, test_id) DO UPDATE SET at = excluded.at, ok = excluded.ok, value = excluded.value, a1 = excluded.a1, a2 = excluded.a2, data = excluded.data
     WHERE excluded.at >= probe_last.at`);
@@ -765,9 +828,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         let ds = JSON.stringify(data);
         if (ds.length > 16000) ds = JSON.stringify({ error: data.error ? String(data.error).slice(0, 300) : '', truncated: true });
         const [a1, a2] = extract(kind, { data });
-        if (ir.run(p.id, seq, Number(r.test_id), iso, ok, value, a1, a2, ds).changes) {
+        const ly = layersOf(kind, data);
+        if (ir.run(p.id, seq, Number(r.test_id), iso, ok, value, a1, a2, ds, ...ly).changes) {
           stored++;
-          uh.run(p.id, Number(r.test_id), iso.slice(0, 13), ok, value === null ? 0 : 1, value ?? 0, value, value, a1 === null ? 0 : 1, a1 ?? 0, a2 === null ? 0 : 1, a2 ?? 0);
+          const hl = [...ly.slice(0, 3).flatMap(v => [v === null ? 0 : 1, v ?? 0]), ...ly.slice(3).flatMap(v => [v === null ? 0 : 1, v ?? 0])];
+          uh.run(p.id, Number(r.test_id), iso.slice(0, 13), ok, value === null ? 0 : 1, value ?? 0, value, value, a1 === null ? 0 : 1, a1 ?? 0, a2 === null ? 0 : 1, a2 ?? 0, ...hl);
           ul.run(p.id, Number(r.test_id), iso, ok, value, a1, a2, ds);
           const t = testsById.get(Number(r.test_id));
           (data.values || []).forEach((v, i) => { if (typeof v?.value === 'number' && Number.isFinite(v.value)) vh.run(p.id, t.id, i, iso.slice(0, 13), v.value, v.value, v.value); });
@@ -1130,7 +1195,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     }
     if (hit(last.value, th.crit)) return 'bad';
     if (hit(last.value, th.warn)) return 'warn';
-    if (t?.kind === 'http' && last.a2 !== null && last.a2 < 14) return 'warn';
+    if ((t?.kind === 'http' || t?.kind === 'ldap' || t?.kind === 'smtp') && last.a2 !== null && last.a2 !== undefined && last.a2 < 14) return 'warn';
+    if (t?.kind === 'dhcp' && json(last.data, last.data || {}).warn) return 'warn';
     return 'ok';
   };
 
@@ -1346,6 +1412,40 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const cfg = (mergedParams(t.kind, json(t.params, {})).values || [])[idx] || null;
     return { hours: hh, bucketMs, value: cfg ? { index: idx, label: cfg.label, unit: cfg.unit, warn: cfg.warn, crit: cfg.crit, dir: cfg.dir, kind: cfg.kind } : null, points, test: pubTest(t), limited: hh < h };
   }
+  // Zeitanteile einer Messung (für das gestapelte Diagramm): Teile ergeben zusammen die Gesamtzeit
+  const PHASE_KINDS = new Set(['http', 'dns', 'ldap', 'smtp', 'radius', 'ntp']);
+  function phasesOf(kind, d, value) {
+    if (value === null || value === undefined) return null;
+    const L = d.layers || {};
+    const pos = v => (Number.isFinite(v) ? Math.max(0, v) : null);
+    if (kind === 'http') {
+      if (d.ttfb === undefined) return null;
+      const o = { dns: pos(d.dns), connect: pos(d.connect), tls: pos(d.tls ?? 0), ttfb: pos(d.ttfb), download: pos(d.download) };
+      return Object.values(o).every(v => v !== null) ? o : null;
+    }
+    const net = L.l3?.ok ? Math.min(Number(L.l3.rtt) || 0, value) : null;
+    if (kind === 'dns' || kind === 'radius' || kind === 'ntp') return net === null ? null : { net, server: Math.max(0, value - net) };
+    if (kind === 'ldap') {
+      const c = L.l4?.ok ? pos(Number(L.l4.ms)) : null;
+      if (c === null || d.bind === undefined || d.search === undefined) return null;
+      return { connect: c, bind: pos(d.bind), search: pos(d.search), rest: Math.max(0, value - c - d.bind - d.search) };
+    }
+    if (kind === 'smtp') {
+      const c = L.l4?.ok ? pos(Number(L.l4.ms)) : null;
+      if (c === null || d.banner_ms === undefined) return null;
+      return { connect: c, banner: Math.max(0, d.banner_ms - c), dialog: Math.max(0, value - d.banner_ms) };
+    }
+    return null;
+  }
+  const LKEYS = ['g_ok', 'l3_ok', 'l4_ok'];
+  const MKEYS = ['g_ms', 'l3_ms', 'l4_ms'];
+  // Schichten je Abschnitt: Anteil erreicht (0–1, null = nicht gemessen) und mittlere Zeit
+  const layerPoint = (L, M) => {
+    if (!L.some(([n]) => n) && !M.some(([n]) => n)) return {};
+    const o = {};
+    ['gw', 'l3', 'l4'].forEach((k, i) => { o[k] = L[i][0] ? L[i][1] / L[i][0] : null; o[`${k}_ms`] = M[i][0] ? M[i][1] / M[i][0] : null; });
+    return o;
+  };
   function series(acc, probeId, testId, hours, iface, valueIdx) {
     const p = probeRow(probeId);
     need(acc, 'view', p.tenant_id);
@@ -1358,30 +1458,39 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     let points;
     if (h <= 48) {
       bucketMs = h <= 6 ? 60000 : h <= 24 ? 5 * 60000 : 15 * 60000;
-      const rows = db.prepare('SELECT at, ok, value, a1, a2 FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? ORDER BY at').all(p.id, t.id, since.toISOString());
+      const withPh = PHASE_KINDS.has(t.kind);
+      const rows = db.prepare(`SELECT at, ok, value, a1, a2, g_ms, l3_ms, l4_ms, g_ok, l3_ok, l4_ok${withPh ? ', data' : ''} FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? ORDER BY at`).all(p.id, t.id, since.toISOString());
       const m = new Map();
       for (const r of rows) {
         const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
-        const e = m.get(k) || m.set(k, { n: 0, ok: 0, vs: [], a1: [], a2: [] }).get(k);
+        const e = m.get(k) || m.set(k, { n: 0, ok: 0, vs: [], a1: [], a2: [], L: LKEYS.map(() => [0, 0]), M: MKEYS.map(() => []) }).get(k);
         e.n++; e.ok += r.ok;
+        LKEYS.forEach((c, i) => { if (r[c] !== null && r[c] !== undefined) { e.L[i][0]++; e.L[i][1] += r[c]; } });
+        MKEYS.forEach((c, i) => { if (r[c] !== null && r[c] !== undefined) e.M[i].push(r[c]); });
+        if (withPh && r.ok) {
+          const ph = phasesOf(t.kind, json(r.data, {}), r.value);
+          if (ph) { e.phn = (e.phn || 0) + 1; e.ph = e.ph || {}; for (const [k, v] of Object.entries(ph)) e.ph[k] = (e.ph[k] || 0) + v; }
+        }
         if (r.value !== null) e.vs.push(r.value);
         if (r.a1 !== null) e.a1.push(r.a1);
         if (r.a2 !== null) e.a2.push(r.a2);
       }
       const avg = l => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null);
-      points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: avg(e.vs), min: e.vs.length ? Math.min(...e.vs) : null, max: e.vs.length ? Math.max(...e.vs) : null, a1: avg(e.a1), a2: avg(e.a2) }));
+      points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: avg(e.vs), min: e.vs.length ? Math.min(...e.vs) : null, max: e.vs.length ? Math.max(...e.vs) : null, a1: avg(e.a1), a2: avg(e.a2), ...layerPoint(e.L.map(([n, k]) => [n, k]), e.M.map(l => [l.length, l.reduce((a, b) => a + b, 0)])),
+        ...(e.phn ? { ph: Object.fromEntries(Object.entries(e.ph).map(([k, v]) => [k, v / e.phn])) } : {}) }));
     } else {
       bucketMs = h <= 24 * 14 ? 3600000 : 6 * 3600000;
       const rows = db.prepare('SELECT * FROM probe_hourly WHERE probe_id = ? AND test_id = ? AND hour >= ? ORDER BY hour').all(p.id, t.id, since.toISOString().slice(0, 13));
       const m = new Map();
       for (const r of rows) {
         const k = Math.floor(Date.parse(`${r.hour}:00:00Z`) / bucketMs) * bucketMs;
-        const e = m.get(k) || m.set(k, { n: 0, ok: 0, vn: 0, vs: 0, min: null, max: null, a1n: 0, a1s: 0, a2n: 0, a2s: 0 }).get(k);
+        const e = m.get(k) || m.set(k, { n: 0, ok: 0, vn: 0, vs: 0, min: null, max: null, a1n: 0, a1s: 0, a2n: 0, a2s: 0, L: LKEYS.map(() => [0, 0]), M: MKEYS.map(() => [0, 0]) }).get(k);
+        ['g', 'l3', 'l4'].forEach((c, i) => { e.L[i][0] += r[`${c}_n`] || 0; e.L[i][1] += r[`${c}_okn`] || 0; e.M[i][0] += r[`${c}_ms_n`] || 0; e.M[i][1] += r[`${c}_ms_sum`] || 0; });
         e.n += r.n; e.ok += r.ok_n; e.vn += r.v_n; e.vs += r.v_sum; e.a1n += r.a1_n; e.a1s += r.a1_sum; e.a2n += r.a2_n; e.a2s += r.a2_sum;
         if (r.v_min !== null) e.min = e.min === null ? r.v_min : Math.min(e.min, r.v_min);
         if (r.v_max !== null) e.max = e.max === null ? r.v_max : Math.max(e.max, r.v_max);
       }
-      points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), n: e.n, ok: e.n ? e.ok / e.n : null, avg: e.vn ? e.vs / e.vn : null, min: e.min, max: e.max, a1: e.a1n ? e.a1s / e.a1n : null, a2: e.a2n ? e.a2s / e.a2n : null }));
+      points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), n: e.n, ok: e.n ? e.ok / e.n : null, avg: e.vn ? e.vs / e.vn : null, min: e.min, max: e.max, a1: e.a1n ? e.a1s / e.a1n : null, a2: e.a2n ? e.a2s / e.a2n : null, ...layerPoint(e.L, e.M) }));
     }
     const last = db.prepare('SELECT * FROM probe_last WHERE probe_id = ? AND test_id = ?').get(p.id, t.id);
     // Traceroute: letzte unterschiedliche Wege (Pfadwechsel)
@@ -1437,7 +1546,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     note('Diagramm gelöscht', r.name, r.tenant_id);
     return { ok: true };
   }
-  const UNIT_OF = { ping: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', api: 'ms' };
+  const UNIT_OF = { ping: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', api: 'ms', ntp: 'ms', dhcp: 'ms', ldap: 'ms', radius: 'ms', smtp: 'ms' };
   // Daten für ein Diagramm (gespeichert oder nur zur Vorschau): Reihen auf ein gemeinsames Raster, Summen addiert
   function chartData(acc, id, hours, draft = null) {
     const r = draft ? null : db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(id)) || fail(T('Diagramm nicht gefunden'));

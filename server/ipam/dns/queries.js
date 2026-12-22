@@ -66,6 +66,7 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
   }
 
   async function putConfig(body) {
+    whyCache.clear();
     const cur = config();
     const next = {
       query_log: 'query_log' in body ? !!body.query_log : cur.query_log,
@@ -109,6 +110,7 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     return { servers: res, paused_until: res.find(r => r.ok)?.status?.paused_until || null };
   }
   async function updateLists() {
+    whyCache.clear();
     const res = await eachServer(async row => ({ status: await agent(row, 'POST', '/api/blocking/update', {}, { timeout: 30000 }) }));
     note('DNS-Filter: Listen neu laden', res.map(r => `${r.name}: ${r.ok ? 'gestartet' : r.error}`).join(', '));
     return { servers: res };
@@ -117,6 +119,29 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     const row = servers().find(r => r.role === 'primary') || servers()[0];
     if (!row) fail(T('Noch kein eigener DNS-Server verbunden'));
     return agent(row, 'GET', `/api/blocking/check?name=${encodeURIComponent(String(name || ''))}`, undefined, { timeout: 60000 });
+  }
+  // Grund für viele Namen auf einmal (Spalte „Grund“ im Abfrage-Log) – 10 Minuten zwischengespeichert;
+  // ältere DNS-Agenten ohne Sammelabfrage: einzeln, höchstens 15 Namen je Aufruf
+  const whyCache = new Map();
+  async function whyMany(list) {
+    const names = [...new Set((Array.isArray(list) ? list : []).map(n => String(n || '').trim().replace(/\.$/, '').toLowerCase()).filter(Boolean))].slice(0, 300);
+    const now = Date.now();
+    const out = {};
+    const miss = [];
+    for (const n of names) { const c = whyCache.get(n); if (c && now - c.at < 600000) out[n] = c.v; else miss.push(n); }
+    if (miss.length) {
+      const row = servers().find(r => r.role === 'primary') || servers()[0];
+      if (!row) fail(T('Noch kein eigener DNS-Server verbunden'));
+      let got = null;
+      try { got = (await agent(row, 'POST', '/api/blocking/check-many', { names: miss }, { timeout: 60000 })).names || {}; } catch { got = null; }
+      if (!got) {
+        got = {};
+        for (const n of miss.slice(0, 15)) { try { got[n] = await agent(row, 'GET', `/api/blocking/check?name=${encodeURIComponent(n)}`, undefined, { timeout: 20000 }); } catch { /* ohne Grund */ } }
+      }
+      for (const [n, v] of Object.entries(got)) { whyCache.set(n, { at: now, v }); out[n] = v; }
+      if (whyCache.size > 5000) for (const [k, v] of whyCache) if (now - v.at > 600000) whyCache.delete(k);
+    }
+    return { names: out };
   }
   // Schnell: Name erlauben oder sperren (aus der Abfrageliste)
   async function quick(name, action) {
@@ -296,5 +321,5 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     };
   }
 
-  return { config, putConfig, suspicious, status, pause, updateLists, why, quick, collect, list, stats, presets: BLOCKLIST_PRESETS };
+  return { config, putConfig, suspicious, status, pause, updateLists, why, whyMany, quick, collect, list, stats, presets: BLOCKLIST_PRESETS };
 }

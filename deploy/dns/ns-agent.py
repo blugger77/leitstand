@@ -50,7 +50,7 @@ import urllib.request
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.6.0'
+VERSION = '1.7.0'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -1604,27 +1604,52 @@ def blocking_loop():
 
 # ---------------------------------------------------------------- Prüfen, ob ein Name gesperrt ist
 
-def blocked_by(cfg, st, name):
-    """Welche Liste/Regel sperrt name? (für „Warum geblockt?“ im Leitstand)"""
-    name = name.strip('.').lower()
+_LIST_CACHE = {}  # Pfad → (mtime, Menge der Namen) – Listen nur neu lesen, wenn sie sich geändert haben
+
+
+def _list_names(path):
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return None
+    c = _LIST_CACHE.get(path)
+    if c and c[0] == mt:
+        return c[1]
+    with open(path, encoding='utf-8', errors='replace') as f:
+        got = parse_list(f.read())
+    _LIST_CACHE[path] = (mt, got)
+    return got
+
+
+def blocked_by_many(cfg, st, names):
+    """Welche Liste/Regel sperrt die Namen? (für „Warum geblockt?“ und die Spalte „Grund“ im Abfrage-Log)"""
     b = blocking_cfg(st)
-    parts = name.split('.')
-    cands = ['.'.join(parts[i:]) for i in range(len(parts) - 1)] if b['subdomains'] else [name]
-    if any(c in b['allow'] for c in cands):
-        return {'blocked': False, 'by': ['erlaubt (eigene Liste)']}
-    hits = []
-    if any(c in b['deny'] for c in cands):
-        hits.append('eigene Sperrliste')
+    lists = []
     for li in b['lists']:
-        if not li.get('enabled', True):
+        if li.get('enabled', True):
+            got = _list_names(_list_file(cfg, li['url']))
+            if got is not None:
+                lists.append((li.get('name') or li['url'], got))
+    allow, deny = set(b['allow']), set(b['deny'])
+    out = {}
+    for raw in names[:500]:
+        name = str(raw or '').strip('.').lower()
+        if not name:
             continue
-        path = _list_file(cfg, li['url'])
-        if not os.path.exists(path):
+        parts = name.split('.')
+        cands = ['.'.join(parts[i:]) for i in range(len(parts) - 1)] if b['subdomains'] else [name]
+        if any(c in allow for c in cands):
+            out[name] = {'blocked': False, 'by': ['erlaubt (eigene Liste)']}
             continue
-        got = parse_list(open(path, encoding='utf-8', errors='replace').read())
-        if any(c in got for c in cands):
-            hits.append(li.get('name') or li['url'])
-    return {'blocked': bool(hits) and b['enabled'], 'by': hits}
+        hits = ['eigene Sperrliste'] if any(c in deny for c in cands) else []
+        hits += [n for n, got in lists if any(c in got for c in cands)]
+        out[name] = {'blocked': bool(hits) and b['enabled'], 'by': hits}
+    return out
+
+
+def blocked_by(cfg, st, name):
+    n = str(name or '').strip('.').lower()
+    return blocked_by_many(cfg, st, [n]).get(n, {'blocked': False, 'by': []})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1712,6 +1737,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(202, blocking_status(cfg, st))
         if method == 'GET' and path == '/api/blocking/check':
             return self._send(200, blocked_by(cfg, st, query.get('name', '')))
+        if method == 'POST' and path == '/api/blocking/check-many':
+            body = self._json()
+            return self._send(200, {'names': blocked_by_many(cfg, st, list(body.get('names') or []))})
         if method == 'GET' and path == '/api/check':
             code, out = checkconf(cfg, zones=True)
             return self._send(200, {'ok': code == 0, 'output': out})

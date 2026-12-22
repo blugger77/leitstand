@@ -12,7 +12,9 @@
 # Nur Python-Standardbibliothek. Läuft als eigener Benutzer ohne root (Ping/Traceroute über die Systemprogramme).
 import argparse
 import datetime
+import base64
 import hashlib
+import hmac
 import http.client
 import ipaddress
 import json
@@ -25,6 +27,7 @@ import ssl
 import struct
 import subprocess
 import shutil
+import smtplib
 import sys
 import tempfile
 import threading
@@ -33,15 +36,16 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.2.2'
+VERSION = '1.3.0'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
 DB_FILE = os.path.join(DATA_DIR, 'probe.db')
 AGENT_FILE = os.path.abspath(__file__)
 
-KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api')
-MIN_INTERVAL = {'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 900, 'api': 30}
+KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp')
+MIN_INTERVAL = {'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 900, 'api': 30,
+                'ntp': 30, 'dhcp': 60, 'ldap': 30, 'radius': 30, 'smtp': 60}
 BATCH = 2000                  # Ergebnisse je Übertragung
 MAX_DB_MB = 300               # darüber werden die ältesten Ergebnisse verworfen (auch unbestätigte)
 LOCK = threading.Lock()
@@ -511,6 +515,56 @@ def dns_query(server, name, qtype='A', timeout=3.0, tcp=False, port=53):
                 'aa': bool(flags & 0x0400), 'tc': bool(flags & 0x0200), 'ra': bool(flags & 0x0080), 'size': len(msg)}
 
 
+# Schichten (OSI) zu einem Ziel: L3 = per IP erreichbar (Ping), L4 = Port nimmt TCP-Verbindungen an
+def layer_l3(ip):
+    if not shutil_which('ping'):
+        return {'skipped': 'ping fehlt'}
+    cmd = ['ping', '-n', '-c', '3', '-i', '0.2', '-W', '1', '-6' if ':' in ip else '-4', ip]
+    code, out = run_cmd(cmd, timeout=8)
+    rtts = [float(x) for x in re.findall(r'time[=<]([\d.]+)', out)]
+    if not rtts and re.search(r'not permitted|permission denied', out, re.I):
+        return {'skipped': 'Ping nicht erlaubt'}
+    return {'ok': bool(rtts), 'rtt': round(sum(rtts) / len(rtts), 3) if rtts else None, 'loss': round(100 * (3 - len(rtts)) / 3, 1)}
+
+
+# Gateway auf dem Weg zum Ziel (lokaler Router): per Ping erreichbar? Ergebnis 15 s zwischengespeichert,
+# damit mehrere Tests im selben Durchlauf das Gateway nicht mehrfach anpingen
+_GW_CACHE = {}
+
+
+def layer_gw(ip):
+    code, out = run_cmd(['ip', '-j', 'route', 'get', ip], 5)
+    try:
+        r = json.loads(out)[0] if code == 0 else {}
+    except (ValueError, IndexError):
+        r = {}
+    gw = r.get('gateway')
+    if not gw:
+        return {'skipped': 'Ziel im selben Netz' if r else 'Weg unbekannt', 'dev': r.get('dev')}
+    c = _GW_CACHE.get(gw)
+    if c and time.time() - c[0] < 15:
+        return dict(c[1])
+    res = layer_l3(gw)
+    res.update(ip=gw, dev=r.get('dev'))
+    _GW_CACHE[gw] = (time.time(), res)
+    return dict(res)
+
+
+def layer_l4_tcp(ip, port, timeout=2.0):
+    t0 = time.perf_counter()
+    try:
+        socket.create_connection((ip, port), timeout=timeout).close()
+        return {'ok': True, 'ms': round((time.perf_counter() - t0) * 1000, 3)}
+    except socket.timeout:
+        return {'ok': False, 'error': 'keine Antwort'}
+    except OSError as e:
+        return {'ok': False, 'error': (e.strerror or str(e))[:80]}
+
+
+def layers_wanted(p):
+    return p.get('layers', True) is not False
+
+
 def test_dns(p):
     servers = [x.strip() for x in str(p.get('server') or '').replace(';', ',').split(',') if x.strip()] or system_resolvers()[:1]
     if not servers:
@@ -522,14 +576,18 @@ def test_dns(p):
     if qtype not in QTYPES:
         raise ValueError(f'Typ {qtype} nicht unterstützt')
     uncached = bool(p.get('uncached'))
+    port = int(p.get('port') or 53)
+    lay = None
+    if layers_wanted(p):
+        lay = {'gw': layer_gw(server), 'l3': layer_l3(server), 'l4': {'tcp': layer_l4_tcp(server, port)}}
     # ohne Cache: zufälliger Name unterhalb der Domain – der Server muss dafür wirklich auflösen
     qname = f'ls-{random.getrandbits(40):010x}.{name}' if uncached else name
     try:
-        ms, d = dns_query(server, qname, qtype, float(p.get('timeout') or 3), bool(p.get('tcp')), int(p.get('port') or 53))
+        ms, d = dns_query(server, qname, qtype, float(p.get('timeout') or 3), bool(p.get('tcp')), port)
     except socket.timeout:
-        return False, None, {'server': server, 'name': qname, 'error': 'keine Antwort (Zeitüberschreitung)'}
+        return False, None, _dns_layers({'server': server, 'name': qname, 'error': 'keine Antwort (Zeitüberschreitung)'}, lay, False, None, p)
     except OSError as e:
-        return False, None, {'server': server, 'name': qname, 'error': str(e)[:200]}
+        return False, None, _dns_layers({'server': server, 'name': qname, 'error': str(e)[:200]}, lay, False, None, p)
     d.update(server=server, name=qname, type=qtype, uncached=uncached)
     exp_rc = str(p.get('expect') or '').strip().upper()
     if exp_rc in ('NXDOMAIN', 'NOERROR', 'REFUSED', 'SERVFAIL'):
@@ -548,7 +606,24 @@ def test_dns(p):
                 d['error'] = f'erwartet „{exp}“'
     if not ok and 'error' not in d:
         d['error'] = d['rcode'] if d['rcode'] != 'NOERROR' else 'keine Antwort-Einträge'
-    return ok, round(ms, 3), d
+    return ok, round(ms, 3), _dns_layers(d, lay, ok, ms, p, answered=True)
+
+
+def _dns_layers(d, lay, ok, ms, p, answered=False):
+    # L4 bei DNS: eine Antwort auf die Abfrage zeigt, dass der Port (UDP, bei „über TCP“ TCP) offen ist;
+    # zusätzlich wird ein TCP-Verbindungsaufbau auf Port 53 gemessen
+    if lay is None:
+        return d
+    tcp = lay['l4']['tcp']
+    proto = 'tcp' if p.get('tcp') else 'udp'
+    lay['l4'].update(proto=proto, answered=answered, ok=answered or tcp.get('ok', False), ms=tcp.get('ms'))
+    lay['l7'] = {'ok': ok, 'ms': round(ms, 3) if ms is not None else None}
+    d['layers'] = lay
+    if not ok:
+        l3 = lay['l3']
+        down = l3.get('ok') is False and not lay['l4']['ok']
+        d['layer_fail'] = ('gw' if down and lay.get('gw', {}).get('ok') is False else 'l3') if down else 'l4' if not lay['l4']['ok'] else 'l7'
+    return d
 
 
 def test_trace(p):
@@ -598,6 +673,7 @@ def test_http(p):
     contains = str(p.get('contains') or '')
     exp = str(p.get('expect_status') or '').strip()
     d = {'url': url}
+    lay = {} if layers_wanted(p) else None
     total0 = time.perf_counter()
     for _hop in range(6):
         u = urllib.parse.urlparse(url)
@@ -610,14 +686,26 @@ def test_http(p):
             ai = socket.getaddrinfo(ip, port, type=socket.SOCK_STREAM)
         except (OSError, ValueError) as e:
             d.update(error=str(e)[:200])
+            if lay is not None:
+                d.update(layers={'dns': {'ok': False}}, layer_fail='dns')
             return False, None, d
         t_dns = time.perf_counter()
         fam, _, _, _, addr = ai[0]
+        if lay is not None and 'l3' not in lay:
+            tp = time.perf_counter()
+            lay['gw'] = layer_gw(addr[0])
+            lay['l3'] = layer_l3(addr[0])  # nur das erste Ziel (vor Weiterleitungen)
+            dp = time.perf_counter() - tp  # Ping-Dauer nicht in die Zeiten rechnen
+            t0 += dp
+            t_dns += dp
+            total0 += dp
+        stage = 'l4'
         sock = socket.socket(fam, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         try:
             sock.connect(addr)
             t_conn = time.perf_counter()
+            stage = 'l7'
             t_tls = t_conn
             cert_days = None
             if u.scheme == 'https':
@@ -640,6 +728,12 @@ def test_http(p):
             t_end = time.perf_counter()
         except (OSError, http.client.HTTPException, ssl.SSLError) as e:
             d.update(error=str(e)[:200], ip=addr[0])
+            if lay is not None:
+                lay.setdefault('l4', {'ok': stage != 'l4', 'port': port, 'ms': round((t_conn - t_dns) * 1000, 3) if stage != 'l4' else None})
+                lay['l7'] = {'ok': False}
+                l3 = lay.get('l3') or {}
+                down = stage == 'l4' and l3.get('ok') is False
+                d.update(layers=lay, layer_fail=('gw' if (lay.get('gw') or {}).get('ok') is False else 'l3') if down else stage)
             return False, None, d
         finally:
             try:
@@ -649,6 +743,8 @@ def test_http(p):
         d.update(status=r.status, ip=addr[0], dns=round((t_dns - t0) * 1000, 2), connect=round((t_conn - t_dns) * 1000, 2),
                  tls=round((t_tls - t_conn) * 1000, 2) if u.scheme == 'https' else None, ttfb=round((t_first - t_tls) * 1000, 2),
                  download=round((t_end - t_first) * 1000, 2), bytes=len(body), cert_days=cert_days, final_url=url)
+        if lay is not None and 'l4' not in lay:
+            lay['l4'] = {'ok': True, 'ms': d['connect'], 'port': port}
         loc = r.getheader('Location')
         if r.status in (301, 302, 303, 307, 308) and loc and p.get('follow', True) is not False:
             url = urllib.parse.urljoin(url, loc)
@@ -665,6 +761,11 @@ def test_http(p):
             d['error'] = f'Text „{contains[:40]}“ nicht gefunden'
     if not ok and 'error' not in d:
         d['error'] = f'Status {d.get("status")}'
+    if lay is not None:
+        lay['l7'] = {'ok': ok, 'ms': d['total'], 'status': d.get('status')}
+        d['layers'] = lay
+        if not ok:
+            d['layer_fail'] = 'l7'
     return ok, d['total'], d
 
 
@@ -1295,7 +1396,525 @@ def test_speed(p):
     return True, d['down_mbps'], d
 
 
-RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http, 'snmp': test_snmp, 'p2p': test_p2p, 'speed': test_speed, 'api': test_api}
+
+# ---------------------------------------------------------------- Dienste: NTP, DHCP, LDAP, RADIUS, SMTP
+def _layers_ip(ip, port=None):
+    """Gateway und L3 (Ping), L4 als TCP-Verbindungsaufbau, wenn ein TCP-Port angegeben ist."""
+    lay = {'gw': layer_gw(ip), 'l3': layer_l3(ip)}
+    if port:
+        lay['l4'] = dict(layer_l4_tcp(ip, port), port=port)
+    return lay
+
+
+def _layer_fail(lay, l4_ok=None):
+    l4 = lay.get('l4', {}).get('ok') if l4_ok is None else l4_ok
+    if lay.get('l3', {}).get('ok') is False and not l4:
+        return 'gw' if lay.get('gw', {}).get('ok') is False else 'l3'
+    return 'l4' if l4 is False else 'l7'
+
+
+NTP_EPOCH = 2208988800
+
+
+def test_ntp(p):
+    host = _host_ok(p.get('server'))
+    ip = resolve(host)
+    timeout = max(1.0, min(float(p.get('timeout') or 3), 10))
+    lay = _layers_ip(ip) if layers_wanted(p) else None
+    pkt = b'\x23' + b'\0' * 47  # LI 0, Version 4, Client
+    fam = socket.AF_INET6 if ':' in ip else socket.AF_INET
+    sock = socket.socket(fam, socket.SOCK_DGRAM)
+    sock.settimeout(timeout)
+    d = {'server': host, 'ip': ip}
+    try:
+        t1 = time.time()
+        p1 = time.perf_counter()
+        sock.sendto(pkt, (ip, int(p.get('port') or 123)))
+        data, _ = sock.recvfrom(512)
+        p4 = time.perf_counter()
+        t4 = t1 + (p4 - p1)
+    except socket.timeout:
+        d['error'] = 'keine Antwort (Zeitüberschreitung)'
+    except OSError as e:
+        d['error'] = str(e)[:200]
+    finally:
+        sock.close()
+    if 'error' in d:
+        if lay is not None:
+            lay['l4'] = {'ok': False, 'proto': 'udp'}
+            lay['l7'] = {'ok': False}
+            d.update(layers=lay, layer_fail=_layer_fail(lay, l4_ok=False))
+        return False, None, d
+    if len(data) < 48:
+        return False, None, dict(d, error='Antwort zu kurz')
+    li = data[0] >> 6
+    stratum = data[1]
+    ts = lambda o: struct.unpack('!I', data[o:o + 4])[0] + struct.unpack('!I', data[o + 4:o + 8])[0] / 2 ** 32 - NTP_EPOCH
+    t2, t3 = ts(32), ts(40)
+    offset = ((t2 - t1) + (t3 - t4)) / 2 * 1000
+    delay = ((t4 - t1) - (t3 - t2)) * 1000
+    ref = data[12:16]
+    refid = ref.decode('ascii', 'replace').strip('\0') if stratum <= 1 else socket.inet_ntoa(ref) if fam == socket.AF_INET else ref.hex()
+    d.update(stratum=stratum, offset=round(offset, 3), delay=round(delay, 3), refid=refid, leap=li)
+    ok = 1 <= stratum <= 15 and li != 3
+    if stratum == 0:
+        d['error'] = f'Server verweigert ({refid or "Kiss-o’-Death"})'
+    elif not ok:
+        d['error'] = 'Server ist selbst nicht synchron (Stratum 16)'
+    max_off = float(p.get('max_offset') or 0)
+    if ok and max_off and abs(offset) > max_off:
+        ok = False
+        d['error'] = f'Zeitabweichung {offset:.0f} ms (erlaubt {max_off:.0f} ms)'
+    if lay is not None:
+        lay['l4'] = {'ok': True, 'proto': 'udp'}
+        lay['l7'] = {'ok': ok, 'ms': round(delay, 3)}
+        d['layers'] = lay
+        if not ok:
+            d['layer_fail'] = 'l7'
+    return ok, round(max(delay, 0.0), 3), d
+
+
+def _iface_default():
+    code, out = run_cmd(['ip', '-j', 'route', 'show', 'default'], 5)
+    try:
+        r = json.loads(out)
+        return r[0].get('dev') if code == 0 and r else None
+    except ValueError:
+        return None
+
+
+def test_dhcp(p):
+    # DHCPDISCOVER als Broadcast, Angebote (OFFER) einsammeln – es wird nichts angefordert und keine Adresse belegt
+    iface = str(p.get('interface') or '').strip() or _iface_default()
+    if not iface or not re.match(r'^[A-Za-z0-9_.@-]{1,15}$', iface):
+        raise ValueError('Netzwerkkarte nicht gefunden')
+    try:
+        with open(f'/sys/class/net/{iface}/address', encoding='ascii') as f:
+            mac = bytes.fromhex(f.read().strip().replace(':', ''))
+    except OSError:
+        raise ValueError(f'Netzwerkkarte {iface} nicht gefunden')
+    if p.get('random_mac'):
+        mac = bytes([0x02]) + os.urandom(5)  # lokal verwaltet – erscheint nicht als echtes Gerät
+    timeout = max(1.0, min(float(p.get('timeout') or 4), 15))
+    xid = os.urandom(4)
+    hn = b'leitstand-probe'
+    opts = bytes([53, 1, 1, 61, 7, 1]) + mac + bytes([55, 5, 1, 3, 6, 15, 51, 12, len(hn)]) + hn + b'\xff'
+    pkt = bytes([1, 1, 6, 0]) + xid + b'\0\0' + b'\x80\0' + b'\0' * 16 + mac + b'\0' * 10 + b'\0' * 192 + bytes.fromhex('63825363') + opts
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, 25, (iface + '\0').encode())  # SO_BINDTODEVICE
+    except OSError:
+        pass
+    raw = None
+    try:
+        sock.bind(('', 68))
+    except OSError as e:
+        # ohne Recht auf Port 68 (Dienst läuft als eigener Benutzer): von einem freien Port senden und die Antworten
+        # an Port 68 mit einem Paket-Socket mitlesen (braucht nur CAP_NET_RAW, das die Probe für Ping ohnehin hat)
+        try:
+            sock.bind(('', 0))
+            raw = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))
+            raw.bind((iface, 0x0800))
+        except (OSError, AttributeError) as e2:
+            sock.close()
+            return False, None, {'interface': iface, 'error': f'Port 68 belegt oder keine Rechte ({e.strerror or e}; {getattr(e2, "strerror", None) or e2})'}
+
+    def recv_dhcp(left):
+        if raw is None:
+            sock.settimeout(left)
+            data, src = sock.recvfrom(4096)
+            return data, src[0]
+        raw.settimeout(left)
+        pkt = raw.recv(4096)
+        ihl = (pkt[0] & 0x0f) * 4
+        if len(pkt) < ihl + 8 or pkt[9] != 17 or struct.unpack('!H', pkt[ihl + 2:ihl + 4])[0] != 68:
+            return None, None
+        return pkt[ihl + 8:], socket.inet_ntoa(pkt[12:16])
+    offers = []
+    t0 = time.perf_counter()
+    first = None
+    try:
+        sock.sendto(pkt, ('255.255.255.255', 67))
+        end = t0 + timeout
+        while True:
+            left = end - time.perf_counter()
+            if left <= 0:
+                break
+            try:
+                data, src_ip = recv_dhcp(left)
+            except socket.timeout:
+                break
+            if data is None:
+                continue
+            if len(data) < 240 or data[0] != 2 or data[4:8] != xid or data[236:240] != bytes.fromhex('63825363'):
+                continue
+            o, i = {}, 240
+            while i < len(data) and data[i] != 255:
+                if data[i] == 0:
+                    i += 1
+                    continue
+                if i + 1 >= len(data):
+                    break
+                ln = data[i + 1]
+                o[data[i]] = data[i + 2:i + 2 + ln]
+                i += 2 + ln
+            if o.get(53, b'\0')[0] != 2:
+                continue
+            ms = round((time.perf_counter() - t0) * 1000, 3)
+            ipl = lambda b: [socket.inet_ntoa(b[k:k + 4]) for k in range(0, len(b) - 3, 4)]
+            offers.append({'server': socket.inet_ntoa(o[54]) if 54 in o else src_ip, 'from': src_ip, 'ip': socket.inet_ntoa(data[16:20]), 'ms': ms,
+                           'mask': ipl(o[1])[0] if 1 in o else None, 'router': ipl(o.get(3, b'')), 'dns': ipl(o.get(6, b'')),
+                           'domain': o.get(15, b'').decode('ascii', 'replace') or None, 'lease': struct.unpack('!I', o[51])[0] if len(o.get(51, b'')) == 4 else None})
+            if first is None:
+                first = ms
+                end = min(end, time.perf_counter() + 1.0)  # noch kurz auf weitere (fremde) DHCP-Server warten
+    finally:
+        sock.close()
+        if raw is not None:
+            raw.close()
+    d = {'interface': iface, 'mac': mac.hex(':'), 'offers': offers, 'servers': sorted({x['server'] for x in offers})}
+    if not offers:
+        d['error'] = 'kein Angebot (DHCPOFFER) – kein DHCP-Server antwortet in diesem Netz'
+        return False, None, d
+    exp = [x.strip() for x in str(p.get('expect_server') or '').replace(';', ',').split(',') if x.strip()]
+    ok = True
+    if exp:
+        foreign = [x for x in d['servers'] if x not in exp]
+        mine = [x for x in offers if x['server'] in exp]
+        if foreign:
+            d['foreign'] = foreign
+            d['error'] = f'fremder DHCP-Server im Netz: {", ".join(foreign)}'
+            ok = False
+        elif not mine:
+            ok = False
+            d['error'] = 'erwarteter DHCP-Server antwortet nicht'
+        first = mine[0]['ms'] if mine else first
+    elif len(d['servers']) > 1:
+        d['warn'] = f'mehrere DHCP-Server: {", ".join(d["servers"])}'
+    return ok, first, d
+
+
+# LDAP: kleiner BER-Kodierer für Bind, StartTLS und eine Suche
+def _ber_len(n):
+    if n < 128:
+        return bytes([n])
+    b = n.to_bytes((n.bit_length() + 7) // 8, 'big')
+    return bytes([0x80 | len(b)]) + b
+
+
+def _ber(tag, payload):
+    return bytes([tag]) + _ber_len(len(payload)) + payload
+
+
+def _ber_int(v, tag=0x02):
+    return _ber(tag, v.to_bytes(max(1, (v.bit_length() + 8) // 8), 'big', signed=True))
+
+
+def _ldap_msg(mid, op):
+    return _ber(0x30, _ber_int(mid) + op)
+
+
+class _LdapReader:
+    """liest LDAP-Nachrichten; was über die Nachricht hinaus schon empfangen wurde, bleibt für die nächste"""
+    def __init__(self, sock):
+        self.sock, self.buf = sock, b''
+
+    def _need(self, n):
+        while len(self.buf) < n:
+            c = self.sock.recv(65536)
+            if not c:
+                raise OSError('Verbindung geschlossen')
+            self.buf += c
+
+    def read(self):
+        self._need(2)
+        ln, off = self.buf[1], 2
+        if ln & 0x80:
+            k = ln & 0x7f
+            self._need(2 + k)
+            ln, off = int.from_bytes(self.buf[2:2 + k], 'big'), 2 + k
+        self._need(off + ln)
+        msg, self.buf = self.buf[off:off + ln], self.buf[off + ln:]
+        return msg
+
+
+def _ber_items(b):
+    out, i = [], 0
+    while i < len(b):
+        tag = b[i]
+        ln = b[i + 1]
+        j = i + 2
+        if ln & 0x80:
+            k = ln & 0x7f
+            ln = int.from_bytes(b[j:j + k], 'big')
+            j += k
+        out.append((tag, b[j:j + ln]))
+        i = j + ln
+    return out
+
+
+LDAP_RC = {0: 'success', 1: 'operationsError', 2: 'protocolError', 7: 'authMethodNotSupported', 8: 'strongerAuthRequired', 10: 'referral', 13: 'confidentialityRequired',
+           32: 'noSuchObject', 34: 'invalidDNSyntax', 48: 'inappropriateAuthentication', 49: 'invalidCredentials', 50: 'insufficientAccessRights', 51: 'busy', 52: 'unavailable', 53: 'unwillingToPerform'}
+
+
+def _ldap_result(rd, want):
+    """liest Nachrichten bis zur gesuchten Antwort; liefert (Ergebniscode, Meldung, Anzahl Einträge)."""
+    entries = 0
+    while True:
+        items = _ber_items(rd.read())
+        if len(items) < 2:
+            raise OSError('unerwartete LDAP-Antwort')
+        tag, body = items[1]
+        if tag == 0x64:
+            entries += 1
+            continue
+        if tag == 0x73:
+            continue
+        if tag != want:
+            raise OSError(f'unerwartete LDAP-Antwort ({tag:#x})')
+        parts = _ber_items(body)
+        rc = int.from_bytes(parts[0][1], 'big') if parts else -1
+        msg = parts[2][1].decode('utf-8', 'replace') if len(parts) > 2 else ''
+        return rc, msg, entries
+
+
+def _ldap_filter(f):
+    f = (f or '').strip() or '(objectClass=*)'
+    m = re.match(r'^\(([A-Za-z0-9;.-]+)=(.*)\)$', f)
+    if not m:
+        raise ValueError('Filter: einfache Form (attr=wert) oder (attr=*)')
+    a, v = m.group(1).encode(), m.group(2)
+    if v == '*':
+        return _ber(0x87, a)
+    return _ber(0xa3, _ber(0x04, a) + _ber(0x04, v.encode()))
+
+
+def test_ldap(p):
+    host = _host_ok(p.get('host'))
+    tls = p.get('tls') if p.get('tls') in ('ldaps', 'starttls') else 'none'
+    port = int(p.get('port') or (636 if tls == 'ldaps' else 389))
+    timeout = max(1.0, min(float(p.get('timeout') or 5), 30))
+    ip = resolve(host)
+    lay = _layers_ip(ip, port) if layers_wanted(p) else None
+    d = {'host': host, 'ip': ip, 'port': port, 'tls': tls}
+
+    def done(ok, ms, err=None):
+        if err:
+            d['error'] = err
+        if lay is not None:
+            lay['l7'] = {'ok': ok, 'ms': ms}
+            d['layers'] = lay
+            if not ok:
+                d['layer_fail'] = _layer_fail(lay)
+        return ok, ms, d
+    t0 = time.perf_counter()
+    try:
+        sock = socket.create_connection((ip, port), timeout=timeout)
+    except OSError as e:
+        return done(False, None, f'keine Verbindung zu Port {port} ({e.strerror or e})')
+    try:
+        ctx = ssl.create_default_context()
+        if p.get('verify_tls') is False:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        mid = 1
+        if tls == 'starttls':
+            sock.sendall(_ldap_msg(mid, _ber(0x77, _ber(0x80, b'1.3.6.1.4.1.1466.20037'))))
+            rc, msg, _ = _ldap_result(_LdapReader(sock), 0x78)
+            if rc != 0:
+                return done(False, None, f'StartTLS abgelehnt: {LDAP_RC.get(rc, rc)} {msg}'.strip())
+            mid += 1
+        if tls in ('ldaps', 'starttls'):
+            sock = ctx.wrap_socket(sock, server_hostname=host)
+            cert = sock.getpeercert()
+            if cert and cert.get('notAfter'):
+                d['cert_days'] = round((ssl.cert_time_to_seconds(cert['notAfter']) - time.time()) / 86400, 1)
+        rd = _LdapReader(sock)
+        dn = str(p.get('bind_dn') or '')
+        pw = str(p.get('secret') or '')
+        tb = time.perf_counter()
+        sock.sendall(_ldap_msg(mid, _ber(0x60, _ber_int(3) + _ber(0x04, dn.encode()) + _ber(0x80, pw.encode()))))
+        rc, msg, _ = _ldap_result(rd, 0x61)
+        d['bind'] = round((time.perf_counter() - tb) * 1000, 3)
+        d['bind_rc'] = LDAP_RC.get(rc, str(rc))
+        if rc != 0:
+            return done(False, round((time.perf_counter() - t0) * 1000, 3), f'Anmeldung fehlgeschlagen: {LDAP_RC.get(rc, rc)}{" – " + msg if msg else ""}')
+        mid += 1
+        scope = {'base': 0, 'one': 1, 'sub': 2}.get(p.get('scope'), 0)
+        base = str(p.get('base') or '')
+        ts = time.perf_counter()
+        req = _ber(0x63, _ber(0x04, base.encode()) + _ber_int(scope, 0x0a) + _ber_int(0, 0x0a) + _ber_int(int(p.get('size') or 5)) + _ber_int(10) + _ber(0x01, b'\0') + _ldap_filter(p.get('filter')) + _ber(0x30, _ber(0x04, b'1.1')))
+        sock.sendall(_ldap_msg(mid, req))
+        rc, msg, n = _ldap_result(rd, 0x65)
+        d.update(search=round((time.perf_counter() - ts) * 1000, 3), entries=n, search_rc=LDAP_RC.get(rc, str(rc)))
+        try:
+            sock.sendall(_ldap_msg(mid + 1, _ber(0x42, b'')))  # unbind
+        except OSError:
+            pass
+        total = round((time.perf_counter() - t0) * 1000, 3)
+        if rc not in (0, 4):  # 4 = sizeLimitExceeded: es gibt genug Treffer
+            return done(False, total, f'Suche fehlgeschlagen: {LDAP_RC.get(rc, rc)}{" – " + msg if msg else ""}')
+        need = int(p.get('min_entries') or 0)
+        if n < need:
+            return done(False, total, f'{n} Treffer, erwartet mindestens {need}')
+        return done(True, total)
+    except (OSError, ssl.SSLError, ValueError, IndexError) as e:
+        return done(False, None, str(e)[:200])
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+RADIUS_CODES = {2: 'Access-Accept', 3: 'Access-Reject', 11: 'Access-Challenge'}
+
+
+def test_radius(p):
+    host = _host_ok(p.get('server'))
+    ip = resolve(host)
+    port = int(p.get('port') or 1812)
+    secret = str(p.get('secret') or '').encode()
+    if not secret:
+        raise ValueError('Shared Secret fehlt')
+    user = str(p.get('user') or '').encode()
+    pw = str(p.get('password') or '').encode()
+    timeout = max(1.0, min(float(p.get('timeout') or 3), 15))
+    lay = _layers_ip(ip) if layers_wanted(p) else None
+    rid = random.randrange(256)
+    ra = os.urandom(16)
+    # PAP: Kennwort in 16-Byte-Blöcken mit MD5(secret + vorheriger Block) verknüpft
+    padded = pw + b'\0' * (-len(pw) % 16 or (16 if not pw else 0))
+    enc, prev = b'', ra
+    for i in range(0, len(padded), 16):
+        blk = bytes(a ^ b for a, b in zip(padded[i:i + 16], hashlib.md5(secret + prev).digest()))
+        enc += blk
+        prev = blk
+    attr = lambda t, v: bytes([t, len(v) + 2]) + v
+    attrs = attr(1, user) + attr(2, enc) + attr(32, b'leitstand-probe') + attr(80, b'\0' * 16)
+    pkt = bytearray(bytes([1, rid]) + struct.pack('!H', 20 + len(attrs)) + ra + attrs)
+    ma = hmac.new(secret, bytes(pkt), hashlib.md5).digest()  # Message-Authenticator
+    pkt[-16:] = ma
+    fam = socket.AF_INET6 if ':' in ip else socket.AF_INET
+    sock = socket.socket(fam, socket.SOCK_DGRAM)
+    sock.settimeout(timeout)
+    d = {'server': host, 'ip': ip, 'port': port, 'user': user.decode('utf-8', 'replace')}
+    try:
+        t0 = time.perf_counter()
+        sock.sendto(bytes(pkt), (ip, port))
+        while True:
+            data, _ = sock.recvfrom(4096)
+            if len(data) >= 20 and data[1] == rid:
+                break
+        ms = round((time.perf_counter() - t0) * 1000, 3)
+    except socket.timeout:
+        d['error'] = 'keine Antwort – Server aus, Port zu oder diese Probe ist dort kein eingetragener Client (falsches Secret wird still verworfen)'
+        ms = None
+    except OSError as e:
+        d['error'] = str(e)[:200]
+        ms = None
+    finally:
+        sock.close()
+    if ms is None:
+        if lay is not None:
+            lay['l4'] = {'ok': False, 'proto': 'udp'}
+            lay['l7'] = {'ok': False}
+            d.update(layers=lay, layer_fail=_layer_fail(lay, l4_ok=False))
+        return False, None, d
+    code = data[0]
+    ln = struct.unpack('!H', data[2:4])[0]
+    check = hashlib.md5(data[:4] + ra + data[20:ln] + secret).digest()
+    d['code'] = RADIUS_CODES.get(code, str(code))
+    i = 20
+    while i + 2 <= ln:
+        t, l = data[i], data[i + 1]
+        if l < 2:
+            break
+        if t == 18:
+            d['reply'] = data[i + 2:i + l].decode('utf-8', 'replace')[:200]
+        i += l
+    if check != data[4:20]:
+        d['error'] = 'Antwort mit falscher Signatur – Shared Secret stimmt nicht'
+        ok = False
+    else:
+        want = 3 if p.get('expect') == 'reject' else 2
+        ok = code == want
+        if not ok:
+            d['error'] = f'{d["code"]}, erwartet {RADIUS_CODES[want]}' + (f' – {d["reply"]}' if d.get('reply') else '')
+    if lay is not None:
+        lay['l4'] = {'ok': True, 'proto': 'udp'}
+        lay['l7'] = {'ok': ok, 'ms': ms}
+        d['layers'] = lay
+        if not ok:
+            d['layer_fail'] = 'l7'
+    return ok, ms, d
+
+
+def test_smtp(p):
+    host = _host_ok(p.get('host'))
+    tls = p.get('tls') if p.get('tls') in ('ssl', 'starttls', 'none') else 'starttls'
+    port = int(p.get('port') or (465 if tls == 'ssl' else 25))
+    timeout = max(2.0, min(float(p.get('timeout') or 10), 60))
+    ip = resolve(host)
+    lay = _layers_ip(ip, port) if layers_wanted(p) else None
+    d = {'host': host, 'ip': ip, 'port': port, 'tls': tls}
+    ctx = ssl.create_default_context()
+    if p.get('verify_tls') is False:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+
+    def done(ok, ms, err=None):
+        if err:
+            d['error'] = err
+        if lay is not None:
+            lay['l7'] = {'ok': ok, 'ms': ms}
+            d['layers'] = lay
+            if not ok:
+                d['layer_fail'] = _layer_fail(lay)
+        return ok, ms, d
+    t0 = time.perf_counter()
+    try:
+        if tls == 'ssl':
+            s = smtplib.SMTP_SSL(timeout=timeout, context=ctx)
+            s._host = host
+            code, banner = s.connect(ip, port)
+        else:
+            s = smtplib.SMTP(timeout=timeout)
+            s._host = host
+            code, banner = s.connect(ip, port)
+        d['banner_ms'] = round((time.perf_counter() - t0) * 1000, 3)
+        d['banner'] = banner.decode('utf-8', 'replace')[:120]
+        if code != 220:
+            return done(False, None, f'Begrüßung {code}: {d["banner"]}')
+        s.ehlo('leitstand-probe')
+        d['starttls_offered'] = s.has_extn('starttls')
+        if tls == 'starttls':
+            if not s.has_extn('starttls'):
+                s.close()
+                return done(False, None, 'Server bietet kein STARTTLS an')
+            s.starttls(context=ctx)
+            s.ehlo('leitstand-probe')
+        if tls != 'none':
+            cert = s.sock.getpeercert()
+            if cert and cert.get('notAfter'):
+                d['cert_days'] = round((ssl.cert_time_to_seconds(cert['notAfter']) - time.time()) / 86400, 1)
+            d['tls_version'] = s.sock.version()
+        d['auth'] = s.esmtp_features.get('auth', '').split()
+        if p.get('user'):
+            s.login(str(p.get('user')), str(p.get('secret') or ''))
+            d['login'] = True
+        s.quit()
+        return done(True, round((time.perf_counter() - t0) * 1000, 3))
+    except smtplib.SMTPAuthenticationError as e:
+        return done(False, round((time.perf_counter() - t0) * 1000, 3), f'Anmeldung abgelehnt ({e.smtp_code})')
+    except (smtplib.SMTPException, OSError, ssl.SSLError) as e:
+        return done(False, None, str(e)[:200])
+
+
+RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http, 'snmp': test_snmp, 'p2p': test_p2p, 'speed': test_speed, 'api': test_api,
+           'ntp': test_ntp, 'dhcp': test_dhcp, 'ldap': test_ldap, 'radius': test_radius, 'smtp': test_smtp}
 
 
 def run_test(t):

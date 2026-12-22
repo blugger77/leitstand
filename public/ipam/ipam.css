@@ -1901,3 +1901,33 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dhcp-days-box:not(.probe-chart) .dhcp-days-svg rect.b:hover { --c: var(--text); }
 /* aufgeklappte Diagramme: kein Aufhellen der ganzen Zeile unter der Maus (wirkte wie ein Schleier über den Grafiken) */
 .ipam-table tbody tr.probe-detail-row:hover { background: none; }
+/* Schichten (DNS/HTTP) */
+.probe-chart.probe-layers { height: auto; }
+.probe-layer-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.probe-layer-sum { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.probe-layer-chip { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.probe-layer-chip b { color: var(--text); font-weight: 600; }
+.probe-layer-chip.ok { border-color: color-mix(in srgb, #8fb08a 45%, transparent); }
+.probe-layer-chip.warn { border-color: color-mix(in srgb, #c2ad83 55%, transparent); }
+.probe-layer-chip.bad { border-color: color-mix(in srgb, #c9897f 60%, transparent); }
+.probe-layer-bg { fill: rgba(255, 255, 255, 0.025); }
+.probe-layer.ok { fill: color-mix(in srgb, #8fb08a 55%, transparent); }
+.probe-layer.warn { fill: #c2ad83; }
+.probe-layer.bad { fill: #c9897f; }
+.probe-line.l3 { stroke: #8aa7c4; }
+.probe-pt.l3 { fill: #8aa7c4; }
+.probe-sw.l3 { background: #8aa7c4; }
+.probe-line.l4 { stroke: #a99bc2; stroke-dasharray: 3 3; }
+.probe-pt.l4 { fill: #a99bc2; }
+.probe-sw.l4 { background: #a99bc2; }
+/* Zeitanteile gestapelt */
+.probe-ph.ph0, .probe-sw.ph0 { fill: #8aa7c4; background: #8aa7c4; }
+.probe-ph.ph1, .probe-sw.ph1 { fill: #c9b07e; background: #c9b07e; }
+.probe-ph.ph2, .probe-sw.ph2 { fill: #a99bc2; background: #a99bc2; }
+.probe-ph.ph3, .probe-sw.ph3 { fill: #8fb08a; background: #8fb08a; }
+.probe-ph.ph4, .probe-sw.ph4 { fill: #c4968a; background: #c4968a; }
+.probe-ph { opacity: 0.85; }
+.probe-sw[class*=" ph"] { height: 8px; }
+.probe-layer-head .probe-legend { margin: 0; }
+.probe-ph-toggle { float: right; }
+.q-why .q-list { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: middle; margin: 1px 4px 1px 0; }

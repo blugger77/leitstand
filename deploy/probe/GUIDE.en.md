@@ -40,8 +40,17 @@ Under **Probes › Tests** you define what is measured and assign it – to sing
 | Probe to probe | round-trip time, loss, jitter, reordered packets between two probes (UDP) | the peer only answers signed packets from other probes |
 | Speed test | download, upload, idle latency | against speed.cloudflare.com (or your own server); loads the line – measure rarely |
 | API | any values from a device's JSON or XML response (e.g. containers in Portainer, nodes in Proxmox) | authentication with key, token or password; ready-made templates under “Device profiles” |
+| NTP | response time, offset against the probe's clock, stratum, source | optional maximum allowed offset; stratum 16 (not synchronised) counts as failure |
+| DHCP | time until the offer (DHCPOFFER), offered address, gateway, DNS, lease | only in the probe's own network; with “Expected DHCP server” any other is reported as a **foreign DHCP server**; no address is requested |
+| LDAP | bind and search, also Active Directory | without TLS, LDAPS or StartTLS; anonymous or with a user; filter in simple form `(attr=value)` |
+| RADIUS | Access-Request with a test user (PAP, Message-Authenticator), reply signature | the probe must be entered as a client with the shared secret on the RADIUS server; “Expected: reject” only checks that the server answers |
+| SMTP | greeting, EHLO, STARTTLS or SSL/TLS, certificate, optional login | no mail is sent |
 
-**Templates:** “Tests › From template …” offers example tests (ping gateway, DNS ns1 with and without cache, filter works, website, speed test, SNMP for OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant). Pick one, adjust addresses and credentials, save. Each of your own tests can be cloned with “Copy …” – stored credentials are carried over.
+**Templates:** “Tests › From template …” offers example tests (ping gateway, DNS ns1 with and without cache, filter works, website, speed test, SNMP for OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant, NTP1/NTP2, DHCP, LDAP/AD, RADIUS, SMTP). Pick one, adjust addresses and credentials, save. Each of your own tests can be cloned with “Copy …” – stored credentials are carried over.
+
+**Layers (DNS, HTTP, NTP, LDAP, RADIUS, SMTP):** With “Measure layers” (default: on) the probe additionally pings the local **gateway** on the way to the target and the **target** itself (L3) and times the **TCP connection** to the port (L4); L7 is the actual query. In the chart a strip per layer shows when it was reachable, below it the **time breakdown** stacked (e.g. for HTTP: DNS, TCP setup, TLS, waiting for the first byte, transfer; for DNS: network and processing in the server) – switchable to lines per layer. When a test fails, it says which layer is failing (gateway, L3, L4 or L7). Some targets never answer ping – L3 then stays red although the service works. The time breakdown is available for ranges up to 48 hours; beyond that the chart shows the lines.
+
+**DHCP test:** the probe needs root rights for this (port 68) and only measures the network it is in itself.
 
 ### DNS: what do I measure with what?
 

@@ -23,8 +23,11 @@ const pctText = v => (v === null || v === undefined ? '–' : `${fmt(v)} %`);
 const bytesText = b => (!b ? '–' : b >= 2 ** 30 ? `${fmt(b / 2 ** 30)} GB` : b >= 2 ** 20 ? `${fmt(b / 2 ** 20)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const durText = sec => { if (!sec && sec !== 0) return '–'; const m = Math.floor(sec / 60); const d = Math.floor(m / 1440); const hh = Math.floor((m % 1440) / 60); return d ? t('{0} T {1} h', d, hh) : hh ? t('{0} h {1} min', hh, m % 60) : t('{0} min', m % 60); };
 const everyText = sec => (sec < 60 ? `${sec} s` : sec < 3600 ? `${Math.round(sec / 60)} min` : sec % 3600 ? `${fmt(sec / 3600)} h` : `${sec / 3600} h`);
-const KIND = () => ({ ping: t('Ping'), dns: 'DNS', trace: 'Traceroute', http: 'HTTP', snmp: 'SNMP', p2p: t('Probe zu Probe'), speed: t('Speedtest'), api: 'API' });
-const KIND_ICON = { ping: 'mdi-access-point', dns: 'mdi-dns', trace: 'mdi-routes', http: 'mdi-web', snmp: 'mdi-router-network', p2p: 'mdi-swap-horizontal', speed: 'mdi-speedometer', api: 'mdi-api' };
+const KIND = () => ({ ping: t('Ping'), dns: 'DNS', trace: 'Traceroute', http: 'HTTP', snmp: 'SNMP', p2p: t('Probe zu Probe'), speed: t('Speedtest'), api: 'API', ntp: 'NTP', dhcp: 'DHCP', ldap: 'LDAP', radius: 'RADIUS', smtp: 'SMTP' });
+const KIND_ICON = { ping: 'mdi-access-point', dns: 'mdi-dns', trace: 'mdi-routes', http: 'mdi-web', snmp: 'mdi-router-network', p2p: 'mdi-swap-horizontal', speed: 'mdi-speedometer', api: 'mdi-api',
+  ntp: 'mdi-clock-check-outline', dhcp: 'mdi-ip-network-outline', ldap: 'mdi-account-search-outline', radius: 'mdi-shield-account-outline', smtp: 'mdi-email-fast-outline' };
+const LAYER_KINDS = new Set(['dns', 'http', 'ntp', 'ldap', 'radius', 'smtp']);
+const MIN_IV = { trace: 300, speed: 900, snmp: 60, dhcp: 60, smtp: 60 };
 // Beispiel-Tests zum Klonen: Vorlage wählen, Adressen anpassen, speichern
 const TEST_TEMPLATES = () => [
   { group: t('Erreichbarkeit'), kind: 'ping', name: t('Ping Gateway'), desc: t('Laufzeit, Verlust und Jitter zum eigenen Router'), interval: 60, params: { target: '192.168.5.1', count: 10, interval: 0.5, size: 56 }, thresholds: { warn: 5, crit: 20, loss_warn: 1, loss_crit: 20 } },
@@ -35,6 +38,12 @@ const TEST_TEMPLATES = () => [
   { group: 'DNS', kind: 'dns', name: t('DNS eigene Zone auf ns2'), desc: t('ns2 liefert die eigene Zone aus (SOA)'), interval: 300, params: { name: 'my.home', server: '192.168.5.54', type: 'SOA' } },
   { group: 'DNS', kind: 'dns', name: t('DNS Filter wirkt'), desc: t('Eine gesperrte Domain muss NXDOMAIN liefern – Namen anpassen'), interval: 900, params: { name: 'doubleclick.net', server: '192.168.5.53', type: 'A', expect: 'NXDOMAIN' } },
   { group: 'DNS', kind: 'dns', name: t('DNS öffentlich (Vergleich)'), desc: t('Gleiche Frage an Cloudflare – Vergleich zum eigenen Resolver'), interval: 300, params: { name: 'example.com', server: '1.1.1.1', type: 'A' }, thresholds: { warn: 50, crit: 300 } },
+  { group: t('Netzdienste'), kind: 'ntp', name: t('Zeitserver NTP1'), desc: t('Antwortzeit, Zeitabweichung und Stratum'), interval: 60, params: { server: 'ntp1.my.home', max_offset: 500 } },
+  { group: t('Netzdienste'), kind: 'ntp', name: t('Zeitserver NTP2'), desc: t('zweiter Zeitserver zum Vergleich'), interval: 60, params: { server: 'ntp2.my.home', max_offset: 500 } },
+  { group: t('Netzdienste'), kind: 'dhcp', name: t('DHCP antwortet'), desc: t('DHCPOFFER im Netz der Probe; meldet fremde DHCP-Server'), interval: 300, params: { expect_server: '192.168.5.1' } },
+  { group: t('Netzdienste'), kind: 'ldap', name: t('LDAP / Active Directory'), desc: t('Anmeldung und Suche, z. B. am Domänencontroller'), interval: 120, params: { host: 'dc1.my.home', tls: 'ldaps', scope: 'base' } },
+  { group: t('Netzdienste'), kind: 'radius', name: t('RADIUS-Anmeldung'), desc: t('Access-Request mit Testbenutzer (PAP)'), interval: 120, params: { server: '192.168.5.20', user: 'probe-test' } },
+  { group: t('Netzdienste'), kind: 'smtp', name: t('Mailserver (SMTP)'), desc: t('Begrüßung, STARTTLS, Zertifikat, optional Anmeldung'), interval: 300, params: { host: 'mail.my.home', port: 587, tls: 'starttls' } },
   { group: t('Web und Dienste'), kind: 'http', name: t('Webseite erreichbar'), desc: t('Zeiten für DNS, Verbindung, TLS und erstes Byte; Zertifikat'), interval: 120, params: { url: 'https://www.example.com/', follow: true, verify_tls: true }, thresholds: { warn: 1000, crit: 3000 } },
   { group: t('Web und Dienste'), kind: 'http', name: t('Eigener Dienst (selbst signiert)'), desc: t('z. B. Proxmox-Weboberfläche – ohne Zertifikatsprüfung'), interval: 120, params: { url: 'https://192.168.5.10:8006/', verify_tls: false, follow: true } },
   { group: t('Internet'), kind: 'speed', name: t('Speedtest stündlich'), desc: t('25 MB Download, 10 MB Upload gegen Cloudflare'), interval: 3600, params: { down_mb: 25, up_mb: 10 }, thresholds: { warn: 50, crit: 20 } },
@@ -157,6 +166,23 @@ export function createProbesUI(ctx) {
     if (/keine Antwort-Einträge/.test(e)) return t('der Name existiert, hat aber keinen Eintrag dieses Typs');
     return '';
   }
+  // an welcher Schicht es hängt (Agent ab 1.3.0)
+  const LAYER_NAME = () => ({ dns: t('Namensauflösung'), gw: t('Gateway'), l3: t('L3 Netzwerk'), l4: t('L4 Transport'), l7: t('L7 Anwendung') });
+  function layerHint(kind, d) {
+    const f = d?.layer_fail;
+    if (!f) return '';
+    const L = d.layers || {};
+    const tgt = d.server || d.ip || t('das Ziel');
+    const port = L.l4?.port || { dns: 53, ntp: 123, radius: 1812 }[kind] || '';
+    const txt = {
+      dns: t('der Name des Ziels lässt sich nicht auflösen – die Probe kommt gar nicht bis zur Verbindung'),
+      gw: t('schon das lokale Gateway {0} antwortet nicht – Problem im eigenen Netz (Kabel, WLAN, VLAN, Router)', L.gw?.ip || ''),
+      l3: t('{0} ist per IP nicht erreichbar (kein Ping), das Gateway schon – Weg, Routing oder Ziel ausgefallen; manche Ziele beantworten Ping grundsätzlich nicht', tgt),
+      l4: t('{0} ist erreichbar, aber Port {1} nimmt keine Verbindung an – Dienst läuft nicht oder Firewall', tgt, port),
+      l7: kind === 'dns' ? t('Server und Port sind erreichbar, aber die DNS-Antwort passt nicht') : kind === 'http' ? t('Verbindung steht, aber der Dienst antwortet nicht wie erwartet (Status, Inhalt, Zertifikat)') : t('Verbindung steht, aber der Dienst antwortet nicht wie erwartet'),
+    }[f];
+    return `${t('Fehler auf Schicht {0}', LAYER_NAME()[f] || f)}: ${txt}`;
+  }
   function extraText(kind, last) {
     if (!last) return '';
     const d = last.data || {};
@@ -168,6 +194,12 @@ export function createProbesUI(ctx) {
     if (kind === 'snmp') return [d.sysname, (d.interfaces || []).length ? t('{0} Interfaces', (d.interfaces || []).length) : '', (d.values || []).length ? t('{0} Werte', d.values.length) : '', d.in_bps !== null && d.in_bps !== undefined ? `↓ ${bpsText(d.in_bps)} ↑ ${bpsText(d.out_bps)}` : '', d.down ? t('{0} nicht verbunden', d.down) : ''].filter(Boolean).join(' · ');
     if (kind === 'speed') return [d.up_mbps !== undefined ? `↑ ${mbpsText(d.up_mbps)}` : '', d.latency !== undefined ? t('Latenz {0}', msText(d.latency)) : ''].filter(Boolean).join(' · ');
     if (kind === 'p2p') return [t('Verlust {0} · Jitter {1}', pctText(d.loss), msText(d.jitter)), d.reorder ? t('{0} vertauscht', d.reorder) : '', d.peer ? t('zu {0}', d.peer) : ''].filter(Boolean).join(' · ');
+    const cert = d.cert_days !== null && d.cert_days !== undefined ? t('Zertifikat noch {0} Tage', Math.floor(d.cert_days)) : '';
+    if (kind === 'ntp') return [t('Abweichung {0}', msText(d.offset)), t('Stratum {0}', d.stratum), d.refid ? t('Quelle {0}', d.refid) : ''].filter(Boolean).join(' · ');
+    if (kind === 'dhcp') { const o = (d.offers || [])[0]; return [o ? t('{0} bietet {1}', o.server, o.ip) : '', (d.servers || []).length > 1 ? t('{0} DHCP-Server', d.servers.length) : '', d.warn || ''].filter(Boolean).join(' · '); }
+    if (kind === 'ldap') return [d.bind_rc ? t('Anmeldung {0}', d.bind_rc) : '', d.entries !== undefined ? t('{0} Treffer', d.entries) : '', cert].filter(Boolean).join(' · ');
+    if (kind === 'radius') return [d.code, d.reply || ''].filter(Boolean).join(' · ');
+    if (kind === 'smtp') return [d.banner ? d.banner.slice(0, 40) : '', d.tls_version || '', d.login ? t('Anmeldung ok') : '', cert].filter(Boolean).join(' · ');
     if (kind === 'api') {
       const bad = (d.values || []).filter(v => v.error && !v.first);
       return [d.status ? `HTTP ${d.status}` : '', d.ms !== undefined ? msText(d.ms) : '', t('{0} Werte', (d.values || []).length), bad.length ? t('{0} nicht gefunden', bad.length) : ''].filter(Boolean).join(' · ');
@@ -178,6 +210,11 @@ export function createProbesUI(ctx) {
     const p = x.params || {};
     if (x.kind === 'dns') return `${p.uncached ? '*.' : ''}${p.name} ${p.type}${p.server ? ` @${p.server}` : ''}`;
     if (x.kind === 'http') return p.url;
+    if (x.kind === 'ntp') return `${p.server}${p.port && p.port !== 123 ? `:${p.port}` : ''}`;
+    if (x.kind === 'dhcp') return `${p.interface || t('Standard-Netzwerkkarte')}${p.expect_server ? ` · ${t('erwartet {0}', p.expect_server)}` : ''}`;
+    if (x.kind === 'ldap') return `${p.tls === 'ldaps' ? 'ldaps' : 'ldap'}://${p.host}:${p.port}${p.tls === 'starttls' ? ' +StartTLS' : ''}${p.bind_dn ? ` · ${p.bind_dn}` : ` · ${t('anonym')}`}`;
+    if (x.kind === 'radius') return `${p.server}:${p.port} · ${p.user}`;
+    if (x.kind === 'smtp') return `${p.host}:${p.port} · ${p.tls === 'ssl' ? 'SSL/TLS' : p.tls === 'starttls' ? 'STARTTLS' : t('ohne TLS')}${p.user ? ` · ${p.user}` : ''}`;
     if (x.kind === 'snmp') return `${p.host}${p.port && p.port !== 161 ? `:${p.port}` : ''} · v${p.version}${p.interfaces ? ` · ${p.interfaces}` : ''}${p.profile_id ? ` · ${profName(p.profile_id)}` : ''}`;
     if (x.kind === 'api') return `${p.url}${p.profile_id ? ` · ${profName(p.profile_id)}` : ''}`;
     if (x.kind === 'p2p') { const peer = data.probes.find(q => q.id === p.peer_id); return `${peer?.name || '?'} · ${p.via === 'public' ? t('öffentlich') : p.via === 'address' ? p.address : t('intern')}`; }
@@ -483,7 +520,8 @@ export function createProbesUI(ctx) {
     cmpSel?.addEventListener('click', e => e.stopPropagation());
     cmpSel?.addEventListener('change', () => { const [tid, ifc, mode] = cmpSel.value.split(':'); compare = tid ? { testId: Number(tid), iface: ifc, mode: mode || 'util' } : null; paint(); });
     const hint = x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '';
-    const hintEl = hint ? h('div', { class: 'dhcp-msg warn' }, `${x.last.data.error}: ${hint}`) : null;
+    const lhint = x.last && !x.last.ok ? layerHint(x.kind, x.last.data) : '';
+    const hintEl = hint || lhint ? h('div', { class: 'dhcp-msg warn' }, hint ? `${x.last.data.error}: ${hint}` : x.last.data.error, lhint ? h('div', { class: 'small' }, lhint) : null) : null;
     put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }),
       cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit'), cmpSel) : null, rangeSeg(x)),
       hintEl, h('div', { class: 'muted small' }, t('Lade …')));
@@ -506,13 +544,16 @@ export function createProbesUI(ctx) {
           kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', n), null, okRate !== null && okRate < 99 ? ' warn' : '')),
         seriesChart(s, { lines: [{ key: 'avg', cls: '', label: t('Download') }, { key: 'a1', cls: 'l2', label: t('Upload') }], fmt: mbpsText, warn: x.effective?.warn ?? x.thresholds?.warn, crit: x.effective?.crit, below: true, overlay, forecast: true }));
       } else {
-        const unit = x.kind === 'trace' ? t('Antwortzeit letzter Hop') : x.kind === 'http' ? t('Gesamtzeit') : x.kind === 'dns' ? t('Antwortzeit') : t('Laufzeit (RTT)');
+        const unit = x.kind === 'trace' ? t('Antwortzeit letzter Hop') : x.kind === 'http' || x.kind === 'ldap' || x.kind === 'smtp' ? t('Gesamtzeit') : x.kind === 'dhcp' ? t('bis zum Angebot') : ['dns', 'ntp', 'radius'].includes(x.kind) ? t('Antwortzeit') : t('Laufzeit (RTT)');
+        if (x.kind === 'ntp') for (const q of s.points) q.off = q.a1 === null || q.a1 === undefined ? null : Math.abs(q.a1);
         kids.push(h('div', { class: 'dhcp-kpis probe-series-kpis' },
           kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', n), null, okRate !== null && okRate < 99 ? ' warn' : ''),
           kpi(t('Durchschnitt'), msText(avg), unit),
           kpi(t('Bester Wert'), msText(vals.length ? Math.min(...s.points.map(q => q.min ?? q.avg).filter(v => v !== null)) : null), ''),
           kpi(t('Schlechtester Wert'), msText(vals.length ? Math.max(...s.points.map(q => q.max ?? q.avg).filter(v => v !== null)) : null), '')),
-        lineChart(s, x, overlay),
+        ...(hasLayers(s) ? [layerStrip(s, x), hasPhases(s) && phaseMode ? phaseChart(s, x) : layerChart(s, x, overlay)] : [lineChart(s, x, overlay)]),
+        x.kind === 'ntp' ? barChart(s, 'off', t('Zeitabweichung (Betrag)'), v => msText(v)) : null,
+        x.kind === 'dhcp' ? dhcpOffers(s.last?.data) : null,
         x.kind === 'ping' || x.kind === 'p2p' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v)) : null,
         x.kind === 'http' ? barChart(s, 'a1', t('Zeit bis zum ersten Byte'), v => msText(v)) : null);
       }
@@ -935,6 +976,151 @@ export function createProbesUI(ctx) {
   }
   const lineChart = (s, x, overlay = null) => seriesChart(s, { lines: [{ key: 'avg', cls: '', label: t('Durchschnitt') }], band: true, warn: x.effective?.warn ?? x.thresholds?.warn, crit: x.effective?.crit, below: x.effective?.dir === 'below', overlay, forecast: true });
 
+  // ---------- Schichten (DNS, HTTP): Gateway · L3 Ping · L4 TCP · L7 Dienst ----------
+  const hasLayers = s => s.points.some(q => q.l3 !== undefined || q.l4 !== undefined || q.gw !== undefined);
+  const layerRows = x => [
+    { k: 'gw', label: t('Gateway'), sub: t('lokaler Router (Ping)') },
+    { k: 'l3', label: 'L3', sub: t('Ziel per IP (Ping)') },
+    { k: 'l4', label: 'L4', sub: x.kind === 'dns' ? t('Port 53 (UDP/TCP)') : t('TCP-Verbindung') },
+    { k: 'ok', label: 'L7', sub: t('Antwort des Dienstes') }];
+  const layerMs = { gw: 'gw_ms', l3: 'l3_ms', l4: 'l4_ms', ok: 'avg' };
+  const rateCls = v => (v === null || v === undefined ? null : v >= 0.999 ? 'ok' : v <= 0.001 ? 'bad' : 'warn');
+  function layerStrip(s, x) {
+    const rows = layerRows(x).filter(r => r.k === 'ok' || s.points.some(q => q[r.k] !== null && q[r.k] !== undefined));
+    const box = h('div', { class: 'dhcp-days-box probe-chart probe-layers' });
+    const tip = h('div', { class: 'dhcp-tip', hidden: true });
+    const sum = k => { let n = 0, okn = 0; for (const q of s.points) if (q[k] !== null && q[k] !== undefined) { n += q.n; okn += q[k] * q.n; } return n ? okn / n : null; };
+    const head = h('div', { class: 'probe-layer-sum small' }, rows.map(r => { const v = sum(r.k); return h('span', { class: `probe-layer-chip ${rateCls(v) || ''}` }, h('b', {}, r.label), ` ${pctText(v === null ? null : v * 100)}`); }));
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Schichten')), head), box, tip);
+    const RH = 16;
+    const H = rows.length * (RH + 4) + 6;
+    box.style.height = `${H}px`;
+    const pad = { l: 64, r: 14, t: 4, b: 2 };
+    const t1 = Date.now();
+    const t0 = t1 - s.hours * 3600000;
+    const draw = () => {
+      const W = Math.max(320, box.clientWidth || 800);
+      const iw = W - pad.l - pad.r;
+      const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
+      const kids = [];
+      rows.forEach((r, i) => {
+        const y0 = pad.t + i * (RH + 4);
+        kids.push(S('rect', { x: pad.l, y: y0, width: iw, height: RH, class: 'probe-layer-bg' }), S('text', { x: pad.l - 8, y: y0 + RH - 4, class: 'lbl', 'text-anchor': 'end' }, r.label));
+        for (const q of s.points) {
+          const c = rateCls(q[r.k]);
+          if (!c) continue;
+          const tt = Date.parse(q.t);
+          const x0 = xs(tt);
+          kids.push(S('rect', { x: x0, y: y0, width: Math.max(1.5, xs(tt + s.bucketMs) - x0 - 0.5), height: RH, class: `probe-layer ${c}` }));
+        }
+      });
+      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, H - pad.b, false);
+      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      box.replaceChildren(svg);
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, tipTop: 2, describe: tt => {
+        const q = nearest(s.points, tt, s.bucketMs);
+        if (!q) return `${tipTime(tt)} · ${t('kein Wert')}`;
+        return [tipTime(tt), ...rows.map(r => q[r.k] === null || q[r.k] === undefined ? `${r.label}: –` : `${r.label}: ${pctText(q[r.k] * 100)}${q[layerMs[r.k]] !== null && q[layerMs[r.k]] !== undefined ? ` (${msText(q[layerMs[r.k]])})` : ''}`)].join(' · ');
+      } });
+    };
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
+    return wrap;
+  }
+  // Zeitanteile gestapelt (Säulen je Abschnitt) – zusammen die Gesamtzeit; Umschalter zu den Linien je Schicht
+  let phaseMode = true;
+  const hasPhases = s => s.points.some(q => q.ph);
+  const PHASES = () => ({
+    http: [['dns', t('DNS-Auflösung')], ['connect', t('L4 TCP-Aufbau')], ['tls', 'TLS'], ['ttfb', t('Warten auf erstes Byte')], ['download', t('Übertragung')]],
+    dns: [['net', t('Netz (L3-Laufzeit)')], ['server', t('Bearbeitung im Server')]],
+    radius: [['net', t('Netz (L3-Laufzeit)')], ['server', t('Bearbeitung im Server')]],
+    ntp: [['net', t('Netz (L3-Laufzeit)')], ['server', t('Bearbeitung im Server')]],
+    ldap: [['connect', t('L4 TCP-Aufbau')], ['bind', t('Anmeldung')], ['search', t('Suche')], ['rest', t('Rest (TLS u. a.)')]],
+    smtp: [['connect', t('L4 TCP-Aufbau')], ['banner', t('Begrüßung')], ['dialog', t('EHLO, TLS, Anmeldung')]] });
+  function phaseChart(s, x) {
+    const parts = PHASES()[x.kind] || [];
+    const box = h('div', { class: 'dhcp-days-box probe-chart' });
+    const tip = h('div', { class: 'dhcp-tip', hidden: true });
+    const legend = h('div', { class: 'dns-types-leg small probe-legend' }, parts.map(([k, label], i) => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ph${i}` }), label)));
+    const toggle = h('button', { class: 'link-btn small', onclick: e => { e.stopPropagation(); phaseMode = false; wrap.replaceWith(layerChart(s, x)); } }, t('als Linien je Schicht'));
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Zeitanteile')), legend, h('span', { class: 'tb-space' }), toggle), box, tip);
+    const H = 170;
+    const pad = { l: 64, r: 14, t: 10, b: 26 };
+    const t1 = Date.now();
+    const t0 = t1 - s.hours * 3600000;
+    const warn = x.effective?.warn ?? x.thresholds?.warn;
+    const draw = () => {
+      const W = Math.max(320, box.clientWidth || 800);
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+      const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
+      const tot = q => parts.reduce((a, [k]) => a + (q.ph?.[k] || 0), 0);
+      const peak = Math.max(0.01, ...s.points.filter(q => q.ph).map(tot));
+      const raw = peak / 3;
+      const p10 = 10 ** Math.floor(Math.log10(raw));
+      const step = [1, 2, 2.5, 5, 10].map(f => f * p10).find(v => v >= raw);
+      const top = Math.ceil(peak / step) * step;
+      const y = v => pad.t + ih - (Math.min(top, v) / top) * ih;
+      const kids = [];
+      for (let v = 0; v <= top + step * 1e-6; v += step) {
+        kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v ? 'grid' : 'grid base' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, msText(v)));
+        if (v + step <= top + step * 1e-6) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v + step / 2), y2: y(v + step / 2), class: 'grid h-fine' }));
+      }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      for (const q of s.points) {
+        if (!q.ph) continue;
+        const tt = Date.parse(q.t);
+        const x0 = xs(tt);
+        const bw = Math.max(1.5, xs(tt + s.bucketMs) - x0 - 0.5);
+        let acc = 0;
+        parts.forEach(([k], i) => {
+          const v = q.ph[k] || 0;
+          if (v <= 0) return;
+          kids.push(S('rect', { x: x0, width: bw, y: y(acc + v), height: Math.max(0.5, y(acc) - y(acc + v)), class: `probe-ph ph${i}` }));
+          acc += v;
+        });
+      }
+      if (warn !== undefined && warn !== null && warn <= top) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(warn), y2: y(warn), class: 'warn-line' }));
+      for (const q of s.points) if (q.ok !== null && q.ok !== undefined && q.ok < 1) {
+        const tt = Date.parse(q.t);
+        kids.push(S('rect', { x: xs(tt), width: Math.max(2, xs(tt + s.bucketMs) - xs(tt)), y: pad.t + ih - 4, height: 4, class: `probe-fail${q.ok === 0 ? ' all' : ''}` }));
+      }
+      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      box.replaceChildren(svg);
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
+        const q = nearest(s.points, tt, s.bucketMs);
+        if (!q?.ph) return `${tipTime(tt)} · ${t('kein Wert')}`;
+        return [tipTime(tt), ...parts.map(([k, label]) => `${label} ${msText(q.ph[k])}`), t('zusammen {0}', msText(tot(q)))].join(' · ');
+      } });
+    };
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
+    return wrap;
+  }
+  // DHCP: Angebote der letzten Messung
+  function dhcpOffers(d) {
+    const offers = d?.offers || [];
+    if (!offers.length) return null;
+    return h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-hops' },
+      h('thead', {}, h('tr', {}, h('th', {}, t('DHCP-Server')), h('th', {}, t('bietet an')), h('th', {}, t('Gateway')), h('th', {}, t('DNS-Server')), h('th', {}, t('Lease')), h('th', { class: 'num' }, t('Antwort')))),
+      h('tbody', {}, offers.map(o => h('tr', { class: (d.foreign || []).includes(o.server) ? 'warn-text' : '' }, h('td', { class: 'mono' }, o.server), h('td', { class: 'mono' }, `${o.ip}${o.mask ? ` / ${o.mask}` : ''}`),
+        h('td', { class: 'mono' }, (o.router || []).join(', ') || '–'), h('td', { class: 'mono' }, (o.dns || []).join(', ') || '–'), h('td', {}, o.lease ? durText(o.lease) : '–'), h('td', { class: 'num mono' }, msText(o.ms)))))));
+  }
+  // Zeiten je Schicht in einem Diagramm: L7 (Gesamt), L4 (Verbindungsaufbau), L3 (Ping), Gateway (Ping)
+  const layerChart = (s, x, overlay = null) => {
+    const el = seriesChart(s, {
+    lines: [{ key: 'avg', cls: '', label: t('L7 {0} gesamt', KIND()[x.kind]) },
+      { key: 'l4_ms', cls: 'l2', label: t('L4 TCP-Aufbau') },
+      { key: 'l3_ms', cls: 'l3', label: t('L3 Ping Ziel') },
+      { key: 'gw_ms', cls: 'l4', label: t('Ping Gateway') }].filter(l => l.key === 'avg' || s.points.some(q => q[l.key] !== null && q[l.key] !== undefined)),
+    warn: x.effective?.warn ?? x.thresholds?.warn, crit: x.effective?.crit, below: x.effective?.dir === 'below', overlay, forecast: true });
+    if (hasPhases(s)) {
+      const b = h('button', { class: 'link-btn small probe-ph-toggle', onclick: e => { e.stopPropagation(); phaseMode = true; el.replaceWith(phaseChart(s, x)); } }, t('als Zeitanteile (gestapelt)'));
+      el.prepend(b);
+    }
+    return el;
+  };
+
   function barChart(s, key, title, fmtV) {
     if (!s.points.some(q => q[key] !== null)) return null;
     const box = h('div', { class: 'dhcp-days-box probe-chart small' });
@@ -1029,7 +1215,9 @@ export function createProbesUI(ctx) {
     const src = x || (tpl ? { ...tpl, params: { ...(tpl.params || {}) } } : null);
     if (src?.params?.profile_key) { src.params.profile_id = kit.profilesNow().find(q => q.key === src.params.profile_key)?.id ?? null; delete src.params.profile_key; }
     const kind = selectEl([['ping', t('Ping – Laufzeit, Verlust, Jitter')], ['dns', t('DNS – Antwortzeit eines DNS-Servers')], ['http', t('HTTP – Webseite/Dienst mit Zeiten')], ['trace', t('Traceroute – Weg ins Ziel')],
-      ['snmp', t('SNMP – Interface-Statistik von Router/Firewall/Switch')], ['p2p', t('Probe zu Probe – Laufzeit, Verlust, Jitter zwischen zwei Probes')], ['speed', t('Speedtest – Download, Upload, Latenz')], ['api', t('API – Werte aus JSON/XML eines Geräts (z. B. Portainer, Proxmox)')]], src?.kind || 'ping');
+      ['snmp', t('SNMP – Interface-Statistik von Router/Firewall/Switch')], ['p2p', t('Probe zu Probe – Laufzeit, Verlust, Jitter zwischen zwei Probes')], ['speed', t('Speedtest – Download, Upload, Latenz')], ['api', t('API – Werte aus JSON/XML eines Geräts (z. B. Portainer, Proxmox)')],
+      ['ntp', t('NTP – Zeitserver: Antwortzeit, Abweichung, Stratum')], ['dhcp', t('DHCP – Angebot im Netz der Probe, fremde DHCP-Server')], ['ldap', t('LDAP – Anmeldung und Suche (auch Active Directory)')],
+      ['radius', t('RADIUS – Anmeldung mit Testbenutzer')], ['smtp', t('SMTP – Mailserver: Begrüßung, STARTTLS, Anmeldung')]], src?.kind || 'ping');
     if (!isNew) kind.disabled = true;
     const name = input(src?.name || '', { placeholder: t('z. B. Ping Gateway') });
     const tenant = selectEl(tenantOptions(), String(src?.tenant_id ?? (ctx.viewTenant?.() || '')));
@@ -1070,6 +1258,7 @@ export function createProbesUI(ctx) {
       server: input(pv.server || '', { class: 'mono', placeholder: t('leer = DNS-Server der Probe') }),
       dtype: selectEl(['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'].map(v => [v, v]), pv.type || 'A'),
       uncached: h('input', { type: 'checkbox', checked: !!pv.uncached }),
+      layers: h('input', { type: 'checkbox', checked: pv.layers !== false }),
       tcp: h('input', { type: 'checkbox', checked: !!pv.tcp }),
       expect: input(pv.expect || '', { class: 'mono', placeholder: t('optional, z. B. 93.184.') }),
       url: input(pv.url || '', { class: 'mono', placeholder: 'https://example.com/' }),
@@ -1119,7 +1308,26 @@ export function createProbesUI(ctx) {
       abody: h('textarea', { class: 'mono', rows: 3, placeholder: '{"query": "…"}' }, pv.body || ''),
       astatus: input(pv.expect_status || '', { class: 'mono', placeholder: t('leer = 200–299') }),
       averify: h('input', { type: 'checkbox', checked: pv.verify_tls !== false }),
-      atimeout: input(String(pv.timeout ?? 10), { type: 'number', min: 1, max: 60, class: 'dns-num' })
+      atimeout: input(String(pv.timeout ?? 10), { type: 'number', min: 1, max: 60, class: 'dns-num' }),
+      // NTP, DHCP, LDAP, RADIUS, SMTP – Kennwörter nie angezeigt; leer lassen = behalten
+      nhost: input(pv.server || pv.host || '', { class: 'mono', placeholder: 'ntp1.my.home' }),
+      nport: input(pv.port ?? '', { type: 'number', min: 1, max: 65535, class: 'dns-num' }),
+      noff: input(pv.max_offset ?? '', { type: 'number', min: 0, class: 'dns-num', placeholder: t('leer = egal') }),
+      diface: input(pv.interface || '', { class: 'mono', placeholder: t('leer = Standard (eth0 …)') }),
+      dexp: input(pv.expect_server || '', { class: 'mono', placeholder: t('optional, z. B. 192.168.5.1') }),
+      drand: h('input', { type: 'checkbox', checked: !!pv.random_mac }),
+      ltls: selectEl([['none', t('ohne TLS (389)')], ['ldaps', 'LDAPS (636)'], ['starttls', t('StartTLS (389)')]], pv.tls || 'none'),
+      ldn: input(pv.bind_dn || '', { class: 'mono', autocomplete: 'off', placeholder: t('leer = anonym, z. B. CN=probe,OU=Dienste,DC=my,DC=home') }),
+      lbase: input(pv.base || '', { class: 'mono', placeholder: t('leer = Root-DSE, z. B. DC=my,DC=home') }),
+      lscope: selectEl([['base', t('nur dieser Eintrag')], ['one', t('eine Ebene darunter')], ['sub', t('ganzer Teilbaum')]], pv.scope || 'base'),
+      lfilter: input(pv.filter || '', { class: 'mono', placeholder: '(objectClass=*)' }),
+      lmin: input(pv.min_entries ?? '', { type: 'number', min: 0, class: 'dns-num', placeholder: '0' }),
+      ruser: input(pv.user || '', { class: 'mono', autocomplete: 'off' }),
+      rsecret: input('', { type: 'password', autocomplete: 'new-password', placeholder: pv.has_secret ? t('gespeichert – leer lassen = behalten') : '' }),
+      rpass: input('', { type: 'password', autocomplete: 'new-password', placeholder: pv.has_password ? t('gespeichert – leer lassen = behalten') : '' }),
+      rexp: selectEl([['accept', t('Annahme (Access-Accept)')], ['reject', t('Ablehnung (Access-Reject) – Server antwortet, ohne echtes Kennwort')]], pv.expect || 'accept'),
+      mtls: selectEl([['starttls', 'STARTTLS (25/587)'], ['ssl', 'SSL/TLS (465)'], ['none', t('ohne TLS')]], pv.tls || 'starttls'),
+      sverify: h('input', { type: 'checkbox', checked: pv.verify_tls !== false })
     };
     // Werte, Antwort-Ansicht und SNMP-Werkzeuge bleiben beim Umschalten erhalten
     let apiFetch = null;
@@ -1166,19 +1374,23 @@ export function createProbesUI(ctx) {
     for (const el of [f.dmb, f.umb, interval]) el.addEventListener('input', paintVolume);
     const chk = (i, label, help) => h('label', { class: 'check-row' }, i, h('span', {}, label, help ? h('div', { class: 'muted small' }, help) : null));
     const kindBox = h('div', {});
+    const layersChk = () => chk(f.layers, t('Schichten mitmessen'), t('zusätzlich Gateway und Ziel per Ping (L3) und den TCP-Verbindungsaufbau (L4) – zeigt, an welcher Schicht es hängt'));
     const paintKind = () => {
       const k = kind.value;
-      interval.min = k === 'trace' ? 300 : k === 'speed' ? 900 : k === 'snmp' ? 60 : 30;
+      interval.min = MIN_IV[k] || 30;
       const au = f.aauth.value;
-      if (isNew && !(src && src.kind === k && src.interval)) interval.value = k === 'trace' ? '900' : k === 'speed' ? '3600' : '60';
+      if (isNew && !(src && src.kind === k && src.interval)) interval.value = k === 'trace' ? '900' : k === 'speed' ? '3600' : k === 'dhcp' || k === 'smtp' ? '300' : '60';
       const unit = k === 'speed' ? 'Mbit/s' : k === 'snmp' ? '%' : 'ms';
       warn.placeholder = k === 'snmp' ? '80' : k === 'speed' ? '50' : unit;
       crit.placeholder = k === 'snmp' ? '95' : k === 'speed' ? '20' : unit;
       paintVolume();
+      f.nhost.placeholder = { ntp: 'ntp1.my.home', ldap: 'dc1.my.home', radius: '192.168.5.20', smtp: 'mail.my.home' }[k] || '';
+      f.nport.placeholder = { ntp: '123', ldap: f.ltls.value === 'ldaps' ? '636' : '389', radius: '1812', smtp: f.mtls.value === 'ssl' ? '465' : '25' }[k] || '';
       const v3 = f.sver.value === '3';
       put(kindBox,
         k === 'ping' ? [field(t('Ziel'), f.target, t('IP-Adresse oder Name')), h('div', { class: 'ipam-two' }, field(t('Pakete je Messung'), f.count), field(t('Abstand der Pakete (s)'), f.pint)), h('div', { class: 'ipam-two' }, field(t('Paketgröße (Byte)'), f.size), field(t('Adressfamilie'), f.family))] : null,
         k === 'dns' ? [field(t('Name'), f.dname), h('div', { class: 'ipam-two' }, field(t('DNS-Server'), f.server, t('IP des Servers, den die Probe direkt fragt (ohne ihren eigenen Cache)')), field(t('Typ'), f.dtype)),
+          chk(f.layers, t('Schichten mitmessen'), t('zusätzlich Gateway und Ziel per Ping (L3) und den TCP-Verbindungsaufbau (L4) – zeigt, an welcher Schicht es hängt')),
           chk(f.uncached, t('Ohne Cache messen'), t('fragt einen zufälligen Namen unter dieser Domain – der Server muss dafür wirklich auflösen (zeigt die echte Auflösezeit)')),
           chk(f.tcp, t('Über TCP statt UDP')), field(t('Erwartete Antwort'), f.expect, t('optional: Teil der Antwort (z. B. eine IP) oder ein Antwortcode: NXDOMAIN, REFUSED, SERVFAIL, NOERROR')),
           h('details', { class: 'dhcp-howto' }, h('summary', {}, t('Hilfe: was messe ich womit?')),
@@ -1196,7 +1408,28 @@ export function createProbesUI(ctx) {
               ].map(r => h('tr', {}, r.map((c, i) => h('td', { class: i && i < 4 ? 'mono' : '' }, c)))))),
             h('p', { class: 'small muted' }, t('Wichtig: Ist ein Name im Filter gesperrt, antwortet der eigene Resolver mit NXDOMAIN – ein Test auf diesen Namen schlägt dann fehl, obwohl DNS funktioniert. Für die reine Antwortzeit deshalb einen Namen nehmen, der sicher nicht gesperrt ist. Der DNS-Server muss die Probe fragen lassen (bei ns1/ns2: DNS › Server › Einstellungen › „Abfragen erlaubt von“ und „Rekursion erlaubt von“).')))] : null,
         k === 'http' ? [field(t('Adresse'), f.url), h('div', { class: 'ipam-two' }, field(t('Erwarteter Status'), f.status), field(t('Muss enthalten'), f.contains)),
+          chk(f.layers, t('Schichten mitmessen'), t('zusätzlich Gateway und Ziel per Ping (L3) und den TCP-Verbindungsaufbau (L4) – zeigt, an welcher Schicht es hängt')),
           chk(f.follow, t('Weiterleitungen folgen')), chk(f.verify, t('Zertifikat prüfen'), t('aus nur für eigene Geräte mit selbst signiertem Zertifikat'))] : null,
+        k === 'ntp' ? [h('div', { class: 'ipam-two' }, field(t('Zeitserver'), f.nhost, t('IP oder Name')), h('div', { class: 'ipam-two' }, field(t('Port'), f.nport), field(t('Höchste Abweichung (ms)'), f.noff, t('darüber gilt der Test als fehlgeschlagen')))),
+          layersChk(),
+          helpBox(h('p', {}, t('Die Probe fragt den Server direkt (SNTP) und rechnet Laufzeit und Zeitabweichung zu ihrer eigenen Uhr aus. Stratum 16 heißt: der Server ist selbst nicht synchron. Die Abweichung ist nur so gut wie die Uhr der Probe – sie sollte selbst per NTP gestellt sein.')))] : null,
+        k === 'dhcp' ? [h('div', { class: 'ipam-two' }, field(t('Netzwerkkarte'), f.diface), field(t('Erwarteter DHCP-Server'), f.dexp, t('mit Komma mehrere; jeder andere gilt als fremder DHCP-Server'))),
+          chk(f.drand, t('Zufällige MAC-Adresse'), t('fragt als unbekanntes Gerät – zeigt, was ein neues Gerät bekommt; sonst mit der MAC der Probe')),
+          helpBox(h('p', {}, t('Die Probe schickt ein DHCPDISCOVER als Broadcast in ihr eigenes Netz und sammelt die Angebote ein. Sie fordert keine Adresse an – der Server hält das Angebot höchstens kurz zurück. Gemessen wird nur das Netz, in dem die Probe steht (für andere VLANs eine Probe dort oder ein DHCP-Relay). Die Probe braucht Root-Rechte für Port 68.')))] : null,
+        k === 'ldap' ? [h('div', { class: 'ipam-two' }, field(t('Server'), f.nhost, t('z. B. Domänencontroller')), h('div', { class: 'ipam-two' }, field(t('Verschlüsselung'), f.ltls), field(t('Port'), f.nport, t('leer = Standard')))),
+          h('div', { class: 'ipam-two' }, field(t('Anmelden als (Bind-DN)'), f.ldn), field(t('Kennwort'), f.rsecret, t('verschlüsselt gespeichert, nie im Browser angezeigt'))),
+          h('div', { class: 'ipam-two' }, field(t('Suchbasis'), f.lbase), h('div', { class: 'ipam-two' }, field(t('Bereich'), f.lscope), field(t('Mindestens Treffer'), f.lmin))),
+          field(t('Filter'), f.lfilter, t('einfache Form: (attr=wert) oder (attr=*), z. B. (sAMAccountName=probe)')),
+          h('div', { class: 'ipam-two' }, layersChk(), chk(f.sverify, t('Zertifikat prüfen'), t('aus für eigene Zertifizierungsstellen, die die Probe nicht kennt')))] : null,
+        k === 'radius' ? [h('div', { class: 'ipam-two' }, field(t('Server'), f.nhost), field(t('Port'), f.nport, t('leer = 1812'))),
+          h('div', { class: 'ipam-two' }, field(t('Shared Secret'), f.rsecret, t('wie für diesen Client am RADIUS-Server eingetragen – verschlüsselt gespeichert')), field(t('Erwartet'), f.rexp)),
+          h('div', { class: 'ipam-two' }, field(t('Testbenutzer'), f.ruser), field(t('Kennwort des Testbenutzers'), f.rpass, t('eigener Benutzer nur für die Probe, ohne Rechte'))),
+          layersChk(),
+          helpBox(h('p', {}, t('Die Probe schickt einen Access-Request (PAP, mit Message-Authenticator) und prüft die Signatur der Antwort. Am RADIUS-Server muss die IP der Probe als Client mit diesem Shared Secret eingetragen sein – sonst verwirft er die Anfrage still (Zeitüberschreitung).')))] : null,
+        k === 'smtp' ? [h('div', { class: 'ipam-two' }, field(t('Mailserver'), f.nhost), h('div', { class: 'ipam-two' }, field(t('Verschlüsselung'), f.mtls), field(t('Port'), f.nport, t('leer = 25 bzw. 465')))),
+          h('div', { class: 'ipam-two' }, field(t('Benutzer'), f.ruser, t('optional – leer = ohne Anmeldung')), field(t('Kennwort'), f.rsecret, t('verschlüsselt gespeichert, nie im Browser angezeigt'))),
+          h('div', { class: 'ipam-two' }, layersChk(), chk(f.sverify, t('Zertifikat prüfen'))),
+          helpBox(h('p', {}, t('Die Probe baut eine Verbindung auf, wartet auf die Begrüßung (220), schickt EHLO, schaltet bei Bedarf TLS ein und meldet sich optional an. Es wird keine Mail verschickt.')))] : null,
         k === 'trace' ? [field(t('Ziel'), f.target, t('IP-Adresse oder Name')), h('div', { class: 'ipam-two' }, field(t('Höchstens Hops'), f.hops), field(t('Pakete je Hop'), f.tcount))] : null,
         k === 'snmp' ? [h('div', { class: 'ipam-two' }, field(t('Gerät'), f.shost, t('Router, Firewall oder Switch – IP oder Name, von der Probe aus erreichbar')), h('div', { class: 'ipam-two' }, field(t('Port'), f.sport), field(t('Version'), f.sver))),
           !v3 ? field(t('Community'), f.community, t('nur lesend (read-only) einrichten')) : null,
@@ -1245,6 +1478,7 @@ export function createProbesUI(ctx) {
     f.via.addEventListener('change', paintKind);
     f.amethod.addEventListener('change', paintKind);
     f.snoif.addEventListener('change', paintKind);
+    for (const el of [f.ltls, f.mtls]) el.addEventListener('change', paintKind);
     paintKind();
     // Zuweisung
     const tg = src?.target || preset || {};
@@ -1260,7 +1494,7 @@ export function createProbesUI(ctx) {
     const pGroups = pick(data.groups.map(g => [g.id, g.name]), tg.groups);
     const body = h('div', { class: 'dns-form' },
       h('div', { class: 'ipam-two' }, field(t('Art'), kind), field(t('Name'), name)),
-      h('div', { class: 'ipam-two' }, field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval, t('Ping/DNS/HTTP/API/Probe zu Probe ab 30 s, SNMP ab 60 s, Traceroute ab 300 s, Speedtest ab 900 s'))),
+      h('div', { class: 'ipam-two' }, field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval, t('Ping/DNS/HTTP/API/NTP/LDAP/RADIUS/Probe zu Probe ab 30 s, SNMP/DHCP/SMTP ab 60 s, Traceroute ab 300 s, Speedtest ab 900 s'))),
       kindBox,
       h('div', { class: 'section-title' }, t('Läuft auf')),
       chk(all, t('Allen Probes (des Mandanten)')),
@@ -1270,8 +1504,13 @@ export function createProbesUI(ctx) {
     const collect = () => {
       const k = kind.value;
       const params = k === 'ping' ? { target: f.target.value, count: f.count.value, interval: f.pint.value, size: f.size.value, family: f.family.value }
-        : k === 'dns' ? { name: f.dname.value, server: f.server.value, type: f.dtype.value, uncached: f.uncached.checked, tcp: f.tcp.checked, expect: f.expect.value }
-          : k === 'http' ? { url: f.url.value, expect_status: f.status.value, contains: f.contains.value, follow: f.follow.checked, verify_tls: f.verify.checked }
+        : k === 'dns' ? { name: f.dname.value, server: f.server.value, type: f.dtype.value, uncached: f.uncached.checked, tcp: f.tcp.checked, expect: f.expect.value, layers: f.layers.checked }
+          : k === 'http' ? { url: f.url.value, expect_status: f.status.value, contains: f.contains.value, follow: f.follow.checked, verify_tls: f.verify.checked, layers: f.layers.checked }
+            : k === 'ntp' ? { server: f.nhost.value, port: f.nport.value, max_offset: f.noff.value, layers: f.layers.checked }
+            : k === 'dhcp' ? { interface: f.diface.value, expect_server: f.dexp.value, random_mac: f.drand.checked }
+            : k === 'ldap' ? { host: f.nhost.value, port: f.nport.value, tls: f.ltls.value, bind_dn: f.ldn.value, secret: f.rsecret.value, base: f.lbase.value, scope: f.lscope.value, filter: f.lfilter.value, min_entries: f.lmin.value, verify_tls: f.sverify.checked, layers: f.layers.checked }
+            : k === 'radius' ? { server: f.nhost.value, port: f.nport.value, secret: f.rsecret.value, user: f.ruser.value, password: f.rpass.value, expect: f.rexp.value, layers: f.layers.checked }
+            : k === 'smtp' ? { host: f.nhost.value, port: f.nport.value, tls: f.mtls.value, user: f.ruser.value, secret: f.rsecret.value, verify_tls: f.sverify.checked, layers: f.layers.checked }
             : k === 'snmp' ? snmpParams()
               : k === 'api' ? apiParams()
               : k === 'p2p' ? { peer_id: f.peer.value, via: f.via.value, address: f.paddr.value, port: f.pport.value, count: f.pcount.value, interval: f.ppint.value }

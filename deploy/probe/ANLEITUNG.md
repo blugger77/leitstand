@@ -40,8 +40,17 @@ Unter **Probes › Tests** legst du fest, was gemessen wird, und weist es zu –
 | Probe zu Probe | Laufzeit, Verlust, Jitter, vertauschte Pakete zwischen zwei Probes (UDP) | die Gegenstelle antwortet nur auf signierte Pakete anderer Probes |
 | Speedtest | Download, Upload, Latenz ohne Last | gegen speed.cloudflare.com (oder eigenen Server); belastet die Leitung – selten messen |
 | API | beliebige Werte aus der JSON- oder XML-Antwort eines Geräts (z. B. Container bei Portainer, Knoten bei Proxmox) | Anmeldung per Schlüssel, Token oder Kennwort; fertige Vorlagen unter „Geräteprofile“ |
+| NTP | Antwortzeit, Zeitabweichung zur Uhr der Probe, Stratum, Quelle | optional höchste erlaubte Abweichung; Stratum 16 (nicht synchron) gilt als Fehler |
+| DHCP | Zeit bis zum Angebot (DHCPOFFER), angebotene Adresse, Gateway, DNS, Lease | nur im Netz der Probe; mit „Erwarteter DHCP-Server“ wird jeder andere als **fremder DHCP-Server** gemeldet; es wird keine Adresse angefordert |
+| LDAP | Anmeldung (Bind) und Suche, auch Active Directory | ohne TLS, LDAPS oder StartTLS; anonym oder mit Benutzer; Filter in einfacher Form `(attr=wert)` |
+| RADIUS | Access-Request mit Testbenutzer (PAP, Message-Authenticator), Signatur der Antwort | die Probe muss am RADIUS-Server als Client mit dem Shared Secret eingetragen sein; „Erwartet: Ablehnung“ prüft nur, ob der Server antwortet |
+| SMTP | Begrüßung, EHLO, STARTTLS bzw. SSL/TLS, Zertifikat, optional Anmeldung | es wird keine Mail verschickt |
 
-**Vorlagen:** „Tests › Aus Vorlage …“ bietet Beispiel-Tests (Ping Gateway, DNS ns1 mit und ohne Cache, Filter wirkt, Webseite, Speedtest, SNMP für OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant). Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Jeder eigene Test lässt sich im Dialog mit „Kopieren …“ klonen – die gespeicherten Zugangsdaten gehen dabei mit.
+**Schichten (DNS, HTTP, NTP, LDAP, RADIUS, SMTP):** Mit „Schichten mitmessen“ (Standard: an) pingt die Probe zusätzlich das lokale **Gateway** auf dem Weg zum Ziel und das **Ziel** selbst (L3) und misst den **TCP-Verbindungsaufbau** zum Port (L4); L7 ist die eigentliche Abfrage. Im Diagramm zeigt ein Streifen je Schicht, wann sie erreichbar war, darunter die **Zeitanteile** gestapelt (z. B. bei HTTP: DNS, TCP-Aufbau, TLS, Warten auf das erste Byte, Übertragung; bei DNS: Netz und Bearbeitung im Server) – umschaltbar auf Linien je Schicht. Schlägt ein Test fehl, steht dabei, an welcher Schicht es hängt (Gateway, L3, L4 oder L7). Manche Ziele beantworten grundsätzlich keinen Ping – dann bleibt L3 rot, obwohl der Dienst läuft. Die Zeitanteile gibt es für Zeiträume bis 48 Stunden; darüber zeigt das Diagramm die Linien.
+
+**DHCP-Test:** Die Probe braucht dafür Root-Rechte (Port 68) und misst nur das Netz, in dem sie selbst steht.
+
+**Vorlagen:** „Tests › Aus Vorlage …“ bietet Beispiel-Tests (Ping Gateway, DNS ns1 mit und ohne Cache, Filter wirkt, Webseite, Speedtest, SNMP für OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant, NTP1/NTP2, DHCP, LDAP/AD, RADIUS, SMTP). Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Jeder eigene Test lässt sich im Dialog mit „Kopieren …“ klonen – die gespeicherten Zugangsdaten gehen dabei mit.
 
 ### DNS: was messe ich womit?
 
