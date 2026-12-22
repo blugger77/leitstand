@@ -1899,3 +1899,5 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dhcp-days-svg .grid.h-fine { opacity: 0.35; stroke-dasharray: 2 3; }
 .dhcp-days-svg .grid.base { opacity: 1; }
 .dhcp-days-box:not(.probe-chart) .dhcp-days-svg rect.b:hover { --c: var(--text); }
+/* aufgeklappte Diagramme: kein Aufhellen der ganzen Zeile unter der Maus (wirkte wie ein Schleier über den Grafiken) */
+.ipam-table tbody tr.probe-detail-row:hover { background: none; }
