@@ -1879,3 +1879,9 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .ipam-loadbar::after { content: ''; position: absolute; top: 0; bottom: 0; width: 30%; left: -30%; background: linear-gradient(90deg, transparent, rgba(160, 190, 210, 0.85), transparent); animation: ipam-load 1.1s ease-in-out infinite; }
 @keyframes ipam-load { to { left: 100%; } }
 .ipam.glass { position: relative; }
+/* erstes Öffnen: Inhalt erst zeigen, wenn die Daten da sind */
+.ipam.is-loading .ipam-main, .ipam.is-loading .ipam-bar, .ipam.is-loading .ipam-head > :not(.ipam-title):not(.tb-space):not(.lang-seg):not(.icon-btn) { visibility: hidden; }
+.ipam-loading { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; pointer-events: none; z-index: 20; }
+.ipam-loading .btn { pointer-events: auto; }
+.ipam-loading-text { text-align: center; color: var(--muted); display: grid; gap: 6px; justify-items: center; }
+.ipam-spinner { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.12); border-top-color: rgba(160, 190, 210, 0.85); animation: probe-spin 0.9s linear infinite; }

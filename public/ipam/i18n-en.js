@@ -4128,5 +4128,6 @@ export default {
   'Anfrage ungültig': 'Invalid query',
   '{0}: vom DNS-Filter gesperrt (Sperrzone {1}) – unter „Filter“ die Liste prüfen oder den Namen erlauben': '{0}: blocked by the DNS filter (block zone {1}) – check the list under “Filter” or allow the name',
   'Warte auf den Server … {0} s': 'Waiting for the server … {0} s',
-  'Neu öffnen': 'Reopen'
+  'Neu öffnen': 'Reopen',
+  'Netzplan wird geladen …': 'Loading network plan …'
 };

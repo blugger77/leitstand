@@ -524,7 +524,12 @@ function createView(host, opts) {
       h('div', { class: 'ipam-bar' }, toolbar),
       mainNets,
       mainOther));
-  overlay.querySelector('.ipam').append(loadBar);
+  // Beim ersten Öffnen: statt leerer Ansicht ein ruhiger Ladehinweis, bis die Daten da sind
+  const win = overlay.querySelector('.ipam');
+  const loadingText = h('div', { class: 'ipam-loading-text' }, t('Netzplan wird geladen …'));
+  const loadingEl = h('div', { class: 'ipam-loading' }, h('div', { class: 'ipam-spinner' }), loadingText);
+  win.classList.add('is-loading');
+  win.append(loadBar, loadingEl);
   document.body.append(overlay);
   // Bereiche im Hintergrund vorladen, damit der Wechsel zu DHCP, DNS, Probes … nicht erst die Datei holen muss
   const preload = () => { for (const f of ['./dns-ui.js', './dhcp-ui.js', './probes-ui.js', './devices-ui.js', './sync-ui.js']) import(f).catch(() => {}); };
@@ -533,7 +538,7 @@ function createView(host, opts) {
   // Einblenden erst, wenn die Daten da sind und die Ansicht gezeichnet ist (höchstens 2 s warten)
   let shown = false;
   const showNow = () => { if (shown) return; shown = true; requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add('show'))); };
-  setTimeout(showNow, 2000);
+  setTimeout(showNow, 120);
 
   // ---------- Laden ----------
 
@@ -545,15 +550,13 @@ function createView(host, opts) {
       waitTimer = setInterval(() => {
         const s = Math.round((Date.now() - t0) / 1000);
         if (s < 4) return;
-        showNow();
-        const el = overlay.querySelector('.ipam-wait') || mainNets.appendChild(h('div', { class: 'ipam-wait ipam-empty muted' }));
-        el.replaceChildren(t('Warte auf den Server … {0} s', s), s >= 30 ? h('div', {}, h('button', { class: 'btn small-btn', onclick: () => { close(); setTimeout(() => openIpam(host, {}), 220); } }, t('Neu öffnen'))) : '');
+        loadingText.replaceChildren(t('Netzplan wird geladen …'), h('div', { class: 'muted small' }, t('Warte auf den Server … {0} s', s)),
+          s >= 30 ? h('div', {}, h('button', { class: 'btn small-btn', onclick: () => { close(); setTimeout(() => openIpam(host, {}), 220); } }, t('Neu öffnen'))) : '');
       }, 1000);
     }
     try {
       const data = await api('GET', API);
       clearInterval(waitTimer);
-      overlay.querySelector('.ipam-wait')?.remove();
       // automatisches Aktualisieren: hat der Benutzer inzwischen zu bearbeiten oder scrollen begonnen, nichts anfassen
       if (quiet && busyNow()) return false;
       model = build(data);
@@ -579,6 +582,7 @@ function createView(host, opts) {
       if (!model) close();
       return;
     }
+    if (win.classList.contains('is-loading')) { win.classList.remove('is-loading'); loadingEl.remove(); }
     if (firstLoad) {
       for (const s of model.spaces) for (const k of [s.key, `f${s.id}-4`, `f${s.id}-6`, `f${s.id}-4p`, `f${s.id}-4o`, `f${s.id}-6p`, `f${s.id}-6o`]) expanded.add(k);
       for (const tn of model.tenants) expanded.add(tn.key);
