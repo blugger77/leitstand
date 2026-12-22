@@ -3835,5 +3835,13 @@ export default {
   'Beispiele zum Klonen: Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Eigene Tests lassen sich im Test-Dialog mit „Kopieren …“ ebenso als Vorlage nutzen.': 'Examples to clone: pick a template, adjust addresses and credentials, save. Your own tests can be used as a template the same way with “Copy …” in the test dialog.',
   'Test aus Vorlage': 'Test from template',
   'Kopieren …': 'Copy …',
-  'Test kopieren': 'Copy test'
+  'Test kopieren': 'Copy test',
+  'Verlauf schließen': 'Close history',
+  'Kein Test passt zur Suche.': 'No test matches the search.',
+  '{0} von {1} Tests': '{0} of {1} tests',
+  'Alle aufklappen': 'Expand all',
+  'Alle zuklappen': 'Collapse all',
+  'Tests suchen: Name, Art, Ziel, Fehler …': 'Search tests: name, type, target, error …',
+  'Tipp: Im Verlauf zeigt die Maus eine Zeitlinie in allen offenen Diagrammen gleichzeitig; Klick hält sie fest, erneuter Klick löst sie.': 'Tip: in the history the mouse shows a time line in all open charts at once; a click pins it, another click releases it.',
+  'kein Wert': 'no value'
 };

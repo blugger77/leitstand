@@ -1810,3 +1810,10 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-tpls { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
 .probe-tpl { display: grid; gap: 4px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, 0.02); color: inherit; font: inherit; cursor: pointer; }
 .probe-tpl:hover { background: rgba(255, 255, 255, 0.06); }
+.probe-cursor { stroke: var(--text); stroke-width: 1; stroke-dasharray: 4 3; opacity: 0.55; pointer-events: none; }
+.probe-cursor.pinned { opacity: 0.9; stroke: var(--accent); }
+.probe-chart svg { cursor: crosshair; }
+.probe-test-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.probe-test-tools .probe-test-search { flex: 0 1 360px; }
+.probe-chart.small + .dhcp-tip, .dhcp-chart-wrap .dhcp-tip { pointer-events: none; }
+.dhcp-chart-wrap .probe-chart ~ .dhcp-tip { transform: none; margin-left: 12px; }

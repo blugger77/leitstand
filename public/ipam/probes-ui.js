@@ -54,11 +54,13 @@ export function createProbesUI(ctx) {
   const kit = createValuesKit({ h, icon, input, selectEl, field, api, API, toast });
   let data = { probes: [], tests: [], groups: [], canAdmin: false, agentLatest: '' };
   let section = (() => { try { return localStorage.getItem(SECTION_KEY) || 'dash'; } catch { return 'dash'; } })();
-  let openTest = null; // in der Probe aufgeklappter Test
+  const openTests = new Set(); // in der Probe aufgeklappte Tests (mehrere gleichzeitig, z. B. zum Vergleichen)
+  let testSort = { key: 'name', dir: 1 };
+  let testQuery = '';
   let range = 24;
   let container = null;
   let timer = null;
-  const setSection = s => { section = s; openTest = null; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
+  const setSection = s => { section = s; openTests.clear(); testQuery = ''; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
 
   const probes = () => data.probes.filter(p => visibleTenant(p.tenant_id));
   const tests = () => data.tests.filter(x => visibleTenant(x.tenant_id));
@@ -283,7 +285,7 @@ export function createProbesUI(ctx) {
         h('div', { class: 'dash-srvs' }, ps.map(probeTile)),
         problems.length ? h('div', { class: 'dns-rank dash-top' },
           h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Probleme')), h('span', { class: 'muted small' }, t('letztes Ergebnis je Test – Klick öffnet den Verlauf'))),
-          h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTest = x.test_id; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
+          h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTests.clear(); openTests.add(x.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
             lvDot(x.level), h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.test), h('span', { class: 'dns-rank-ip' }, x.probe)),
             h('span', { class: `small ${x.level === 'bad' ? 'warn-text' : 'muted'}` }, x.error || ((x.kind === 'ping' || x.kind === 'p2p') && x.a1 ? t('Verlust {0}', pctText(x.a1)) : x.kind === 'snmp' ? t('{0} Auslastung', pctText(x.value)) : x.kind === 'speed' ? `↓ ${mbpsText(x.value)}` : msText(x.value))),
             h('span', { class: 'muted small num' }, x.at ? ago(x.at) : ''))))) : null,
@@ -305,7 +307,7 @@ export function createProbesUI(ctx) {
   // Leitungen (SNMP): Gerät, am stärksten ausgelastetes Interface, Summen – zum Vergleich mit den Messungen
   function linesBox(lines) {
     if (!lines.length) return null;
-    const open = l => { section = `p:${l.probe_id}`; openTest = l.test_id; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
+    const open = l => { section = `p:${l.probe_id}`; openTests.clear(); openTests.add(l.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
     return [h('div', { class: 'dash-sec' }, t('Leitungen (SNMP)')),
       h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-lines' },
         h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Gerät')), h('th', {}, t('Probe')), h('th', {}, t('Am stärksten ausgelastet')), h('th', {}, t('Auslastung')), h('th', { class: 'num' }, t('Eingehend')), h('th', { class: 'num' }, t('Ausgehend')), h('th', { class: 'num' }, t('Zuletzt')))),
@@ -369,21 +371,54 @@ export function createProbesUI(ctx) {
           hl.tools && !hl.tools.mtr ? h('span', { class: 'muted' }, ` · ${t('mtr fehlt – Traceroute mit traceroute')}`) : null,
           hl.tools && hl.tools.snmpbulkwalk === false && d.tests.some(x => x.kind === 'snmp') ? h('span', { class: 'warn-text' }, ` · ${t('für SNMP fehlt das Paket „snmp“ – im Container: apt install snmp')}`) : null,
           hl.p2p?.port ? h('span', { class: 'muted' }, ` · ${t('antwortet anderen Probes auf UDP {0}', hl.p2p.port)}`) : null) : null);
-      // Tests
-      const testRows = d.tests.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests' },
-        h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Test')), h('th', {}, t('Ziel')), h('th', { class: 'num' }, t('Letzter Wert')), h('th', {}, t('Details')), h('th', {}, t('Letzte 24 h')), h('th', { class: 'num' }, t('Zuletzt')))),
-        h('tbody', {}, d.tests.flatMap(x => {
-          const tr = h('tr', { class: `row${openTest === x.id ? ' picked' : ''}`, title: t('Verlauf öffnen'), onclick: () => { openTest = openTest === x.id ? null : x.id; paint(); } },
-            h('td', { class: 'pick' }, lvDot(x.level)),
-            h('td', {}, h('div', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name)), h('div', { class: 'muted small' }, `${KIND()[x.kind]} · ${t('alle {0}', everyText(x.interval))}`)),
-            h('td', { class: 'mono small' }, targetText(x)),
-            h('td', { class: 'num mono' }, valueText(x.kind, x.last ? { ...x.last, levels: x.value_levels } : null)),
-            h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}`, title: x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '' }, extraText(x.kind, x.last), x.kind === 'dns' && x.last?.data?.error && dnsHint(x.last.data) ? h('span', { class: 'muted' }, ' ⓘ') : null),
-            h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
-            h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
-          if (openTest !== x.id) return [tr];
-          return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 }, seriesBox(pr, x, d.tests)))];
-        })))) : h('div', { class: 'ipam-empty muted' }, t('Dieser Probe ist noch kein Test zugewiesen.'), ' ', h('button', { class: 'link-btn', onclick: () => testDialog(null, { probes: [pr.id] }) }, t('Test anlegen …')));
+      // Tests: sortierbar, durchsuchbar, mehrere gleichzeitig aufklappbar
+      const LVO = { bad: 0, warn: 1, ok: 2, none: 3 };
+      const SORT = {
+        level: (a, b) => LVO[a.level] - LVO[b.level],
+        name: (a, b) => a.name.localeCompare(b.name, locale()),
+        target: (a, b) => String(targetText(a)).localeCompare(String(targetText(b)), locale()),
+        value: (a, b) => (a.last?.value ?? -Infinity) - (b.last?.value ?? -Infinity),
+        details: (a, b) => extraText(a.kind, a.last).localeCompare(extraText(b.kind, b.last), locale()),
+        at: (a, b) => (a.last?.at || '').localeCompare(b.last?.at || '')
+      };
+      const holder = h('div', {});
+      const matches = x => {
+        const q = testQuery.trim().toLowerCase();
+        if (!q) return true;
+        return [x.name, KIND()[x.kind], targetText(x), extraText(x.kind, x.last), valueText(x.kind, x.last ? { ...x.last, levels: x.value_levels } : null), LEVEL()[x.level]].join(' ').toLowerCase().includes(q);
+      };
+      const renderTable = () => {
+        const list = d.tests.filter(matches).sort((a, b) => SORT[testSort.key](a, b) * testSort.dir || a.name.localeCompare(b.name, locale()));
+        const th = (key, label, cls = '') => h('th', {
+          class: `sortable${testSort.key === key ? ' on' : ''} ${cls}`, title: t('Sortieren'),
+          onclick: () => { testSort = testSort.key === key ? { key, dir: -testSort.dir } : { key, dir: key === 'at' || key === 'value' ? -1 : 1 }; renderTable(); }
+        }, label, testSort.key === key ? h('span', { class: 'sort-arrow' }, testSort.dir > 0 ? ' ▲' : ' ▼') : null);
+        put(holder, list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests' },
+          h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('target', t('Ziel')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num'))),
+          h('tbody', {}, list.flatMap(x => {
+            const open = openTests.has(x.id);
+            const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openTests.delete(x.id); else openTests.add(x.id); renderTable(); } },
+              h('td', { class: 'pick' }, lvDot(x.level)),
+              h('td', {}, h('div', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name)), h('div', { class: 'muted small' }, `${KIND()[x.kind]} · ${t('alle {0}', everyText(x.interval))}`)),
+              h('td', { class: 'mono small' }, targetText(x)),
+              h('td', { class: 'num mono' }, valueText(x.kind, x.last ? { ...x.last, levels: x.value_levels } : null)),
+              h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}`, title: x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '' }, extraText(x.kind, x.last), x.kind === 'dns' && x.last?.data?.error && dnsHint(x.last.data) ? h('span', { class: 'muted' }, ' ⓘ') : null),
+              h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
+              h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
+            if (!open) return [tr];
+            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 }, seriesBox(pr, x, d.tests)))];
+          })))) : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zur Suche.')));
+        put(tools, search, h('span', { class: 'tb-space' }),
+          h('span', { class: 'muted small' }, testQuery ? t('{0} von {1} Tests', list.length, d.tests.length) : t('{0} Tests', d.tests.length)),
+          h('button', { class: 'btn small-btn', onclick: () => { for (const x of list) openTests.add(x.id); renderTable(); } }, t('Alle aufklappen')),
+          h('button', { class: 'btn small-btn', disabled: !openTests.size, onclick: () => { openTests.clear(); cursor.t = null; cursor.pinned = false; renderTable(); } }, t('Alle zuklappen')));
+      };
+      const search = input(testQuery, { type: 'search', class: 'dhcp-search probe-test-search', placeholder: t('Tests suchen: Name, Art, Ziel, Fehler …') });
+      search.addEventListener('input', () => { testQuery = search.value; renderTable(); });
+      const tools = h('div', { class: 'probe-test-tools' });
+      if (d.tests.length) renderTable();
+      const testRows = d.tests.length ? [tools, holder, h('div', { class: 'muted small' }, t('Tipp: Im Verlauf zeigt die Maus eine Zeitlinie in allen offenen Diagrammen gleichzeitig; Klick hält sie fest, erneuter Klick löst sie.'))]
+        : h('div', { class: 'ipam-empty muted' }, t('Dieser Probe ist noch kein Test zugewiesen.'), ' ', h('button', { class: 'link-btn', onclick: () => testDialog(null, { probes: [pr.id] }) }, t('Test anlegen …')));
       put(wrap, wrap.firstChild,
         !pr.enrolled ? h('div', { class: 'dhcp-msg warn' }, pr.enroll_pending ? t('Noch nicht eingerichtet – Einrichtungscode gültig bis {0}.', new Date(pr.enroll_exp).toLocaleString(locale())) : t('Noch nicht eingerichtet und kein gültiger Code.'), ' ',
           data.canAdmin ? h('button', { class: 'link-btn', onclick: () => reEnrollDialog(pr) }, t('Einrichtungsbefehl anzeigen')) : null) : null,
@@ -571,6 +606,49 @@ export function createProbesUI(ctx) {
 
   // Verlauf als Linien: je Linie ein Wert (key) der Punkte, optional Fläche min–max, Grenzwert, Fehlschläge unten,
   // dahinter optional die Auslastung einer Leitung (overlay, 0–100 %, rechte Achse) – zum Vergleichen
+  // Gemeinsame Zeitlinie über alle Diagramme: Maus zeigt eine gestrichelte Linie zur selben Zeit in allen offenen
+  // Diagrammen (mit Werten), Klick hält sie fest, erneuter Klick löst sie.
+  const cursor = { t: null, pinned: false };
+  const cursorCharts = new Set();
+  function broadcast(tt) {
+    cursor.t = tt;
+    for (const c of cursorCharts) { if (!c.box.isConnected) cursorCharts.delete(c); else c.show(tt); }
+  }
+  function attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe, tipTop = 24 }) {
+    const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
+    const line = S('line', { x1: 0, x2: 0, y1: pad.t, y2: H - pad.b, class: `probe-cursor${cursor.pinned ? ' pinned' : ''}`, visibility: 'hidden' });
+    svg.append(line);
+    const show = tt => {
+      if (tt === null || tt < t0 || tt > t1) { line.setAttribute('visibility', 'hidden'); tip.hidden = true; return; }
+      const x = xs(tt);
+      line.setAttribute('x1', x); line.setAttribute('x2', x);
+      line.setAttribute('class', `probe-cursor${cursor.pinned ? ' pinned' : ''}`);
+      line.setAttribute('visibility', 'visible');
+      const text = describe(tt);
+      if (!text) { tip.hidden = true; return; }
+      tip.hidden = false;
+      tip.textContent = text;
+      tip.style.top = `${tipTop}px`;
+      const w = tip.offsetWidth || 300;
+      tip.style.left = `${x + 12 + w > W ? Math.max(0, x - w - 12) : x + 12}px`;
+    };
+    const chart = { box, show };
+    for (const c of cursorCharts) if (c.box === box) cursorCharts.delete(c);
+    cursorCharts.add(chart);
+    const timeAt = e => { const r = svg.getBoundingClientRect(); const mx = (e.clientX - r.left) * (W / r.width); return Math.min(t1, Math.max(t0, t0 + ((mx - pad.l) / iw) * (t1 - t0))); };
+    svg.addEventListener('mousemove', e => { if (!cursor.pinned) broadcast(timeAt(e)); });
+    svg.addEventListener('mouseleave', () => { if (!cursor.pinned) broadcast(null); });
+    svg.addEventListener('click', e => { e.stopPropagation(); cursor.pinned = !cursor.pinned; broadcast(timeAt(e)); });
+    if (cursor.t !== null) show(cursor.t);
+    return show;
+  }
+  const nearest = (points, tt, bucketMs) => {
+    let best = null;
+    for (const q of points) { const dd = Math.abs(Date.parse(q.t) + bucketMs / 2 - tt); if (!best || dd < best.d) best = { d: dd, q }; }
+    return best && best.d <= bucketMs * 2 ? best.q : null;
+  };
+  const tipTime = tt => new Date(tt).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
   function seriesChart(s, { lines, fmt = msText, band = false, warn, fails = true, overlay = null, title = null }) {
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
@@ -638,25 +716,15 @@ export function createProbesUI(ctx) {
         kids.push(S('rect', { x: xs(tt), width: Math.max(2, xs(tt + s.bucketMs) - xs(tt)), y: pad.t + ih - 4, height: 4, class: `probe-fail${q.ok === 0 ? ' all' : ''}` }));
       }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
-      svg.addEventListener('mousemove', e => {
-        const r = svg.getBoundingClientRect();
-        const mx = (e.clientX - r.left) * (W / r.width);
-        const tt = t0 + ((mx - pad.l) / iw) * (t1 - t0);
-        let best = null;
-        for (const q of s.points) { const dd = Math.abs(Date.parse(q.t) + s.bucketMs / 2 - tt); if (!best || dd < best.d) best = { d: dd, q }; }
-        if (!best || best.d > s.bucketMs * 2) { tip.hidden = true; return; }
-        const q = best.q;
-        const ov = overlay ? overlay.points.reduce((bst, o) => { const dd = Math.abs(Date.parse(o.t) - Date.parse(q.t)); return !bst || dd < bst.d ? { d: dd, o } : bst; }, null) : null;
-        tip.hidden = false;
-        tip.textContent = [new Date(q.t).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
-          ...lines.map(l => `${l.label}: ${fmt(q[l.key])}${band && l.key === 'avg' ? ` (${fmt(q.min)}–${fmt(q.max)})` : ''}`),
-          q.ok !== undefined && q.ok !== null && fails ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : '',
-          ov && ov.d < overlay.bucketMs * 2 && ov.o.util !== null ? `${overlay.label}: ${pctText(ov.o.util)}` : ''].filter(Boolean).join(' · ');
-        tip.style.left = `${Math.min(W - 340, Math.max(0, mx + 12))}px`;
-        tip.style.top = '24px';
-      });
-      svg.addEventListener('mouseleave', () => { tip.hidden = true; });
       box.replaceChildren(svg);
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
+        const q = nearest(s.points, tt, s.bucketMs);
+        const ov = overlay ? nearest(overlay.points, tt, overlay.bucketMs) : null;
+        return [title ? `${title} – ${tipTime(tt)}` : tipTime(tt),
+          ...(q ? lines.map(l => `${l.label}: ${fmt(q[l.key])}${band && l.key === 'avg' ? ` (${fmt(q.min)}–${fmt(q.max)})` : ''}`) : [t('kein Wert')]),
+          q && q.ok !== undefined && q.ok !== null && fails ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : '',
+          ov && ov.util !== null && ov.util !== undefined ? `${overlay.label}: ${pctText(ov.util)}` : ''].filter(Boolean).join(' · ');
+      } });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
@@ -667,7 +735,8 @@ export function createProbesUI(ctx) {
   function barChart(s, key, title, fmtV) {
     if (!s.points.some(q => q[key] !== null)) return null;
     const box = h('div', { class: 'dhcp-days-box probe-chart small' });
-    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'section-title dash-chart-title' }, title), box);
+    const tip = h('div', { class: 'dhcp-tip', hidden: true });
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'section-title dash-chart-title' }, title), box, tip);
     const H = 90;
     const pad = { l: 56, r: 14, t: 6, b: 6 };
     const t1 = Date.now();
@@ -686,9 +755,13 @@ export function createProbesUI(ctx) {
         const tt = Date.parse(q.t);
         const x0 = xs(tt);
         const bw = Math.max(1.5, xs(tt + s.bucketMs) - x0 - 1);
-        kids.push(S('rect', { x: x0, width: bw, y: y(v), height: Math.max(1, y(0) - y(v)), class: `b ${key === 'a1' && fmtV === pctText ? 'warn' : 'ok'}` }, S('title', {}, `${new Date(q.t).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}: ${fmtV(v)}`)));
+        kids.push(S('rect', { x: x0, width: bw, y: y(v), height: Math.max(1, y(0) - y(v)), class: `b ${key === 'a1' && fmtV === pctText ? 'warn' : 'ok'}` }));
       }
-      box.replaceChildren(S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids));
+      // ganze Fläche nimmt die Maus an (auch zwischen den Balken)
+      kids.unshift(S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, fill: 'transparent' }));
+      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      box.replaceChildren(svg);
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return `${title} – ${tipTime(tt)}: ${q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–'}`; } });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
@@ -1276,6 +1349,7 @@ export function createProbesUI(ctx) {
       // alle 30 s – während ein Agent-Update läuft alle 5 s
       if (++n % 6 && !data.probes.some(p => p.updating && !p.update_stuck)) return;
       if (document.hidden || ctx.busy?.() || document.querySelector('.overlay .modal')) return;
+      if (document.activeElement?.classList?.contains('probe-test-search')) return;
       if (section === 'setup' || section === 'guide') return;
       try { await load(); paint(); } catch { /* nächster Versuch */ }
     }, 5000);
