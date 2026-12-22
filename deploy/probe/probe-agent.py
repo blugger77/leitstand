@@ -30,7 +30,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -317,8 +317,41 @@ def _host_ok(x):
     return x
 
 
+def _hosts_file(name):
+    try:
+        with open('/etc/hosts', encoding='utf-8') as f:
+            for line in f:
+                parts = line.split('#', 1)[0].split()
+                if len(parts) > 1 and name.lower() in (x.lower() for x in parts[1:]):
+                    return parts[0]
+    except OSError:
+        pass
+    return None
+
+
+def resolve(name, family=None):
+    """Name zur IP – immer vollständig (mit Punkt am Ende), also ohne Suchdomain des Systems. Sonst landet ein
+    nicht auflösbarer Name z. B. als www.orf.at.my.home auf einem Platzhalter-Eintrag und die Messung geht ins Leere.
+    Namen ohne Punkt (z. B. „nas“) und Einträge aus /etc/hosts gehen weiter wie gewohnt."""
+    name = name.strip('[]')
+    try:
+        ipaddress.ip_address(name)
+        return name
+    except ValueError:
+        pass
+    fam = {'4': socket.AF_INET, '6': socket.AF_INET6}.get(str(family or ''), socket.AF_UNSPEC)
+    local = _hosts_file(name)
+    if local:
+        return local
+    q = f'{name}.' if '.' in name and not name.endswith('.') else name
+    try:
+        return socket.getaddrinfo(q, None, fam, socket.SOCK_STREAM)[0][4][0]
+    except OSError as e:
+        raise ValueError(f'Name {name} nicht auflösbar ({e.strerror or e})') from None
+
+
 def test_ping(p):
-    target = _host_ok(p.get('target'))
+    target = resolve(_host_ok(p.get('target')), p.get('family'))
     count = max(1, min(int(p.get('count') or 10), 50))
     interval = max(0.2, float(p.get('interval') or 0.5))
     size = max(16, min(int(p.get('size') or 56), 1472))
@@ -482,7 +515,7 @@ def test_dns(p):
 
 
 def test_trace(p):
-    target = _host_ok(p.get('target'))
+    target = resolve(_host_ok(p.get('target')))
     hops_max = max(1, min(int(p.get('max_hops') or 30), 64))
     count = max(1, min(int(p.get('count') or 3), 10))
     hops = []
@@ -536,9 +569,10 @@ def test_http(p):
         port = u.port or (443 if u.scheme == 'https' else 80)
         t0 = time.perf_counter()
         try:
-            ai = socket.getaddrinfo(u.hostname, port, type=socket.SOCK_STREAM)
-        except OSError as e:
-            d.update(error=f'DNS: {e}'[:200])
+            ip = resolve(u.hostname)
+            ai = socket.getaddrinfo(ip, port, type=socket.SOCK_STREAM)
+        except (OSError, ValueError) as e:
+            d.update(error=str(e)[:200])
             return False, None, d
         t_dns = time.perf_counter()
         fam, _, _, _, addr = ai[0]
