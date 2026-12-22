@@ -150,13 +150,20 @@ export function createProbesUI(ctx) {
   async function load() { [data] = await Promise.all([api('GET', `${API}/probes`), kit.loadProfiles(true).catch(() => null)]); }
   // Letzte Antwort je Adresse sofort zeigen (kein „Lade …“-Flackern beim Aktualisieren), dann frisch holen
   const cache = new Map();
+  // Daten laden: aus dem Zwischenspeicher sofort zeichnen, dann frisch holen und nur bei Änderung neu zeichnen.
+  // Scheitert das Zeichnen, steht die Meldung im Kasten – nie dauerhaft „Lade …“.
   function loadInto(el, url, fill, onErr) {
     const c = cache.get(url);
-    if (c) fill(c.d);
+    let drawn = false;
+    const run = d => {
+      try { const r = fill(d); drawn = true; if (r?.catch) r.catch(err => { console.error(err); onErr(err); }); } catch (err) { console.error(err); onErr(err); }
+    };
+    if (c) run(c.d);
     api('GET', url).then(d => {
-      const same = c && c.s === JSON.stringify(d);
-      cache.set(url, { d, s: JSON.stringify(d) });
-      if (el.isConnected && !same) fill(d);
+      const s = JSON.stringify(d);
+      const same = drawn && c && c.s === s;
+      cache.set(url, { d, s });
+      if (el.isConnected && !same) run(d);
     }).catch(err => { if (el.isConnected) onErr(err); });
   }
 
@@ -612,9 +619,9 @@ export function createProbesUI(ctx) {
     const cmpOk = compare && snmpTests.some(y => y.id === compare.testId);
     const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?hours=${range}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
     // ohne Vergleich gleich zeichnen (aus dem Zwischenspeicher ohne „Lade …“ dazwischen)
-    const withOv = f => (cmpOk ? overlayP.then(f) : f(null));
+    // (der Kasten hängt beim Zeichnen aus dem Zwischenspeicher noch nicht auf der Seite – darum hier nicht prüfen)
+    const withOv = f => (cmpOk ? overlayP.then(ov => { if (box.isConnected) f(ov); }) : f(null));
     loadInto(box, `${API}/probes/${p.id}/series/${x.id}?hours=${range}`, s => withOv(ov => {
-      if (!box.isConnected) return;
       const overlay = ov ? { points: ov.points, bucketMs: ov.bucketMs, mode: compare.mode || 'util', label: compare.mode === 'bps' ? t('Durchsatz {0}', ifName(ov.iface)) : t('Auslastung {0}', ifName(ov.iface)) } : null;
       const n = s.points.reduce((a, q) => a + q.n, 0);
       const okRate = s.points.length ? s.points.reduce((a, q) => a + (q.ok ?? 0) * q.n, 0) / Math.max(1, n) * 100 : null;
@@ -760,17 +767,21 @@ export function createProbesUI(ctx) {
           kpi(t('Durchschnitt'), fmtV(k.summary.avg), t('über alle Perioden')),
           kpi(t('Über Grenzwert'), t('{0} / {1}', k.summary.warn + k.summary.bad, k.summary.periods), t('{0} Warnung · {1} Fehler', k.summary.warn, k.summary.bad), null, k.summary.bad ? ' warn' : k.summary.warn ? ' pend' : ''),
           kpi(t('Prognose'), fc ? `${fc.slope >= 0 ? '+' : ''}${fmtV(fc.slope)}` : '–', fc ? t('je {0} · Warnung {1} · Fehler {2}', pl, etaT(fc.warn_at), etaT(fc.crit_at)) : t('zu wenig Perioden'), null, fc?.crit_at ? ' warn' : fc?.warn_at ? ' pend' : '')),
+        k.summary.periods < KPI_ENOUGH[k.period] ? h('div', { class: 'dhcp-msg' }, t('Erst {0} von mindestens {1} Perioden – die Kennzahlen werden mit der Zeit aussagekräftig. Für den Anfang „Stunde“ wählen; „Tag“ lohnt sich nach etwa einer Woche, „Woche“ nach etwa einem Monat.', k.summary.periods, KPI_ENOUGH[k.period])) : null,
         kpiChart(k, fmtV),
         k.buckets.length ? h('details', { class: 'dhcp-howto' }, h('summary', {}, t('Werte je {0}', pl)),
           h('div', { class: 'ipam-table-wrap pv-walk' }, h('table', { class: 'ipam-table' },
             h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, pl), h('th', { class: 'num' }, statL), h('th', { class: 'num' }, t('Messungen')))),
             h('tbody', {}, k.buckets.slice().reverse().map(b => h('tr', {}, h('td', { class: 'pick' }, lvDot(b.level)), h('td', { class: 'nowrap' }, periodLabel(b.t, k.period)),
               h('td', { class: 'num mono' }, fmtV(b.v)), h('td', { class: 'num muted' }, String(b.n)))))))) : null,
-        h('div', { class: 'muted small' }, t('Aus den Stundenwerten (bis 400 Tage). Prognose: Trend über alle Perioden, gestrichelt die nächsten Perioden mit Schwankungsband.'))];
+        h('div', { class: 'muted small' }, t('Je Periode ein Balken mit dem höchsten, mittleren oder niedrigsten Wert – Farbe nach Grenzwert. Gut für den Langzeitvergleich (wird es Woche für Woche schlechter?), für Berichte und um zu sehen, wann ein Grenzwert erreicht würde. Aus den Stundenwerten (bis 400 Tage); Prognose: Trend über alle Perioden, gestrichelt die nächsten Perioden mit Schwankungsband.'))];
       put(box, head, ...kids);
     }, err => put(box, head, h('div', { class: 'kv-error' }, err.message)));
     return box;
   }
+  const KPI_MIN_SHOW = { hour: 24, day: 14, week: 12 };
+  // ab so vielen Perioden sind Kennzahlen und Trend aussagekräftig
+  const KPI_ENOUGH = { hour: 24, day: 7, week: 4 };
   const periodLabel = (iso, period) => {
     const d = new Date(iso);
     if (period === 'hour') return d.toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -787,8 +798,11 @@ export function createProbesUI(ctx) {
     const pad = { l: 64, r: 14, t: 10, b: 26 };
     const len = k.period === 'hour' ? 3600000 : k.period === 'day' ? 86400000 : 7 * 86400000;
     const fcp = k.forecast?.points || [];
-    const t0 = Date.parse(k.buckets[0].t);
-    const t1 = Math.max(Date.parse(k.buckets[k.buckets.length - 1].t), ...fcp.map(q => Date.parse(q.t))) + len;
+    // mindestens 24 Stunden / 14 Tage / 12 Wochen zeigen – sonst füllt eine einzige Periode die ganze Breite
+    const minP = KPI_MIN_SHOW[k.period] || 14;
+    const lastT = Date.parse(k.buckets[k.buckets.length - 1].t) + len;
+    const t0 = Math.min(Date.parse(k.buckets[0].t), lastT - minP * len);
+    const t1 = Math.max(lastT, ...fcp.map(q => Date.parse(q.t) + len));
     const th = k.thresholds || {};
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);

@@ -429,6 +429,8 @@ The test's direction counts: usually "slower than normal", for the speed test "l
 ## KPIs and forecast
 
 - **KPIs:** switch the history to "KPIs" – per hour, day or week the **maximum**, **average** or **minimum**, with threshold violations and the forecast of the next periods. They are based on the **hourly values** (400 days); days and weeks start by your browser's local time.
+- **What for?** The history shows *what is happening right now*; the KPIs show *how things develop over weeks*: is the round trip to the cloud getting worse week by week? How often was a day above the threshold (e.g. "3 of 30 days" as a simple availability or SLA figure for a report)? When would a threshold be reached at the current trend? For an incident today the history is the right tool.
+- **Only meaningful with data:** one period is one bar. With "Day" it takes a few days, with "Week" a few weeks, before you can compare anything – until then a hint is shown, and "Hour" is the right choice to start with. The chart always shows at least 24 hours, 14 days or 12 weeks, so a first bar doesn't fill the whole width. "Above threshold 0 / 1" means: of 1 period, 0 were above warning or error.
 - **Forecast in the history:** switch on "Forecast" – a **trend line** from the values of the selected range (linear regression), extended 30 % of the range into the future, with a spread band (± spread). Below it "trend … per day" and, if a threshold is in sight, "warning in about …" or "error in about …". With few values the forecast is uncertain (it says so).
 - Forecast and baseline complement each other: the forecast shows a **slow degradation** over days, the baseline a **sudden deviation** from the usual.
 

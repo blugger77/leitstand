@@ -2049,4 +2049,4 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-ph-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .probe-ph-chips .chip { cursor: pointer; }
 /* Meldungen im Verlauf eines Tests: umbrechen, ohne den Kasten breiter zu machen */
-.probe-series > .dhcp-msg { width: 0; min-width: 100%; box-sizing: border-box; white-space: normal; }
+.probe-series > .dhcp-msg, .probe-series > .muted.small { width: 0; min-width: 100%; box-sizing: border-box; white-space: normal; }
