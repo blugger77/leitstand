@@ -715,8 +715,8 @@ export function createProbesUI(ctx) {
           kpi(t('Upload'), mbpsText(avgOf('a1')), t('Durchschnitt im Zeitraum')),
           kpi(t('Latenz ohne Last'), msText(avgOf('a2')), t('Durchschnitt im Zeitraum')),
           kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', n), null, okRate !== null && okRate < 99 ? ' warn' : '')),
-        (() => { const o = thOpts(x); return ioChart(s, { up: { key: 'avg', cls: 'io-in', label: t('Download'), note: q => (q.a2 !== null && q.a2 !== undefined ? t('Latenz {0}', msText(q.a2)) : '') }, down: { key: 'a1', cls: 'io-out', label: t('Upload') },
-          fmt: v => bpsText(v * 1e6), bars: true, mirrorKey: 'speed', intervalMs: (x.interval || 0) * 1000, upTh: { warn: o.warnLine ? o.warn : undefined, crit: o.critLine ? o.crit : undefined }, title: t('Download und Upload') }); })());
+        // Linien mit Punkten an jeder Messung (Download und Upload über der Achse)
+        seriesChart(s, { lines: [{ key: 'avg', cls: 'io-in', label: t('Download') }, { key: 'a1', cls: 'io-out', label: t('Upload') }], fmt: v => bpsText(v * 1e6), ...thOpts(x), overlay, forecast: true, dots: true, title: t('Download und Upload') }));
       } else {
         const unit = x.kind === 'tcp' ? t('TCP-Verbindungsaufbau') : x.kind === 'trace' ? t('Antwortzeit letzter Hop') : x.kind === 'http' || x.kind === 'ldap' || x.kind === 'smtp' ? t('Gesamtzeit') : x.kind === 'dhcp' ? t('bis zum Angebot') : x.kind === 'ssh' ? (x.params?.command ? t('Anmeldung und Befehl') : t('bis zur Eingabeaufforderung')) : ['dns', 'ntp', 'radius'].includes(x.kind) ? t('Antwortzeit') : t('Laufzeit (RTT)');
         if (x.kind === 'ntp') for (const q of s.points) q.off = q.a1 === null || q.a1 === undefined ? null : Math.abs(q.a1);
@@ -1151,7 +1151,7 @@ export function createProbesUI(ctx) {
   };
   const tipTime = tt => new Date(tt).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-  function seriesChart(s, { lines, fmt = msText, band = false, warn, crit, below = false, fails = true, overlay = null, title = null, forecast = false, warnLine = true, critLine = false, thForce = false, areas = false }) {
+  function seriesChart(s, { lines, fmt = msText, band = false, warn, crit, below = false, fails = true, overlay = null, title = null, forecast = false, warnLine = true, critLine = false, thForce = false, areas = false, dots = false }) {
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const anyFail = fails && s.points.some(q => q.ok !== null && q.ok !== undefined && q.ok < 1);
@@ -1272,6 +1272,8 @@ export function createProbesUI(ctx) {
         flush();
 
         if (d) kids.push(S('path', { d, class: `probe-line${areas ? ' thin' : ''} ${l.cls}` }));
+        // Punkte an jeder Messung (z. B. Speedtest), mit Linien verbunden
+        if (dots) for (const q of s.points) { const v = q[l.key]; if (v !== null && v !== undefined) kids.push(S('circle', { cx: xs(Date.parse(q.t) + s.bucketMs / 2), cy: y(v), r: 2.6, class: `probe-pt ${l.cls}` })); }
       }
       // Flächen unter alle Linien legen (Reihenfolge der Linien: größte Schicht zuerst, also hinten)
       if (areaKids.length) { const first = kids.findIndex(k => k.getAttribute?.('class')?.startsWith('probe-line')); kids.splice(first < 0 ? kids.length : first, 0, ...areaKids); }

@@ -2116,3 +2116,4 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-series.hop-focus .probe-hops tr[data-hop].hop-on td { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .probe-series.hop-focus .probe-path span[data-hop].hop-on { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 3px; padding: 0 2px; }
 .probe-hops tr[data-hop], .probe-path span[data-hop] { cursor: default; }
+.probe-pt.io-in { fill: #8fb3c9; } .probe-pt.io-out { fill: #c9b07e; }
