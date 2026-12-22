@@ -45,6 +45,7 @@ Under **Probes › Tests** you define what is measured and assign it – to sing
 | LDAP | bind and search, also Active Directory | without TLS, LDAPS or StartTLS; anonymous or with a user; filter in simple form `(attr=value)` |
 | RADIUS | Access-Request with a test user (PAP, Message-Authenticator), reply signature | the probe must be entered as a client with the shared secret on the RADIUS server; “Expected: reject” only checks that the server answers |
 | SMTP | greeting, EHLO, STARTTLS or SSL/TLS, certificate, optional login | no mail is sent |
+| Port check (L4) | TCP: connection setup to the port (several attempts, time until accepted); UDP: packet to the port – rejection (ICMP “unreachable”) = closed; plus gateway and target by ping | only checks up to layer 4 – whether the service answers correctly is shown by the L7 tests |
 
 **Templates:** “Tests › From template …” offers example tests (ping gateway, DNS ns1 with and without cache, filter works, website, speed test, SNMP for OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant, NTP1/NTP2, DHCP, LDAP/AD, RADIUS, SMTP). Pick one, adjust addresses and credentials, save. Each of your own tests can be cloned with “Copy …” – stored credentials are carried over.
 

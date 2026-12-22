@@ -431,6 +431,8 @@ app.get('/api/backgrounds', requireView, (req, res) => {
 
 app.use('/backgrounds', requireView, express.static(BG_DIR, { maxAge: '7d', dotfiles: 'deny', setHeaders: mediaHeaders }));
 app.use('/icons', requireView, express.static(ICON_DIR, { maxAge: '1d', dotfiles: 'deny', setHeaders: mediaHeaders }));
+// Material Design Icons mitgeliefert – die Oberfläche hängt nicht mehr am CDN (das z. B. ein DNS-Filter sperren kann)
+app.use('/vendor/mdi', express.static(path.join(path.dirname(new URL(import.meta.url).pathname), '../node_modules/@mdi/svg/svg'), { maxAge: '30d', immutable: true, dotfiles: 'deny', setHeaders: mediaHeaders }));
 
 app.get('/api/icons', requireView, (req, res) => res.json(listIcons()));
 

@@ -131,7 +131,7 @@ export function iconEl(icon, name, size = 'md') {
 
   if (/^(mdi|si)-/.test(value)) {
     const src = value.startsWith('mdi-')
-      ? `${CDN}/npm/@mdi/svg/svg/${value.slice(4)}.svg`
+      ? `/vendor/mdi/${value.slice(4)}.svg`
       : `${CDN}/npm/simple-icons/icons/${value.slice(3)}.svg`;
     wrap.append(h('span', { class: 'mask-icon', style: { maskImage: `url("${src}")`, webkitMaskImage: `url("${src}")` } }));
     return wrap;

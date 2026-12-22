@@ -182,8 +182,8 @@ export const PROBE_SCHEMA = `
   );
 `;
 
-export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp'];
-const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60 };
+export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp'];
+const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60, tcp: 30 };
 const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
 const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
@@ -500,6 +500,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     // Geheimnis verschlüsselt; leer beim Ändern = bisherigen Wert behalten
     const keep = (k, v) => (v ? enc(clean(v)) : cur[`${k}_enc`] || '');
     const tmo = (v, d, max) => Math.min(max, Math.max(1, Number(v) || d));
+    if (kind === 'tcp') {
+      const pay = String(p.payload || '').slice(0, 512);
+      if (/^hex:/i.test(pay) && !/^hex:([0-9a-f]{2})*$/i.test(pay)) fail(T('Inhalt: hex: und dann Hex-Zeichen paarweise'));
+      return { host: host(p.host, T('Ziel')), port: port(p.port, 0), proto: p.proto === 'udp' ? 'udp' : 'tcp', count: Math.min(10, Math.max(1, Math.round(Number(p.count) || 3))), timeout: tmo(p.timeout, 3, 15), payload: p.proto === 'udp' ? pay : '', expect_reply: p.proto === 'udp' && !!p.expect_reply };
+    }
     if (kind === 'ntp') {
       return { server: host(p.server, T('Zeitserver')), port: port(p.port, 123), timeout: tmo(p.timeout, 3, 10), max_offset: Math.max(0, Number(p.max_offset) || 0), layers: p.layers !== false };
     }
@@ -836,6 +841,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (kind === 'speed') return [num(d.up_mbps), num(d.latency)];
     if (kind === 'api') return [num(d.ms), num(d.status)];
     if (kind === 'ntp') return [num(d.offset), num(d.stratum)];
+    if (kind === 'tcp') return [num(d.loss), num(d.rtt)];
     if (kind === 'dhcp') return [Array.isArray(d.servers) ? d.servers.length : null, null];
     if (kind === 'ldap') return [num(d.bind), num(d.cert_days)];
     if (kind === 'smtp') return [num(d.banner_ms), num(d.cert_days)];
@@ -1270,7 +1276,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       if (json(last.data, last.data || {}).down > 0) return 'warn';
       return 'ok';
     }
-    if ((t?.kind === 'ping' || t?.kind === 'p2p') && last.a1 !== null) {
+    if ((t?.kind === 'ping' || t?.kind === 'p2p' || t?.kind === 'tcp') && last.a1 !== null) {
       if (last.a1 >= (th.loss_crit ?? 20)) return 'bad';
       if (last.a1 >= (th.loss_warn ?? 1)) return 'warn';
     }
@@ -1285,7 +1291,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   function thresholdText(t, last, lv) {
     const th = effTh(t);
     const r = x => +Number(x).toFixed(2);
-    if ((t.kind === 'ping' || t.kind === 'p2p') && last.a1 !== null && last.a1 >= (lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1)) return T('Verlust {0} % (Grenze {1} %)', r(last.a1), lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1);
+    if ((t.kind === 'ping' || t.kind === 'p2p' || t.kind === 'tcp') && last.a1 !== null && last.a1 >= (lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1)) return T('Verlust {0} % (Grenze {1} %)', r(last.a1), lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1);
     const x = lv === 'bad' ? th.crit : th.warn;
     if (last.value === null || x === undefined) return '';
     return T('Wert {0} {1} Grenze {2}', r(last.value), th.dir === 'below' ? '≤' : '≥', r(x));
@@ -1627,7 +1633,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     note('Diagramm gelöscht', r.name, r.tenant_id);
     return { ok: true };
   }
-  const UNIT_OF = { ping: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', api: 'ms', ntp: 'ms', dhcp: 'ms', ldap: 'ms', radius: 'ms', smtp: 'ms' };
+  const UNIT_OF = { ping: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', api: 'ms', ntp: 'ms', dhcp: 'ms', ldap: 'ms', radius: 'ms', smtp: 'ms', tcp: 'ms' };
   // Daten für ein Diagramm (gespeichert oder nur zur Vorschau): Reihen auf ein gemeinsames Raster, Summen addiert
   function chartData(acc, id, hours, draft = null) {
     const r = draft ? null : db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(id)) || fail(T('Diagramm nicht gefunden'));

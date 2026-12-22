@@ -17,7 +17,7 @@
     paint() {
       const name = String(this.getAttribute('icon') || '').replace(/^mdi:/, '').replace(/[^a-z0-9-]/g, '');
       if (!this.firstElementChild) this.appendChild(document.createElement('span'));
-      this.firstElementChild.style.setProperty('--hai-src', name ? `url("https://cdn.jsdelivr.net/npm/@mdi/svg/svg/${name}.svg")` : 'none');
+      this.firstElementChild.style.setProperty('--hai-src', name ? `url("/vendor/mdi/${name}.svg")` : 'none');
     }
   });
 })();

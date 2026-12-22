@@ -11,6 +11,7 @@
     "node": ">=22.13"
   },
   "dependencies": {
+    "@mdi/svg": "^7.4.47",
     "express": "^4.21.2",
     "qrcode": "^1.5.4",
     "sortablejs": "^1.15.6",

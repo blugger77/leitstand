@@ -36,16 +36,16 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
 DB_FILE = os.path.join(DATA_DIR, 'probe.db')
 AGENT_FILE = os.path.abspath(__file__)
 
-KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp')
+KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp')
 MIN_INTERVAL = {'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 900, 'api': 30,
-                'ntp': 30, 'dhcp': 60, 'ldap': 30, 'radius': 30, 'smtp': 60}
+                'ntp': 30, 'dhcp': 60, 'ldap': 30, 'radius': 30, 'smtp': 60, 'tcp': 30}
 BATCH = 2000                  # Ergebnisse je Übertragung
 MAX_DB_MB = 300               # darüber werden die ältesten Ergebnisse verworfen (auch unbestätigte)
 LOCK = threading.Lock()
@@ -1413,6 +1413,78 @@ def _layer_fail(lay, l4_ok=None):
     return 'l4' if l4 is False else 'l7'
 
 
+def test_tcp(p):
+    # TCP-Port-Check (L4): Gateway und Ziel per Ping (L3), dann mehrere Verbindungsaufbauten zum Port
+    host = _host_ok(p.get('host'))
+    port = int(p.get('port') or 0)
+    if not 1 <= port <= 65535:
+        raise ValueError('Port zwischen 1 und 65535')
+    ip = resolve(host)
+    count = max(1, min(int(p.get('count') or 3), 10))
+    timeout = max(0.5, min(float(p.get('timeout') or 3), 15))
+    lay = {'gw': layer_gw(ip), 'l3': layer_l3(ip)}
+    if p.get('proto') == 'udp':
+        return _test_udp(p, host, ip, port, count, timeout, lay)
+    times, errs = [], []
+    for i in range(count):
+        r = layer_l4_tcp(ip, port, timeout)
+        if r.get('ok'):
+            times.append(r['ms'])
+        else:
+            errs.append(r.get('error') or 'Fehler')
+        if i + 1 < count:
+            time.sleep(0.2)
+    ok = bool(times)
+    avg = round(sum(times) / len(times), 3) if times else None
+    lay['l4'] = {'ok': ok, 'ms': avg, 'port': port}
+    d = {'host': host, 'ip': ip, 'port': port, 'sent': count, 'ok_n': len(times), 'loss': round(100 * (count - len(times)) / count, 1),
+         'min': min(times) if times else None, 'max': max(times) if times else None, 'rtt': lay['l3'].get('rtt'), 'layers': lay}
+    if not ok:
+        d['error'] = f'Port {port}: {errs[0] if errs else "keine Verbindung"}'
+        d['layer_fail'] = _layer_fail(lay)
+    return ok, avg, d
+
+
+def _test_udp(p, host, ip, port, count, timeout, lay):
+    # UDP kennt keinen Verbindungsaufbau: Paket schicken; Antwort = offen, ICMP „Port nicht erreichbar“ = geschlossen,
+    # Stille = offen oder gefiltert (nur ein Fehler, wenn eine Antwort verlangt ist)
+    raw = str(p.get('payload') or '')
+    payload = bytes.fromhex(raw[4:]) if raw.lower().startswith('hex:') else raw.encode()
+    want = bool(p.get('expect_reply'))
+    fam = socket.AF_INET6 if ':' in ip else socket.AF_INET
+    times, refused, silent = [], 0, 0
+    for i in range(count):
+        sk = socket.socket(fam, socket.SOCK_DGRAM)
+        sk.settimeout(timeout)
+        try:
+            sk.connect((ip, port))
+            t0 = time.perf_counter()
+            sk.send(payload or b'\0')
+            sk.recv(4096)
+            times.append(round((time.perf_counter() - t0) * 1000, 3))
+        except ConnectionRefusedError:
+            refused += 1
+        except socket.timeout:
+            silent += 1
+        except OSError:
+            refused += 1
+        finally:
+            sk.close()
+        if i + 1 < count:
+            time.sleep(0.2)
+    ok_n = len(times) + (0 if want else silent)
+    ok = ok_n > 0 and refused == 0 or bool(times)
+    avg = round(sum(times) / len(times), 3) if times else None
+    note = 'antwortet' if times else 'keine Antwort – offen oder gefiltert' if silent and not refused else ''
+    lay['l4'] = {'ok': ok, 'ms': avg, 'port': port, 'proto': 'udp'}
+    d = {'host': host, 'ip': ip, 'port': port, 'proto': 'udp', 'sent': count, 'ok_n': ok_n, 'loss': round(100 * (count - ok_n) / count, 1),
+         'min': min(times) if times else None, 'max': max(times) if times else None, 'rtt': lay['l3'].get('rtt'), 'note': note, 'layers': lay}
+    if not ok:
+        d['error'] = f'UDP {port}: Port geschlossen (ICMP „nicht erreichbar“)' if refused else f'UDP {port}: keine Antwort'
+        d['layer_fail'] = _layer_fail(lay)
+    return ok, avg, d
+
+
 NTP_EPOCH = 2208988800
 
 
@@ -1914,7 +1986,7 @@ def test_smtp(p):
 
 
 RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http, 'snmp': test_snmp, 'p2p': test_p2p, 'speed': test_speed, 'api': test_api,
-           'ntp': test_ntp, 'dhcp': test_dhcp, 'ldap': test_ldap, 'radius': test_radius, 'smtp': test_smtp}
+           'ntp': test_ntp, 'dhcp': test_dhcp, 'ldap': test_ldap, 'radius': test_radius, 'smtp': test_smtp, 'tcp': test_tcp}
 
 
 def run_test(t):
