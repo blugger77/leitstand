@@ -526,8 +526,22 @@ function createView(host, opts) {
   // ---------- Laden ----------
 
   async function reload(next, { quiet = false } = {}) {
+    // erstes Laden dauert ungewöhnlich lange: sichtbar sagen, statt eine leere Ansicht zu zeigen
+    let waitTimer = null;
+    if (!model) {
+      const t0 = Date.now();
+      waitTimer = setInterval(() => {
+        const s = Math.round((Date.now() - t0) / 1000);
+        if (s < 4) return;
+        showNow();
+        const el = overlay.querySelector('.ipam-wait') || mainNets.appendChild(h('div', { class: 'ipam-wait ipam-empty muted' }));
+        el.replaceChildren(t('Warte auf den Server … {0} s', s), s >= 30 ? h('div', {}, h('button', { class: 'btn small-btn', onclick: () => { close(); setTimeout(() => openIpam(host, {}), 220); } }, t('Neu öffnen'))) : '');
+      }, 1000);
+    }
     try {
       const data = await api('GET', API);
+      clearInterval(waitTimer);
+      overlay.querySelector('.ipam-wait')?.remove();
       // automatisches Aktualisieren: hat der Benutzer inzwischen zu bearbeiten oder scrollen begonnen, nichts anfassen
       if (quiet && busyNow()) return false;
       model = build(data);
@@ -548,6 +562,7 @@ function createView(host, opts) {
       // Offene Abweichungen für die Marke am „Abgleich“ (nebenbei, blockiert nichts)
       api('GET', `${API}/sync`).then(r => { syncOpen = r.integrations.filter(i => spaceVisible(model.spaceById.get(i.space_id))).reduce((n, i) => n + i.open, 0); paintModes(); }).catch(() => {});
     } catch (err) {
+      clearInterval(waitTimer);
       toast(err.message, 'error');
       if (!model) close();
       return;

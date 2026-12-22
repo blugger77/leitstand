@@ -70,6 +70,17 @@ const MONITORS = ['none', 'http', 'ping'];
 
 const app = express();
 app.disable('x-powered-by');
+// Diagnose: langsame Anfragen und blockierte Ereignisschleife ins Protokoll (docker logs)
+import('node:perf_hooks').then(({ monitorEventLoopDelay }) => {
+  const h = monitorEventLoopDelay({ resolution: 50 });
+  h.enable();
+  setInterval(() => { const max = h.max / 1e6; if (max > 1500) console.warn(`Leitstand: Server war ${Math.round(max)} ms blockiert (letzte Minute)`); h.reset(); }, 60000).unref();
+});
+app.use((req, res, next) => {
+  const t0 = Date.now();
+  res.on('finish', () => { const ms = Date.now() - t0; if (ms > 3000 && !/\/(probe-agent|events|stream)/.test(req.path)) console.warn(`Leitstand: langsame Anfrage ${req.method} ${req.path} ${res.statusCode} ${ms} ms`); });
+  next();
+});
 // Endpunkt für die Probes – vor Sitzung, Accounting und den allgemeinen Parsern: kennt nur Einmalcode bzw.
 // Schlüssel der Probe (eigene Größengrenzen, Fehlversuche je Adresse begrenzt). Darf von außen erreichbar sein.
 app.use('/api/probe-agent', ipam.probeAgent);
