@@ -24,21 +24,23 @@ import sqlite3
 import ssl
 import struct
 import subprocess
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
 
-VERSION = '1.0.1'
+VERSION = '1.1.0'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
 DB_FILE = os.path.join(DATA_DIR, 'probe.db')
 AGENT_FILE = os.path.abspath(__file__)
 
-KINDS = ('ping', 'dns', 'trace', 'http')
-MIN_INTERVAL = {'ping': 30, 'dns': 30, 'http': 30, 'trace': 300}
+KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed')
+MIN_INTERVAL = {'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 900}
 BATCH = 2000                  # Ergebnisse je Übertragung
 MAX_DB_MB = 300               # darüber werden die ältesten Ergebnisse verworfen (auch unbestätigte)
 LOCK = threading.Lock()
@@ -243,7 +245,8 @@ def health():
         'disk_total': st.f_blocks * st.f_frsize, 'disk_free': st.f_bavail * st.f_frsize,
         'db_size': os.path.getsize(DB_FILE) if os.path.exists(DB_FILE) else 0,
         'backlog': backlog, 'backlog_oldest': oldest, 'uptime': up, 'ntp': ntp,
-        'tools': {t: bool(shutil_which(t)) for t in ('ping', 'mtr', 'traceroute')},
+        'tools': {t: bool(shutil_which(t)) for t in ('ping', 'mtr', 'traceroute', 'snmpbulkwalk')},
+        'p2p': {'port': RESPONDER.port, 'answered': RESPONDER.count} if 'RESPONDER' in globals() else None,
     }
 
 
@@ -631,12 +634,401 @@ def test_http(p):
     return ok, d['total'], d
 
 
-RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http}
+# ---------------------------------------------------------------- SNMP (Interface-Statistik von Router, Firewall, Switch)
+# Über die net-snmp-Programme (Paket „snmp“). Zugangsdaten stehen nur in einer kurzlebigen Konfigurationsdatei
+# (0600, eigener Ordner) – nie in der Befehlszeile, wo andere Prozesse sie sehen könnten.
+IF_COLS = {
+    'descr': '1.3.6.1.2.1.2.2.1.2', 'admin': '1.3.6.1.2.1.2.2.1.7', 'oper': '1.3.6.1.2.1.2.2.1.8',
+    'in_disc': '1.3.6.1.2.1.2.2.1.13', 'in_err': '1.3.6.1.2.1.2.2.1.14', 'out_disc': '1.3.6.1.2.1.2.2.1.19', 'out_err': '1.3.6.1.2.1.2.2.1.20',
+    'name': '1.3.6.1.2.1.31.1.1.1.1', 'in': '1.3.6.1.2.1.31.1.1.1.6', 'out': '1.3.6.1.2.1.31.1.1.1.10',
+    'speed': '1.3.6.1.2.1.31.1.1.1.15', 'alias': '1.3.6.1.2.1.31.1.1.1.18',
+}
+IF_FALLBACK = {'in': '1.3.6.1.2.1.2.2.1.10', 'out': '1.3.6.1.2.1.2.2.1.16', 'speed': '1.3.6.1.2.1.2.2.1.5'}  # 32 bit, ohne ifXTable
+SNMP_STATE = {}  # Zählerstände der letzten Abfrage je Test (für Raten)
+
+
+def _snmp_conf(p):
+    line_ok = lambda v: re.sub(r'[\r\n]', '', str(v or ''))  # noqa: E731
+    if str(p.get('version') or '2c') == '3':
+        lvl = 'authPriv' if p.get('priv_pass') else 'authNoPriv' if p.get('auth_pass') else 'noAuthNoPriv'
+        lines = ['defVersion 3', f'defSecurityName {line_ok(p.get("user"))}', f'defSecurityLevel {lvl}']
+        if p.get('auth_pass'):
+            lines += [f'defAuthType {line_ok(p.get("auth_proto") or "SHA")}', f'defAuthPassphrase {line_ok(p["auth_pass"])}']
+        if p.get('priv_pass'):
+            lines += [f'defPrivType {line_ok(p.get("priv_proto") or "AES")}', f'defPrivPassphrase {line_ok(p["priv_pass"])}']
+    else:
+        lines = ['defVersion 2c', f'defCommunity {line_ok(p.get("community") or "public")}']
+    return '\n'.join(lines) + '\n'
+
+
+class SnmpSession:
+    def __init__(self, p):
+        if not shutil_which('snmpbulkwalk'):
+            raise ValueError('net-snmp fehlt – im Container: apt install snmp')
+        self.host = resolve(_host_ok(p.get('host')))
+        self.target = f'{"udp6:[" + self.host + "]" if ":" in self.host else self.host}:{int(p.get("port") or 161)}'
+        self.dir = tempfile.mkdtemp(prefix='ls-snmp-', dir=DATA_DIR if os.path.isdir(DATA_DIR) else None)
+        os.chmod(self.dir, 0o700)
+        fd = os.open(os.path.join(self.dir, 'snmp.conf'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(_snmp_conf(p))
+        self.env = {**os.environ, 'SNMPCONFPATH': self.dir, 'SNMP_PERSISTENT_DIR': self.dir, 'HOME': self.dir, 'MIBS': ''}
+        self.timeout = str(max(1, min(int(p.get('timeout') or 3), 10)))
+
+    def close(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _run(self, tool, *oids):
+        try:
+            r = subprocess.run([tool, '-On', '-Oq', '-Oe', '-Ot', '-m', '', '-t', self.timeout, '-r', '1', self.target, *oids],
+                               capture_output=True, text=True, timeout=60, env=self.env)
+        except subprocess.TimeoutExpired:
+            raise ValueError('SNMP: Zeitüberschreitung') from None
+        if r.returncode != 0 and not r.stdout.strip():
+            msg = (r.stderr.strip().splitlines() or ['keine Antwort'])[-1]
+            raise ValueError(f'SNMP: {msg[:200]}')
+        out = {}
+        for line in r.stdout.splitlines():
+            parts = line.split(None, 1)
+            if len(parts) < 1 or not parts[0].startswith('.'):
+                continue
+            v = parts[1].strip() if len(parts) > 1 else ''
+            if v.startswith('"') and v.endswith('"') and len(v) >= 2:
+                v = v[1:-1]
+            if v.startswith('No Such') or v.startswith('No more'):
+                continue
+            out[parts[0][1:]] = v
+        return out
+
+    def get(self, *oids):
+        return self._run('snmpget', *oids)
+
+    def walk(self, oid):
+        return {k[len(oid) + 1:]: v for k, v in self._run('snmpbulkwalk', '-Cr25', oid).items() if k.startswith(oid + '.')}
+
+
+def _int(v):
+    try:
+        return int(str(v).split()[0])
+    except (ValueError, IndexError):
+        return None
+
+
+def test_snmp(p, test_id=None):
+    sess = SnmpSession(p)
+    try:
+        sysd = sess.get('1.3.6.1.2.1.1.5.0', '1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.3.0')
+        t_now = time.time()
+        cols = {}
+        for k, oid in IF_COLS.items():
+            try:
+                cols[k] = sess.walk(oid)
+            except ValueError:
+                if k in ('name', 'alias'):
+                    cols[k] = {}
+                    continue
+                raise
+        for k, oid in IF_FALLBACK.items():
+            if not cols.get(k):
+                cols[k] = sess.walk(oid)
+                if k == 'speed':  # ifSpeed in bit/s → Mbit/s wie ifHighSpeed
+                    cols[k] = {i: str((_int(v) or 0) // 1000000) for i, v in cols[k].items()}
+    finally:
+        sess.close()
+    want = [x.strip() for x in str(p.get('interfaces') or '').split(',') if x.strip()]
+    idxs = sorted({*cols['descr'], *cols['name']}, key=lambda i: int(i) if i.isdigit() else 0)
+    names = {i: cols['name'].get(i) or cols['descr'].get(i) or i for i in idxs}
+    if want:
+        sel = [i for i in idxs if i in want or names[i] in want or names[i].lower() in [w.lower() for w in want]]
+    else:
+        # ohne Auswahl: Interfaces, die verbunden sind (ohne Loopback/Null) – unbenutzte Switch-Ports bleiben weg
+        sel = [i for i in idxs if _int(cols['oper'].get(i)) == 1 and not re.match(r'^(lo|loopback|null|nu)\d*$', names[i], re.I)]
+    sel = sel[:64]
+    prev = SNMP_STATE.get(test_id) or {}
+    state = {'t': t_now, 'if': {}}
+    ifs = []
+    worst = None
+    tin = tout = 0
+    rated = False
+    down = 0
+    dt = t_now - prev.get('t', 0) if prev else 0
+    for i in sel:
+        cin, cout = _int(cols['in'].get(i)), _int(cols['out'].get(i))
+        errs = {k: _int(cols[k].get(i)) for k in ('in_err', 'out_err', 'in_disc', 'out_disc')}
+        state['if'][i] = {'in': cin, 'out': cout, **errs}
+        speed = _int(cols['speed'].get(i)) or 0
+        oper = _int(cols['oper'].get(i))
+        # „nicht verbunden“ zählt nur bei ausdrücklich gewählten Interfaces
+        if want and oper not in (1, None) and _int(cols['admin'].get(i)) == 1:
+            down += 1
+        e = {'idx': i, 'name': names[i], 'alias': cols['alias'].get(i, ''), 'oper': {1: 'up', 2: 'down', 3: 'testing', 5: 'dormant', 6: 'notPresent', 7: 'lowerLayerDown'}.get(oper, str(oper)),
+             'speed': speed, 'in_bps': None, 'out_bps': None, 'util': None}
+        pv = (prev.get('if') or {}).get(i)
+        if pv and 0 < dt < 3600:
+            def rate(a, b):
+                return (a - b) * 8 / dt if a is not None and b is not None and a >= b else None
+            e['in_bps'], e['out_bps'] = rate(cin, pv.get('in')), rate(cout, pv.get('out'))
+            for k in ('in_err', 'out_err', 'in_disc', 'out_disc'):
+                e[k] = errs[k] - pv[k] if errs[k] is not None and pv.get(k) is not None and errs[k] >= pv[k] else None
+            if e['in_bps'] is not None:
+                rated = True
+                tin += e['in_bps']
+                tout += e['out_bps'] or 0
+                if speed:
+                    e['util'] = round(max(e['in_bps'], e['out_bps'] or 0) / (speed * 1e6) * 100, 2)
+                    worst = e['util'] if worst is None else max(worst, e['util'])
+            for k in ('in_bps', 'out_bps'):
+                if e[k] is not None:
+                    e[k] = round(e[k])
+        ifs.append(e)
+    SNMP_STATE[test_id] = state
+    up = _int(sysd.get('1.3.6.1.2.1.1.3.0'))
+    d = {'host': sess.host, 'sysname': sysd.get('1.3.6.1.2.1.1.5.0', ''), 'sysdescr': sysd.get('1.3.6.1.2.1.1.1.0', '')[:200],
+         'uptime': up / 100 if up is not None else None, 'interfaces': ifs, 'in_bps': round(tin) if rated else None, 'out_bps': round(tout) if rated else None,
+         'down': down, 'first': not rated}
+    if not sel:
+        d['error'] = 'keine passenden Interfaces'
+        return False, None, d
+    return True, worst, d
+
+
+# ---------------------------------------------------------------- Probe zu Probe (UDP, mit Schlüssel signiert)
+# Jede Probe beantwortet Pakete anderer Probes auf einem UDP-Port – nur, wenn sie mit dem gemeinsamen Schlüssel
+# (vom Leitstand) signiert sind, und höchstens 200 je Sekunde. Antwort = gleiches Paket, also nie größer als die Anfrage.
+P2P_MAGIC = b'LSP1'
+P2P_HDR = struct.Struct('!4sQIQ')  # magic, Absender-Probe, Nummer, Sendezeit (ns)
+
+
+def _p2p_sig(key, head):
+    return hmac_new(key, head)[:16]
+
+
+def hmac_new(key, data):
+    import hmac  # noqa: PLC0415 – nur hier gebraucht
+    return hmac.new(key, data, hashlib.sha256).digest()
+
+
+class P2PResponder:
+    def __init__(self):
+        self.key = None
+        self.port = 0
+        self.sock = None
+        self.thread = None
+        self.lock = threading.Lock()
+        self.count = 0
+        self.failed_at = 0
+
+    def configure(self, key_hex, port):
+        key = bytes.fromhex(key_hex) if key_hex else None
+        port = int(port or 0)
+        with self.lock:
+            self.key = key
+            if port == self.port and (self.sock or not port or time.time() - self.failed_at < 600):
+                return
+            if self.sock:
+                try:
+                    self.sock.close()
+                except OSError:
+                    pass
+                self.sock = None
+            self.port = port
+            if not port or not key:
+                return
+            try:
+                try:
+                    s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+                    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                    s.bind(('::', port))
+                except OSError as e:
+                    if e.errno == 98:  # belegt – kein zweiter Versuch über IPv4
+                        raise
+                    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    s.bind(('0.0.0.0', port))
+            except OSError:
+                self.failed_at = time.time()  # erst in 10 Minuten wieder versuchen
+                raise
+            self.sock = s
+            self.thread = threading.Thread(target=self.loop, args=(s,), daemon=True)
+            self.thread.start()
+            log(f'Probe-zu-Probe: antworte auf UDP {port}')
+
+    def loop(self, s):
+        win, n = int(time.time()), 0
+        while True:
+            try:
+                data, addr = s.recvfrom(2048)
+            except OSError:
+                return
+            now = int(time.time())
+            if now != win:
+                win, n = now, 0
+            n += 1
+            if n > 200 or len(data) < P2P_HDR.size + 16 or not data.startswith(P2P_MAGIC):
+                continue
+            key = self.key
+            if not key or not hmac_compare(_p2p_sig(key, data[:P2P_HDR.size]), data[P2P_HDR.size:P2P_HDR.size + 16]):
+                continue
+            try:
+                s.sendto(data, addr)
+                self.count += 1
+            except OSError:
+                pass
+
+
+def hmac_compare(a, b):
+    import hmac  # noqa: PLC0415
+    return hmac.compare_digest(a, b)
+
+
+RESPONDER = P2PResponder()
+P2P_KEY = {'key': None, 'self': 0}
+
+
+def test_p2p(p):
+    if not P2P_KEY['key']:
+        raise ValueError('kein Schlüssel für Probe-zu-Probe (kommt vom Leitstand)')
+    host = p.get('host')
+    if not host:
+        raise ValueError(p.get('host_error') or 'Adresse der Gegenstelle unbekannt (hat sie sich schon gemeldet?)')
+    ip = resolve(_host_ok(host))
+    port = int(p.get('port') or 8862)
+    count = max(1, min(int(p.get('count') or 20), 100))
+    interval = max(0.05, min(float(p.get('interval') or 0.2), 2))
+    size = max(P2P_HDR.size + 16, min(int(p.get('size') or 64), 1400))
+    key = bytes.fromhex(P2P_KEY['key'])
+    fam = socket.AF_INET6 if ':' in ip else socket.AF_INET
+    s = socket.socket(fam, socket.SOCK_DGRAM)
+    s.settimeout(0.05)
+    sent = {}
+    rtts = {}
+    order = []
+    try:
+        s.connect((ip, port))
+        t_end = None
+        i = 0
+        nxt = time.perf_counter()
+        while True:
+            now = time.perf_counter()
+            if i < count and now >= nxt:
+                head = P2P_HDR.pack(P2P_MAGIC, P2P_KEY['self'], i, time.perf_counter_ns())
+                pkt = head + _p2p_sig(key, head)
+                pkt += b'\0' * (size - len(pkt))
+                try:
+                    s.send(pkt)
+                except OSError as e:
+                    raise ValueError(f'Senden an {ip}:{port}: {e}') from None
+                sent[i] = time.perf_counter_ns()
+                i += 1
+                nxt += interval
+                if i == count:
+                    t_end = time.perf_counter() + 2.0
+            try:
+                data = s.recv(2048)
+                tr = time.perf_counter_ns()
+                if len(data) >= P2P_HDR.size and data.startswith(P2P_MAGIC):
+                    _, _, seq, _ = P2P_HDR.unpack(data[:P2P_HDR.size])
+                    if seq in sent and seq not in rtts:
+                        rtts[seq] = (tr - sent[seq]) / 1e6
+                        order.append(seq)
+            except (socket.timeout, BlockingIOError):
+                pass
+            except ConnectionRefusedError:
+                pass
+            if t_end and (time.perf_counter() > t_end or len(rtts) == count):
+                break
+    finally:
+        s.close()
+    vals = [rtts[k] for k in sorted(rtts)]
+    loss = round(100 * (count - len(rtts)) / count, 1)
+    jitter = round(sum(abs(vals[j] - vals[j - 1]) for j in range(1, len(vals))) / (len(vals) - 1), 3) if len(vals) > 1 else None
+    reorder = sum(1 for j in range(1, len(order)) if order[j] < order[j - 1])
+    d = {'peer': p.get('peer_name', ''), 'host': ip, 'port': port, 'sent': count, 'recv': len(rtts), 'loss': loss, 'jitter': jitter,
+         'min': round(min(vals), 3) if vals else None, 'max': round(max(vals), 3) if vals else None, 'reorder': reorder}
+    if not vals:
+        d['error'] = f'keine Antwort von {ip}:{port} (Gegenstelle erreichbar? UDP {port} freigegeben?)'
+    return bool(vals), round(sum(vals) / len(vals), 3) if vals else None, d
+
+
+# ---------------------------------------------------------------- Internet-Geschwindigkeit
+def _http_timed(url, method='GET', body=None, timeout=60, limit=200 << 20):
+    u = urllib.parse.urlparse(url)
+    if u.scheme not in ('http', 'https') or not u.hostname:
+        raise ValueError('Adresse mit http(s):// angeben')
+    port = u.port or (443 if u.scheme == 'https' else 80)
+    ip = resolve(u.hostname)
+    t0 = time.perf_counter()
+    sock = socket.create_connection((ip, port), timeout=timeout)
+    try:
+        if u.scheme == 'https':
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=u.hostname)
+        t_conn = time.perf_counter()
+        c = (http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection)(u.hostname, port, timeout=timeout)
+        c.sock = sock
+        c.putrequest(method, (u.path or '/') + (f'?{u.query}' if u.query else ''))
+        c.putheader('User-Agent', f'leitstand-probe/{VERSION}')
+        c.putheader('Accept', '*/*')
+        if body is not None:
+            c.putheader('Content-Type', 'application/octet-stream')
+            c.putheader('Content-Length', str(len(body)))
+        c.endheaders()
+        t_up0 = time.perf_counter()
+        if body is not None:
+            mv = memoryview(body)
+            for off in range(0, len(body), 1 << 16):
+                sock.sendall(mv[off:off + (1 << 16)])
+        r = c.getresponse()
+        t_first = time.perf_counter()
+        n = 0
+        while n <= limit:
+            chunk = r.read(1 << 16)
+            if not chunk:
+                break
+            n += len(chunk)
+        t_end = time.perf_counter()
+        return {'status': r.status, 'connect': t_conn - t0, 'up_s': t_first - t_up0, 'first': t_first - t_up0, 'down_s': t_end - t_first, 'bytes': n, 'ip': ip}
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def test_speed(p):
+    down_url = str(p.get('down_url') or 'https://speed.cloudflare.com/__down?bytes={bytes}')
+    up_url = str(p.get('up_url') or 'https://speed.cloudflare.com/__up')
+    down_b = int(max(1, min(float(p.get('down_mb') or 25), 200)) * 1e6)
+    up_b = int(max(0, min(float(p.get('up_mb') or 10), 100)) * 1e6)
+    d = {}
+    # Latenz ohne Last: kleine Abrufe, Median der Zeit bis zur Antwort
+    lat = []
+    for _ in range(5):
+        r = _http_timed(down_url.replace('{bytes}', '0'), timeout=15)
+        lat.append(r['first'] * 1000)
+    lat.sort()
+    d['latency'] = round(lat[len(lat) // 2], 2)
+    d['ip'] = r.get('ip')
+    r = _http_timed(down_url.replace('{bytes}', str(down_b)), timeout=120, limit=down_b + 1024)
+    if r['status'] >= 400:
+        raise ValueError(f'Download: Status {r["status"]}')
+    d['down_mbps'] = round(r['bytes'] * 8 / max(r['down_s'], 1e-6) / 1e6, 2)
+    d['down_bytes'] = r['bytes']
+    if up_b:
+        r = _http_timed(up_url, 'POST', os.urandom(up_b), timeout=120)
+        if r['status'] >= 400:
+            raise ValueError(f'Upload: Status {r["status"]}')
+        d['up_mbps'] = round(up_b * 8 / max(r['up_s'], 1e-6) / 1e6, 2)
+    return True, d['down_mbps'], d
+
+
+RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http, 'snmp': test_snmp, 'p2p': test_p2p, 'speed': test_speed}
 
 
 def run_test(t):
     try:
-        ok, value, data = RUNNERS[t['kind']](t.get('params') or {})
+        if t['kind'] == 'snmp':
+            ok, value, data = test_snmp(t.get('params') or {}, t['id'])
+        else:
+            ok, value, data = RUNNERS[t['kind']](t.get('params') or {})
     except Exception as e:  # noqa: BLE001 – Fehler gehört zum Ergebnis
         ok, value, data = False, None, {'error': str(e)[:300]}
     store_result(t['id'], ok, value, data)
@@ -730,6 +1122,7 @@ class Agent:
                         self.sync_s = max(15, min(int(self.settings.get('sync_s') or 60), 900))
                 finally:
                     con.close()
+            self.apply_p2p()
             if resp.get('position_now'):
                 self.last_pos = 0
             upd = resp.get('update')
@@ -780,9 +1173,18 @@ class Agent:
             wait = self.sync_s if not self.fail else min(600, self.sync_s * (2 ** min(self.fail, 4)))
             self.stop.wait(wait + random.uniform(0, 3))
 
+    def apply_p2p(self):
+        P2P_KEY['key'] = self.settings.get('p2p_key') or None
+        P2P_KEY['self'] = int(self.conf.get('probe_id') or 0)
+        try:
+            RESPONDER.configure(P2P_KEY['key'], self.settings.get('p2p_port') or 0)
+        except OSError as e:
+            log(f'Probe-zu-Probe: Port {self.settings.get("p2p_port")} nicht nutzbar: {e}')
+
     def run(self):
         log(f'Leitstand Probe-Agent {VERSION} – meldet an {self.central.url}')
         cpu_percent()
+        self.apply_p2p()
         threading.Thread(target=self.schedule_loop, daemon=True).start()
         self.sync_loop()
 

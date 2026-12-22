@@ -1745,3 +1745,18 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 @media (max-width: 1300px) { .probe-top { grid-template-columns: 1fr; } }
 .probe-tname { display: inline-flex; align-items: center; gap: 6px; }
 .probe-tname .ticon { flex: none; }
+.probe-line.l2 { stroke: #c9b07e; }
+.probe-pt.l2 { fill: #c9b07e; }
+.probe-sw { display: inline-block; width: 10px; height: 3px; border-radius: 2px; background: var(--accent); vertical-align: middle; margin-right: 4px; }
+.probe-sw.l2 { background: #c9b07e; }
+.probe-sw.util { height: 8px; background: color-mix(in srgb, var(--a-reserved) 45%, transparent); }
+.probe-util { fill: color-mix(in srgb, var(--a-reserved) 30%, transparent); }
+.probe-legend { margin: 0 0 4px; }
+.probe-cmp { display: inline-flex; align-items: center; gap: 8px; }
+.probe-cmp select { max-width: 320px; }
+.probe-util-cell { display: grid; grid-template-columns: minmax(80px, 1fr) 64px; align-items: center; gap: 8px; }
+.probe-utilbar { height: 8px; min-width: 80px; }
+.probe-utilbar .lv-ok { background: color-mix(in srgb, var(--a-used) 80%, transparent); }
+.probe-utilbar .lv-warn { background: #c2ad83; }
+.probe-ifs tr.picked > td { background: rgba(255, 255, 255, 0.04); }
+.dash-ms.probe-tile-ms { grid-template-columns: 1fr; }

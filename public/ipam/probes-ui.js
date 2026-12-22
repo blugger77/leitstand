@@ -20,8 +20,8 @@ const pctText = v => (v === null || v === undefined ? '–' : `${fmt(v)} %`);
 const bytesText = b => (!b ? '–' : b >= 2 ** 30 ? `${fmt(b / 2 ** 30)} GB` : b >= 2 ** 20 ? `${fmt(b / 2 ** 20)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const durText = sec => { if (!sec && sec !== 0) return '–'; const m = Math.floor(sec / 60); const d = Math.floor(m / 1440); const hh = Math.floor((m % 1440) / 60); return d ? t('{0} T {1} h', d, hh) : hh ? t('{0} h {1} min', hh, m % 60) : t('{0} min', m % 60); };
 const everyText = sec => (sec < 60 ? `${sec} s` : sec < 3600 ? `${Math.round(sec / 60)} min` : sec % 3600 ? `${fmt(sec / 3600)} h` : `${sec / 3600} h`);
-const KIND = () => ({ ping: t('Ping'), dns: 'DNS', trace: 'Traceroute', http: 'HTTP' });
-const KIND_ICON = { ping: 'mdi-access-point', dns: 'mdi-dns', trace: 'mdi-routes', http: 'mdi-web' };
+const KIND = () => ({ ping: t('Ping'), dns: 'DNS', trace: 'Traceroute', http: 'HTTP', snmp: 'SNMP', p2p: t('Probe zu Probe'), speed: t('Speedtest') });
+const KIND_ICON = { ping: 'mdi-access-point', dns: 'mdi-dns', trace: 'mdi-routes', http: 'mdi-web', snmp: 'mdi-router-network', p2p: 'mdi-swap-horizontal', speed: 'mdi-speedometer' };
 const LEVEL = () => ({ ok: t('in Ordnung'), warn: t('Warnung'), bad: t('Fehler'), none: t('noch kein Ergebnis') });
 
 export function createProbesUI(ctx) {
@@ -99,6 +99,9 @@ export function createProbesUI(ctx) {
     if (!last) return '–';
     if (kind === 'ping') return last.ok ? msText(last.value) : t('keine Antwort');
     if (kind === 'trace') return last.data?.reached ? t('{0} Hops · {1}', last.data.hops?.length ?? '?', msText(last.value)) : t('Ziel nicht erreicht');
+    if (kind === 'snmp') return !last.ok ? '–' : last.value !== null ? t('{0} Auslastung', pctText(last.value)) : last.data?.first ? t('erste Abfrage') : `↓ ${bpsText(last.a1)}`;
+    if (kind === 'speed') return last.ok ? `↓ ${mbpsText(last.value)}` : '–';
+    if (kind === 'p2p') return last.ok ? msText(last.value) : t('keine Antwort');
     return last.ok || last.value !== null ? msText(last.value) : '–';
   }
   function extraText(kind, last) {
@@ -109,12 +112,18 @@ export function createProbesUI(ctx) {
     if (kind === 'dns') return [d.rcode, d.answers?.length ? d.answers.slice(0, 2).join(', ') : '', d.server ? t('über {0}', d.server) : ''].filter(Boolean).join(' · ');
     if (kind === 'http') return [d.status ? `HTTP ${d.status}` : '', d.ttfb !== undefined ? t('erstes Byte {0}', msText(d.ttfb)) : '', d.cert_days !== null && d.cert_days !== undefined ? t('Zertifikat noch {0} Tage', Math.floor(d.cert_days)) : ''].filter(Boolean).join(' · ');
     if (kind === 'trace') return d.dest ? t('Ziel {0}', d.dest) : '';
+    if (kind === 'snmp') return [d.sysname, t('{0} Interfaces', (d.interfaces || []).length), d.in_bps !== null && d.in_bps !== undefined ? `↓ ${bpsText(d.in_bps)} ↑ ${bpsText(d.out_bps)}` : '', d.down ? t('{0} nicht verbunden', d.down) : ''].filter(Boolean).join(' · ');
+    if (kind === 'speed') return [d.up_mbps !== undefined ? `↑ ${mbpsText(d.up_mbps)}` : '', d.latency !== undefined ? t('Latenz {0}', msText(d.latency)) : ''].filter(Boolean).join(' · ');
+    if (kind === 'p2p') return [t('Verlust {0} · Jitter {1}', pctText(d.loss), msText(d.jitter)), d.reorder ? t('{0} vertauscht', d.reorder) : '', d.peer ? t('zu {0}', d.peer) : ''].filter(Boolean).join(' · ');
     return '';
   }
   function targetText(x) {
     const p = x.params || {};
     if (x.kind === 'dns') return `${p.uncached ? '*.' : ''}${p.name} ${p.type}${p.server ? ` @${p.server}` : ''}`;
     if (x.kind === 'http') return p.url;
+    if (x.kind === 'snmp') return `${p.host}${p.port && p.port !== 161 ? `:${p.port}` : ''} · v${p.version}${p.interfaces ? ` · ${p.interfaces}` : ''}`;
+    if (x.kind === 'p2p') { const peer = data.probes.find(q => q.id === p.peer_id); return `${peer?.name || '?'} · ${p.via === 'public' ? t('öffentlich') : p.via === 'address' ? p.address : t('intern')}`; }
+    if (x.kind === 'speed') { let host = 'speed.cloudflare.com'; try { if (p.down_url) host = new URL(p.down_url.replace('{bytes}', '0')).host; } catch { /* egal */ } return t('{0} · ↓ {1} MB ↑ {2} MB', host, p.down_mb, p.up_mb); }
     return p.target;
   }
   function assignText(x) {
@@ -164,7 +173,7 @@ export function createProbesUI(ctx) {
         p.last_seen ? t('zuletzt {0}', ago(p.last_seen)) : ''].filter(Boolean).join(' · ')),
       h('div', { class: 'probe-levels small' }, t('{0} Tests', p.tests || 0), lv.ok ? h('span', { class: 'probe-lv-n ok' }, `${lv.ok} ✓`) : null, lv.warn ? h('span', { class: 'probe-lv-n warn' }, `${lv.warn} !`) : null, lv.bad ? h('span', { class: 'probe-lv-n bad' }, `${lv.bad} ✕`) : null),
       warn.length ? h('div', { class: 'dhcp-msg err small' }, warn.join(' · ')) : null,
-      hl.agent ? h('div', { class: 'dash-ms dash-ms3' },
+      hl.agent ? h('div', { class: 'dash-ms probe-tile-ms' },
         row(t('CPU'), pctText(hl.cpu), hl.ncpu ? t('{0} Kerne', hl.ncpu) : '', spark(ser, 'cpu', { max: 100 })),
         row(t('Speicher'), pctText(mem), hl.mem_total ? t('von {0}', bytesText(hl.mem_total)) : '', spark(ser, 'mem', { max: 100 })),
         row(t('Platte'), pctText(disk), hl.disk_free ? t('{0} frei', bytesText(hl.disk_free)) : '', spark(ser, 'disk', { max: 100 }))) : null);
@@ -220,8 +229,9 @@ export function createProbesUI(ctx) {
           h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Probleme')), h('span', { class: 'muted small' }, t('letztes Ergebnis je Test – Klick öffnet den Verlauf'))),
           h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTest = x.test_id; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
             lvDot(x.level), h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.test), h('span', { class: 'dns-rank-ip' }, x.probe)),
-            h('span', { class: `small ${x.level === 'bad' ? 'warn-text' : 'muted'}` }, x.error || (x.kind === 'ping' && x.a1 ? t('Verlust {0}', pctText(x.a1)) : msText(x.value))),
+            h('span', { class: `small ${x.level === 'bad' ? 'warn-text' : 'muted'}` }, x.error || ((x.kind === 'ping' || x.kind === 'p2p') && x.a1 ? t('Verlust {0}', pctText(x.a1)) : x.kind === 'snmp' ? t('{0} Auslastung', pctText(x.value)) : x.kind === 'speed' ? `↓ ${mbpsText(x.value)}` : msText(x.value))),
             h('span', { class: 'muted small num' }, x.at ? ago(x.at) : ''))))) : null,
+        linesBox(d.lines.filter(l => shown.has(l.probe_id))),
         h('div', { class: 'dash-sec' }, t('Standorte')),
         h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-loc-table' },
           h('thead', {}, h('tr', {}, h('th', {}, t('Standort')), h('th', { class: 'num' }, t('Probes')), h('th', {}, t('Tests')), h('th', { class: 'num' }, t('Fehler')), h('th', { class: 'num' }, t('Warnungen')))),
@@ -234,6 +244,23 @@ export function createProbesUI(ctx) {
               h('td', { class: `num mono${e.bad ? ' warn-text' : ''}` }, String(e.bad)), h('td', { class: 'num mono' }, String(e.warn))))))));
     }, err => put(body, h('div', { class: 'kv-error' }, err.message)));
     return wrap;
+  }
+
+  // Leitungen (SNMP): Gerät, am stärksten ausgelastetes Interface, Summen – zum Vergleich mit den Messungen
+  function linesBox(lines) {
+    if (!lines.length) return null;
+    const open = l => { section = `p:${l.probe_id}`; openTest = l.test_id; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
+    return [h('div', { class: 'dash-sec' }, t('Leitungen (SNMP)')),
+      h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-lines' },
+        h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Gerät')), h('th', {}, t('Probe')), h('th', {}, t('Am stärksten ausgelastet')), h('th', {}, t('Auslastung')), h('th', { class: 'num' }, t('Eingehend')), h('th', { class: 'num' }, t('Ausgehend')), h('th', { class: 'num' }, t('Zuletzt')))),
+        h('tbody', {}, lines.map(l => h('tr', { class: 'row', onclick: () => open(l) },
+          h('td', { class: 'pick' }, lvDot(l.level)),
+          h('td', {}, h('div', {}, l.sysname || l.test), h('div', { class: 'muted small mono' }, l.host)),
+          h('td', { class: 'small' }, l.probe, l.location_id ? h('div', { class: 'muted small' }, locName(l.location_id)) : null),
+          h('td', { class: 'small' }, l.error ? h('span', { class: 'warn-text' }, l.error) : l.top ? [h('span', { class: 'mono' }, l.top.name), l.top.alias ? h('span', { class: 'muted' }, ` · ${l.top.alias}`) : null] : h('span', { class: 'muted' }, t('Geschwindigkeit unbekannt'))),
+          h('td', {}, l.top ? h('div', { class: 'probe-util-cell' }, h('div', { class: 'dns-types-bar probe-utilbar' }, h('span', { class: l.top.util >= 80 ? 'lv-warn' : 'lv-ok', style: { width: `${Math.min(100, l.top.util)}%` } })), h('span', { class: 'mono small' }, pctText(l.top.util))) : '–'),
+          h('td', { class: 'num mono' }, bpsText(l.in_bps)), h('td', { class: 'num mono' }, bpsText(l.out_bps)),
+          h('td', { class: 'num muted small nowrap' }, l.at ? ago(l.at) : '–'))))))];
   }
 
   // ---------- Probe ----------
@@ -277,7 +304,9 @@ export function createProbesUI(ctx) {
           row(t('Puffer'), t('{0} offen', hl.backlog ?? 0), hl.backlog && hl.backlog_oldest ? t('ältestes {0}', ago(hl.backlog_oldest)) : t('alles übertragen'), spark(d.health, 'backlog'))) : h('div', { class: 'muted small' }, t('Noch keine Werte – sie kommen mit der ersten Meldung der Probe.')),
         hl.agent ? h('div', { class: 'muted small dash-sizes' }, [t('Agent {0}', hl.agent), hl.os, hl.uptime ? t('läuft seit {0}', durText(hl.uptime)) : '', hl.ntp === false ? '' : hl.ntp ? t('Uhrzeit synchron') : '', t('Datenbank {0}', bytesText(hl.db_size))].filter(Boolean).join(' · '),
           hl.ntp === false ? h('span', { class: 'warn-text' }, ` · ${t('Uhrzeit nicht synchron – Messwerte ungenau')}`) : null,
-          hl.tools && !hl.tools.mtr ? h('span', { class: 'muted' }, ` · ${t('mtr fehlt – Traceroute mit traceroute')}`) : null) : null);
+          hl.tools && !hl.tools.mtr ? h('span', { class: 'muted' }, ` · ${t('mtr fehlt – Traceroute mit traceroute')}`) : null,
+          hl.tools && hl.tools.snmpbulkwalk === false && d.tests.some(x => x.kind === 'snmp') ? h('span', { class: 'warn-text' }, ` · ${t('für SNMP fehlt das Paket „snmp“ – im Container: apt install snmp')}`) : null,
+          hl.p2p?.port ? h('span', { class: 'muted' }, ` · ${t('antwortet anderen Probes auf UDP {0}', hl.p2p.port)}`) : null) : null);
       // Tests
       const testRows = d.tests.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests' },
         h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Test')), h('th', {}, t('Ziel')), h('th', { class: 'num' }, t('Letzter Wert')), h('th', {}, t('Details')), h('th', {}, t('Letzte 24 h')), h('th', { class: 'num' }, t('Zuletzt')))),
@@ -288,10 +317,10 @@ export function createProbesUI(ctx) {
             h('td', { class: 'mono small' }, targetText(x)),
             h('td', { class: 'num mono' }, valueText(x.kind, x.last)),
             h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}` }, extraText(x.kind, x.last)),
-            h('td', {}, spark(x.spark, 'avg')),
+            h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
             h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
           if (openTest !== x.id) return [tr];
-          return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 }, seriesBox(pr, x)))];
+          return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 }, seriesBox(pr, x, d.tests)))];
         })))) : h('div', { class: 'ipam-empty muted' }, t('Dieser Probe ist noch kein Test zugewiesen.'), ' ', h('button', { class: 'link-btn', onclick: () => testDialog(null, { probes: [pr.id] }) }, t('Test anlegen …')));
       put(wrap, wrap.firstChild,
         !pr.enrolled ? h('div', { class: 'dhcp-msg warn' }, pr.enroll_pending ? t('Noch nicht eingerichtet – Einrichtungscode gültig bis {0}.', new Date(pr.enroll_exp).toLocaleString(locale())) : t('Noch nicht eingerichtet und kein gültiger Code.'), ' ',
@@ -304,25 +333,54 @@ export function createProbesUI(ctx) {
   }
 
   // Verlauf eines Tests: Linie (Durchschnitt) mit Bereich Min–Max, Fehlschläge als Marken; Ping zusätzlich Verlust als Balken
-  function seriesBox(p, x) {
+  const bpsText = v => (v === null || v === undefined ? '–' : v >= 1e9 ? `${fmt(v / 1e9, 2)} Gbit/s` : v >= 1e6 ? `${fmt(v / 1e6, 1)} Mbit/s` : v >= 1e3 ? `${fmt(v / 1e3, 1)} kbit/s` : `${Math.round(v)} bit/s`);
+  const mbpsText = v => (v === null || v === undefined ? '–' : `${fmt(v, 1)} Mbit/s`);
+  const speedText = mbit => (!mbit ? '–' : mbit >= 1000 ? `${fmt(mbit / 1000)} Gbit/s` : `${fmt(mbit)} Mbit/s`);
+  let compare = null; // { testId, iface } – Auslastung einer Leitung im Verlauf mit anzeigen
+
+  function rangeSeg() {
+    return h('div', { class: 'seg' }, [[6, '6 h'], [24, '24 h'], [168, t('7 Tage')], [720, t('30 Tage')]].map(([v, l]) => h('button', { class: range === v ? 'on' : '', onclick: e => { e.stopPropagation(); range = v; paint(); } }, l)));
+  }
+  function seriesBox(p, x, all = []) {
+    if (x.kind === 'snmp') return snmpBox(p, x);
     const box = h('div', { class: 'probe-series' });
-    const ranges = h('div', { class: 'seg' }, [[6, '6 h'], [24, '24 h'], [168, t('7 Tage')], [720, t('30 Tage')]].map(([v, l]) => h('button', { class: range === v ? 'on' : '', onclick: e => { e.stopPropagation(); range = v; paint(); } }, l)));
-    put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), ranges), h('div', { class: 'muted small' }, t('Lade …')));
-    loadInto(box, `${API}/probes/${p.id}/series/${x.id}?hours=${range}`, s => {
-      const unit = x.kind === 'trace' ? t('Antwortzeit letzter Hop') : x.kind === 'http' ? t('Gesamtzeit') : x.kind === 'dns' ? t('Antwortzeit') : t('Laufzeit (RTT)');
-      const okRate = s.points.length ? s.points.reduce((a, q) => a + (q.ok ?? 0) * q.n, 0) / Math.max(1, s.points.reduce((a, q) => a + q.n, 0)) * 100 : null;
+    // Vergleich: Auslastung einer Leitung (SNMP-Test dieser Probe) dahinter zeigen
+    const snmpTests = all.filter(y => y.kind === 'snmp' && y.last?.data?.interfaces?.length);
+    const cmpOpts = [['', t('ohne Vergleich')], ...snmpTests.flatMap(y => y.last.data.interfaces.map(i => [`${y.id}:${i.idx}`, `${y.last.data.sysname || y.name} · ${i.name}${i.alias ? ` (${i.alias})` : ''}`]))];
+    const cmpSel = snmpTests.length ? selectEl(cmpOpts, compare ? `${compare.testId}:${compare.iface}` : '') : null;
+    cmpSel?.addEventListener('click', e => e.stopPropagation());
+    cmpSel?.addEventListener('change', () => { const [tid, ifc] = cmpSel.value.split(':'); compare = tid ? { testId: Number(tid), iface: ifc } : null; paint(); });
+    put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }),
+      cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit Auslastung'), cmpSel) : null, rangeSeg()), h('div', { class: 'muted small' }, t('Lade …')));
+    const cmpOk = compare && snmpTests.some(y => y.id === compare.testId);
+    const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?hours=${range}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
+    loadInto(box, `${API}/probes/${p.id}/series/${x.id}?hours=${range}`, s => overlayP.then(ov => {
+      if (!box.isConnected) return;
+      const overlay = ov ? { points: ov.points, bucketMs: ov.bucketMs, label: t('Auslastung {0}', ov.iface?.name || '') } : null;
+      const n = s.points.reduce((a, q) => a + q.n, 0);
+      const okRate = s.points.length ? s.points.reduce((a, q) => a + (q.ok ?? 0) * q.n, 0) / Math.max(1, n) * 100 : null;
       const vals = s.points.map(q => q.avg).filter(v => v !== null);
       const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
-      const kids = [
-        h('div', { class: 'dhcp-kpis probe-series-kpis' },
-          kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', s.points.reduce((a, q) => a + q.n, 0)), null, okRate !== null && okRate < 99 ? ' warn' : ''),
+      const kids = [];
+      if (x.kind === 'speed') {
+        const avgOf = k => { const l = s.points.map(q => q[k]).filter(v => v !== null && v !== undefined); return l.length ? l.reduce((a, b) => a + b, 0) / l.length : null; };
+        kids.push(h('div', { class: 'dhcp-kpis probe-series-kpis' },
+          kpi(t('Download'), mbpsText(avgOf('avg')), t('Durchschnitt im Zeitraum')),
+          kpi(t('Upload'), mbpsText(avgOf('a1')), t('Durchschnitt im Zeitraum')),
+          kpi(t('Latenz ohne Last'), msText(avgOf('a2')), t('Durchschnitt im Zeitraum')),
+          kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', n), null, okRate !== null && okRate < 99 ? ' warn' : '')),
+        seriesChart(s, { lines: [{ key: 'avg', cls: '', label: t('Download') }, { key: 'a1', cls: 'l2', label: t('Upload') }], fmt: mbpsText, warn: x.thresholds?.warn, overlay }));
+      } else {
+        const unit = x.kind === 'trace' ? t('Antwortzeit letzter Hop') : x.kind === 'http' ? t('Gesamtzeit') : x.kind === 'dns' ? t('Antwortzeit') : t('Laufzeit (RTT)');
+        kids.push(h('div', { class: 'dhcp-kpis probe-series-kpis' },
+          kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', n), null, okRate !== null && okRate < 99 ? ' warn' : ''),
           kpi(t('Durchschnitt'), msText(avg), unit),
           kpi(t('Bester Wert'), msText(vals.length ? Math.min(...s.points.map(q => q.min ?? q.avg).filter(v => v !== null)) : null), ''),
           kpi(t('Schlechtester Wert'), msText(vals.length ? Math.max(...s.points.map(q => q.max ?? q.avg).filter(v => v !== null)) : null), '')),
-        lineChart(s, x),
-        x.kind === 'ping' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v)) : null,
-        x.kind === 'http' ? barChart(s, 'a1', t('Zeit bis zum ersten Byte'), v => msText(v)) : null
-      ];
+        lineChart(s, x, overlay),
+        x.kind === 'ping' || x.kind === 'p2p' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v)) : null,
+        x.kind === 'http' ? barChart(s, 'a1', t('Zeit bis zum ersten Byte'), v => msText(v)) : null);
+      }
       if (x.kind === 'trace' && s.last?.data?.hops) {
         kids.push(h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-hops' },
           h('thead', {}, h('tr', {}, h('th', { class: 'num' }, '#'), h('th', {}, t('Adresse')), h('th', { class: 'num' }, t('Verlust')), h('th', { class: 'num' }, t('Ø')), h('th', { class: 'num' }, t('Bester')), h('th', { class: 'num' }, t('Schlechtester')))),
@@ -334,7 +392,48 @@ export function createProbesUI(ctx) {
         }
       }
       put(box, box.firstChild, ...kids);
-    }, err => put(box, box.firstChild, h('div', { class: 'kv-error' }, err.message)));
+    }), err => put(box, box.firstChild, h('div', { class: 'kv-error' }, err.message)));
+    return box;
+  }
+
+  // SNMP: Gerät, Interfaces mit aktuellem Durchsatz, Auslastung und Fehlern; Klick zeigt den Verlauf des Interfaces
+  let snmpIface = {};
+  function snmpBox(p, x) {
+    const box = h('div', { class: 'probe-series' });
+    put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), rangeSeg()), h('div', { class: 'muted small' }, t('Lade …')));
+    const d = x.last?.data || {};
+    const ifs = d.interfaces || [];
+    if (!ifs.length) { put(box, box.firstChild, h('div', { class: 'muted' }, d.error || t('Noch keine Werte – die erste Abfrage kommt gleich.'))); return box; }
+    const sel = snmpIface[x.id] && ifs.some(i => String(i.idx) === String(snmpIface[x.id])) ? String(snmpIface[x.id]) : String((ifs.filter(i => i.util !== null).sort((a, b) => b.util - a.util)[0] || ifs[0]).idx);
+    const cur = ifs.find(i => String(i.idx) === sel);
+    const table = h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-ifs' },
+      h('thead', {}, h('tr', {}, h('th', {}, t('Interface')), h('th', {}, t('Status')), h('th', { class: 'num' }, t('Geschwindigkeit')), h('th', { class: 'num' }, t('Eingehend')), h('th', { class: 'num' }, t('Ausgehend')), h('th', {}, t('Auslastung')), h('th', { class: 'num' }, t('Fehler/Verworfen')))),
+      h('tbody', {}, ifs.map(i => {
+        const errs = ['in_err', 'out_err', 'in_disc', 'out_disc'].reduce((a, k) => a + (i[k] || 0), 0);
+        return h('tr', { class: `row${String(i.idx) === sel ? ' picked' : ''}`, onclick: e => { e.stopPropagation(); snmpIface[x.id] = i.idx; paint(); } },
+          h('td', {}, h('div', { class: 'mono' }, i.name), i.alias ? h('div', { class: 'muted small' }, i.alias) : null),
+          h('td', {}, h('span', { class: `chip tiny${i.oper === 'up' ? '' : ' warn'}` }, i.oper)),
+          h('td', { class: 'num mono small' }, speedText(i.speed)),
+          h('td', { class: 'num mono' }, bpsText(i.in_bps)),
+          h('td', { class: 'num mono' }, bpsText(i.out_bps)),
+          h('td', {}, i.util !== null && i.util !== undefined ? h('div', { class: 'probe-util-cell' }, h('div', { class: 'dns-types-bar probe-utilbar' }, h('span', { class: i.util >= 80 ? 'lv-warn' : 'lv-ok', style: { width: `${Math.min(100, i.util)}%` } })), h('span', { class: 'mono small' }, pctText(i.util))) : h('span', { class: 'muted small' }, i.speed ? '–' : t('Geschwindigkeit unbekannt'))),
+          h('td', { class: `num mono small${errs ? ' warn-text' : ' muted'}` }, i.in_err === undefined ? '–' : String(errs)));
+      }))));
+    const chartHolder = h('div', {}, h('div', { class: 'muted small' }, t('Lade …')));
+    put(box, box.firstChild,
+      h('div', { class: 'dhcp-kpis probe-series-kpis' },
+        kpi(t('Gerät'), d.sysname || d.host || '–', [d.host, d.uptime ? t('läuft seit {0}', durText(d.uptime)) : ''].filter(Boolean).join(' · ')),
+        kpi(t('Interfaces'), String(ifs.length), d.down ? t('{0} nicht verbunden', d.down) : t('alle verbunden'), null, d.down ? ' warn' : ''),
+        kpi(t('Summe eingehend'), bpsText(d.in_bps), t('über alle gezeigten Interfaces')),
+        kpi(t('Summe ausgehend'), bpsText(d.out_bps), t('über alle gezeigten Interfaces'))),
+      d.sysdescr ? h('div', { class: 'muted small' }, d.sysdescr) : null,
+      table, chartHolder);
+    loadInto(chartHolder, `${API}/probes/${p.id}/series/${x.id}?hours=${range}&iface=${encodeURIComponent(sel)}`, s => {
+      put(chartHolder,
+        seriesChart(s, { lines: [{ key: 'in', cls: '', label: t('Eingehend') }, { key: 'out', cls: 'l2', label: t('Ausgehend') }], fmt: bpsText, fails: false, title: t('{0} – Durchsatz', cur?.name || '') }),
+        s.points.some(q => q.util !== null) ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: q.util })) }, 'a1', t('Auslastung (höherer Wert von ein/aus)'), v => pctText(v)) : null,
+        s.limited ? h('div', { class: 'muted small' }, t('Je Interface gibt es Werte nur für die Aufbewahrung der Einzelwerte ({0} Tage).', Math.round(s.hours / 24))) : null);
+    }, err => put(chartHolder, h('div', { class: 'kv-error' }, err.message)));
     return box;
   }
 
@@ -357,12 +456,16 @@ export function createProbesUI(ctx) {
     return out;
   }
 
-  function lineChart(s, x) {
+  // Verlauf als Linien: je Linie ein Wert (key) der Punkte, optional Fläche min–max, Grenzwert, Fehlschläge unten,
+  // dahinter optional die Auslastung einer Leitung (overlay, 0–100 %, rechte Achse) – zum Vergleichen
+  function seriesChart(s, { lines, fmt = msText, band = false, warn, fails = true, overlay = null, title = null }) {
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
-    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, box, tip);
+    const legend = lines.length > 1 || overlay ? h('div', { class: 'dns-types-leg small probe-legend' }, lines.map(l => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label)),
+      overlay ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw util' }), overlay.label) : null) : null;
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, title ? h('div', { class: 'section-title dash-chart-title' }, title) : null, legend, box, tip);
     const H = 170;
-    const pad = { l: 56, r: 14, t: 10, b: 26 };
+    const pad = { l: 64, r: overlay ? 46 : 14, t: 10, b: 26 };
     const t1 = Date.now();
     const t0 = t1 - s.hours * 3600000;
     const draw = () => {
@@ -370,40 +473,54 @@ export function createProbesUI(ctx) {
       const iw = W - pad.l - pad.r;
       const ih = H - pad.t - pad.b;
       const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
-      const th = x.thresholds || {};
-      const maxV = Math.max(0.01, ...s.points.map(q => q.max ?? q.avg ?? 0), th.warn ?? 0);
-      const top = maxV * 1.15;
-      const y = v => pad.t + ih - (Math.min(top, v) / top) * ih;
+      const vals = s.points.flatMap(q => lines.map(l => (band && l.key === 'avg' ? q.max ?? q.avg : q[l.key]))).filter(v => v !== null && v !== undefined);
+      const top = Math.max(fmt === msText ? 0.01 : 1, ...vals, warn ?? 0) * 1.15;
+      const y = v => pad.t + ih - (Math.min(top, Math.max(0, v)) / top) * ih;
       const kids = [];
       for (let i = 0; i <= 4; i++) {
         const v = (top / 4) * i;
-        kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, msText(v)));
+        kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmt(v)));
       }
       for (const tk of timeTicks(t0, t1, iw, pad.l)) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: pad.t + ih, y2: pad.t + ih + 4, class: 'tick' }), S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label));
-      if (th.warn !== undefined) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(th.warn), y2: y(th.warn), class: 'warn-line' }));
+      // Auslastung dahinter
+      if (overlay) {
+        const yu = v => pad.t + ih - (Math.min(100, Math.max(0, v)) / 100) * ih;
+        for (const q of overlay.points) {
+          if (q.util === null || q.util === undefined) continue;
+          const tt = Date.parse(q.t);
+          if (tt < t0) continue;
+          const x0 = xs(tt);
+          kids.push(S('rect', { x: x0, width: Math.max(1.5, xs(tt + overlay.bucketMs) - x0 - 0.5), y: yu(q.util), height: Math.max(0.5, yu(0) - yu(q.util)), class: 'probe-util' }));
+        }
+        for (const v of [0, 50, 100]) kids.push(S('text', { x: W - pad.r + 6, y: yu(v) + 4, class: 'lbl', 'text-anchor': 'start' }, `${v} %`));
+      }
+      if (warn !== undefined && warn !== null) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(warn), y2: y(warn), class: 'warn-line' }));
       const gap = s.bucketMs * 2.5;
-      let band = '';
-      let line = '';
-      let prevT = null;
-      const segs = [];
-      let cur = [];
-      for (const q of s.points) {
-        const tt = Date.parse(q.t) + s.bucketMs / 2;
-        if (q.avg === null) { if (cur.length) segs.push(cur); cur = []; prevT = null; continue; }
-        if (prevT !== null && tt - prevT > gap) { segs.push(cur); cur = []; }
-        cur.push({ x: xs(tt), q });
-        prevT = tt;
+      for (const l of lines) {
+        let d = '';
+        let bd = '';
+        let seg = [];
+        const flush = () => {
+          if (!seg.length) return;
+          d += seg.map((pt, i) => `${i ? 'L' : 'M'}${pt.x.toFixed(1)},${y(pt.v).toFixed(1)}`).join('');
+          if (band && l.key === 'avg' && seg.length > 1) bd += `${seg.map((pt, i) => `${i ? 'L' : 'M'}${pt.x.toFixed(1)},${y(pt.q.max ?? pt.v).toFixed(1)}`).join('')}${seg.slice().reverse().map(pt => `L${pt.x.toFixed(1)},${y(pt.q.min ?? pt.v).toFixed(1)}`).join('')}Z`;
+          if (seg.length === 1) kids.push(S('circle', { cx: seg[0].x, cy: y(seg[0].v), r: 2, class: `probe-pt ${l.cls}` }));
+          seg = [];
+        };
+        let prevT = null;
+        for (const q of s.points) {
+          const v = q[l.key];
+          const tt = Date.parse(q.t) + s.bucketMs / 2;
+          if (v === null || v === undefined) { flush(); prevT = null; continue; }
+          if (prevT !== null && tt - prevT > gap) flush();
+          seg.push({ x: xs(tt), v, q });
+          prevT = tt;
+        }
+        flush();
+        if (bd) kids.push(S('path', { d: bd, class: 'probe-band' }));
+        if (d) kids.push(S('path', { d, class: `probe-line ${l.cls}` }));
       }
-      if (cur.length) segs.push(cur);
-      for (const sg of segs) {
-        line += sg.map((pt, i) => `${i ? 'L' : 'M'}${pt.x.toFixed(1)},${y(pt.q.avg).toFixed(1)}`).join('');
-        if (sg.length > 1) band += `${sg.map((pt, i) => `${i ? 'L' : 'M'}${pt.x.toFixed(1)},${y(pt.q.max ?? pt.q.avg).toFixed(1)}`).join('')}${sg.slice().reverse().map(pt => `L${pt.x.toFixed(1)},${y(pt.q.min ?? pt.q.avg).toFixed(1)}`).join('')}Z`;
-        if (sg.length === 1) kids.push(S('circle', { cx: sg[0].x, cy: y(sg[0].q.avg), r: 2, class: 'probe-pt' }));
-      }
-      if (band) kids.push(S('path', { d: band, class: 'probe-band' }));
-      if (line) kids.push(S('path', { d: line, class: 'probe-line' }));
-      // Fehlschläge unten markieren
-      for (const q of s.points) if (q.ok !== null && q.ok < 1) {
+      if (fails) for (const q of s.points) if (q.ok !== null && q.ok !== undefined && q.ok < 1) {
         const tt = Date.parse(q.t);
         kids.push(S('rect', { x: xs(tt), width: Math.max(2, xs(tt + s.bucketMs) - xs(tt)), y: pad.t + ih - 4, height: 4, class: `probe-fail${q.ok === 0 ? ' all' : ''}` }));
       }
@@ -413,12 +530,16 @@ export function createProbesUI(ctx) {
         const mx = (e.clientX - r.left) * (W / r.width);
         const tt = t0 + ((mx - pad.l) / iw) * (t1 - t0);
         let best = null;
-        for (const q of s.points) { const d = Math.abs(Date.parse(q.t) + s.bucketMs / 2 - tt); if (!best || d < best.d) best = { d, q }; }
+        for (const q of s.points) { const dd = Math.abs(Date.parse(q.t) + s.bucketMs / 2 - tt); if (!best || dd < best.d) best = { d: dd, q }; }
         if (!best || best.d > s.bucketMs * 2) { tip.hidden = true; return; }
         const q = best.q;
+        const ov = overlay ? overlay.points.reduce((bst, o) => { const dd = Math.abs(Date.parse(o.t) - Date.parse(q.t)); return !bst || dd < bst.d ? { d: dd, o } : bst; }, null) : null;
         tip.hidden = false;
-        tip.textContent = `${new Date(q.t).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} – Ø ${msText(q.avg)} (${msText(q.min)}–${msText(q.max)}) · ${t('{0} von {1} erfolgreich', Math.round((q.ok ?? 0) * q.n), q.n)}`;
-        tip.style.left = `${Math.min(W - 300, Math.max(0, mx + 12))}px`;
+        tip.textContent = [new Date(q.t).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+          ...lines.map(l => `${l.label}: ${fmt(q[l.key])}${band && l.key === 'avg' ? ` (${fmt(q.min)}–${fmt(q.max)})` : ''}`),
+          q.ok !== undefined && q.ok !== null && fails ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : '',
+          ov && ov.d < overlay.bucketMs * 2 && ov.o.util !== null ? `${overlay.label}: ${pctText(ov.o.util)}` : ''].filter(Boolean).join(' · ');
+        tip.style.left = `${Math.min(W - 340, Math.max(0, mx + 12))}px`;
         tip.style.top = '24px';
       });
       svg.addEventListener('mouseleave', () => { tip.hidden = true; });
@@ -428,6 +549,7 @@ export function createProbesUI(ctx) {
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
     return wrap;
   }
+  const lineChart = (s, x, overlay = null) => seriesChart(s, { lines: [{ key: 'avg', cls: '', label: t('Durchschnitt') }], band: true, warn: x.thresholds?.warn, overlay });
 
   function barChart(s, key, title, fmtV) {
     if (!s.points.some(q => q[key] !== null)) return null;
@@ -477,14 +599,21 @@ export function createProbesUI(ctx) {
           h('td', { class: 'mono small' }, targetText(x)),
           h('td', { class: 'nowrap' }, everyText(x.interval)),
           h('td', { class: 'small' }, assignText(x)),
-          h('td', { class: 'small muted' }, [x.thresholds.warn !== undefined ? t('Warnung ab {0}', msText(x.thresholds.warn)) : '', x.thresholds.crit !== undefined ? t('Fehler ab {0}', msText(x.thresholds.crit)) : '',
-            x.kind === 'ping' ? t('Verlust ab {0} / {1}', pctText(x.thresholds.loss_warn ?? 1), pctText(x.thresholds.loss_crit ?? 20)) : ''].filter(Boolean).join(' · ') || '–')))))) : h('div', { class: 'ipam-empty muted' }, t('Noch kein Test.')));
+          h('td', { class: 'small muted' }, thresholdText(x))))))) : h('div', { class: 'ipam-empty muted' }, t('Noch kein Test.')));
     return wrap;
   }
 
+  function thresholdText(x) {
+    const th = x.thresholds || {};
+    if (x.kind === 'speed') return [th.warn !== undefined ? t('Warnung unter {0}', mbpsText(th.warn)) : '', th.crit !== undefined ? t('Fehler unter {0}', mbpsText(th.crit)) : ''].filter(Boolean).join(' · ') || '–';
+    if (x.kind === 'snmp') return t('Auslastung ab {0} / {1}', pctText(th.warn ?? 80), pctText(th.crit ?? 95));
+    return [th.warn !== undefined ? t('Warnung ab {0}', msText(th.warn)) : '', th.crit !== undefined ? t('Fehler ab {0}', msText(th.crit)) : '',
+      x.kind === 'ping' || x.kind === 'p2p' ? t('Verlust ab {0} / {1}', pctText(th.loss_warn ?? 1), pctText(th.loss_crit ?? 20)) : ''].filter(Boolean).join(' · ') || '–';
+  }
   function testDialog(x = null, preset = null) {
     const isNew = !x;
-    const kind = selectEl([['ping', t('Ping – Laufzeit, Verlust, Jitter')], ['dns', t('DNS – Antwortzeit eines DNS-Servers')], ['http', t('HTTP – Webseite/Dienst mit Zeiten')], ['trace', t('Traceroute – Weg ins Ziel')]], x?.kind || 'ping');
+    const kind = selectEl([['ping', t('Ping – Laufzeit, Verlust, Jitter')], ['dns', t('DNS – Antwortzeit eines DNS-Servers')], ['http', t('HTTP – Webseite/Dienst mit Zeiten')], ['trace', t('Traceroute – Weg ins Ziel')],
+      ['snmp', t('SNMP – Interface-Statistik von Router/Firewall/Switch')], ['p2p', t('Probe zu Probe – Laufzeit, Verlust, Jitter zwischen zwei Probes')], ['speed', t('Speedtest – Download, Upload, Latenz')]], x?.kind || 'ping');
     if (!isNew) kind.disabled = true;
     const name = input(x?.name || '', { placeholder: t('z. B. Ping Gateway') });
     const tenant = selectEl(tenantOptions(), String(x?.tenant_id ?? (ctx.viewTenant?.() || '')));
@@ -516,14 +645,49 @@ export function createProbesUI(ctx) {
       verify: h('input', { type: 'checkbox', checked: pv.verify_tls !== false }),
       follow: h('input', { type: 'checkbox', checked: pv.follow !== false }),
       hops: input(String(pv.max_hops ?? 30), { type: 'number', min: 1, max: 64, class: 'dns-num' }),
-      tcount: input(String(pv.count ?? 3), { type: 'number', min: 1, max: 10, class: 'dns-num' })
+      tcount: input(String(pv.count ?? 3), { type: 'number', min: 1, max: 10, class: 'dns-num' }),
+      // SNMP – Zugangsdaten werden nie angezeigt; leer lassen = bisherigen Wert behalten
+      shost: input(pv.host || '', { class: 'mono', placeholder: '192.168.5.1' }),
+      sport: input(String(pv.port ?? 161), { type: 'number', min: 1, max: 65535, class: 'dns-num' }),
+      sver: selectEl([['2c', 'v2c'], ['3', 'v3']], pv.version || '2c'),
+      community: input('', { type: 'password', autocomplete: 'new-password', placeholder: pv.has_community ? t('gespeichert – leer lassen = behalten') : 'public' }),
+      suser: input(pv.user || '', { class: 'mono', autocomplete: 'off' }),
+      aproto: selectEl(['SHA', 'SHA-256', 'SHA-512', 'MD5'].map(v => [v, v]), pv.auth_proto || 'SHA'),
+      apass: input('', { type: 'password', autocomplete: 'new-password', placeholder: pv.has_auth ? t('gespeichert – leer lassen = behalten') : t('mindestens 8 Zeichen') }),
+      pproto: selectEl(['AES', 'DES'].map(v => [v, v]), pv.priv_proto || 'AES'),
+      ppass: input('', { type: 'password', autocomplete: 'new-password', placeholder: pv.has_priv ? t('gespeichert – leer lassen = behalten') : t('leer = ohne Verschlüsselung') }),
+      sifs: input(pv.interfaces || '', { class: 'mono', placeholder: t('leer = alle verbundenen, z. B. igb0, igb1 oder Gi1/0/1') }),
+      // Probe zu Probe
+      peer: selectEl([['', t('Gegenstelle wählen …')], ...data.probes.map(q => [String(q.id), q.name])], String(pv.peer_id ?? '')),
+      via: selectEl([['internal', t('interne Adresse der Gegenstelle')], ['public', t('öffentliche Adresse der Gegenstelle (Portweiterleitung nötig)')], ['address', t('eigene Adresse …')]], pv.via || 'internal'),
+      paddr: input(pv.address || '', { class: 'mono', placeholder: 'probe2.example.com' }),
+      pport: input(pv.port ?? '', { type: 'number', min: 1024, max: 65535, class: 'dns-num', placeholder: '8862' }),
+      pcount: input(String(pv.count ?? 20), { type: 'number', min: 1, max: 100, class: 'dns-num' }),
+      ppint: input(String(pv.interval ?? 0.2), { type: 'number', min: 0.05, max: 2, step: 0.05, class: 'dns-num' }),
+      // Speedtest
+      dmb: input(String(pv.down_mb ?? 25), { type: 'number', min: 1, max: 200, class: 'dns-num' }),
+      umb: input(String(pv.up_mb ?? 10), { type: 'number', min: 0, max: 100, class: 'dns-num' }),
+      durl: input(pv.down_url || '', { class: 'mono', placeholder: 'https://speed.cloudflare.com/__down?bytes={bytes}' }),
+      uurl: input(pv.up_url || '', { class: 'mono', placeholder: 'https://speed.cloudflare.com/__up' })
     };
+    const volume = h('div', { class: 'muted small' });
+    const paintVolume = () => {
+      const per = (Number(f.dmb.value) || 0) + (Number(f.umb.value) || 0);
+      const runs = 86400 / Math.max(900, Number(interval.value) || 3600);
+      volume.textContent = t('Datenmenge: {0} MB je Messung, etwa {1} GB am Tag über die Leitung', fmt(per), fmt((per * runs) / 1000, 2));
+    };
+    for (const el of [f.dmb, f.umb, interval]) el.addEventListener('input', paintVolume);
     const chk = (i, label, help) => h('label', { class: 'check-row' }, i, h('span', {}, label, help ? h('div', { class: 'muted small' }, help) : null));
     const kindBox = h('div', {});
     const paintKind = () => {
       const k = kind.value;
-      interval.min = k === 'trace' ? 300 : 30;
-      if (isNew) interval.value = k === 'trace' ? '900' : '60';
+      interval.min = k === 'trace' ? 300 : k === 'speed' ? 900 : k === 'snmp' ? 60 : 30;
+      if (isNew) interval.value = k === 'trace' ? '900' : k === 'speed' ? '3600' : '60';
+      const unit = k === 'speed' ? 'Mbit/s' : k === 'snmp' ? '%' : 'ms';
+      warn.placeholder = k === 'snmp' ? '80' : k === 'speed' ? '50' : unit;
+      crit.placeholder = k === 'snmp' ? '95' : k === 'speed' ? '20' : unit;
+      paintVolume();
+      const v3 = f.sver.value === '3';
       put(kindBox,
         k === 'ping' ? [field(t('Ziel'), f.target, t('IP-Adresse oder Name')), h('div', { class: 'ipam-two' }, field(t('Pakete je Messung'), f.count), field(t('Abstand der Pakete (s)'), f.pint)), h('div', { class: 'ipam-two' }, field(t('Paketgröße (Byte)'), f.size), field(t('Adressfamilie'), f.family))] : null,
         k === 'dns' ? [field(t('Name'), f.dname), h('div', { class: 'ipam-two' }, field(t('DNS-Server'), f.server, t('IP des Servers, den die Probe direkt fragt (ohne ihren eigenen Cache)')), field(t('Typ'), f.dtype)),
@@ -532,11 +696,28 @@ export function createProbesUI(ctx) {
         k === 'http' ? [field(t('Adresse'), f.url), h('div', { class: 'ipam-two' }, field(t('Erwarteter Status'), f.status), field(t('Muss enthalten'), f.contains)),
           chk(f.follow, t('Weiterleitungen folgen')), chk(f.verify, t('Zertifikat prüfen'), t('aus nur für eigene Geräte mit selbst signiertem Zertifikat'))] : null,
         k === 'trace' ? [field(t('Ziel'), f.target, t('IP-Adresse oder Name')), h('div', { class: 'ipam-two' }, field(t('Höchstens Hops'), f.hops), field(t('Pakete je Hop'), f.tcount))] : null,
+        k === 'snmp' ? [h('div', { class: 'ipam-two' }, field(t('Gerät'), f.shost, t('Router, Firewall oder Switch – IP oder Name, von der Probe aus erreichbar')), h('div', { class: 'ipam-two' }, field(t('Port'), f.sport), field(t('Version'), f.sver))),
+          !v3 ? field(t('Community'), f.community, t('nur lesend (read-only) einrichten')) : null,
+          v3 ? h('div', { class: 'ipam-two' }, field(t('Benutzer'), f.suser), h('div', { class: 'ipam-two' }, field(t('Anmeldung'), f.aproto), field(t('Verschlüsselung'), f.pproto))) : null,
+          v3 ? h('div', { class: 'ipam-two' }, field(t('Anmelde-Kennwort'), f.apass), field(t('Verschlüsselungs-Kennwort'), f.ppass)) : null,
+          field(t('Interfaces'), f.sifs, t('Name oder Index, mit Komma getrennt. Am Gerät nur Lesezugriff (z. B. eigener SNMP-Benutzer) freigeben – und nur für die IP der Probe.')),
+          helpBox(h('p', {}, t('Die Zugangsdaten werden verschlüsselt gespeichert, nie im Browser angezeigt und nur über die verschlüsselte Verbindung an die Probe gegeben. Die Probe braucht das Paket „snmp“ (bei neuen Probes schon dabei).')))] : null,
+        k === 'p2p' ? [h('div', { class: 'ipam-two' }, field(t('Gegenstelle'), f.peer), field(t('Weg'), f.via)),
+          f.via.value === 'address' ? field(t('Adresse der Gegenstelle'), f.paddr) : null,
+          h('div', { class: 'ipam-three dns-three' }, field(t('UDP-Port'), f.pport, t('leer = wie unter Einrichtung')), field(t('Pakete je Messung'), f.pcount), field(t('Abstand der Pakete (s)'), f.ppint)),
+          helpBox(h('p', {}, t('Jede Probe beantwortet signierte Pakete anderer Probes auf einem UDP-Port (Einrichtung, Standard 8862). Zwischen Standorten muss dieser Port bei der Gegenstelle erreichbar sein (VPN oder Portweiterleitung auf die Probe).')))] : null,
+        k === 'speed' ? [h('div', { class: 'ipam-two' }, field(t('Download (MB)'), f.dmb), field(t('Upload (MB)'), f.umb, t('0 = ohne Upload'))), volume,
+          h('details', { class: 'dhcp-howto' }, h('summary', {}, t('Eigener Speedtest-Server')), field(t('Download-Adresse'), f.durl, t('{bytes} wird durch die Größe ersetzt')), field(t('Upload-Adresse'), f.uurl)),
+          helpBox(h('p', {}, t('Misst gegen speed.cloudflare.com. Belastet die Leitung während der Messung voll – deshalb selten (Standard: stündlich) und mit kleinen Mengen messen.')))] : null,
         h('div', { class: 'section-title' }, t('Grenzwerte')),
-        h('div', { class: 'ipam-two' }, field(t('Warnung ab (ms)'), warn), field(t('Fehler ab (ms)'), crit)),
-        k === 'ping' ? h('div', { class: 'ipam-two' }, field(t('Verlust: Warnung ab (%)'), lossW), field(t('Verlust: Fehler ab (%)'), lossC)) : null);
+        k === 'speed' ? h('div', { class: 'ipam-two' }, field(t('Warnung unter (Mbit/s Download)'), warn), field(t('Fehler unter (Mbit/s Download)'), crit))
+          : k === 'snmp' ? h('div', { class: 'ipam-two' }, field(t('Warnung ab Auslastung (%)'), warn), field(t('Fehler ab Auslastung (%)'), crit))
+            : h('div', { class: 'ipam-two' }, field(t('Warnung ab (ms)'), warn), field(t('Fehler ab (ms)'), crit)),
+        k === 'ping' || k === 'p2p' ? h('div', { class: 'ipam-two' }, field(t('Verlust: Warnung ab (%)'), lossW), field(t('Verlust: Fehler ab (%)'), lossC)) : null);
     };
     kind.addEventListener('change', paintKind);
+    f.sver.addEventListener('change', paintKind);
+    f.via.addEventListener('change', paintKind);
     paintKind();
     // Zuweisung
     const tg = x?.target || preset || {};
@@ -552,7 +733,7 @@ export function createProbesUI(ctx) {
     const pGroups = pick(data.groups.map(g => [g.id, g.name]), tg.groups);
     const body = h('div', { class: 'dns-form' },
       h('div', { class: 'ipam-two' }, field(t('Art'), kind), field(t('Name'), name)),
-      h('div', { class: 'ipam-two' }, field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval, t('Ping/DNS/HTTP ab 30 s, Traceroute ab 300 s'))),
+      h('div', { class: 'ipam-two' }, field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval, t('Ping/DNS/HTTP/Probe zu Probe ab 30 s, SNMP ab 60 s, Traceroute ab 300 s, Speedtest ab 900 s'))),
       kindBox,
       h('div', { class: 'section-title' }, t('Läuft auf')),
       chk(all, t('Allen Probes (des Mandanten)')),
@@ -564,7 +745,10 @@ export function createProbesUI(ctx) {
       const params = k === 'ping' ? { target: f.target.value, count: f.count.value, interval: f.pint.value, size: f.size.value, family: f.family.value }
         : k === 'dns' ? { name: f.dname.value, server: f.server.value, type: f.dtype.value, uncached: f.uncached.checked, tcp: f.tcp.checked, expect: f.expect.value }
           : k === 'http' ? { url: f.url.value, expect_status: f.status.value, contains: f.contains.value, follow: f.follow.checked, verify_tls: f.verify.checked }
-            : { target: f.target.value, max_hops: f.hops.value, count: f.tcount.value };
+            : k === 'snmp' ? { host: f.shost.value, port: f.sport.value, version: f.sver.value, community: f.community.value, user: f.suser.value, auth_proto: f.aproto.value, auth_pass: f.apass.value, priv_proto: f.pproto.value, priv_pass: f.ppass.value, interfaces: f.sifs.value }
+              : k === 'p2p' ? { peer_id: f.peer.value, via: f.via.value, address: f.paddr.value, port: f.pport.value, count: f.pcount.value, interval: f.ppint.value }
+                : k === 'speed' ? { down_mb: f.dmb.value, up_mb: f.umb.value, down_url: f.durl.value, up_url: f.uurl.value }
+                  : { target: f.target.value, max_hops: f.hops.value, count: f.tcount.value };
       return {
         kind: k, name: name.value, tenant_id: tenant.value || null, interval: Number(interval.value), params, enabled: enabled.checked, description: desc.value,
         target: { all: all.checked, probes: [...pProbes.set], locations: [...pLocs.set], groups: [...pGroups.set] },
@@ -699,6 +883,7 @@ export function createProbesUI(ctx) {
       const sync = input(String(st.sync_s), { type: 'number', min: 15, max: 900, class: 'dns-num' });
       const keep = input(String(st.retention_days), { type: 'number', min: 1, max: 90, class: 'dns-num' });
       const raw = input(String(st.raw_days), { type: 'number', min: 2, max: 60, class: 'dns-num' });
+      const p2p = input(String(st.p2p_port ?? 8862), { type: 'number', min: 0, max: 65535, class: 'dns-num' });
       const pending = data.probes.filter(p => !p.enrolled);
       put(wrap, wrap.firstChild,
         helpBox(h('p', {}, t('So funktioniert es: Eine Probe ist ein kleiner LXC (oder Rechner) mit dem Leitstand Probe-Agent. Sie baut die Verbindung zum Leitstand immer selbst auf (HTTPS, ausgehend), misst nach den zugewiesenen Tests und hält alle Ergebnisse lokal vor, bis der Leitstand sie bestätigt hat – auch tagelange Ausfälle gehen so nicht verloren.')),
@@ -713,7 +898,8 @@ export function createProbesUI(ctx) {
         h('div', { class: 'dns-form' },
           h('div', { class: 'dns-three' }, field(t('Meldung alle (Sekunden)'), sync, t('15 bis 900 – wie oft die Probes Ergebnisse schicken')), field(t('Puffer auf der Probe (Tage)'), keep, t('so lange hält die Probe Messungen, die der Leitstand noch nicht hat')), field(t('Einzelwerte im Leitstand (Tage)'), raw, t('danach bleiben Stundenwerte (gut ein Jahr)'))),
           field(t('Dienst für öffentliche Adresse und Ort'), posUrl, t('Die Probe fragt ihn alle 30 Minuten (JSON wie ipinfo.io). Leer = nicht abfragen.')),
-          h('div', { class: 'dns-row' }, busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/probes/settings`, { public_url: pub.value, position_url: posUrl.value, sync_s: sync.value, retention_days: keep.value, raw_days: raw.value }), t('Gespeichert'), refresh), 'btn primary'))),
+          field(t('UDP-Port für Probe zu Probe'), p2p, t('Darauf beantworten die Probes signierte Pakete anderer Probes (höchstens 200 je Sekunde). 0 = aus.')),
+          h('div', { class: 'dns-row' }, busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/probes/settings`, { public_url: pub.value, position_url: posUrl.value, sync_s: sync.value, retention_days: keep.value, raw_days: raw.value, p2p_port: p2p.value }), t('Gespeichert'), refresh), 'btn primary'))),
         pending.length ? h('div', { class: 'section-title' }, t('Noch nicht eingerichtet')) : null,
         pending.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' }, h('tbody', {}, pending.map(p => h('tr', {},
           h('td', {}, p.name), h('td', { class: 'small muted' }, p.enroll_pending ? t('Code gültig bis {0}', new Date(p.enroll_exp).toLocaleString(locale())) : t('kein gültiger Code')),

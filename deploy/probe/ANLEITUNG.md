@@ -36,6 +36,29 @@ Unter **Probes › Tests** legst du fest, was gemessen wird, und weist es zu –
 | DNS | Antwortzeit eines bestimmten DNS-Servers, Antwortcode, Antwort | die Probe fragt den Server **direkt** (nicht über ihren eigenen Resolver – kein Cache auf der Probe). „Ohne Cache messen“ fragt einen zufälligen Namen unter der Domain: der Server muss wirklich auflösen |
 | HTTP | Zeiten für DNS, Verbindung, TLS, erstes Byte, gesamt; Status; Zertifikat | optional erwarteter Status und Text, der vorkommen muss |
 | Traceroute | Weg ins Ziel (mtr), Verlust und Zeit je Hop | Wegwechsel werden angezeigt; Abstand ab 5 Minuten |
+| SNMP | Durchsatz ein/aus, Auslastung, Fehler und Status je Interface von Router, Firewall, Switch | v2c oder v3; ohne Auswahl alle verbundenen Interfaces; Abstand ab 1 Minute |
+| Probe zu Probe | Laufzeit, Verlust, Jitter, vertauschte Pakete zwischen zwei Probes (UDP) | die Gegenstelle antwortet nur auf signierte Pakete anderer Probes |
+| Speedtest | Download, Upload, Latenz ohne Last | gegen speed.cloudflare.com (oder eigenen Server); belastet die Leitung – selten messen |
+
+### SNMP: Leitung und Messungen vergleichen
+
+Die Probe fragt Router, Firewall oder Switch am Standort per SNMP ab (Interface-Zähler wie Cacti). Im Verlauf jedes anderen Tests lässt sich die **Auslastung eines Interfaces dahinter einblenden** („Vergleichen mit Auslastung“) – so sieht man, ob schlechte Ping- oder DNS-Werte mit einer vollen Leitung zusammenfallen. Das Dashboard zeigt unter **Leitungen** je Gerät das am stärksten ausgelastete Interface.
+
+- **Am Gerät** nur Lesezugriff freigeben und nur für die IP der Probe: Cisco z. B. `snmp-server community <community> RO <ACL>` bzw. ein SNMPv3-Benutzer mit `priv`; Palo Alto unter *Device › Setup › Operations › SNMP Setup* (und SNMP im Management-Profil des Interfaces); OPNsense über das Plugin **os-net-snmp** (*Dienste › Net-SNMP*).
+- **Zugangsdaten** (Community, Kennwörter) speichert der Leitstand verschlüsselt, zeigt sie nie im Browser und gibt sie nur über die verschlüsselte Verbindung an die Probe. Auf der Probe stehen sie nie in der Befehlszeile.
+- **Probes vor Agent 1.1** brauchen einmal das Paket: `pct exec <CTID> -- apt-get install -y snmp`.
+- Ohne Interface-Auswahl nimmt die Probe alle **verbundenen** Interfaces (höchstens 64). Für Switches besser gezielt die Uplinks angeben, z. B. `Gi1/0/1, Gi1/0/2`.
+
+### Probe zu Probe
+
+Jede Probe beantwortet auf **UDP 8862** (Einrichtung, 0 = aus) Pakete anderer Probes – nur, wenn sie mit dem gemeinsamen Schlüssel des Leitstands signiert sind, und höchstens 200 je Sekunde. Die Antwort ist nie größer als die Anfrage.
+
+- Im eigenen Netz reicht „interne Adresse der Gegenstelle“.
+- Zwischen Standorten: über VPN die interne Adresse, sonst „öffentliche Adresse“ – dann am Standort der Gegenstelle UDP 8862 per Portweiterleitung auf die Probe freigeben (Quelle am besten auf die öffentliche Adresse der messenden Probe beschränken).
+
+### Speedtest
+
+Misst Download, Upload und Latenz ohne Last gegen speed.cloudflare.com (oder einen eigenen Server). Während der Messung ist die Leitung voll ausgelastet; der Dialog zeigt die Datenmenge pro Tag. Standard: stündlich mit 25 MB Download und 10 MB Upload.
 
 Neue oder geänderte Tests holen sich die Probes mit ihrer nächsten Meldung (Standard: jede Minute).
 

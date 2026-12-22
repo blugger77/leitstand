@@ -33,12 +33,12 @@ done
 [[ -f "$SRC_DIR/probe-agent.py" ]] || die "probe-agent.py fehlt neben diesem Skript"
 
 if [[ $APT -eq 1 ]]; then
-  info "Pakete installieren (Python, Ping, mtr, traceroute) …"
+  info "Pakete installieren (Python, Ping, mtr, traceroute, SNMP) …"
   export DEBIAN_FRONTEND=noninteractive
   # frischer Container: Sprache des Proxmox-Hosts (z. B. en_US.UTF-8) gibt es dort nicht – Warnungen vermeiden
   export LANG=C.UTF-8 LC_ALL=C.UTF-8
   apt-get update -qq
-  apt-get install -y -qq python3 iputils-ping mtr-tiny traceroute iproute2 ca-certificates curl >/dev/null
+  apt-get install -y -qq python3 iputils-ping mtr-tiny traceroute iproute2 ca-certificates curl snmp >/dev/null
   # Uhrzeit ist für Messungen wichtig: im Container kommt sie vom Host, sonst per NTP
   if ! systemd-detect-virt -cq 2>/dev/null; then
     apt-get install -y -qq systemd-timesyncd >/dev/null 2>&1 || apt-get install -y -qq chrony >/dev/null 2>&1 || true

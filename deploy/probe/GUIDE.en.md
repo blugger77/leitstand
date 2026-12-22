@@ -36,6 +36,29 @@ Under **Probes › Tests** you define what is measured and assign it – to sing
 | DNS | response time of a specific DNS server, response code, answer | the probe asks the server **directly** (not via its own resolver – no cache on the probe). “Measure without cache” asks a random name below the domain: the server really has to resolve |
 | HTTP | times for DNS, connect, TLS, first byte, total; status; certificate | optionally expected status and text that must appear |
 | Traceroute | path to the target (mtr), loss and time per hop | path changes are shown; interval from 5 minutes |
+| SNMP | throughput in/out, utilisation, errors and status per interface of router, firewall, switch | v2c or v3; without a selection all connected interfaces; interval from 1 minute |
+| Probe to probe | round-trip time, loss, jitter, reordered packets between two probes (UDP) | the peer only answers signed packets from other probes |
+| Speed test | download, upload, idle latency | against speed.cloudflare.com (or your own server); loads the line – measure rarely |
+
+### SNMP: compare the line with the measurements
+
+The probe polls router, firewall or switch at the site via SNMP (interface counters like Cacti). In the history of any other test the **utilisation of an interface can be shown behind it** (“Compare with utilisation”) – so you can see whether bad ping or DNS values coincide with a full line. The dashboard shows under **Links** the most utilised interface per device.
+
+- **On the device** allow read access only, and only for the probe's IP: Cisco e.g. `snmp-server community <community> RO <ACL>` or an SNMPv3 user with `priv`; Palo Alto under *Device › Setup › Operations › SNMP Setup* (and SNMP in the interface's management profile); OPNsense via the **os-net-snmp** plugin (*Services › Net-SNMP*).
+- **Credentials** (community, passwords) are stored encrypted by Leitstand, never shown in the browser and only passed to the probe over the encrypted connection. On the probe they never appear on the command line.
+- **Probes before agent 1.1** need the package once: `pct exec <CTID> -- apt-get install -y snmp`.
+- Without an interface selection the probe takes all **connected** interfaces (at most 64). For switches better list the uplinks, e.g. `Gi1/0/1, Gi1/0/2`.
+
+### Probe to probe
+
+Every probe answers packets from other probes on **UDP 8862** (setup, 0 = off) – only if they are signed with Leitstand's shared key, and at most 200 per second. The answer is never larger than the request.
+
+- In your own network “internal address of the peer” is enough.
+- Between sites: via VPN the internal address, otherwise “public address” – then forward UDP 8862 to the probe at the peer's site (ideally restrict the source to the public address of the measuring probe).
+
+### Speed test
+
+Measures download, upload and idle latency against speed.cloudflare.com (or your own server). During the measurement the line is fully loaded; the dialog shows the data volume per day. Default: hourly with 25 MB download and 10 MB upload.
 
 Probes pick up new or changed tests with their next report (default: every minute).
 

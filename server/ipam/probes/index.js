@@ -106,10 +106,12 @@ export const PROBE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS probe_settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 `;
 
-export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http'];
-const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300 };
+export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed'];
+const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900 };
+const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
+const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
-const DEFAULTS = { public_url: '', position_url: 'https://ipinfo.io/json', sync_s: 60, retention_days: 30, raw_days: 14 };
+const DEFAULTS = { public_url: '', position_url: 'https://ipinfo.io/json', sync_s: 60, retention_days: 30, raw_days: 14, p2p_port: 8862 };
 const ENROLL_TTL = 24 * 3600 * 1000;
 const HEALTH_EVERY = 5 * 60 * 1000;
 const DEPLOY_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../deploy/probe');
@@ -121,7 +123,7 @@ const sha256 = s => crypto.createHash('sha256').update(String(s)).digest('hex');
 const tKey = tid => (tid ? `t:${tid}` : 'g');
 const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
-export function createProbes({ db, logger = console, accounting = null, acl, AccessError, fail, isUserError }) {
+export function createProbes({ db, logger = console, accounting = null, acl, AccessError, fail, isUserError, secrets = null }) {
   db.exec(PROBE_SCHEMA);
   for (const [col, def] of Object.entries({ position_req: 'INTEGER NOT NULL DEFAULT 0' })) {
     if (!db.prepare('PRAGMA table_info(probes)').all().some(c => c.name === col)) db.exec(`ALTER TABLE probes ADD COLUMN ${col} ${def}`);
@@ -142,8 +144,16 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   // ---------- Einstellungen ----------
   function settings() {
     const out = { ...DEFAULTS };
-    for (const r of db.prepare('SELECT k, v FROM probe_settings').all()) out[r.k] = json(r.v, out[r.k]);
+    for (const r of db.prepare('SELECT k, v FROM probe_settings').all()) if (r.k !== 'p2p_key') out[r.k] = json(r.v, out[r.k]);
     return out;
+  }
+  // gemeinsamer Schlüssel für Probe-zu-Probe-Pakete (nie im Browser, nur an die Probes)
+  function p2pKey() {
+    const r = db.prepare("SELECT v FROM probe_settings WHERE k = 'p2p_key'").get();
+    if (r) return json(r.v, '');
+    const k = crypto.randomBytes(32).toString('hex');
+    db.prepare("INSERT OR REPLACE INTO probe_settings (k, v) VALUES ('p2p_key', ?)").run(JSON.stringify(k));
+    return k;
   }
   function putSettings(acc, b) {
     need(acc, 'admin', null);
@@ -161,6 +171,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if ('sync_s' in b) cur.sync_s = Math.min(900, Math.max(15, Math.round(Number(b.sync_s) || 60)));
     if ('retention_days' in b) cur.retention_days = Math.min(90, Math.max(1, Math.round(Number(b.retention_days) || 30)));
     if ('raw_days' in b) cur.raw_days = Math.min(60, Math.max(2, Math.round(Number(b.raw_days) || 14)));
+    if ('p2p_port' in b) {
+      const v = Math.round(Number(b.p2p_port) || 0);
+      if (v && (v < 1024 || v > 65535)) fail(T('Port zwischen 1024 und 65535 (0 = aus)'));
+      cur.p2p_port = v;
+    }
     const ins = db.prepare('INSERT OR REPLACE INTO probe_settings (k, v) VALUES (?, ?)');
     for (const [k, v] of Object.entries(cur)) ins.run(k, JSON.stringify(v));
     accounting?.note('Probes: Einstellungen geändert', Object.keys(b).join(', '));
@@ -277,13 +292,15 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   // ---------- Tests ----------
   const testRow = id => db.prepare('SELECT * FROM probe_tests WHERE id = ?').get(Number(id)) || fail(T('Test nicht gefunden'));
   const pubTest = t => ({
-    id: t.id, tenant_id: t.tenant_id ?? null, name: t.name, kind: t.kind, params: json(t.params, {}), interval: t.interval_s,
+    id: t.id, tenant_id: t.tenant_id ?? null, name: t.name, kind: t.kind, params: maskParams(t.kind, json(t.params, {})), interval: t.interval_s,
     target: json(t.target, {}), thresholds: json(t.thresholds, {}), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at
   });
   const tests = acc => db.prepare('SELECT * FROM probe_tests ORDER BY kind, lower(name)').all().filter(t => allowed(acc, 'view', t.tenant_id)).map(pubTest);
   const hostOk = v => /^[A-Za-z0-9.:_\-[\]]{1,253}$/.test(v) && !v.startsWith('-');
   const ipOk = v => /^[\d.]+$/.test(v) ? v.split('.').length === 4 && v.split('.').every(x => Number(x) <= 255) : /^[0-9a-f:]+$/i.test(v) && v.includes(':');
-  function cleanParams(kind, p) {
+  const enc = v => (secrets ? secrets.encrypt(String(v)) : String(v));
+  const dec = v => { try { return secrets ? secrets.decrypt(v) : v; } catch { return ''; } };
+  function cleanParams(kind, p, cur = {}) {
     p = p || {};
     if (kind === 'ping') {
       const target = String(p.target || '').trim();
@@ -312,7 +329,49 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       if (st && !/^\d{3}(\s*,\s*\d{3})*$/.test(st)) fail(T('Erwarteter Status: z. B. 200 oder 200, 301'));
       return { url, method: p.method === 'HEAD' ? 'HEAD' : 'GET', timeout: Math.min(60, Math.max(1, Number(p.timeout) || 10)), expect_status: st, contains: String(p.contains || '').slice(0, 200), follow: p.follow !== false, verify_tls: p.verify_tls !== false };
     }
+    if (kind === 'snmp') {
+      const host = String(p.host || '').trim();
+      if (!hostOk(host)) fail(T('Gerät: IP-Adresse oder Name'));
+      const version = String(p.version) === '3' ? '3' : '2c';
+      const out = { host, port: Math.min(65535, Math.max(1, Math.round(Number(p.port) || 161))), version, timeout: Math.min(10, Math.max(1, Number(p.timeout) || 3)),
+        interfaces: String(p.interfaces || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 64).join(', ') };
+      // Zugangsdaten verschlüsselt; leer beim Ändern = bisherigen Wert behalten
+      const keep = (k, v) => (v ? enc(v) : cur[`${k}_enc`] || '');
+      const clean = v => String(v || '').replace(/[\r\n]/g, '').slice(0, 200);
+      if (version === '2c') {
+        out.community_enc = keep('community', clean(p.community));
+        if (!out.community_enc) fail(T('Community angeben'));
+      } else {
+        out.user = clean(p.user).trim() || fail(T('Benutzer angeben'));
+        out.auth_proto = SNMP_AUTH.includes(p.auth_proto) ? p.auth_proto : 'SHA';
+        out.priv_proto = SNMP_PRIV.includes(p.priv_proto) ? p.priv_proto : 'AES';
+        out.auth_pass_enc = keep('auth_pass', clean(p.auth_pass));
+        out.priv_pass_enc = keep('priv_pass', clean(p.priv_pass));
+        if (out.priv_pass_enc && !out.auth_pass_enc) fail(T('Verschlüsselung braucht auch ein Kennwort für die Anmeldung'));
+        for (const [k, v] of [['auth_pass', p.auth_pass], ['priv_pass', p.priv_pass]]) if (v && String(v).length < 8) fail(T('{0}: mindestens 8 Zeichen', k === 'auth_pass' ? T('Anmelde-Kennwort') : T('Verschlüsselungs-Kennwort')));
+      }
+      return out;
+    }
+    if (kind === 'p2p') {
+      const peer = Math.round(Number(p.peer_id)) || fail(T('Gegenstelle wählen'));
+      probeRow(peer);
+      const via = ['internal', 'public', 'address'].includes(p.via) ? p.via : 'internal';
+      const address = String(p.address || '').trim();
+      if (via === 'address' && !hostOk(address)) fail(T('Adresse der Gegenstelle: IP-Adresse oder Name'));
+      return { peer_id: peer, via, address: via === 'address' ? address : '', port: Math.round(Number(p.port) || 0) || null,
+        count: Math.min(100, Math.max(1, Math.round(Number(p.count) || 20))), interval: Math.min(2, Math.max(0.05, Number(p.interval) || 0.2)), size: Math.min(1400, Math.max(48, Math.round(Number(p.size) || 64))) };
+    }
+    if (kind === 'speed') {
+      const url = v => { const u = String(v || '').trim(); if (u && !/^https?:\/\/\S+$/i.test(u)) fail(T('Adresse mit http(s):// angeben')); return u; };
+      return { down_mb: Math.min(200, Math.max(1, Number(p.down_mb) || 25)), up_mb: Math.min(100, Math.max(0, Number(p.up_mb ?? 10) || 0)), down_url: url(p.down_url), up_url: url(p.up_url) };
+    }
     return fail(T('Unbekannte Testart'));
+  }
+  // Für den Browser: Zugangsdaten nie mitschicken, nur ob sie gesetzt sind
+  function maskParams(kind, p) {
+    if (kind !== 'snmp') return p;
+    const { community_enc: c, auth_pass_enc: a, priv_pass_enc: v, ...rest } = p;
+    return { ...rest, has_community: !!c, has_auth: !!a, has_priv: !!v };
   }
   function cleanTarget(t, tid) {
     t = t || {};
@@ -336,7 +395,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     need(acc, 'tests', tid);
     const kind = cur ? cur.kind : PROBE_KINDS.includes(b.kind) ? b.kind : fail(T('Unbekannte Testart'));
     const name = String(b.name ?? cur?.name ?? '').trim().slice(0, 100) || fail(T('Name fehlt'));
-    const params = cleanParams(kind, b.params ?? json(cur?.params, {}));
+    const params = b.params ? cleanParams(kind, b.params, json(cur?.params, {})) : json(cur?.params, {});
+    if (kind === 'p2p' && tid) { const peer = probeRow(params.peer_id); if (peer.tenant_id !== tid) fail(T('Probe „{0}“ gehört zu einem anderen Mandanten', raw(peer.name))); }
     const interval = Math.min(86400, Math.max(MIN_INTERVAL[kind], Math.round(Number(b.interval ?? cur?.interval_s) || 60)));
     const target = cleanTarget(b.target ?? json(cur?.target, {}), tid);
     const thresholds = cleanThresholds(b.thresholds ?? json(cur?.thresholds, {}));
@@ -371,7 +431,29 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       return (tg.probes || []).includes(p.id) || (p.location_id && (tg.locations || []).includes(p.location_id)) || (tg.groups || []).some(g => grpIds.has(g));
     });
   }
-  const agentTests = p => testsFor(p).map(t => ({ id: t.id, kind: t.kind, interval: t.interval_s, params: json(t.params, {}), enabled: true }));
+  // Für die Probe: SNMP-Zugangsdaten entschlüsselt (nur über die verschlüsselte Verbindung), Gegenstelle als Adresse
+  function agentParams(t, p) {
+    const pr = json(t.params, {});
+    if (t.kind === 'snmp') {
+      const { community_enc: c, auth_pass_enc: a, priv_pass_enc: v, ...rest } = pr;
+      return { ...rest, ...(c ? { community: dec(c) } : {}), ...(a ? { auth_pass: dec(a) } : {}), ...(v ? { priv_pass: dec(v) } : {}) };
+    }
+    if (t.kind === 'p2p') {
+      const peer = db.prepare('SELECT id, name, position FROM probes WHERE id = ?').get(pr.peer_id);
+      const pos = json(peer?.position, {});
+      let host = null;
+      let err = '';
+      if (!peer) err = 'Gegenstelle gelöscht';
+      else if (peer.id === p.id) err = 'Gegenstelle ist diese Probe selbst';
+      else if (pr.via === 'address') host = pr.address;
+      else if (pr.via === 'public') host = pos.public?.ip || null;
+      else host = (pos.interfaces || []).flatMap(i => i.addrs).map(a => a.split('/')[0]).find(a => !a.includes(':')) || (pos.interfaces || [])[0]?.addrs?.[0]?.split('/')[0] || null;
+      if (!host && !err) err = 'Adresse der Gegenstelle noch unbekannt – sie meldet ihre Position mit der nächsten Meldung';
+      return { host: err ? null : host, host_error: err, port: pr.port || settings().p2p_port || 8862, peer_name: peer?.name || '', count: pr.count, interval: pr.interval, size: pr.size };
+    }
+    return pr;
+  }
+  const agentTests = p => testsFor(p).map(t => ({ id: t.id, kind: t.kind, interval: t.interval_s, params: agentParams(t, p), enabled: true }));
 
   // ---------- Agent-Datei ----------
   let agentCache = null;
@@ -399,6 +481,9 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (kind === 'ping') return [num(d.loss), num(d.jitter)];
     if (kind === 'http') return [num(d.ttfb), num(d.cert_days)];
     if (kind === 'trace') return [Array.isArray(d.hops) ? d.hops.length : null, null];
+    if (kind === 'snmp') return [num(d.in_bps), num(d.out_bps)];
+    if (kind === 'p2p') return [num(d.loss), num(d.jitter)];
+    if (kind === 'speed') return [num(d.up_mbps), num(d.latency)];
     return [null, null];
   }
   function enroll(body, ip) {
@@ -476,7 +561,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const st = settings();
     const tl = agentTests(p);
     const ver = sha256(JSON.stringify(tl)).slice(0, 16);
-    const out = { ack, config_version: ver, settings: { sync_s: st.sync_s, retention_days: st.retention_days, public_url: st.position_url, position_s: 1800 } };
+    const out = { ack, config_version: ver, settings: { sync_s: st.sync_s, retention_days: st.retention_days, public_url: st.position_url, position_s: 1800, p2p_port: st.p2p_port || 0, p2p_key: st.p2p_port ? p2pKey() : '' } };
     if (b.config_version !== ver) out.tests = tl;
     if (p.update_req) {
       const ai = agentInfo();
@@ -595,7 +680,18 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     if (!last) return 'none';
     if (!last.ok) return 'bad';
     const th = t ? json(t.thresholds, {}) : {};
-    if (t?.kind === 'ping' && last.a1 !== null) {
+    if (t?.kind === 'speed') {
+      if (last.value !== null && th.crit !== undefined && last.value <= th.crit) return 'bad';
+      if (last.value !== null && th.warn !== undefined && last.value <= th.warn) return 'warn';
+      return 'ok';
+    }
+    if (t?.kind === 'snmp') {
+      if (last.value !== null && last.value >= (th.crit ?? 95)) return 'bad';
+      if (last.value !== null && last.value >= (th.warn ?? 80)) return 'warn';
+      if (json(last.data, last.data || {}).down > 0) return 'warn';
+      return 'ok';
+    }
+    if ((t?.kind === 'ping' || t?.kind === 'p2p') && last.a1 !== null) {
       if (last.a1 >= (th.loss_crit ?? 20)) return 'bad';
       if (last.a1 >= (th.loss_warn ?? 1)) return 'warn';
     }
@@ -633,11 +729,33 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     };
   }
   // Verlauf eines Tests auf einer Probe: bis 2 Tage aus den Rohwerten (5/15 Minuten), darüber je Stunde/6 Stunden
-  function series(acc, probeId, testId, hours) {
+  // SNMP je Interface: aus den Einzelwerten (so lange sie aufbewahrt werden) – Ein/Aus in bit/s und Auslastung
+  function ifaceSeries(p, t, h, iface) {
+    const raw = settings().raw_days;
+    const hh = Math.min(h, raw * 24);
+    const bucketMs = hh <= 6 ? 60000 : hh <= 24 ? 5 * 60000 : hh <= 48 ? 15 * 60000 : hh <= 24 * 7 ? 3600000 : 3 * 3600000;
+    const m = new Map();
+    let info = null;
+    for (const r of db.prepare('SELECT at, ok, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? ORDER BY at').iterate(p.id, t.id, new Date(Date.now() - hh * 3600000).toISOString())) {
+      const d = json(r.data, {});
+      const e = (d.interfaces || []).find(x => String(x.idx) === String(iface));
+      if (!e) continue;
+      info = { idx: e.idx, name: e.name, alias: e.alias, speed: e.speed };
+      if (e.in_bps === null || e.in_bps === undefined) continue;
+      const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
+      const b = m.get(k) || m.set(k, { n: 0, in: 0, out: 0, inMax: 0, outMax: 0, util: [] }).get(k);
+      b.n++; b.in += e.in_bps; b.out += e.out_bps || 0; b.inMax = Math.max(b.inMax, e.in_bps); b.outMax = Math.max(b.outMax, e.out_bps || 0);
+      if (e.util !== null && e.util !== undefined) b.util.push(e.util);
+    }
+    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: 1, in: b.in / b.n, out: b.out / b.n, inMax: b.inMax, outMax: b.outMax, util: b.util.length ? Math.max(...b.util) : null }));
+    return { hours: hh, bucketMs, iface: info, points, test: pubTest(t), limited: hh < h };
+  }
+  function series(acc, probeId, testId, hours, iface) {
     const p = probeRow(probeId);
     need(acc, 'view', p.tenant_id);
     const t = testRow(testId);
     const h = Math.min(Math.max(Number(hours) || 24, 1), 24 * 400);
+    if (t.kind === 'snmp' && iface !== undefined && iface !== '') return ifaceSeries(p, t, h, iface);
     const since = new Date(Date.now() - h * 3600000);
     let bucketMs;
     let points;
@@ -711,10 +829,22 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       e.probes++; if (pub.online) e.online++;
       for (const k of ['ok', 'warn', 'bad', 'none']) e[k] += levels[k];
     }
+    // Leitungen: SNMP-Tests mit Gerät, am stärksten ausgelastetem Interface und Summen
+    const lines = [];
+    for (const p of ps) {
+      for (const t of testsFor(p).filter(x => x.kind === 'snmp')) {
+        const l = db.prepare('SELECT * FROM probe_last WHERE probe_id = ? AND test_id = ?').get(p.id, t.id);
+        const d = json(l?.data, {});
+        const top = (d.interfaces || []).filter(x => x.util !== null && x.util !== undefined).sort((a, b) => b.util - a.util)[0] || null;
+        lines.push({ probe_id: p.id, probe: p.name, location_id: p.location_id, test_id: t.id, test: t.name, at: l?.at || null, level: levelOf(t, l), sysname: d.sysname || '', host: d.host || '',
+          in_bps: d.in_bps ?? null, out_bps: d.out_bps ?? null, interfaces: (d.interfaces || []).length, down: d.down || 0, error: d.error || '',
+          top: top ? { idx: top.idx, name: top.name, alias: top.alias, util: top.util, in_bps: top.in_bps, out_bps: top.out_bps, speed: top.speed } : null });
+      }
+    }
     const order = { bad: 0, warn: 1 };
     problems.sort((a, b) => order[a.level] - order[b.level] || a.probe.localeCompare(b.probe));
     return {
-      probes, problems: problems.slice(0, 50), problemCount: problems.length, locations: [...byLoc.values()], tests: testCount,
+      probes, problems: problems.slice(0, 50), problemCount: problems.length, locations: [...byLoc.values()], tests: testCount, lines,
       backlog: probes.reduce((n, p) => n + (p.health?.backlog || 0), 0), settings: allowed(acc, 'admin', null) ? settings() : { sync_s: settings().sync_s },
       unused: [...tmap.values()].filter(t => allowed(acc, 'view', t.tenant_id) && !ps.some(p => testsFor(p).some(x => x.id === t.id))).length
     };

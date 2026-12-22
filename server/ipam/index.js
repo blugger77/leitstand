@@ -195,7 +195,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   dhcp.start();
   dns.start();
   const acl = createAccess(db);
-  const probes = createProbes({ db, logger, accounting, acl, AccessError, fail: store.internal.fail, isUserError: e => store.isUserError(e) });
+  const probes = createProbes({ db, logger, accounting, acl, AccessError, fail: store.internal.fail, isUserError: e => store.isUserError(e), secrets });
   journal.setScoper(id => { const sc = acl.scopesOfBatch(id); accounting?.addScopes(sc); return sc; });
   const router = express.Router();
 
@@ -809,7 +809,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/probes/:id/enroll', read(req => probes.reEnroll(accOf(req), req.params.id, { revoke: !!body(req).revoke })));
   router.post('/probes/:id/update', read(req => probes.requestUpdate(accOf(req), req.params.id)));
   router.post('/probes/:id/position', read(req => probes.requestPosition(accOf(req), req.params.id)));
-  router.get('/probes/:id/series/:test', read(req => probes.series(accOf(req), req.params.id, req.params.test, req.query.hours)));
+  router.get('/probes/:id/series/:test', read(req => probes.series(accOf(req), req.params.id, req.params.test, req.query.hours, req.query.iface)));
   router.post('/probe-tests', read(req => probes.saveTest(accOf(req), null, body(req))));
   router.put('/probe-tests/:id', read(req => probes.saveTest(accOf(req), req.params.id, body(req))));
   router.delete('/probe-tests/:id', read(req => probes.removeTest(accOf(req), req.params.id)));
