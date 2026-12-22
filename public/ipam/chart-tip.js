@@ -1,0 +1,39 @@
+// Einheitliche Tooltips für alle Diagramme im Netzplan:
+// Überschrift (Zeit), optional eine Zeile darunter, dann Zeilen mit Farbmarke (wie Linie/Balken), Bezeichnung und Wert,
+// optional eine Summe und ein Hinweis am Ende.
+//
+// spec = {
+//   title: 'Di., 22.12., 14:05',
+//   sub: 'optional',
+//   rows: [{ sw: 'l2' | { color: '#…' } | null, shape: 'line' | 'box', label: 'Netz', value: '0,4 ms', note: '(0,3–0,6)', muted, strong }],
+//   total: { label: 'zusammen', value: '1,2 ms' },
+//   foot: '5 von 5 erfolgreich'
+// }
+export function tipNodes(h, spec) {
+  if (!spec) return [];
+  const sw = r => {
+    if (!r.sw) return h('span', { class: 'ct-sw none' });
+    if (typeof r.sw === 'object') return h('span', { class: `ct-sw ${r.shape || 'box'}`, style: { background: r.sw.color } });
+    return h('span', { class: `ct-sw ${r.shape || 'box'} sw probe-sw ${r.sw}` });
+  };
+  const row = r => h('div', { class: `ct-row${r.muted ? ' muted' : ''}${r.strong ? ' strong' : ''}` }, sw(r), h('span', { class: 'ct-l' }, r.label),
+    h('span', { class: 'ct-v' }, r.value ?? '–', r.note ? h('span', { class: 'ct-n' }, ` ${r.note}`) : null));
+  return [
+    spec.title ? h('div', { class: 'ct-title' }, spec.title) : null,
+    spec.sub ? h('div', { class: 'ct-sub' }, spec.sub) : null,
+    (spec.rows || []).length ? h('div', { class: 'ct-rows' }, spec.rows.filter(Boolean).map(row)) : null,
+    spec.total ? h('div', { class: 'ct-rows ct-total' }, row({ ...spec.total, strong: true })) : null,
+    spec.foot ? h('div', { class: 'ct-foot' }, spec.foot) : null
+  ].filter(Boolean);
+}
+
+// Tooltip füllen (Text oder Aufbau) und neben der Maus halten, ohne aus dem Rahmen zu laufen
+export function showTip(h, tip, spec, { x, top, width }) {
+  tip.hidden = false;
+  tip.classList.add('chart-tip');
+  if (typeof spec === 'string') tip.replaceChildren(h('div', { class: 'ct-title' }, spec));
+  else tip.replaceChildren(...tipNodes(h, spec));
+  tip.style.top = `${top}px`;
+  const w = tip.offsetWidth || 220;
+  tip.style.left = `${x + 14 + w > width ? Math.max(0, x - w - 14) : x + 14}px`;
+}

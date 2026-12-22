@@ -2,6 +2,7 @@ import { t, locale, lang } from './i18n.js';
 import { ensureBarFade } from './barfade.js';
 import { RECORD_TYPES, ttlText, parseTtl, checkData } from './dnsname.js';
 import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
+import { tipNodes } from './chart-tip.js';
 
 // DNS im Netzplan: Einrichtung (Schritt für Schritt), Übersicht, Prüfung, Abgleich, Zonen mit Einträgen,
 // Server (Status, Einstellungen, Statistik, Sicherung, Verbindung) und Übernahme bestehender Zonendateien.
@@ -1626,10 +1627,12 @@ export function createDnsUI(ctx) {
         const to = new Date((first + i + 1) * st.bucketMs);
         const hm = d => d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
         tip.hidden = false;
-        put(tip, h('strong', {}, `${from.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm(from)}–${hm(to)}`),
-          h('div', {}, t('{0} Anfragen', numText(totalOf(it)))),
-          o.onPick ? h('div', { class: 'muted' }, t('Klick: nur diesen Abschnitt unten zeigen')) : null,
-          ...KINDS.filter(([k]) => pt[k]).map(([k, l, col]) => h('div', { class: 'dns-tip-row' }, h('span', { class: `sw ${col ? '' : k}`, style: col ? { background: col } : {} }), h('span', {}, l), h('span', { class: 'num' }, numText(pt[k])))));
+        tip.classList.add('chart-tip');
+        // Reihenfolge wie gestapelt: oberster Teil der Säule zuerst
+        put(tip, ...tipNodes(h, { title: `${from.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm(from)}–${hm(to)}`,
+          rows: KINDS.filter(([k]) => pt[k]).map(([k, l, col]) => ({ sw: col ? { color: col } : k, label: l, value: numText(pt[k]) })).reverse(),
+          total: { label: t('Anfragen'), value: numText(totalOf(it)) },
+          foot: o.onPick ? t('Klick: nur diesen Abschnitt unten zeigen') : '' }));
         const wr = wrap.getBoundingClientRect();
         const ww = wrap.offsetWidth;
         const tw = tip.offsetWidth || 200;

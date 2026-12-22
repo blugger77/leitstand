@@ -1987,3 +1987,49 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-osi-block .ipam-table-wrap { overflow-x: hidden; }
 .probe-osi-blocks { grid-template-columns: minmax(0, 1fr); } .probe-osi-block { min-width: 0; }
 .ipam-detail .probe-osi-block .ipam-table-wrap { width: auto; min-width: 0; }
+/* Farben je OSI-Schicht – überall gleich (Linien, gestapelte Anteile, Marken in Tooltips und Legenden)
+   Gateway grau · L3 blau · L4 ocker · L7 grün (Abstufungen für die Anteile innerhalb der Anwendung) */
+.ipam { --lay-gw: #8a96a3; --lay-l3: #6f9cbc; --lay-l4: #c4a66c; --lay-l7: #86ad84; --lay-l7b: #a9c7a3; --lay-l7c: #c8dcc3; --lay-l7d: #5f8a63; }
+.probe-line.lay-gw { stroke: var(--lay-gw); stroke-dasharray: 3 3; } .probe-pt.lay-gw { fill: var(--lay-gw); }
+.probe-line.lay-l3 { stroke: var(--lay-l3); } .probe-pt.lay-l3 { fill: var(--lay-l3); }
+.probe-line.lay-l4 { stroke: var(--lay-l4); } .probe-pt.lay-l4 { fill: var(--lay-l4); }
+.probe-line.lay-l7 { stroke: var(--lay-l7); } .probe-pt.lay-l7 { fill: var(--lay-l7); }
+.probe-ph.lay-gw { fill: var(--lay-gw); } .probe-ph.lay-l3 { fill: var(--lay-l3); } .probe-ph.lay-l4 { fill: var(--lay-l4); }
+.probe-ph.lay-l7 { fill: var(--lay-l7); } .probe-ph.lay-l7b { fill: var(--lay-l7b); } .probe-ph.lay-l7c { fill: var(--lay-l7c); } .probe-ph.lay-l7d { fill: var(--lay-l7d); }
+.probe-sw.lay-gw { background: var(--lay-gw); } .probe-sw.lay-l3 { background: var(--lay-l3); } .probe-sw.lay-l4 { background: var(--lay-l4); }
+.probe-sw.lay-l7 { background: var(--lay-l7); } .probe-sw.lay-l7b { background: var(--lay-l7b); } .probe-sw.lay-l7c { background: var(--lay-l7c); } .probe-sw.lay-l7d { background: var(--lay-l7d); }
+.probe-osi-block.l7w, .probe-osi-block.l7n, .probe-osi-block.dev { border-left-color: var(--lay-l7); }
+.probe-osi-block.l4 { border-left-color: var(--lay-l4); }
+.probe-osi-block.l3 { border-left-color: var(--lay-l3); }
+.probe-osi-tpl.l7 { border-left-color: var(--lay-l7); } .probe-osi-tpl.l4 { border-left-color: var(--lay-l4); } .probe-osi-tpl.l3 { border-left-color: var(--lay-l3); }
+
+/* Einheitliche Diagramm-Tooltips */
+.chart-tip, .dhcp-tip.chart-tip, .map-tip.dns-chart-tip.chart-tip {
+  position: absolute; z-index: 20; pointer-events: none; transform: none; white-space: normal;
+  min-width: 190px; max-width: 320px; padding: 8px 11px; border-radius: 9px; font-size: 12px; line-height: 1.45;
+  background: rgba(14, 17, 22, 0.96); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); margin-left: 0 !important; }
+.chart-tip .ct-title { font-weight: 600; color: var(--text); }
+.chart-tip .ct-sub { color: var(--muted); font-size: 11px; }
+.chart-tip .ct-rows { display: grid; gap: 2px; margin-top: 6px; }
+.chart-tip .ct-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.chart-tip .ct-row.muted { color: var(--muted); }
+.chart-tip .ct-row.strong { font-weight: 600; }
+.chart-tip .ct-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.chart-tip .ct-row.strong .ct-l { color: var(--text); }
+.chart-tip .ct-v { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; color: var(--text); }
+.chart-tip .ct-n { color: var(--muted); font-weight: 400; }
+.chart-tip .ct-total { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
+.chart-tip .ct-foot { margin-top: 6px; color: var(--muted); font-size: 11px; }
+.chart-tip .ct-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0; vertical-align: middle; }
+.chart-tip .ct-sw.line { height: 3px; border-radius: 2px; }
+.chart-tip .ct-sw.none { background: transparent !important; }
+.chart-tip .ct-sw.fc { background: var(--text); opacity: 0.6; }
+.chart-tip .ct-sw.bar { background: var(--accent); }
+.chart-tip .ct-sw.bar-warn { background: #c2ad83; }
+.chart-tip .ct-sw.lv-ok { background: color-mix(in srgb, #8fb08a 70%, transparent); }
+.chart-tip .ct-sw.lv-warn { background: #c2ad83; }
+.chart-tip .ct-sw.lv-bad { background: #c9897f; }
+.chart-tip .ct-sw.dh-used { background: var(--a-used); }
+.chart-tip .ct-sw.dh-res { background: var(--a-reserved); }
+.chart-tip .ct-sw.avg { background: var(--accent); }
+.ipam-detail .probe-osi-blocks .ipam-table-wrap { width: auto; min-width: 0; }

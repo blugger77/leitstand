@@ -1,5 +1,6 @@
 import { t, locale } from './i18n.js';
 import { ensureBarFade } from './barfade.js';
+import { showTip } from './chart-tip.js';
 
 // DHCP im Netzplan: Übersicht aller Scopes (Auslastung, Spitzen, Verlauf), Scope-Details mit Grafik,
 // Scopes anlegen/bearbeiten, Reservierungen, Abgleich mit DHCP-Servern (Kea …) und Import aus ISC (config.xml).
@@ -353,10 +354,8 @@ export function createDhcpUI(ctx) {
         const i = Math.floor((localX(e, svg) - pad.l) / bw);
         const v = vals[i];
         if (!v) { tip.hidden = true; return; }
-        tip.hidden = false;
-        tip.textContent = `${new Date(v.at).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} – ${pctText(Math.round(v.pct * 10) / 10)} · ${t('{0} von {1}', v.used, v.size)}`;
-        tip.style.left = `${Math.min(W - 220, Math.max(0, localX(e, svg) + 12))}px`;
-        tip.style.top = '24px';
+        showTip(h, tip, { title: new Date(v.at).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+          rows: [{ sw: 'dh-used', label: t('belegt'), value: pctText(Math.round(v.pct * 10) / 10), note: t('{0} von {1}', v.used, v.size) }] }, { x: localX(e, svg), top: 24, width: W });
       });
       svg.addEventListener('mouseleave', () => { tip.hidden = true; });
       box.replaceChildren(svg);
@@ -572,10 +571,11 @@ export function createDhcpUI(ctx) {
         if (!p) { tip.hidden = true; hover.setAttribute('visibility', 'hidden'); svg.querySelector('rect.b.on')?.classList.remove('on'); return; }
         svg.querySelector('rect.b.on')?.classList.remove('on');
         svg.querySelector(`rect.b[data-at="${p.at}"]`)?.classList.add('on');
-        tip.hidden = false;
-        tip.style.left = `${Math.min(W - 160, Math.max(100, x(at)))}px`;
         const from = new Date(p.at);
-        tip.textContent = `${st === HOUR ? `${from.toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })}–${new Date(p.at + st).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}` : from.toLocaleDateString(locale(), { dateStyle: 'medium' })} · ${t('max. {0} von {1}', p.used, p.size)}${p.res ? t(' (davon {0} reserviert)', p.res) : ''} · ${pctText(p.pct)}`;
+        // wie gestapelt: Reserviert liegt im Balken oben
+        showTip(h, tip, { title: st === HOUR ? `${from.toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })}–${new Date(p.at + st).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}` : from.toLocaleDateString(locale(), { dateStyle: 'medium' }),
+          rows: [p.res ? { sw: 'dh-res', label: t('davon reserviert'), value: String(p.res) } : null, { sw: 'dh-used', label: t('belegt (max.)'), value: t('{0} von {1}', p.used, p.size) }].filter(Boolean),
+          total: { label: t('Auslastung'), value: pctText(p.pct) } }, { x: x(at), top: 34, width: W });
       };
       svg.onmouseleave = () => { tip.hidden = true; hover.setAttribute('visibility', 'hidden'); svg.querySelector('rect.b.on')?.classList.remove('on'); };
       svg.onwheel = e => {
@@ -738,9 +738,9 @@ export function createDhcpUI(ctx) {
         const k = dayAt(e);
         const v = k !== null ? days.get(dayKey(k + DAY / 2)) : null;
         if (k === null) { tip.hidden = true; return; }
-        tip.hidden = false;
-        tip.style.left = `${Math.min(W - 140, Math.max(90, localX(e, svg)))}px`;
-        tip.textContent = `${new Date(k).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' })} · ${v ? `${t('max. {0} von {1}', v.used, v.size)}${v.res ? t(' (davon {0} reserviert)', v.res) : ''} · ${pctText(v.pct)}` : t('keine Werte')}`;
+        showTip(h, tip, { title: new Date(k).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }),
+          rows: v ? [v.res ? { sw: 'dh-res', label: t('davon reserviert'), value: String(v.res) } : null, { sw: 'dh-used', label: t('belegt (max.)'), value: t('{0} von {1}', v.used, v.size) }].filter(Boolean) : [{ label: t('keine Werte'), value: '', muted: true }],
+          total: v ? { label: t('Auslastung'), value: pctText(v.pct) } : null }, { x: localX(e, svg), top: 24, width: W });
       };
       svg.onmouseleave = () => { tip.hidden = true; };
       svg.onclick = e => {

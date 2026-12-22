@@ -4352,5 +4352,10 @@ export default {
   'Prüft bis Schicht 4: Gateway und Ziel per Ping (L3), dann den Port (L4) – bei TCP mehrere Verbindungsaufbauten mit Zeit bis zur Annahme, bei UDP ein Paket an den Port. Ob der Dienst dahinter richtig antwortet (L7), prüft der Test nicht – dafür HTTP, DNS, LDAP usw. nehmen.': 'Checks up to layer 4: gateway and target by ping (L3), then the port (L4) – for TCP several connection setups with time until accepted, for UDP a packet to the port. Whether the service behind it answers correctly (L7) is not checked – use HTTP, DNS, LDAP etc. for that.',
   'Fehlgeschlagene Verbindungen: Warnung ab (%)': 'Failed connections: warning from (%)',
   'Fehlgeschlagene Verbindungen: Fehler ab (%)': 'Failed connections: error from (%)',
-  'Inhalt: hex: und dann Hex-Zeichen paarweise': 'Content: hex: followed by hex digits in pairs'
+  'Inhalt: hex: und dann Hex-Zeichen paarweise': 'Content: hex: followed by hex digits in pairs',
+  'erwartet': 'expected',
+  'erreicht im Abschnitt': 'reached in this interval',
+  'zusammen': 'total',
+  'davon reserviert': 'of which reserved',
+  'belegt (max.)': 'in use (max.)'
 };

@@ -2,6 +2,7 @@ import { t, locale, lang } from './i18n.js';
 import { ensureBarFade } from './barfade.js';
 import { createValuesKit, valueText as valText } from './probes-values.js';
 import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
+import { showTip } from './chart-tip.js';
 
 // Probes im Netzplan: Messpunkte an Standorten. Dashboard (Zustand aller Probes, Probleme, Standorte),
 // je Probe Position im Netz, Zustand und Tests mit Verlauf, Tests anlegen/zuweisen, Standortgruppen, Einrichtung.
@@ -697,9 +698,9 @@ export function createProbesUI(ctx) {
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
         const f = fcp.find(q => tt >= Date.parse(q.t) && tt < Date.parse(q.t) + len);
-        if (f) return `${t('Prognose')} ${periodLabel(f.t, k.period)}: ${fmtV(f.v)} (${fmtV(f.lo)}–${fmtV(f.hi)})`;
+        if (f) return { title: periodLabel(f.t, k.period), sub: t('Prognose'), rows: [{ sw: 'fc', shape: 'line', label: t('erwartet'), value: fmtV(f.v), note: `(${fmtV(f.lo)}–${fmtV(f.hi)})` }] };
         const b = k.buckets.find(q => tt >= Date.parse(q.t) && tt < Date.parse(q.t) + len);
-        return b ? `${periodLabel(b.t, k.period)}: ${fmtV(b.v)} · ${t('{0} Messungen', b.n)}` : '';
+        return b ? { title: periodLabel(b.t, k.period), rows: [{ sw: 'bar', label: t('Wert'), value: fmtV(b.v) }], foot: t('{0} Messungen', b.n) } : '';
       } });
     };
     requestAnimationFrame(draw);
@@ -864,13 +865,9 @@ export function createProbesUI(ctx) {
       line.setAttribute('x1', x); line.setAttribute('x2', x);
       line.setAttribute('class', `probe-cursor${cursor.pinned ? ' pinned' : ''}`);
       line.setAttribute('visibility', 'visible');
-      const text = describe(tt);
-      if (!text) { tip.hidden = true; return; }
-      tip.hidden = false;
-      tip.textContent = text;
-      tip.style.top = `${tipTop}px`;
-      const w = tip.offsetWidth || 300;
-      tip.style.left = `${x + 12 + w > W ? Math.max(0, x - w - 12) : x + 12}px`;
+      const spec = describe(tt);
+      if (!spec) { tip.hidden = true; return; }
+      showTip(h, tip, spec, { x, top: tipTop, width: W });
     };
     const chart = { box, show };
     for (const c of cursorCharts) if (c.box === box) cursorCharts.delete(c);
@@ -992,29 +989,32 @@ export function createProbesUI(ctx) {
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
-        if (reg && tt > now) return `${t('Prognose')} ${tipTime(tt)}: ${fmt(reg.at((tt - now) / 3600000))} (± ${fmt(reg.sd)})`;
+        if (reg && tt > now) return { title: tipTime(tt), sub: t('Prognose'), rows: [{ sw: 'fc', shape: 'line', label: title || lines[0]?.label, value: fmt(reg.at((tt - now) / 3600000)), note: `± ${fmt(reg.sd)}` }] };
         const q = nearest(s.points, tt, s.bucketMs);
         const ov = overlay ? nearest(overlay.points, tt, overlay.bucketMs) : null;
-        return [title ? `${title} – ${tipTime(tt)}` : tipTime(tt),
-          ...(q ? lines.map(l => `${l.label}: ${fmt(q[l.key])}${band && l.key === 'avg' ? ` (${fmt(q.min)}–${fmt(q.max)})` : ''}`) : [t('kein Wert')]),
-          q && q.ok !== undefined && q.ok !== null && fails ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : '',
-          ov && overlay.mode === 'bps' ? `${overlay.label}: ↓ ${bpsText(ov.in)} ↑ ${bpsText(ov.out)}` : ov && ov.util !== null && ov.util !== undefined ? `${overlay.label}: ${pctText(ov.util)}` : ''].filter(Boolean).join(' · ');
+        // Reihenfolge wie im Diagramm: der höchste Wert oben
+        const rows = q ? lines.map(l => ({ sw: l.cls || 'avg', shape: 'line', label: l.label, value: fmt(q[l.key]), v: q[l.key] ?? -Infinity, note: band && l.key === 'avg' && q.min !== null && q.min !== undefined ? `(${fmt(q.min)}–${fmt(q.max)})` : '' }))
+          .sort((a, b) => b.v - a.v) : [];
+        if (ov && overlay.mode === 'bps') rows.push({ sw: 'ov-in', shape: 'line', label: t('{0} ein', overlay.label), value: bpsText(ov.in) }, { sw: 'ov-out', shape: 'line', label: t('{0} aus', overlay.label), value: bpsText(ov.out) });
+        else if (ov && ov.util !== null && ov.util !== undefined) rows.push({ sw: 'util', label: overlay.label, value: pctText(ov.util) });
+        return { title: title ? `${title} – ${tipTime(tt)}` : tipTime(tt), rows: q ? rows : [{ label: t('kein Wert'), value: '', muted: true }],
+          foot: q && q.ok !== undefined && q.ok !== null && fails ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : '' };
       } });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
     return wrap;
   }
-  const lineChart = (s, x, overlay = null) => seriesChart(s, { lines: [{ key: 'avg', cls: '', label: t('Durchschnitt') }], band: true, warn: x.effective?.warn ?? x.thresholds?.warn, crit: x.effective?.crit, below: x.effective?.dir === 'below', overlay, forecast: true });
+  const lineChart = (s, x, overlay = null) => seriesChart(s, { lines: [{ key: 'avg', cls: layCls(x.kind), label: t('Durchschnitt') }], band: true, warn: x.effective?.warn ?? x.thresholds?.warn, crit: x.effective?.crit, below: x.effective?.dir === 'below', overlay, forecast: true });
 
   // ---------- Schichten (DNS, HTTP): Gateway · L3 Ping · L4 TCP · L7 Dienst ----------
   const hasLayers = s => s.points.some(q => q.l3 !== undefined || q.l4 !== undefined || q.gw !== undefined);
   // wie im OSI-Modell von unten nach oben: unten Gateway, darüber L3, L4, oben L7
   const layerRows = x => [
-    ...(x.kind === 'tcp' ? [] : [{ k: 'ok', label: 'L7', sub: t('Antwort des Dienstes') }]),
-    { k: x.kind === 'tcp' ? 'ok' : 'l4', label: 'L4', sub: x.kind === 'dns' ? t('Port 53 (UDP/TCP)') : t('Port') },
-    { k: 'l3', label: 'L3', sub: t('Ziel per IP (Ping)') },
-    { k: 'gw', label: t('Gateway'), sub: t('lokaler Router (Ping)') }];
+    ...(x.kind === 'tcp' ? [] : [{ k: 'ok', label: 'L7', sub: t('Antwort des Dienstes'), lay: 'lay-l7' }]),
+    { k: x.kind === 'tcp' ? 'ok' : 'l4', label: 'L4', sub: x.kind === 'dns' ? t('Port 53 (UDP/TCP)') : t('Port'), lay: 'lay-l4' },
+    { k: 'l3', label: 'L3', sub: t('Ziel per IP (Ping)'), lay: 'lay-l3' },
+    { k: 'gw', label: t('Gateway'), sub: t('lokaler Router (Ping)'), lay: 'lay-gw' }];
   const layerMs = { gw: 'gw_ms', l3: 'l3_ms', l4: 'l4_ms', ok: 'avg' };
   const rateCls = v => (v === null || v === undefined ? null : v >= 0.999 ? 'ok' : v <= 0.001 ? 'bad' : 'warn');
   function layerStrip(s, x) {
@@ -1037,7 +1037,8 @@ export function createProbesUI(ctx) {
       const kids = [];
       rows.forEach((r, i) => {
         const y0 = pad.t + i * (RH + 4);
-        kids.push(S('rect', { x: pad.l, y: y0, width: iw, height: RH, class: 'probe-layer-bg' }), S('text', { x: pad.l - 8, y: y0 + RH - 4, class: 'lbl', 'text-anchor': 'end' }, r.label));
+        kids.push(S('rect', { x: pad.l, y: y0, width: iw, height: RH, class: 'probe-layer-bg' }), S('text', { x: pad.l - 12, y: y0 + RH - 4, class: 'lbl', 'text-anchor': 'end' }, r.label),
+          S('rect', { x: pad.l - 7, y: y0 + 3, width: 3, height: RH - 6, rx: 1, class: `probe-ph ${r.lay}` }));
         for (const q of s.points) {
           const c = rateCls(q[r.k]);
           if (!c) continue;
@@ -1051,8 +1052,13 @@ export function createProbesUI(ctx) {
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, tipTop: 2, describe: tt => {
         const q = nearest(s.points, tt, s.bucketMs);
-        if (!q) return `${tipTime(tt)} · ${t('kein Wert')}`;
-        return [tipTime(tt), ...rows.map(r => q[r.k] === null || q[r.k] === undefined ? `${r.label}: –` : `${r.label}: ${pctText(q[r.k] * 100)}${q[layerMs[r.k]] !== null && q[layerMs[r.k]] !== undefined ? ` (${msText(q[layerMs[r.k]])})` : ''}`)].join(' · ');
+        if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
+        // wie die Streifen: oben L7, unten Gateway
+        return { title: tipTime(tt), sub: t('erreicht im Abschnitt'), rows: rows.map(r => {
+          const v = q[r.k];
+          const ms = q[layerMs[r.k]];
+          return { sw: v === null || v === undefined ? null : `lv-${rateCls(v)}`, label: `${r.label} · ${r.sub}`, value: v === null || v === undefined ? '–' : pctText(v * 100), note: ms !== null && ms !== undefined ? `· ${msText(ms)}` : '' };
+        }) };
       } });
     };
     requestAnimationFrame(draw);
@@ -1062,18 +1068,21 @@ export function createProbesUI(ctx) {
   // Zeitanteile gestapelt (Säulen je Abschnitt) – zusammen die Gesamtzeit; Umschalter zu den Linien je Schicht
   let phaseMode = true;
   const hasPhases = s => s.points.some(q => q.ph);
+  // Farben je Schicht – überall gleich: Gateway grau, L3 blau, L4 ocker, L7 grün (in Abstufungen)
   const PHASES = () => ({
-    http: [['dns', t('DNS-Auflösung')], ['connect', t('L4 TCP-Aufbau')], ['tls', 'TLS'], ['ttfb', t('Warten auf erstes Byte')], ['download', t('Übertragung')]],
-    dns: [['net', t('Netz (L3-Laufzeit)')], ['server', t('Bearbeitung im Server')]],
-    radius: [['net', t('Netz (L3-Laufzeit)')], ['server', t('Bearbeitung im Server')]],
-    ntp: [['net', t('Netz (L3-Laufzeit)')], ['server', t('Bearbeitung im Server')]],
-    ldap: [['connect', t('L4 TCP-Aufbau')], ['bind', t('Anmeldung')], ['search', t('Suche')], ['rest', t('Rest (TLS u. a.)')]],
-    smtp: [['connect', t('L4 TCP-Aufbau')], ['banner', t('Begrüßung')], ['dialog', t('EHLO, TLS, Anmeldung')]] });
+    http: [['dns', t('DNS-Auflösung'), 'lay-l7d'], ['connect', t('L4 TCP-Aufbau'), 'lay-l4'], ['tls', 'TLS', 'lay-l7c'], ['ttfb', t('Warten auf erstes Byte'), 'lay-l7'], ['download', t('Übertragung'), 'lay-l7b']],
+    dns: [['net', t('Netz (L3-Laufzeit)'), 'lay-l3'], ['server', t('Bearbeitung im Server'), 'lay-l7']],
+    radius: [['net', t('Netz (L3-Laufzeit)'), 'lay-l3'], ['server', t('Bearbeitung im Server'), 'lay-l7']],
+    ntp: [['net', t('Netz (L3-Laufzeit)'), 'lay-l3'], ['server', t('Bearbeitung im Server'), 'lay-l7']],
+    ldap: [['connect', t('L4 TCP-Aufbau'), 'lay-l4'], ['bind', t('Anmeldung'), 'lay-l7'], ['search', t('Suche'), 'lay-l7b'], ['rest', t('Rest (TLS u. a.)'), 'lay-l7c']],
+    smtp: [['connect', t('L4 TCP-Aufbau'), 'lay-l4'], ['banner', t('Begrüßung'), 'lay-l7'], ['dialog', t('EHLO, TLS, Anmeldung'), 'lay-l7b']] });
+  // Linienfarbe eines Tests nach seiner Schicht
+  const layCls = kind => `lay-${osiOf(kind)}`;
   function phaseChart(s, x) {
     const parts = PHASES()[x.kind] || [];
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
-    const legend = h('div', { class: 'dns-types-leg small probe-legend' }, parts.map(([k, label], i) => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ph${i}` }), label)));
+    const legend = h('div', { class: 'dns-types-leg small probe-legend' }, parts.map(([k, label, cls]) => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${cls}` }), label)));
     const toggle = h('button', { class: 'link-btn small', onclick: e => { e.stopPropagation(); phaseMode = false; wrap.replaceWith(layerChart(s, x)); } }, t('als Linien je Schicht'));
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Zeitanteile')), legend, h('span', { class: 'tb-space' }), toggle), box, tip);
     const H = 170;
@@ -1108,7 +1117,7 @@ export function createProbesUI(ctx) {
         parts.forEach(([k], i) => {
           const v = q.ph[k] || 0;
           if (v <= 0) return;
-          kids.push(S('rect', { x: x0, width: bw, y: y(acc + v), height: Math.max(0.5, y(acc) - y(acc + v)), class: `probe-ph ph${i}` }));
+          kids.push(S('rect', { x: x0, width: bw, y: y(acc + v), height: Math.max(0.5, y(acc) - y(acc + v)), class: `probe-ph ${parts[i][2]}` }));
           acc += v;
         });
       }
@@ -1121,8 +1130,10 @@ export function createProbesUI(ctx) {
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
         const q = nearest(s.points, tt, s.bucketMs);
-        if (!q?.ph) return `${tipTime(tt)} · ${t('kein Wert')}`;
-        return [tipTime(tt), ...parts.map(([k, label]) => `${label} ${msText(q.ph[k])}`), t('zusammen {0}', msText(tot(q)))].join(' · ');
+        if (!q?.ph) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
+        // wie gestapelt: oberster Anteil zuerst
+        return { title: tipTime(tt), rows: parts.filter(([k]) => !(k === 'tls' && !q.ph[k])).map(([k, label, cls]) => ({ sw: cls, label, value: msText(q.ph[k]) })).reverse(),
+          total: { label: t('zusammen'), value: msText(tot(q)) } };
       } });
     };
     requestAnimationFrame(draw);
@@ -1141,10 +1152,10 @@ export function createProbesUI(ctx) {
   // Zeiten je Schicht in einem Diagramm: L7 (Gesamt), L4 (Verbindungsaufbau), L3 (Ping), Gateway (Ping)
   const layerChart = (s, x, overlay = null) => {
     const el = seriesChart(s, {
-    lines: [{ key: 'avg', cls: '', label: x.kind === 'tcp' ? (x.params?.proto === 'udp' ? t('L4 UDP-Antwort') : t('L4 TCP-Aufbau')) : t('L7 {0} gesamt', KIND()[x.kind]) },
-      ...(x.kind === 'tcp' ? [] : [{ key: 'l4_ms', cls: 'l2', label: t('L4 TCP-Aufbau') }]),
-      { key: 'l3_ms', cls: 'l3', label: t('L3 Ping Ziel') },
-      { key: 'gw_ms', cls: 'l4', label: t('Ping Gateway') }].filter(l => l.key === 'avg' || s.points.some(q => q[l.key] !== null && q[l.key] !== undefined)),
+    lines: [{ key: 'avg', cls: layCls(x.kind), label: x.kind === 'tcp' ? (x.params?.proto === 'udp' ? t('L4 UDP-Antwort') : t('L4 TCP-Aufbau')) : t('L7 {0} gesamt', KIND()[x.kind]) },
+      ...(x.kind === 'tcp' ? [] : [{ key: 'l4_ms', cls: 'lay-l4', label: t('L4 TCP-Aufbau') }]),
+      { key: 'l3_ms', cls: 'lay-l3', label: t('L3 Ping Ziel') },
+      { key: 'gw_ms', cls: 'lay-gw', label: t('Ping Gateway') }].filter(l => l.key === 'avg' || s.points.some(q => q[l.key] !== null && q[l.key] !== undefined)),
     warn: x.effective?.warn ?? x.thresholds?.warn, crit: x.effective?.crit, below: x.effective?.dir === 'below', overlay, forecast: true });
     if (hasPhases(s)) {
       const b = h('button', { class: 'link-btn small probe-ph-toggle', onclick: e => { e.stopPropagation(); phaseMode = true; el.replaceWith(phaseChart(s, x)); } }, t('als Zeitanteile (gestapelt)'));
@@ -1192,7 +1203,7 @@ export function createProbesUI(ctx) {
       kids.unshift(S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, fill: 'transparent' }));
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return `${title} – ${tipTime(tt)}: ${q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–'}`; } });
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return { title: tipTime(tt), rows: [{ sw: key === 'a1' && fmtV === pctText ? 'bar-warn' : 'bar', label: title, value: q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–' }] }; } });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
@@ -1721,7 +1732,7 @@ export function createProbesUI(ctx) {
       });
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => [tipTime(tt), ...series.map(x => { const q = nearest(x.points, tt, cd.bucketMs); return `${x.label}: ${q ? unitFmt(x.unit)(q.v) : '–'}`; })].join(' · ') });
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => ({ title: tipTime(tt), rows: series.map((x, i) => { const q = nearest(x.points, tt, cd.bucketMs); return { sw: `c${i % 8}`, shape: 'line', label: x.label, value: q ? unitFmt(x.unit)(q.v) : '–', v: q ? q.v : -Infinity, strong: !!x.sum }; }).sort((a, b) => b.v - a.v) }) });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
