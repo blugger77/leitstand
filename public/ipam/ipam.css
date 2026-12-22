@@ -2120,3 +2120,9 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-hop-own { color: var(--text); }
 .dhcp-days-svg rect.probe-ph { stroke: rgba(10, 12, 15, .45); stroke-width: .6; }
 .dhcp-days-svg line.probe-layer-tick { stroke: rgba(10, 12, 15, .38); stroke-width: .7; }
+
+/* kleines Menü an der Maus (Rechtsklick im Diagramm) */
+.probe-pop { position: fixed; z-index: 3000; display: grid; gap: 2px; padding: 6px; border-radius: 10px; min-width: 220px; box-shadow: 0 8px 28px rgba(0, 0, 0, .45); }
+.probe-pop-item { text-align: left; padding: 6px 10px; border-radius: 6px; background: none; border: 0; color: var(--text); cursor: pointer; font: inherit; }
+.probe-pop-item:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.probe-pop-note { padding: 4px 10px 6px; }

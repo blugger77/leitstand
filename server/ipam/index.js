@@ -807,7 +807,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/probes', read(req => {
     const acc = accOf(req);
     const admin = probes.allowed(acc, 'admin', null) || Object.values(acc.tenants || {}).includes('admin');
-    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, publicUrl: admin ? probes.settings().public_url : '' };
+    const canTests = admin || probes.allowed(acc, 'tests', null) || Object.values(acc.tenants || {}).some(v => v === 'tests' || v === 'rw' || v === 'admin');
+    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, canTests, publicUrl: admin ? probes.settings().public_url : '' };
   }));
   router.get('/probes/guide', (req, res) => {
     const f = path.join(path.dirname(new URL(import.meta.url).pathname), '../../deploy/probe', req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md');
@@ -824,6 +825,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/probes/:id/update', read(req => probes.requestUpdate(accOf(req), req.params.id)));
   router.post('/probes/:id/reset-stats', read(req => probes.resetStats(accOf(req), req.params.id)));
   router.get('/probe-asn', slow(req => probes.asnOf(accOf(req), req.query.ips)));
+  router.get('/probes/:id/outliers/:test', read(req => probes.outliers(accOf(req), req.params.id, req.params.test, req.query.hours, req.query.from, req.query.to)));
+  router.post('/probes/:id/outliers/:test', read(req => probes.setExcluded(accOf(req), req.params.id, req.params.test, body(req))));
   router.post('/probes/:id/position', read(req => probes.requestPosition(accOf(req), req.params.id)));
   router.get('/probes/:id/series/:test', read(req => probes.series(accOf(req), req.params.id, req.params.test, req.query.hours, req.query.iface, req.query.value, req.query.from, req.query.to)));
   router.get('/probes/:id/ifvolume/:test', read(req => probes.ifVolumes(accOf(req), req.params.id, req.params.test, req.query.hours, req.query.from, req.query.to)));

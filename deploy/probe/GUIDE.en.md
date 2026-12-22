@@ -447,6 +447,15 @@ The test's direction counts: usually "slower than normal", for the speed test "l
 
 ## KPIs and forecast
 
+### Hiding measurement errors and outliers
+
+A single wrong value (e.g. 48 ms while 0.3 ms is usually measured – because the probe was briefly busy) distorts maximum, KPIs and baseline. Such measurements can be **hidden**:
+
+- **In the chart:** right-click on the spot → "Hide as measurement error" hides the measurements of that slot (one minute at 6 h, five minutes at 24 h).
+- **"Outliers …"** in the test header: shows **suggestions** for the selected range – values that deviate very far from the usual (calculated robustly: more than 8 times the spread around the median and in addition at least twice as large, or for speed tests a third as small). Tick them, "Hide selected". Below are the measurements hidden so far with "show again".
+- **What happens:** the measurement stays stored and is only marked. History, hourly values (recalculated for that hour), KPIs, baseline and data volume are calculated without it. Alerts that were already raised stay in the list.
+- Only possible as long as the raw values are retained (default 14 days); not for API and SNMP tests.
+
 - **KPIs:** switch the history to "KPIs" – per hour, day or week the **maximum**, **average** or **minimum**, with threshold violations and the forecast of the next periods. They are based on the **hourly values** (400 days); days and weeks start by your browser's local time.
 - **What for?** The history shows *what is happening right now*; the KPIs show *how things develop over weeks*: is the round trip to the cloud getting worse week by week? How often was a day above the threshold (e.g. "3 of 30 days" as a simple availability or SLA figure for a report)? When would a threshold be reached at the current trend? For an incident today the history is the right tool.
 - **Only meaningful with data:** one period is one bar. With "Day" it takes a few days, with "Week" a few weeks, before you can compare anything – until then a hint is shown, and "Hour" is the right choice to start with. The chart always shows at least 24 hours, 14 days or 12 weeks, so a first bar doesn't fill the whole width. "Above threshold 0 / 1" means: of 1 period, 0 were above warning or error.

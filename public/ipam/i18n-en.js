@@ -4587,5 +4587,22 @@ export default {
   'reserviert (Dokumentation/Test)': 'reserved (documentation/test)',
   'Anmeldung erforderlich': 'Sign-in required',
   'aus dem Netzplan ({0})': 'from the network plan ({0})',
-  'Netz laut Anbieter: {0}': 'Network according to provider: {0}'
+  'Netz laut Anbieter: {0}': 'Network according to provider: {0}',
+  'Messfehler und Ausreißer ausblenden – auch direkt im Diagramm per Rechtsklick': 'Hide measurement errors and outliers – also directly in the chart via right-click',
+  'Ausreißer …': 'Outliers …',
+  'Als Messfehler ausblenden': 'Hide as measurement error',
+  '{0} Messungen ausgeblendet': '{0} measurements hidden',
+  'Ausreißer im Zeitraum …': 'Outliers in range …',
+  'Messfehler und Ausreißer – {0}': 'Measurement errors and outliers – {0}',
+  '{0} Messungen wieder eingeblendet': '{0} measurements shown again',
+  'Zeitpunkt': 'Time',
+  '× üblich': '× usual',
+  'Keine auffälligen Werte im Zeitraum.': 'No conspicuous values in the range.',
+  'Zeitraum: {0}. Üblich (Median): {1} aus {2} Messungen. Vorgeschlagen werden Werte, die sehr weit vom Üblichen abweichen (mehr als die 8-fache Streuung und mindestens doppelt bzw. ein Drittel so groß). Ausgeblendete Messungen bleiben gespeichert, zählen aber in Verlauf, Stundenwerten, Kennzahlen und Baseline nicht mit. Im Diagramm geht es auch direkt: Rechtsklick auf die Stelle.': 'Range: {0}. Usual (median): {1} from {2} measurements. Suggested are values that deviate very far from the usual (more than 8 times the spread and at least twice or a third as large). Hidden measurements stay stored but do not count in history, hourly values, KPIs and baseline. In the chart it also works directly: right-click on the spot.',
+  'Ausgewählte ausblenden': 'Hide selected',
+  'Ausgeblendet ({0})': 'Hidden ({0})',
+  'wieder einblenden': 'show again',
+  'Nichts ausgeblendet im Zeitraum.': 'Nothing hidden in the range.',
+  'Alle wieder einblenden': 'Show all again',
+  'Zeitraum oder Messungen angeben': 'Specify a range or measurements'
 };

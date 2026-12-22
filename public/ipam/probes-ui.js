@@ -699,8 +699,9 @@ export function createProbesUI(ctx) {
     const hintEl = err ? h('div', { class: 'dhcp-msg warn' }, [t('Letzte Messung fehlgeschlagen'), since ? ` (${since})` : '', ': ', hint ? `${err}: ${hint}` : err],
       lhint ? h('div', { class: 'small' }, lhint) : null, khint ? h('div', { class: 'small' }, khint) : null) : null;
     const blBtn = x.kind === 'api' || x.kind === 'snmp' ? null : h('button', { class: 'chip probe-fc-toggle', title: t('Normalwert je Stunde: ansehen, Schnappschuss setzen'), onclick: e => { e.stopPropagation(); baselineDialog(p, x); } }, t('Baseline …'));
+    const outBtn = x.kind === 'api' || x.kind === 'snmp' || !data.canTests ? null : h('button', { class: 'chip probe-fc-toggle', title: t('Messfehler und Ausreißer ausblenden – auch direkt im Diagramm per Rechtsklick'), onclick: e => { e.stopPropagation(); outlierDialog(p, x); } }, t('Ausreißer …'));
     put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }),
-      cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit'), cmpSel) : null, blBtn, rangeSeg(x)),
+      cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit'), cmpSel) : null, blBtn, outBtn, rangeSeg(x)),
       hintEl, h('div', { class: 'muted small' }, t('Lade …')));
     const cmpOk = compare && snmpTests.some(y => y.id === compare.testId);
     const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?${rq()}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
@@ -708,6 +709,7 @@ export function createProbesUI(ctx) {
     // (der Kasten hängt beim Zeichnen aus dem Zwischenspeicher noch nicht auf der Seite – darum hier nicht prüfen)
     const withOv = f => (cmpOk ? overlayP.then(ov => { if (box.isConnected) f(ov); }) : f(null));
     loadInto(box, `${API}/probes/${p.id}/series/${x.id}?${rq()}`, s => withOv(ov => {
+      s._ex = excluder(p, x, s);
       const overlay = ov ? { points: ov.points, bucketMs: ov.bucketMs, mode: compare.mode || 'util', label: compare.mode === 'bps' ? t('Durchsatz {0}', ifName(ov.iface)) : t('Auslastung {0}', ifName(ov.iface)) } : null;
       const n = s.points.reduce((a, q) => a + q.n, 0);
       const okRate = s.points.length ? s.points.reduce((a, q) => a + (q.ok ?? 0) * q.n, 0) / Math.max(1, n) * 100 : null;
@@ -1150,7 +1152,61 @@ export function createProbesUI(ctx) {
     cursor.t = tt;
     for (const c of cursorCharts) { if (!c.box.isConnected) cursorCharts.delete(c); else c.show(tt); }
   }
-  function attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe, tipTop = 24 }) {
+  // kleines Menü an der Maus (schließt bei Klick daneben oder Esc)
+  function popMenu(e, items) {
+    document.querySelector('.probe-pop')?.remove();
+    const m = h('div', { class: 'probe-pop glass', style: { left: `${e.clientX + 4}px`, top: `${e.clientY + 4}px` } },
+      items.map(it => it.label ? h('button', { class: 'probe-pop-item', onclick: ev => { ev.stopPropagation(); m.remove(); it.run(); } }, it.label) : h('div', { class: 'muted small probe-pop-note' }, it.note)));
+    document.body.append(m);
+    const r = m.getBoundingClientRect();
+    if (r.right > window.innerWidth - 8) m.style.left = `${Math.max(8, window.innerWidth - 8 - r.width)}px`;
+    if (r.bottom > window.innerHeight - 8) m.style.top = `${Math.max(8, e.clientY - r.height - 4)}px`;
+    const off = ev => { if (ev.type === 'keydown' && ev.key !== 'Escape') return; if (ev.type === 'mousedown' && m.contains(ev.target)) return; m.remove(); document.removeEventListener('mousedown', off, true); document.removeEventListener('keydown', off, true); };
+    setTimeout(() => { document.addEventListener('mousedown', off, true); document.addEventListener('keydown', off, true); }, 0);
+  }
+  // Ausblenden aus dem Diagramm: der Abschnitt unter der Maus (bei Einzelwerten genau die Messungen darin)
+  function excluder(p, x, s) {
+    if (!p || x.kind === 'snmp' || x.kind === 'api' || !data.canTests) return null;
+    return (tt, e) => {
+      const q = nearest(s.points, tt, s.bucketMs);
+      if (!q) return;
+      const a = Date.parse(q.t);
+      const b = a + s.bucketMs;
+      const fmtT = ms => new Date(ms).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      popMenu(e, [
+        { note: `${fmtT(a)} – ${new Date(a).toDateString() === new Date(b).toDateString() ? new Date(b).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : fmtT(b)} · ${t('{0} Messungen', q.n)}${q.avg !== null && q.avg !== undefined ? ` · Ø ${msText(q.avg)}` : ''}` },
+        { label: t('Als Messfehler ausblenden'), run: () => run(() => api('POST', `${API}/probes/${p.id}/outliers/${x.id}`, { from: new Date(a).toISOString(), to: new Date(b).toISOString(), exclude: true }),
+          r => t('{0} Messungen ausgeblendet', r.changed), () => { cache.clear(); paint(); }) },
+        { label: t('Ausreißer im Zeitraum …'), run: () => outlierDialog(p, x) }]);
+    };
+  }
+  // Ausreißer: Vorschläge (deutlich anders als üblich) zum Ausblenden, bisher ausgeblendete zum Zurückholen
+  function outlierDialog(p, x) {
+    const body = h('div', { class: 'dns-form' }, h('div', { class: 'muted' }, t('Lade …')));
+    const m = modal(t('Messfehler und Ausreißer – {0}', x.name), body, t('Schließen'), mm => mm.close(), { wide: true });
+    const fmtT = at => new Date(at).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const fmtV = v => (x.kind === 'speed' ? mbpsText(v) : msText(v));
+    const load2 = () => api('GET', `${API}/probes/${p.id}/outliers/${x.id}?${rq()}`).then(r => {
+      const picks = new Set(r.suggest.map(q => q.at));
+      const act = (ats, exclude) => run(() => api('POST', `${API}/probes/${p.id}/outliers/${x.id}`, { ats, exclude }), rr => (exclude ? t('{0} Messungen ausgeblendet', rr.changed) : t('{0} Messungen wieder eingeblendet', rr.changed)), () => { cache.clear(); load2(); paint(); });
+      const sugTable = r.suggest.length ? h('div', { class: 'ipam-table-wrap pv-walk' }, h('table', { class: 'ipam-table' },
+        h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Zeitpunkt')), h('th', { class: 'num' }, t('Wert')), h('th', { class: 'num' }, t('× üblich')))),
+        h('tbody', {}, r.suggest.map(q => { const cb = h('input', { type: 'checkbox', checked: true, onchange: () => (cb.checked ? picks.add(q.at) : picks.delete(q.at)) }); return h('tr', {}, h('td', {}, cb), h('td', { class: 'nowrap' }, fmtT(q.at)), h('td', { class: 'num mono' }, fmtV(q.value)), h('td', { class: 'num mono muted' }, q.x ? `${fmt(q.x, 1)}×` : '–')); })))) : h('div', { class: 'muted small' }, t('Keine auffälligen Werte im Zeitraum.'));
+      put(body,
+        h('p', { class: 'muted small' }, t('Zeitraum: {0}. Üblich (Median): {1} aus {2} Messungen. Vorgeschlagen werden Werte, die sehr weit vom Üblichen abweichen (mehr als die 8-fache Streuung und mindestens doppelt bzw. ein Drittel so groß). Ausgeblendete Messungen bleiben gespeichert, zählen aber in Verlauf, Stundenwerten, Kennzahlen und Baseline nicht mit. Im Diagramm geht es auch direkt: Rechtsklick auf die Stelle.', rangeLabel(), r.median === null ? '–' : fmtV(r.median), r.n)),
+        h('div', { class: 'section-title' }, t('Vorschläge ({0})', r.suggest.length)), sugTable,
+        r.suggest.length ? h('div', {}, h('button', { class: 'btn small-btn danger', onclick: () => act([...picks], true) }, t('Ausgewählte ausblenden'))) : null,
+        h('div', { class: 'section-title' }, t('Ausgeblendet ({0})', r.hidden.length)),
+        r.hidden.length ? h('div', { class: 'ipam-table-wrap pv-walk' }, h('table', { class: 'ipam-table' },
+          h('thead', {}, h('tr', {}, h('th', {}, t('Zeitpunkt')), h('th', { class: 'num' }, t('Wert')), h('th', {}))),
+          h('tbody', {}, r.hidden.slice().reverse().map(q => h('tr', {}, h('td', { class: 'nowrap' }, fmtT(q.at)), h('td', { class: 'num mono' }, q.ok ? fmtV(q.value) : t('fehlgeschlagen')),
+            h('td', {}, h('button', { class: 'link-btn small', onclick: () => act([q.at], false) }, t('wieder einblenden')))))))) : h('div', { class: 'muted small' }, t('Nichts ausgeblendet im Zeitraum.')),
+        r.hidden.length > 1 ? h('div', {}, h('button', { class: 'btn small-btn', onclick: () => act(r.hidden.map(q => q.at), false) }, t('Alle wieder einblenden'))) : null);
+    }).catch(err => put(body, h('div', { class: 'kv-error' }, err.message)));
+    load2();
+    return m;
+  }
+  function attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe, tipTop = 24, onExclude = null }) {
     const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
     const line = S('line', { x1: 0, x2: 0, y1: pad.t, y2: H - pad.b, class: `probe-cursor${cursor.pinned ? ' pinned' : ''}`, visibility: 'hidden' });
     svg.append(line);
@@ -1171,6 +1227,8 @@ export function createProbesUI(ctx) {
     svg.addEventListener('mousemove', e => { if (!cursor.pinned) broadcast(timeAt(e)); });
     svg.addEventListener('mouseleave', () => { if (!cursor.pinned) broadcast(null); });
     svg.addEventListener('click', e => { e.stopPropagation(); cursor.pinned = !cursor.pinned; broadcast(timeAt(e)); });
+    // Rechtsklick: Messungen an dieser Stelle als Messfehler/Ausreißer ausblenden
+    if (onExclude) svg.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); onExclude(timeAt(e), e); });
     if (cursor.t !== null) show(cursor.t);
     return show;
   }
@@ -1313,7 +1371,7 @@ export function createProbesUI(ctx) {
       }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, describe: tt => {
         if (reg && tt > now) return { title: tipTime(tt), sub: t('Prognose'), rows: [{ sw: 'fc', shape: 'line', label: title || lines[0]?.label, value: fmt(reg.at((tt - now) / 3600000)), note: `± ${fmt(reg.sd)}` }] };
         const q = nearest(s.points, tt, s.bucketMs);
         const ov = overlay ? nearest(overlay.points, tt, overlay.bucketMs) : null;
@@ -1467,7 +1525,7 @@ export function createProbesUI(ctx) {
       }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, describe: tt => {
         const q = nearest(s.points, tt, slot);
         if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
         const rows = [up, down].filter(Boolean).map(l => ({ sw: l.cls, shape: bars ? 'box' : 'line', label: l.label, value: val(q, l) === null ? '–' : fmt(val(q, l)), note: l.note ? l.note(q) : '' }));
@@ -1613,6 +1671,7 @@ export function createProbesUI(ctx) {
         showTip(h, tip, spec, { x: e.clientX - r.left, top: 24, width: r.width });
       });
       svg.addEventListener('mouseleave', () => { tip.hidden = true; focusHop(null); });
+      if (s._ex) svg.addEventListener('contextmenu', e => { e.preventDefault(); const { mx } = at(e); s._ex(t0 + ((mx - pad.l) / iw) * (t1 - t0), e); });
     };
     // einen Hop hervorheben: im Diagramm alle seine Stücke über die Zeit, dazu die Zeilen in Hop-Tabelle und Wegwechseln
     // (alles mit data-hop im selben Test-Kasten); null = alles normal
@@ -1705,7 +1764,7 @@ export function createProbesUI(ctx) {
       timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, H - pad.b, false);
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, tipTop: 2, describe: tt => {
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 2, describe: tt => {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
         // wie die Streifen: oben L7, unten Gateway
@@ -1826,7 +1885,7 @@ export function createProbesUI(ctx) {
       }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, describe: tt => {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q?.ph) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
         // wie gestapelt: oberster Anteil zuerst
@@ -1900,7 +1959,7 @@ export function createProbesUI(ctx) {
       kids.unshift(S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, fill: 'transparent' }));
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return { title: tipTime(tt), rows: [{ sw: key === 'a1' && fmtV === pctText ? 'bar-warn' : 'bar', label: title, value: q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–' }] }; } });
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return { title: tipTime(tt), rows: [{ sw: key === 'a1' && fmtV === pctText ? 'bar-warn' : 'bar', label: title, value: q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–' }] }; } });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);

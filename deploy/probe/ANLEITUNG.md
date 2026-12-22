@@ -447,6 +447,15 @@ Es zählt die Richtung des Tests: normalerweise „langsamer als normal“, beim
 
 ## Kennzahlen und Prognose
 
+### Messfehler und Ausreißer ausblenden
+
+Ein einzelner falscher Wert (z. B. 48 ms, während sonst 0,3 ms gemessen werden – weil die Probe kurz ausgelastet war) verzerrt Maximum, Kennzahlen und Baseline. Solche Messungen lassen sich **ausblenden**:
+
+- **Im Diagramm:** Rechtsklick auf die Stelle → „Als Messfehler ausblenden“ blendet die Messungen dieses Abschnitts aus (bei 6 h eine Minute, bei 24 h fünf Minuten).
+- **„Ausreißer …“** im Kopf des Tests: zeigt für den gewählten Zeitraum **Vorschläge** – Werte, die sehr weit vom Üblichen abweichen (robust gerechnet: mehr als die 8-fache Streuung um den Median und dazu mindestens doppelt so groß bzw. bei Speedtests ein Drittel so klein). Anhaken, „Ausgewählte ausblenden“. Darunter stehen die bisher ausgeblendeten Messungen mit „wieder einblenden“.
+- **Was passiert:** Die Messung bleibt gespeichert und ist nur markiert. Verlauf, Stundenwerte (werden für die Stunde neu gerechnet), Kennzahlen, Baseline und Datenvolumen rechnen ohne sie. Alarme, die schon ausgelöst wurden, bleiben in der Liste.
+- Geht nur, solange die Einzelwerte noch aufbewahrt sind (Standard 14 Tage); bei API- und SNMP-Tests nicht.
+
 - **Kennzahlen:** im Verlauf auf „Kennzahlen“ umschalten – je Stunde, Tag oder Woche das **Maximum**, den **Durchschnitt** oder das **Minimum**, mit Überschreitungen der Grenzwerte und der Prognose der nächsten Perioden. Grundlage sind die **Stundenwerte** (400 Tage); Tage und Wochen beginnen nach der Ortszeit deines Browsers.
 - **Wofür?** Der Verlauf zeigt, *was gerade passiert*; die Kennzahlen zeigen, *wie es sich über Wochen entwickelt*: Wird die Laufzeit zur Cloud Woche für Woche schlechter? Wie oft lag ein Tag über dem Grenzwert (z. B. „3 von 30 Tagen“ als einfache Verfügbarkeits- oder SLA-Zahl für einen Bericht)? Wann würde ein Grenzwert beim jetzigen Trend erreicht? Für eine Störung von heute ist der Verlauf das richtige Werkzeug.
 - **Erst mit Daten sinnvoll:** Eine Periode ist ein Balken. Mit „Tag“ braucht es ein paar Tage, mit „Woche“ ein paar Wochen, bevor man etwas vergleichen kann – vorher steht ein Hinweis da, und für den Anfang ist „Stunde“ die richtige Wahl. Das Diagramm zeigt immer mindestens 24 Stunden, 14 Tage bzw. 12 Wochen, damit ein erster Balken nicht die ganze Breite füllt. „Über Grenzwert 0 / 1“ heißt: von 1 Periode lag 0 über Warnung oder Fehler.

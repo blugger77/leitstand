@@ -206,6 +206,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   for (const [col, def] of Object.entries({ position_req: 'INTEGER NOT NULL DEFAULT 0', update_at: 'TEXT', reset_at: 'TEXT' })) {
     if (!db.prepare('PRAGMA table_info(probes)').all().some(c => c.name === col)) db.exec(`ALTER TABLE probes ADD COLUMN ${col} ${def}`);
   }
+  // ausgeblendete Messungen (Messfehler/Ausreißer): bleiben gespeichert, zählen aber nirgends mit
+  if (!db.prepare('PRAGMA table_info(probe_results)').all().some(c => c.name === 'excluded')) db.exec('ALTER TABLE probe_results ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0');
   // store: 'all' = Einzelwerte aufbewahren, 'hourly' = nur Stundenwerte (Einzelwerte nur 2 Stunden)
   if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'store')) db.exec("ALTER TABLE probe_tests ADD COLUMN store TEXT NOT NULL DEFAULT 'all'");
 
@@ -439,6 +441,90 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       out[ip] = { ...r, ...(out[ip]?.ipam ? { ipam: out[ip].ipam } : {}) };
     }));
     return { ips: out };
+  }
+  // ---------- Messfehler und Ausreißer ausblenden ----------
+  // Stundenwerte einer Stunde neu bilden: aus den Einzelwerten, wenn sie für die ganze Stunde noch da sind, sonst nur
+  // die Änderung (Anzahl und Summen; Minimum/Maximum bleiben dann, wie sie waren)
+  function rebuildHour(pid, tid, hour, delta) {
+    const a = `${hour}:00:00.000Z`;
+    const b = new Date(Date.parse(a) + 3600000).toISOString();
+    const first = db.prepare('SELECT MIN(at) AS at FROM probe_results WHERE probe_id = ? AND test_id = ?').get(pid, tid).at;
+    const t = testRow(tid);
+    const complete = first && first <= a && t.store !== 'hourly';
+    if (complete) {
+      const r = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(ok), 0) AS ok_n, COUNT(value) AS v_n, COALESCE(SUM(value), 0) AS v_sum, MIN(value) AS v_min, MAX(value) AS v_max,
+        COUNT(a1) AS a1_n, COALESCE(SUM(a1), 0) AS a1_sum, COUNT(a2) AS a2_n, COALESCE(SUM(a2), 0) AS a2_sum,
+        COUNT(g_ms) AS g_ms_n, COALESCE(SUM(g_ms), 0) AS g_ms_sum, COUNT(l3_ms) AS l3_ms_n, COALESCE(SUM(l3_ms), 0) AS l3_ms_sum, COUNT(l4_ms) AS l4_ms_n, COALESCE(SUM(l4_ms), 0) AS l4_ms_sum,
+        COUNT(g_ok) AS g_n, COALESCE(SUM(g_ok), 0) AS g_okn, COUNT(l3_ok) AS l3_n, COALESCE(SUM(l3_ok), 0) AS l3_okn, COUNT(l4_ok) AS l4_n, COALESCE(SUM(l4_ok), 0) AS l4_okn
+        FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at < ?`).get(pid, tid, a, b);
+      if (!r.n) { db.prepare('DELETE FROM probe_hourly WHERE probe_id = ? AND test_id = ? AND hour = ?').run(pid, tid, hour); return; }
+      const cols = ['n', 'ok_n', 'v_n', 'v_sum', 'v_min', 'v_max', 'a1_n', 'a1_sum', 'a2_n', 'a2_sum', ...HL];
+      db.prepare(`INSERT OR REPLACE INTO probe_hourly (probe_id, test_id, hour, ${cols.join(', ')}) VALUES (?, ?, ?, ${cols.map(() => '?').join(', ')})`).run(pid, tid, hour, ...cols.map(c => r[c]));
+      return;
+    }
+    if (!delta) return;
+    // Anzahlen nie unter 0; Summen können negativ sein (z. B. Zeitabweichung bei NTP)
+    const sets = Object.keys(delta).map(c => (c === 'n' || c.endsWith('_n') ? `${c} = MAX(0, ${c} + ?)` : `${c} = ${c} + ?`)).join(', ');
+    db.prepare(`UPDATE probe_hourly SET ${sets} WHERE probe_id = ? AND test_id = ? AND hour = ?`).run(...Object.values(delta), pid, tid, hour);
+  }
+  // Messungen im Zeitraum [from, to) aus- oder wieder einblenden
+  function setExcluded(acc, probeId, testId, b) {
+    const p = probeRow(probeId);
+    need(acc, 'tests', p.tenant_id);
+    const t = testRow(testId);
+    const exclude = b.exclude !== false;
+    const ats = Array.isArray(b.ats) ? b.ats.map(String).filter(x => Number.isFinite(Date.parse(x))).slice(0, 2000) : null;
+    const f = Date.parse(b.from || '');
+    const e = Date.parse(b.to || '');
+    if (!ats && !(Number.isFinite(f) && Number.isFinite(e) && f < e)) fail(T('Zeitraum oder Messungen angeben'));
+    const rows = ats
+      ? ats.flatMap(at => db.prepare('SELECT * FROM probe_results WHERE probe_id = ? AND test_id = ? AND (at = ? OR at = ?) AND excluded = ?').all(p.id, t.id, at, new Date(Date.parse(at)).toISOString(), exclude ? 0 : 1))
+      : db.prepare('SELECT * FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? AND at < ? AND excluded = ?').all(p.id, t.id, new Date(f).toISOString(), new Date(e).toISOString(), exclude ? 0 : 1);
+    if (!rows.length) return { changed: 0 };
+    db.exec('BEGIN');
+    try {
+      const hours = new Map();
+      const sg = exclude ? -1 : 1;
+      const inc = (m, k, v) => { m[k] = (m[k] || 0) + v; };
+      for (const r of rows) {
+        db.prepare('UPDATE probe_results SET excluded = ? WHERE probe_id = ? AND seq = ?').run(exclude ? 1 : 0, r.probe_id, r.seq);
+        const hr = r.at.slice(0, 13);
+        const d = hours.get(hr) || hours.set(hr, {}).get(hr);
+        inc(d, 'n', sg); inc(d, 'ok_n', sg * r.ok);
+        if (r.value !== null) { inc(d, 'v_n', sg); inc(d, 'v_sum', sg * r.value); }
+        if (r.a1 !== null) { inc(d, 'a1_n', sg); inc(d, 'a1_sum', sg * r.a1); }
+        if (r.a2 !== null) { inc(d, 'a2_n', sg); inc(d, 'a2_sum', sg * r.a2); }
+      }
+      for (const [hr, d] of hours) rebuildHour(p.id, t.id, hr, d);
+      db.exec('COMMIT');
+    } catch (err) { db.exec('ROLLBACK'); throw err; }
+    rollCache.clear(); volCache.clear();
+    dirty = true;
+    note(exclude ? 'Probe: Messungen ausgeblendet' : 'Probe: Messungen wieder eingeblendet', `${p.name} · ${t.name}: ${rows.length}`, p.tenant_id);
+    return { changed: rows.length };
+  }
+  // Vorschläge (deutlich über bzw. unter dem Üblichen) und bisher ausgeblendete Messungen im Zeitraum
+  function outliers(acc, probeId, testId, hours, from, to) {
+    const p = probeRow(probeId);
+    need(acc, 'view', p.tenant_id);
+    const t = testRow(testId);
+    const W = winOf(hours, from, to);
+    const a = new Date(W.from).toISOString();
+    const b = new Date(W.to).toISOString();
+    const rows = db.prepare('SELECT at, value FROM probe_results WHERE probe_id = ? AND test_id = ? AND ok = 1 AND value IS NOT NULL AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at').all(p.id, t.id, a, b);
+    const hidden = db.prepare('SELECT at, value, ok FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 1 AND at >= ? AND at <= ? ORDER BY at').all(p.id, t.id, a, b);
+    const vals = rows.map(r => r.value).sort((x, y) => x - y);
+    const med = vals.length ? vals[Math.floor(vals.length / 2)] : null;
+    let suggest = [];
+    if (vals.length >= 10) {
+      const dev = vals.map(v => Math.abs(v - med)).sort((x, y) => x - y);
+      const sigma = Math.max(dev[Math.floor(dev.length / 2)] * 1.4826, Math.abs(med) * 0.05, 1e-6);
+      const below = effTh(t).dir === 'below';
+      // robust: mehr als 8-fache Streuung vom Median weg und dazu deutlich (doppelt bzw. ein Drittel) anders
+      suggest = rows.filter(r => (below ? med - r.value > 8 * sigma && r.value < med / 3 : r.value - med > 8 * sigma && r.value > med * 2))
+        .map(r => ({ at: r.at, value: r.value, x: med ? r.value / med : null })).slice(0, 200);
+    }
+    return { median: med, n: rows.length, suggest, hidden: hidden.slice(-500), ...winOut(W) };
   }
   // Messwerte zurücksetzen: alles Gemessene dieser Probe im Leitstand löschen (Einzel- und Stundenwerte, letzter Stand,
   // Zustand, Alarme, Baselines, Aufträge). Tests, Grenzwerte und Einrichtung bleiben. Die Probe verwirft beim nächsten
@@ -1483,7 +1569,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   };
   function computeBaseline(probeId, testId, fromMs, toMs, weekdays) {
     const t = testRow(testId);
-    let rows = db.prepare('SELECT at, value FROM probe_results WHERE probe_id = ? AND test_id = ? AND ok = 1 AND value IS NOT NULL AND at >= ? AND at < ?')
+    let rows = db.prepare('SELECT at, value FROM probe_results WHERE probe_id = ? AND test_id = ? AND ok = 1 AND value IS NOT NULL AND excluded = 0 AND at >= ? AND at < ?')
       .all(probeId, testId, new Date(fromMs).toISOString(), new Date(toMs).toISOString()).map(r => [Date.parse(r.at), r.value]);
     let fromHourly = false;
     // ohne Einzelwerte (z. B. „Nur Stundenwerte“): Stunden-Durchschnitte – grober, aber besser als nichts
@@ -1829,7 +1915,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const labels = ifLabelMap(t);
     const bws = ifBwMap(t);
     let info = null;
-    for (const r of db.prepare('SELECT at, ok, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? AND at <= ? ORDER BY at').iterate(p.id, t.id, new Date(from).toISOString(), new Date(W.to).toISOString())) {
+    for (const r of db.prepare('SELECT at, ok, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at').iterate(p.id, t.id, new Date(from).toISOString(), new Date(W.to).toISOString())) {
       const d = json(r.data, {});
       const e = (d.interfaces || []).find(x => String(x.idx) === String(iface));
       if (!e) continue;
@@ -1864,7 +1950,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const out = {};
     let prev = null;
     let covered = 0;
-    for (const r of db.prepare('SELECT at, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? AND at <= ? ORDER BY at').iterate(p.id, t.id, new Date(a).toISOString(), new Date(W.to).toISOString())) {
+    for (const r of db.prepare('SELECT at, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at').iterate(p.id, t.id, new Date(a).toISOString(), new Date(W.to).toISOString())) {
       const at = Date.parse(r.at);
       const d = json(r.data, {});
       // die Rate einer Messung gilt für die Zeit seit der Messung davor
@@ -1892,7 +1978,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const hh = W.h;
     const bucketMs = hh <= 6 ? 60000 : hh <= 24 ? 5 * 60000 : hh <= 48 ? 15 * 60000 : hh <= 24 * 7 ? 3600000 : 3 * 3600000;
     const m = new Map();
-    for (const r of db.prepare('SELECT at, ok, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? AND at <= ? ORDER BY at').iterate(p.id, t.id, new Date(from).toISOString(), new Date(W.to).toISOString())) {
+    for (const r of db.prepare('SELECT at, ok, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at').iterate(p.id, t.id, new Date(from).toISOString(), new Date(W.to).toISOString())) {
       const v = (json(r.data, {}).values || [])[idx];
       const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
       const b = m.get(k) || m.set(k, { n: 0, ok: 0, vs: [] }).get(k);
@@ -1991,7 +2077,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       bucketMs = h <= 6 ? 60000 : h <= 24 ? 5 * 60000 : 15 * 60000;
       const withPh = PHASE_KINDS.has(t.kind);
       const withHops = t.kind === 'trace';
-      const rows = db.prepare(`SELECT at, ok, value, a1, a2, g_ms, l3_ms, l4_ms, g_ok, l3_ok, l4_ok${withPh || withHops ? ', data' : ''} FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? AND at <= ? ORDER BY at`).all(p.id, t.id, since.toISOString(), until);
+      const rows = db.prepare(`SELECT at, ok, value, a1, a2, g_ms, l3_ms, l4_ms, g_ok, l3_ok, l4_ok${withPh || withHops ? ', data' : ''} FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at`).all(p.id, t.id, since.toISOString(), until);
       const m = new Map();
       for (const r of rows) {
         const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
@@ -2047,7 +2133,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     if (t.kind === 'trace') {
       paths = [];
       let prev = null;
-      for (const r of db.prepare('SELECT at, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? AND at <= ? ORDER BY at').all(p.id, t.id, since.toISOString(), until)) {
+      for (const r of db.prepare('SELECT at, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at').all(p.id, t.id, since.toISOString(), until)) {
         const d = json(r.data, {});
         if (d.path && d.path !== prev) { paths.push({ at: r.at, path: d.path, hops: (d.hops || []).map(x => x.ip || '*') }); prev = d.path; }
       }
@@ -2215,7 +2301,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
 
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
-    tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, dashboard, agentRouter, installRouter, allowed, agentInfo,
+    tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };
