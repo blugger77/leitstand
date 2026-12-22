@@ -283,7 +283,15 @@ const hex = (fam, n) => n.toString(16).toUpperCase().padStart(fam.bits / 4, '0')
 // ====================================================================
 
 function createView(host, opts) {
-  const { h, api, toast, openModal, confirmDialog, icon, svgIcon, copyText } = host;
+  const { h, toast, openModal, confirmDialog, icon, svgIcon, copyText } = host;
+  // Ladebalken oben: sichtbar, solange eine Anfrage oder ein nachgeladener Bereich länger als einen Moment braucht
+  let pending = 0;
+  let loadTimer = null;
+  const loadBar = h('div', { class: 'ipam-loadbar' });
+  const busyOn = () => { if (pending++ === 0) loadTimer = setTimeout(() => loadBar.classList.add('on'), 150); };
+  const busyOff = () => { if (--pending <= 0) { pending = 0; clearTimeout(loadTimer); loadBar.classList.remove('on'); } };
+  const track = pr => { busyOn(); return Promise.resolve(pr).finally(busyOff); };
+  const api = (...a) => track(host.api(...a));
   const saved = (() => { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } })();
   const expanded = new Set(saved.expanded || []);
   let firstLoad = !saved.expanded;
@@ -516,7 +524,11 @@ function createView(host, opts) {
       h('div', { class: 'ipam-bar' }, toolbar),
       mainNets,
       mainOther));
+  overlay.querySelector('.ipam').append(loadBar);
   document.body.append(overlay);
+  // Bereiche im Hintergrund vorladen, damit der Wechsel zu DHCP, DNS, Probes … nicht erst die Datei holen muss
+  const preload = () => { for (const f of ['./dns-ui.js', './dhcp-ui.js', './probes-ui.js', './devices-ui.js', './sync-ui.js']) import(f).catch(() => {}); };
+  (window.requestIdleCallback || (fn => setTimeout(fn, 1500)))(() => setTimeout(preload, 1200));
   queueMicrotask(() => applyTheme()); // nach dem Aufbau (Konstanten weiter unten)
   // Einblenden erst, wenn die Daten da sind und die Ansicht gezeichnet ist (höchstens 2 s warten)
   let shown = false;
@@ -1230,7 +1242,7 @@ function createView(host, opts) {
   // Abgleich/Integrationen/Zeitpläne (eigene Datei, erst bei Bedarf geladen)
   let syncOpen = 0;
   let syncUI = null;
-  const getSyncUI = () => syncUI || (syncUI = import('./sync-ui.js').then(m => m.createSyncUI({
+  const getSyncUI = () => syncUI || (syncUI = track(import('./sync-ui.js')).then(m => m.createSyncUI({
     h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, menuAt, showMenu, goToNet,
     model: () => model, fromLabel, when, ago, setOpen: n => { syncOpen = n; paintModes(); },
     spaceVisible: id => spaceVisible(model.spaceById.get(id)),
@@ -1241,7 +1253,7 @@ function createView(host, opts) {
 
   // DHCP (eigene Datei, erst bei Bedarf geladen)
   let dhcpUI = null;
-  const getDhcpUI = () => dhcpUI || (dhcpUI = import('./dhcp-ui.js').then(m => m.createDhcpUI({
+  const getDhcpUI = () => dhcpUI || (dhcpUI = track(import('./dhcp-ui.js')).then(m => m.createDhcpUI({
     h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, goToNet, when, ago,
     model: () => model, mode: () => mode, writable: n => writable(n), canWriteSpace: sp => writable(sp), scopeOfAddr: a => scopeOfAddr(a),
     spaceVisible: id => spaceVisible(model.spaceById.get(id))
@@ -1249,7 +1261,7 @@ function createView(host, opts) {
   // Geräte (eigene Datei, erst bei Bedarf geladen)
   let devicesUI = null;
   let devFocus = null;
-  const getDevicesUI = () => devicesUI || (devicesUI = import('./devices-ui.js').then(m => m.createDevicesUI({
+  const getDevicesUI = () => devicesUI || (devicesUI = track(import('./devices-ui.js')).then(m => m.createDevicesUI({
     h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, when, ago, reload,
     model: () => model, spaceVisible: id => spaceVisible(model.spaceById.get(id)),
     vendorText: mac => vendorText(mac),
@@ -1270,7 +1282,7 @@ function createView(host, opts) {
   const openDevice = id => { devFocus = id; setMode('devices'); };
   // DNS (eigene Datei, erst bei Bedarf geladen)
   let dnsUI = null;
-  const getDnsUI = () => dnsUI || (dnsUI = import('./dns-ui.js').then(m => m.createDnsUI({
+  const getDnsUI = () => dnsUI || (dnsUI = track(import('./dns-ui.js')).then(m => m.createDnsUI({
     h, api, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago, reload,
     model: () => model, spaceVisible: id => spaceVisible(model.spaceById.get(id)), visibleTenant,
     openAddress: id => {
@@ -1285,7 +1297,7 @@ function createView(host, opts) {
   })).then(ui => { dnsBusy = ui.isBusy; return ui; }));
   // Probes (eigene Datei, erst bei Bedarf geladen)
   let probesUI = null;
-  const getProbesUI = () => probesUI || (probesUI = import('./probes-ui.js').then(m => m.createProbesUI({
+  const getProbesUI = () => probesUI || (probesUI = track(import('./probes-ui.js')).then(m => m.createProbesUI({
     h, api, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago,
     model: () => model, visibleTenant, tenantOptions, tenantNameOf, viewTenant: () => tenantView || '', busy: () => busyNow()
   })).then(ui => { probesBusy = ui.isBusy; return ui; }));
