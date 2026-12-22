@@ -2058,10 +2058,22 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-sw.io-out { background: #c9b07e; }
 .probe-sw.io-l7 { background: var(--lay-l7); }
 .dhcp-days-svg path.probe-io-area { stroke: none; }
-.dhcp-days-svg path.probe-io-area.io-in { fill: #8fb3c9; fill-opacity: .18; }
-.dhcp-days-svg path.probe-io-area.io-out { fill: #c9b07e; fill-opacity: .18; }
+.dhcp-days-svg path.probe-io-area.io-in { fill: #8fb3c9; fill-opacity: .3; }
+.dhcp-days-svg path.probe-io-area.io-out { fill: #c9b07e; fill-opacity: .3; }
 .probe-io-bar { opacity: .8; }
 .dhcp-days-svg rect.probe-io-bar.io-in { fill: #8fb3c9; }
 .dhcp-days-svg rect.probe-io-bar.io-out { fill: #c9b07e; }
 .dhcp-days-svg rect.probe-io-bar.io-l7 { fill: var(--lay-l7); }
 .probe-io-axis { stroke: var(--muted, #8a8f98); stroke-width: 1; opacity: .7; }
+
+/* Traceroute: Segmente je Hop, dunkle Trennlinie dazwischen */
+.dhcp-days-svg rect.probe-hop { stroke: #0b0d10; stroke-width: 1; opacity: .9; }
+.dhcp-days-svg rect.probe-hop:hover { opacity: 1; }
+/* Wegwechsel: gleiche Hops leicht grün, geänderte abgesetzt */
+.probe-path .path-same { color: color-mix(in srgb, #86ad84 75%, var(--text)); }
+.probe-path .path-new { color: #d2b27a; font-weight: 600; }
+
+/* Werte je Richtung unter dem Ein/Aus-Diagramm: Spalten untereinander bündig */
+.probe-io-stats { display: grid; gap: 2px; margin-top: 6px; }
+.probe-io-stat { display: grid; grid-template-columns: 9rem auto 7.5rem auto 7.5rem auto 7.5rem; gap: 6px; align-items: baseline; justify-content: start; }
+.probe-io-stat .mono { text-align: right; }

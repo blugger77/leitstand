@@ -4524,5 +4524,21 @@ export default {
   'gestrichelt im Verlauf; ausdrücklich gewählte Linien stehen immer im Bild, auch wenn sie weit über den Werten liegen': 'dashed in the history; explicitly chosen lines are always in view, even if they are far above the values',
   'Ping/DNS/HTTP/API/NTP/LDAP/RADIUS/Probe zu Probe ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)': 'Ping/DNS/HTTP/API/NTP/LDAP/RADIUS/probe to probe from 30 s, SNMP/DHCP/SMTP/SSH from 60 s, traceroute from 300 s, speed test from 600 s (10 min)',
   'Bandbreite: je Eintrag „Index oder Name = ein/aus“ in Mbit/s, z. B. igb0 = 300/50': 'Bandwidth: each entry “index or name = in/out” in Mbit/s, e.g. igb0 = 300/50',
-  'angemeldet in {0}': 'signed in after {0}'
+  'angemeldet in {0}': 'signed in after {0}',
+  'wie beim Weg davor': 'same as on the path before',
+  'hier weicht der Weg ab': 'here the path differs',
+  'anders als beim Weg davor': 'different from the path before',
+  'Weg ist kürzer als davor': 'path is shorter than before',
+  ' (−{0} Hops)': ' (−{0} hops)',
+  'max.': 'max.',
+  'Hops je Messung gibt es bis 48 Stunden (aus den Einzelwerten).': 'Hops per measurement are available up to 48 hours (from the raw values).',
+  'kein Verlust': 'no loss',
+  'etwas Verlust': 'some loss',
+  'viel Verlust': 'high loss',
+  'antwortet nicht': 'does not answer',
+  'Hops je Messung': 'Hops per measurement',
+  'Unten der erste Hop. Höhe = Laufzeit bis zum letzten Hop, jedes Segment = was an diesem Hop dazukommt. Verlust an einem Zwischen-Hop ist oft nur gedrosselte Antwort des Routers – echt ist er, wenn er bis zum Ziel bleibt.': 'First hop at the bottom. Height = round trip to the last hop, each segment = what this hop adds. Loss at an intermediate hop is often just the router throttling its answers – it is real if it persists to the destination.',
+  'Hop {0} von {1}': 'Hop {0} of {1}',
+  'dazu an diesem Hop': 'added at this hop',
+  '{0} Hops': '{0} hops'
 };

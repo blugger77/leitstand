@@ -648,7 +648,7 @@ export function createProbesUI(ctx) {
           kpi(t('Schlechtester Wert'), msText(vals.length ? Math.max(...s.points.map(q => q.max ?? q.avg).filter(v => v !== null)) : null), '')),
         ...(hasLayers(s) ? [hasPhases(s) && phaseMode ? phaseChart(s, x) : layerChart(s, x, overlay), layerStrip(s, x)]
           : x.kind === 'dhcp' ? [(() => { const o = thOpts(x); return ioChart(s, { up: { key: 'avg', cls: 'io-l7', label: t('Zeit bis zum Angebot') }, fmt: msText, bars: true, intervalMs: (x.interval || 0) * 1000, upTh: { warn: o.warnLine ? o.warn : undefined, crit: o.critLine ? o.crit : undefined } }); })()]
-            : [lineChart(s, x, overlay)]),
+            : [lineChart(s, x, overlay), x.kind === 'trace' ? traceChart(s, x) : null]),
         x.kind === 'ntp' ? barChart(s, 'off', t('Zeitabweichung (Betrag)'), v => msText(v)) : null,
         x.kind === 'dhcp' ? dhcpOffers(s.last?.data) : null,
         x.kind === 'ping' || x.kind === 'p2p' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v)) : null,
@@ -662,7 +662,15 @@ export function createProbesUI(ctx) {
             h('td', { class: `num mono${hp.loss > 0 ? ' warn-text' : ''}` }, pctText(hp.loss)), h('td', { class: 'num mono' }, msText(hp.avg)), h('td', { class: 'num mono' }, msText(hp.best)), h('td', { class: 'num mono' }, msText(hp.worst))))))));
         if ((s.paths || []).length > 1) {
           kids.push(h('div', { class: 'dns-rank' }, h('div', { class: 'dns-rank-head' }, icon('mdi-source-branch', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Wegwechsel')), h('span', { class: 'muted small' }, t('{0} verschiedene Wege im Zeitraum', s.paths.length))),
-            h('div', { class: 'dns-rank-list' }, s.paths.slice().reverse().map(pa => h('div', { class: 'probe-path-row small' }, h('span', { class: 'muted nowrap' }, new Date(pa.at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })), h('span', { class: 'mono' }, pa.hops.join(' › ')))))));
+            // je Hop: gleich wie beim Weg davor leicht grün, ab der ersten Änderung abgesetzt
+            h('div', { class: 'dns-rank-list' }, s.paths.map((pa, i) => {
+              const before = s.paths[i - 1]?.hops || null;
+              const first = before ? pa.hops.findIndex((ip, j) => ip !== before[j]) : -1;
+              return h('div', { class: 'probe-path-row small' }, h('span', { class: 'muted nowrap' }, new Date(pa.at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
+                h('span', { class: 'mono probe-path' }, pa.hops.flatMap((ip, j) => [j ? h('span', { class: 'muted' }, ' › ') : null,
+                  h('span', { class: !before ? '' : ip === before[j] ? 'path-same' : 'path-new', title: !before ? '' : ip === before[j] ? t('wie beim Weg davor') : j === first ? t('hier weicht der Weg ab') : t('anders als beim Weg davor') }, ip)]),
+                  before && before.length > pa.hops.length ? h('span', { class: 'path-new', title: t('Weg ist kürzer als davor') }, t(' (−{0} Hops)', before.length - pa.hops.length)) : null));
+            }).reverse())));
         }
       }
       put(box, box.firstChild, hintEl, blNote(s.baseline, x), ...kids);
@@ -1199,7 +1207,18 @@ export function createProbesUI(ctx) {
       e.stopPropagation(); ioMirror = !ioMirror; try { localStorage.setItem(IO_KEY, ioMirror ? '1' : ''); } catch { /* egal */ }
       if (onToggle) onToggle(); else wrap.replaceWith(ioChart(s, opts));
     } }, t('getrennt oben/unten')) : null;
-    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, title ? h('span', { class: 'section-title dash-chart-title' }, title) : null, legend, h('span', { class: 'tb-space' }), toggle), box, tip);
+    // je Richtung: aktuell (letzter Wert), Durchschnitt, Maximum – wie man es von Cacti/MRTG kennt
+    const statsOf = l => {
+      const v = s.points.map(q => q[l.key]).filter(z => z !== null && z !== undefined);
+      return v.length ? { cur: v[v.length - 1], avg: v.reduce((a, b) => a + b, 0) / v.length, max: Math.max(...v) } : null;
+    };
+    const stats = [up, down].filter(Boolean).map(l => [l, statsOf(l)]).filter(([, st]) => st);
+    const statTable = stats.length ? h('div', { class: 'probe-io-stats small' }, stats.map(([l, st]) => h('div', { class: 'probe-io-stat' },
+      h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label),
+      h('span', { class: 'muted' }, t('aktuell')), h('span', { class: 'mono' }, fmt(st.cur)),
+      h('span', { class: 'muted' }, t('Ø')), h('span', { class: 'mono' }, fmt(st.avg)),
+      h('span', { class: 'muted' }, t('max.')), h('span', { class: 'mono' }, fmt(st.max))))) : null;
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, title ? h('span', { class: 'section-title dash-chart-title' }, title) : null, legend, h('span', { class: 'tb-space' }), toggle), box, tip, statTable);
     const H = mirror ? 230 : 170;
     if (mirror) box.style.height = `${H}px`;
     const pad = { l: 64, r: 14, t: 10, b: 26 };
@@ -1309,6 +1328,95 @@ export function createProbesUI(ctx) {
         const rows = [up, down].filter(Boolean).map(l => ({ sw: l.cls, shape: bars ? 'box' : 'line', label: l.label, value: val(q, l) === null ? '–' : fmt(val(q, l)), note: l.note ? l.note(q) : '' }));
         return { title: tipTime(Date.parse(q.t)), rows, foot: q.ok !== undefined && q.ok !== null && q.ok < 1 ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : q.n > 1 ? t('{0} Messungen', q.n) : '' };
       } });
+    };
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
+    return wrap;
+  }
+  // Traceroute: je Messung ein gestapelter Balken, unten der erste Hop. Gesamthöhe = Laufzeit zum letzten Hop,
+  // jedes Segment = Zuwachs an diesem Hop (mind. 2 px, damit jeder Hop sichtbar bleibt). Farbe nach Verlust:
+  // grün (0 %) bis rot (100 %); Hops ohne Antwort („*“) grau – viele Router beantworten Traceroute grundsätzlich nicht.
+  const lossColor = l => {
+    if (l === null || l === undefined) return '#6b7178';
+    const f = Math.max(0, Math.min(1, l / 50)); // ab 50 % ganz rot
+    const a = [134, 173, 132]; const b = [196, 143, 134]; const mid = [201, 176, 126];
+    const mix = (x, y, k) => x.map((v, i) => Math.round(v + (y[i] - v) * k));
+    const c = f < 0.5 ? mix(a, mid, f * 2) : mix(mid, b, (f - 0.5) * 2);
+    return `rgb(${c.join(',')})`;
+  };
+  function traceChart(s, x) {
+    const pts = s.points.filter(q => (q.hp || []).length);
+    if (!pts.length) return s.hours > 48 ? h('div', { class: 'muted small' }, t('Hops je Messung gibt es bis 48 Stunden (aus den Einzelwerten).')) : null;
+    const box = h('div', { class: 'dhcp-days-box probe-chart tall' });
+    const tip = h('div', { class: 'dhcp-tip', hidden: true });
+    const legend = h('div', { class: 'dns-types-leg small probe-legend' },
+      h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(0) } }), t('kein Verlust')),
+      h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(25) } }), t('etwas Verlust')),
+      h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(100) } }), t('viel Verlust')),
+      h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(null) } }), t('antwortet nicht')));
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Hops je Messung')), legend), box, tip,
+      h('div', { class: 'muted small' }, t('Unten der erste Hop. Höhe = Laufzeit bis zum letzten Hop, jedes Segment = was an diesem Hop dazukommt. Verlust an einem Zwischen-Hop ist oft nur gedrosselte Antwort des Routers – echt ist er, wenn er bis zum Ziel bleibt.')));
+    const H = 220;
+    const pad = { l: 64, r: 14, t: 10, b: 26 };
+    const t1 = Date.now();
+    const t0 = t1 - s.hours * 3600000;
+    const gaps = pts.slice(1).map((q, i) => Date.parse(q.t) - Date.parse(pts[i].t)).filter(d => d > 0).sort((a, b) => a - b);
+    const slot = Math.max(s.bucketMs, Math.min((x.interval || 0) * 1000 || s.bucketMs, gaps.length ? gaps[Math.floor(gaps.length / 2)] : Infinity));
+    let hit = [];
+    const draw = () => {
+      const W = Math.max(320, box.clientWidth || 800);
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+      const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
+      const tops = pts.map(q => q.hp.reduce((m, hp) => Math.max(m, hp.rtt ?? 0), 0));
+      const maxHops = Math.max(1, ...pts.map(q => q.hp.length));
+      // Platz für die Mindesthöhe je Hop abziehen, damit hohe Balken nicht oben anstoßen
+      const room = Math.max(20, ih - maxHops * 2);
+      const top = Math.max(0.01, ...tops) * 1.08;
+      const k = room / top;
+      const kids = [];
+      for (let i = 0; i <= 4; i++) { const v = (top / 4) * i; const yy = pad.t + ih - v * k; kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yy, y2: yy, class: 'grid' }), S('text', { x: pad.l - 6, y: yy + 4, class: 'lbl', 'text-anchor': 'end' }, msText(v))); }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      const full = Math.max(3, xs(t0 + slot) - xs(t0) - 1);
+      const bw = Math.max(3, Math.min(40, full * 0.8));
+      hit = [];
+      for (const q of pts) {
+        const tt = Date.parse(q.t);
+        const cx = xs(tt + Math.min(slot, s.bucketMs) / 2);
+        let y = pad.t + ih;
+        let prev = 0;
+        const segs = [];
+        q.hp.forEach((hp, i) => {
+          const r = hp.rtt === null || hp.rtt === undefined ? prev : Math.max(prev, hp.rtt);
+          const hgt = Math.max(2, (r - prev) * k);
+          const noAnswer = !hp.ip;
+          segs.push({ i, hp, y0: y - hgt, y1: y, add: r - prev });
+          kids.push(S('rect', { x: cx - bw / 2, width: bw, y: y - hgt, height: hgt, class: 'probe-hop', style: `fill:${noAnswer ? lossColor(null) : lossColor(hp.loss)}` }));
+          y -= hgt;
+          prev = r;
+        });
+        hit.push({ x0: cx - bw / 2 - 1, x1: cx + bw / 2 + 1, q, segs });
+      }
+      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      box.replaceChildren(svg);
+      const at = e => { const r = svg.getBoundingClientRect(); return { mx: (e.clientX - r.left) * (W / r.width), my: (e.clientY - r.top) * (H / r.height) }; };
+      svg.addEventListener('mousemove', e => {
+        const { mx, my } = at(e);
+        const b = hit.find(z => mx >= z.x0 && mx <= z.x1) || hit.reduce((best, z) => { const d = Math.abs((z.x0 + z.x1) / 2 - mx); return d < 8 && (!best || d < best.d) ? { ...z, d } : best; }, null);
+        if (!b) { tip.hidden = true; return; }
+        const seg = b.segs.find(g => my >= g.y0 - 0.5 && my <= g.y1 + 0.5);
+        const hops = b.q.hp;
+        const rowOf = (hp, i, strong) => ({ sw: { color: hp.ip ? lossColor(hp.loss) : lossColor(null) }, label: `${i + 1}. ${hp.ip || '*'}`, value: hp.rtt === null || hp.rtt === undefined ? '–' : msText(hp.rtt), note: hp.ip && hp.loss ? t('Verlust {0}', pctText(hp.loss)) : '', strong });
+        const spec = seg
+          ? { title: t('Hop {0} von {1}', seg.i + 1, hops.length), sub: tipTime(Date.parse(b.q.t)),
+            rows: [{ sw: { color: seg.hp.ip ? lossColor(seg.hp.loss) : lossColor(null) }, label: seg.hp.ip || t('antwortet nicht'), value: seg.hp.rtt === null || seg.hp.rtt === undefined ? '–' : msText(seg.hp.rtt), strong: true },
+              { label: t('dazu an diesem Hop'), value: msText(seg.add), muted: true }, { label: t('Verlust'), value: seg.hp.loss === null || seg.hp.loss === undefined ? '–' : pctText(seg.hp.loss), muted: true }] }
+          // ober- oder neben dem Balken: alle Hops, oben der letzte (wie im Balken)
+          : { title: tipTime(Date.parse(b.q.t)), sub: t('{0} Hops', hops.length), rows: hops.map((hp, i) => rowOf(hp, i, i === hops.length - 1)).reverse().slice(0, 18) };
+        const r = box.getBoundingClientRect();
+        showTip(h, tip, spec, { x: e.clientX - r.left, top: 24, width: r.width });
+      });
+      svg.addEventListener('mouseleave', () => { tip.hidden = true; });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
