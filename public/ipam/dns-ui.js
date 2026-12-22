@@ -1545,8 +1545,9 @@ export function createDnsUI(ctx) {
       return d.getHours() || d.getMinutes() ? [hm, ''] : [d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' }), ''];
     };
     let hoverI = -1;
+    let lastW = 0;
     function draw() {
-      const W = Math.max(360, Math.floor(box.clientWidth || 900));
+      const W = Math.max(360, Math.floor(lastW || box.clientWidth || 900));
       const iw = W - pad.l - pad.r;
       const ih = H - pad.t - pad.b;
       const bw = iw / n;
@@ -1648,7 +1649,8 @@ export function createDnsUI(ctx) {
       svg.append(hit);
       box.replaceChildren(svg);
     }
-    let lastW = 0;
+    // Breite der bisherigen Grafik übernehmen und gleich zeichnen – beim Aktualisieren blitzt so kein leerer Kasten auf
+    if (o.width) { lastW = Math.floor(o.width); draw(); }
     const ro = new ResizeObserver(() => { const w = Math.floor(box.clientWidth); if (w && w !== lastW) { lastW = w; draw(); } });
     ro.observe(box);
     requestAnimationFrame(() => { if (!lastW) draw(); });
@@ -1861,23 +1863,43 @@ export function createDnsUI(ctx) {
       tabs, h('span', { class: 'tb-space' }), h('div', { class: 'net-chips' }, ranges)), body);
     const qs = () => { const p = new URLSearchParams({ hours: String(qHours) }); for (const [k, v] of Object.entries(qFilter)) if (v) p.set(k, v); return p; };
     let seq = 0;
-    const load = async () => {
+    let lastSig = '';
+    // Neu zeichnen ohne Flackern: alte Höhe halten, bis der neue Inhalt steht – die Seite springt nicht
+    const swap = fn => {
+      const hgt = body.offsetHeight;
+      if (hgt) body.style.minHeight = `${hgt}px`;
+      fn();
+      requestAnimationFrame(() => requestAnimationFrame(() => { body.style.minHeight = ''; }));
+    };
+    const load = async (auto = false) => {
       const my = ++seq;
       try {
         if (qTab === 'top' || qTab === 'blocked') {
           const [cfg, st] = await Promise.all([api('GET', `${API}/dns/filter`), api('GET', `${API}/dns/queries/stats?${statsQs()}`)]);
           if (my !== seq) return; // inzwischen neu angefragt
-          (qTab === 'top' ? drawTop : drawBlocked)(body, cfg, st, load);
+          // unveränderte Daten nicht neu zeichnen
+          const sig = JSON.stringify([qTab, cfg.config, cfg.servers.map(x => [x.ok, x.status?.paused_until, x.status?.state?.count]), st]);
+          if (auto && sig === lastSig) return;
+          lastSig = sig;
+          swap(() => (qTab === 'top' ? drawTop : drawBlocked)(body, cfg, st, () => load()));
         } else {
           const [cfg, rows] = await Promise.all([api('GET', `${API}/dns/filter`), api('GET', `${API}/dns/queries?${qs()}&limit=500`)]);
           if (my !== seq) return;
-          drawList(body, cfg, rows, load);
+          const sig = JSON.stringify([qTab, cfg.config, rows]);
+          if (auto && sig === lastSig) return;
+          lastSig = sig;
+          swap(() => drawList(body, cfg, rows, () => load()));
         }
-      } catch (err) { put(body, h('div', { class: 'kv-error' }, err.message)); }
+      } catch (err) { if (!auto) put(body, h('div', { class: 'kv-error' }, err.message)); }
     };
     load();
     clearInterval(qTimer);
-    qTimer = setInterval(() => { if (!wrap.isConnected) return clearInterval(qTimer); if (!document.hidden && !wrap.querySelector('input:focus, select:focus')) load(); }, 15000);
+    // automatisch alle 15 s – aber nicht, solange die Maus über einer Grafik steht, ein Feld bearbeitet wird oder ein Menü offen ist
+    qTimer = setInterval(() => {
+      if (!wrap.isConnected) return clearInterval(qTimer);
+      if (document.hidden || wrap.querySelector('input:focus, select:focus, .dns-chart-box:hover, .dns-chart-tip:not([hidden])')) return;
+      load(true);
+    }, 15000);
     return wrap;
   }
 
@@ -2022,7 +2044,7 @@ export function createDnsUI(ctx) {
         kpiTile(t('Geblockt'), numText(tot.blocked), c.blocking.enabled ? t('{0} aller Anfragen', pctTxt(tot.blocked, tot.queries)) : t('Filter ist aus'), tot.blocked ? ' warn' : ''),
         kpiTile(t('Clients'), numText(tot.clients), t('verschiedene Geräte')),
         kpiTile(t('Namen'), numText(tot.domains), t('verschiedene Namen'))),
-      stackChart({ hours: st.hours, bucketMs: st.bucketMs, title: 'Anfragen je {0}', kinds: [['ok', t('erlaubt')], ['fail', t('geblockt')]], series }),
+      stackChart({ width: chartWidth(body), hours: st.hours, bucketMs: st.bucketMs, title: 'Anfragen je {0}', kinds: [['ok', t('erlaubt')], ['fail', t('geblockt')]], series }),
       typeStrip(st.types, tot.queries),
       h('div', { class: 'dns-ranks' },
         rankBox({ title: t('Häufigste Clients'), sub: t('Anfragen · geblockt · Anteil'), ico: 'mdi-devices', rows: clientRows, kind: 'client', total: tot.queries, more: foot(clientRows, tot.queries) }),
@@ -2061,7 +2083,7 @@ export function createDnsUI(ctx) {
         kpiTile(t('Gesperrte Namen'), listCount !== undefined ? numText(listCount) : '–', t('in den Listen und der eigenen Sperrliste')),
         kpiTile(t('Verschiedene geblockt'), st.blockedDomains.length >= 25 ? '25+' : numText(st.blockedDomains.length), t('Namen in diesem Zeitraum')),
         kpiTile(t('Am meisten geblockt bei'), topClient ? (topClient.host || topClient.k) : '–', topClient ? t('{0} Sperren · {1} seiner Anfragen', numText(topClient.b), pctTxt(topClient.b, topClient.n)) : '')),
-      stackChart({ hours: st.hours, bucketMs: st.bucketMs, title: 'Geblockt je {0}', kinds, series, hidden: blHidden, picked: blPick?.from ?? null,
+      stackChart({ width: chartWidth(body), hours: st.hours, bucketMs: st.bucketMs, title: 'Geblockt je {0}', kinds, series, hidden: blHidden, picked: blPick?.from ?? null,
         onLegend: k => { if (k === null) blHidden.clear(); else if (blHidden.has(k)) blHidden.delete(k); else blHidden.add(k); drawBlocked(body, cfg, st, reload); },
         onPick: sel => { blPick = sel; drawBlocked(body, cfg, st, reload); } }),
       ranksHolder);
@@ -2071,8 +2093,11 @@ export function createDnsUI(ctx) {
       h('div', { class: 'dns-ranks two' },
         rankBox({ title: t('Geblockte Namen'), sub: t('Sperren · Anteil an allen Sperren'), ico: 'mdi-shield-off-outline', rows: nr, kind: 'blocked', total }),
         rankBox({ title: t('Geräte mit den meisten Sperren'), sub: t('Sperren · von Anfragen · Anteil'), ico: 'mdi-devices', rows: dr, kind: 'devices', total, cls: 'bar-share' }))];
-    if (!blPick) { put(ranksHolder, ...ranks(nameRows, devRows, tot.blocked)); return; }
-    put(ranksHolder, h('div', { class: 'muted small' }, t('Lade …')));
+    if (!blPick) { blPickCache = null; put(ranksHolder, ...ranks(nameRows, devRows, tot.blocked)); return; }
+    // beim Aktualisieren die bisherigen Ranglisten stehen lassen, bis die neuen da sind (kein Springen der Seite)
+    const pickKey = `${blPick.from}|${statsQs()}`;
+    if (blPickCache?.key === pickKey) put(ranksHolder, ...blPickCache.els);
+    else put(ranksHolder, h('div', { class: 'muted small dns-pick-wait' }, t('Lade …')));
     const p = new URLSearchParams(statsQs());
     p.set('from', new Date(blPick.from).toISOString()); p.set('to', new Date(blPick.to).toISOString());
     api('GET', `${API}/dns/queries/stats?${p}`).then(s2 => {
@@ -2081,11 +2106,15 @@ export function createDnsUI(ctx) {
         onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) }; });
       const dr = s2.blockedClients.map(r => ({ n: r.b, b: r.b, bText: t('von {0}', numText(r.n)), label: r.host || r.k, ip: r.host ? r.k : '', pct: pctTxt(r.b, r.n), tip: t('Nur diesen Client zeigen'),
         onPick: () => setFocus({ client: r.k, label: r.host || r.k }), acts: [listLink({ client: r.k, blocked: '1' }), hideBtn(r.k, r.host || r.k)] }));
-      put(ranksHolder, ...ranks(nr, dr, s2.totals.blocked));
+      const els = ranks(nr, dr, s2.totals.blocked);
+      blPickCache = { key: pickKey, els };
+      put(ranksHolder, ...els);
     }).catch(err => put(ranksHolder, h('div', { class: 'kv-error' }, err.message)));
   }
   let blHidden = new Set();
   let blPick = null;
+  let blPickCache = null;
+  const chartWidth = body => body.querySelector('.dns-chart-box')?.clientWidth || 0;
   const fmtPick = (ms, timeOnly = false) => { const d = new Date(ms); const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }); return timeOnly ? hm : `${d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm}`; };
 
   // Letzte Abfragen: Tabelle mit Filtern, erlaubt grün / geblockt rot
