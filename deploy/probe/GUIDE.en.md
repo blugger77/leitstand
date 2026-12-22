@@ -39,6 +39,45 @@ Under **Probes › Tests** you define what is measured and assign it – to sing
 | SNMP | throughput in/out, utilisation, errors and status per interface of router, firewall, switch | v2c or v3; without a selection all connected interfaces; interval from 1 minute |
 | Probe to probe | round-trip time, loss, jitter, reordered packets between two probes (UDP) | the peer only answers signed packets from other probes |
 | Speed test | download, upload, idle latency | against speed.cloudflare.com (or your own server); loads the line – measure rarely |
+| API | any values from a device's JSON or XML response (e.g. containers in Portainer, nodes in Proxmox) | authentication with key, token or password; ready-made templates under “Device profiles” |
+
+**Templates:** “Tests › From template …” offers example tests (ping gateway, DNS ns1 with and without cache, filter works, website, speed test, SNMP for OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant). Pick one, adjust addresses and credentials, save. Each of your own tests can be cloned with “Copy …” – stored credentials are carried over.
+
+### DNS: what do I measure with what?
+
+The probe asks the question itself (own DNS client, without the operating system cache and without search domain) and measures the time until the answer.
+
+| Goal | Name | Type | DNS server | Setting |
+|---|---|---|---|---|
+| response time of your own resolver | example.com | A | 192.168.5.53 | – |
+| real resolution time out to the internet | example.com | A | 192.168.5.53 | Measure without cache |
+| own zone is served | my.home | SOA | 192.168.5.53 or .54 | – |
+| a record is correct | nas.my.home | A | 192.168.5.53 | Expected: 192.168.5. |
+| filter blocks a domain | blocked domain | A | 192.168.5.53 | Expected: NXDOMAIN |
+| comparison with public DNS | example.com | A | 1.1.1.1 | – |
+
+- **Expected answer** is part of the answer (e.g. an IP) or a response code: `NXDOMAIN`, `REFUSED`, `SERVFAIL`, `NOERROR`.
+- **Blocked names:** if a name is blocked by the filter, ns1 answers NXDOMAIN – a test on it fails although DNS works. Use a name that is surely not blocked for response time; *DNS › Filter › “Why blocked?”* shows whether a name is blocked.
+- **Timeout:** wrong IP, port 53 closed in the firewall, or the server does not let the probe ask (*DNS › Server › Settings › “Queries allowed from” / “Recursion allowed from”*).
+- **REFUSED:** the probe may not ask the server or it is not responsible for the zone. **SERVFAIL:** forwarder unreachable or DNSSEC error.
+
+### API: values from JSON or XML
+
+The API test calls an address of the device (GET, POST or PUT) and takes single values from the response.
+
+- **Pick a template** (Portainer, Proxmox VE, OPNsense, Home Assistant) or define it yourself. Under *Probes › Device profiles* you can create your own templates or copy built-in ones.
+- **Authentication:** key in a header (e.g. `X-API-Key` for Portainer, `Authorization` with prefix `PVEAPIToken=` for Proxmox), bearer token (Home Assistant), user and password (OPNsense: API key and secret) or key in the URL. The key is stored encrypted and never shown in the browser. Create a read-only key on the device.
+- **View response:** “Fetch response from the probe” lets the probe query the device once (it reaches it, Leitstand often does not) and shows the response as a tree. A click creates a value, “+ from all” takes the value from all entries of a list. Alternatively paste an example response.
+- **Paths:** `data.cpu` (sub-object), `[0]` (one entry), `[*]` (all), `[?status=online]` or `[?status!=online]` (filter). XML is read like JSON: attributes with `@`, text with `#text`.
+- **Values:** number, counter (becomes “per second”) or text; aggregate several matches (sum, average, smallest, largest, count); factor and unit; “divided by” for shares (e.g. memory used ÷ total × 100 = %); warning and error above or below a threshold, for text the allowed values.
+
+### SNMP: own OIDs and device profiles
+
+Besides the interfaces an SNMP test can query own values – single OIDs (get) or whole tables (walk, e.g. CPU per core aggregated). Profiles for Cisco (CPU, memory), Palo Alto (sessions, management and data plane CPU) and net-snmp/OPNsense (CPU, load, memory) are included.
+
+- **Fetch interfaces from the probe** lists all interfaces of the device to tick.
+- **Explore OIDs** lets the probe query a subtree (e.g. `1.3.6.1.4.1.9` for Cisco); “+” creates a value, “+ table” aggregates a column.
+- **Do not query interfaces** for devices where only your own values matter.
 
 ### SNMP: compare the line with the measurements
 
@@ -121,7 +160,7 @@ If the probes reach Leitstand only through a self-signed certificate, tick “Le
 
 - **Status in the container:** `systemctl status leitstand-probe` · log: `journalctl -u leitstand-probe -f`
 - **Show:** `runuser -u leitstand-probe -- python3 /opt/leitstand-probe/probe-agent.py info` (Leitstand, buffer, clock, tools)
-- **Update the agent:** in Leitstand at the probe “Update agent”. The probe fetches the new version with its next report, verifies the checksum and restarts.
+- **Update the agent:** by default the probes fetch a new version after a Leitstand update themselves (*Setup › Update agents automatically*). Manually: “Update agent” at the probe – while it runs, the probe shows “Update running …”. The probe verifies the checksum, restarts and keeps the previous version: if the new one does not start cleanly three times, it returns to the previous one by itself and does not retry that version automatically (“Try again” in Leitstand).
 - **Buffer:** the dashboard shows per probe how many measurements have not been transferred yet. After an outage the number goes down by itself.
 - **Clock:** measurements need a correct clock. In an LXC it comes from the Proxmox host; “clock not synchronised” means: check NTP on the host or machine.
 

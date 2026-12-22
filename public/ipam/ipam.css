@@ -1760,3 +1760,53 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-utilbar .lv-warn { background: #c2ad83; }
 .probe-ifs tr.picked > td { background: rgba(255, 255, 255, 0.04); }
 .dash-ms.probe-tile-ms { grid-template-columns: 1fr; }
+
+/* Probes: Werte aus Geräte-Antworten (API/SNMP), Antwort-Baum, Geräteprofile */
+.pv-editor { display: grid; gap: 8px; }
+.pv-list { display: grid; gap: 8px; }
+.pv-row { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: grid; gap: 6px; background: rgba(255, 255, 255, 0.015); }
+.pv-line { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(160px, 2fr) minmax(110px, 1fr) minmax(110px, 1fr) minmax(70px, auto) auto; gap: 6px; align-items: center; }
+.pv-line.snmp { grid-template-columns: minmax(110px, 1fr) minmax(160px, 2fr) minmax(100px, 1fr) minmax(100px, 1fr) minmax(100px, 1fr) minmax(70px, auto) auto; }
+.pv-line > * { min-width: 0; }
+.pv-preview { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
+.pv-more > summary { cursor: pointer; }
+.pv-grid2 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+.pv-response { display: grid; gap: 8px; }
+.pv-fetch { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pv-fetch > input { flex: 1 1 200px; }
+.pv-paste { width: 100%; box-sizing: border-box; }
+.pv-raw { max-height: 240px; overflow: auto; }
+.pv-tree { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; line-height: 1.55; }
+.pv-tree summary { cursor: pointer; }
+.pv-kids { padding-left: 16px; border-left: 1px dashed var(--line); margin-left: 4px; }
+.pv-leaf { display: flex; gap: 8px; align-items: baseline; }
+.pv-pick { border: 0; background: none; color: inherit; font: inherit; padding: 0 4px; border-radius: 4px; cursor: pointer; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-pick:hover { background: rgba(255, 255, 255, 0.06); }
+.pv-key { color: var(--text); }
+.pv-num { color: var(--accent); }
+.pv-str { color: var(--muted); }
+.pv-add { font-size: 12px; margin-left: 6px; opacity: 0.75; }
+.pv-add:hover { opacity: 1; }
+.pv-prof { display: grid; gap: 4px; padding: 6px 10px; border-left: 2px solid var(--line); }
+.pv-walk { max-height: 280px; overflow: auto; }
+.pv-iflist { max-height: 220px; overflow: auto; }
+.pv-if { display: grid; grid-template-columns: auto minmax(90px, auto) auto 1fr; gap: 8px; align-items: center; }
+.probe-vals tr.picked > td { background: rgba(255, 255, 255, 0.04); }
+@media (max-width: 760px) {
+  .pv-line, .pv-line.snmp { grid-template-columns: 1fr 1fr; }
+  .pv-grid2 { grid-template-columns: 1fr 1fr; }
+}
+.pv-fetch > select { flex: 1 1 220px; width: auto; min-width: 0; }
+.pv-fetch > label { flex: none; }
+.pv-prof .link-btn { justify-self: start; }
+.probe-spin { display: inline-block; width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: probe-spin 0.9s linear infinite; vertical-align: -1px; }
+@keyframes probe-spin { to { transform: rotate(360deg); } }
+.chip.probe-updating { display: inline-flex; align-items: center; gap: 4px; }
+.ipam-row .probe-side-loc { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; margin-left: 8px; text-align: right; }
+.ipam-row:has(.probe-side-loc) .ipam-label { flex: none; }
+.probe-short { cursor: pointer; border: 1px solid var(--line); background: none; color: var(--muted); }
+.probe-short.on { color: var(--text); background: rgba(255, 255, 255, 0.08); }
+.probe-dnshelp td, .probe-dnshelp th { padding: 4px 8px; }
+.probe-tpls { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.probe-tpl { display: grid; gap: 4px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, 0.02); color: inherit; font: inherit; cursor: pointer; }
+.probe-tpl:hover { background: rgba(255, 255, 255, 0.06); }

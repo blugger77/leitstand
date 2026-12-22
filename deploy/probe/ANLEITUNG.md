@@ -39,6 +39,45 @@ Unter **Probes › Tests** legst du fest, was gemessen wird, und weist es zu –
 | SNMP | Durchsatz ein/aus, Auslastung, Fehler und Status je Interface von Router, Firewall, Switch | v2c oder v3; ohne Auswahl alle verbundenen Interfaces; Abstand ab 1 Minute |
 | Probe zu Probe | Laufzeit, Verlust, Jitter, vertauschte Pakete zwischen zwei Probes (UDP) | die Gegenstelle antwortet nur auf signierte Pakete anderer Probes |
 | Speedtest | Download, Upload, Latenz ohne Last | gegen speed.cloudflare.com (oder eigenen Server); belastet die Leitung – selten messen |
+| API | beliebige Werte aus der JSON- oder XML-Antwort eines Geräts (z. B. Container bei Portainer, Knoten bei Proxmox) | Anmeldung per Schlüssel, Token oder Kennwort; fertige Vorlagen unter „Geräteprofile“ |
+
+**Vorlagen:** „Tests › Aus Vorlage …“ bietet Beispiel-Tests (Ping Gateway, DNS ns1 mit und ohne Cache, Filter wirkt, Webseite, Speedtest, SNMP für OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant). Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Jeder eigene Test lässt sich im Dialog mit „Kopieren …“ klonen – die gespeicherten Zugangsdaten gehen dabei mit.
+
+### DNS: was messe ich womit?
+
+Die Probe stellt die Frage selbst (eigener DNS-Client, ohne Cache des Betriebssystems und ohne Suchdomain) und misst die Zeit bis zur Antwort.
+
+| Ziel | Name | Typ | DNS-Server | Einstellung |
+|---|---|---|---|---|
+| Antwortzeit des eigenen Resolvers | example.com | A | 192.168.5.53 | – |
+| echte Auflösezeit bis ins Internet | example.com | A | 192.168.5.53 | Ohne Cache messen |
+| eigene Zone wird ausgeliefert | my.home | SOA | 192.168.5.53 bzw. .54 | – |
+| ein Eintrag stimmt | nas.my.home | A | 192.168.5.53 | Erwartet: 192.168.5. |
+| Filter sperrt eine Domain | gesperrte Domain | A | 192.168.5.53 | Erwartet: NXDOMAIN |
+| Vergleich mit öffentlichem DNS | example.com | A | 1.1.1.1 | – |
+
+- **Erwartete Antwort** ist ein Teil der Antwort (z. B. eine IP) oder ein Antwortcode: `NXDOMAIN`, `REFUSED`, `SERVFAIL`, `NOERROR`.
+- **Gesperrte Namen:** Ist ein Name im Filter gesperrt, antwortet ns1 mit NXDOMAIN – ein Test darauf schlägt fehl, obwohl DNS funktioniert. Für die Antwortzeit einen sicher nicht gesperrten Namen nehmen; ob ein Name gesperrt ist, zeigt *DNS › Filter › „Warum gesperrt?“*.
+- **Zeitüberschreitung:** IP falsch, Port 53 in der Firewall zu, oder der Server lässt die Probe nicht fragen (*DNS › Server › Einstellungen › „Abfragen erlaubt von“ / „Rekursion erlaubt von“*).
+- **REFUSED:** Die Probe darf den Server nicht fragen oder er ist für die Zone nicht zuständig. **SERVFAIL:** Forwarder nicht erreichbar oder DNSSEC-Fehler.
+
+### API: Werte aus JSON oder XML
+
+Der API-Test ruft eine Adresse des Geräts ab (GET, POST oder PUT) und holt einzelne Werte aus der Antwort.
+
+- **Vorlage wählen** (Portainer, Proxmox VE, OPNsense, Home Assistant) oder ohne Vorlage selbst festlegen. Unter *Probes › Geräteprofile* lassen sich eigene Vorlagen anlegen oder mitgelieferte kopieren.
+- **Anmeldung:** Schlüssel in einer Kopfzeile (z. B. `X-API-Key` bei Portainer, `Authorization` mit Vorsatz `PVEAPIToken=` bei Proxmox), Bearer-Token (Home Assistant), Benutzer und Kennwort (OPNsense: API-Key und Secret) oder Schlüssel in der Adresse. Der Schlüssel wird verschlüsselt gespeichert und nie im Browser angezeigt. Am Gerät einen eigenen Schlüssel nur mit Leserechten anlegen.
+- **Antwort ansehen:** „Antwort von der Probe holen“ lässt die Probe das Gerät einmal abfragen (sie erreicht es, der Leitstand oft nicht) und zeigt die Antwort als Baum. Ein Klick auf einen Wert legt ihn an, „+ aus allen“ nimmt den Wert aus allen Einträgen einer Liste. Alternativ eine Beispiel-Antwort einfügen.
+- **Pfade:** `data.cpu` (Unterobjekt), `[0]` (ein Eintrag), `[*]` (alle), `[?status=online]` bzw. `[?status!=online]` (filtern). XML wird wie JSON gelesen: Attribute mit `@`, Text mit `#text`.
+- **Werte:** Zahl, Zähler (wird zu „pro Sekunde“) oder Text; mehrere Treffer zusammenfassen (Summe, Durchschnitt, kleinster, größter, Anzahl); Faktor und Einheit; „geteilt durch“ für Anteile (z. B. Speicher belegt ÷ gesamt × 100 = %); Warnung und Fehler über oder unter einem Grenzwert, bei Text die erlaubten Werte.
+
+### SNMP: eigene OIDs und Geräteprofile
+
+Neben den Interfaces kann ein SNMP-Test eigene Werte abfragen – einzelne OIDs (get) oder ganze Tabellen (walk, z. B. CPU je Kern zusammengefasst). Profile für Cisco (CPU, Speicher), Palo Alto (Sitzungen, CPU Management und Datenebene) und net-snmp/OPNsense (CPU, Last, Speicher) sind dabei.
+
+- **Interfaces von der Probe holen** zeigt alle Interfaces des Geräts zum Ankreuzen.
+- **OIDs erkunden** lässt die Probe einen Teilbaum abfragen (z. B. `1.3.6.1.4.1.9` für Cisco); „+“ legt einen Wert an, „+ Tabelle“ fasst eine Spalte zusammen.
+- **Keine Interfaces abfragen** für Geräte, bei denen nur die eigenen Werte zählen.
 
 ### SNMP: Leitung und Messungen vergleichen
 
@@ -121,7 +160,7 @@ Erreichen die Probes den Leitstand nur über ein selbst signiertes Zertifikat, i
 
 - **Zustand im Container:** `systemctl status leitstand-probe` · Protokoll: `journalctl -u leitstand-probe -f`
 - **Anzeigen:** `runuser -u leitstand-probe -- python3 /opt/leitstand-probe/probe-agent.py info` (Leitstand, Puffer, Uhrzeit, Werkzeuge)
-- **Agent aktualisieren:** im Leitstand bei der Probe „Agent aktualisieren“. Die Probe holt die neue Version mit ihrer nächsten Meldung, prüft die Prüfsumme und startet neu.
+- **Agent aktualisieren:** Standardmäßig holen sich die Probes eine neue Version nach einem Leitstand-Update selbst (*Einrichtung › Agents automatisch aktualisieren*). Von Hand: bei der Probe „Agent aktualisieren“ – solange es läuft, zeigt die Probe „Update läuft …“. Die Probe prüft die Prüfsumme, startet neu und hebt die vorherige Version auf: Läuft die neue dreimal nicht sauber an, kehrt sie von selbst zur vorherigen zurück und versucht diese Version nicht automatisch noch einmal („Noch einmal versuchen“ im Leitstand).
 - **Puffer:** Das Dashboard zeigt je Probe, wie viele Messungen noch nicht übertragen sind. Nach einem Ausfall sinkt die Zahl von selbst.
 - **Uhrzeit:** Messungen brauchen eine richtige Uhr. Im LXC kommt sie vom Proxmox-Host; „Uhrzeit nicht synchron“ heißt: NTP auf dem Host oder Rechner prüfen.
 

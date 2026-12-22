@@ -284,7 +284,13 @@ export function createDnsUI(ctx) {
       case 'agent': {
         const old = data.servers.filter(s => s.agentOld);
         if (!data.servers.length) return [h('p', { class: 'muted' }, t('Zuerst einen Server verbinden.'))];
-        if (!old.length) return [h('p', {}, t('Alle Agenten haben Version {0}.', data.agentLatest || '?'))];
+        const autoBox = h('input', { type: 'checkbox', checked: data.agentAuto !== false, disabled: !canWrite() });
+        autoBox.addEventListener('change', () => run(() => api('PUT', `${API}/dns/agent-auto`, { auto: autoBox.checked }), autoBox.checked ? t('Agents werden automatisch aktualisiert') : t('Automatisches Update aus'), after));
+        const auto = h('label', { class: 'check-row' }, autoBox, h('span', {}, t('Agents automatisch aktualisieren'),
+          h('div', { class: 'muted small' }, t('Nach einem Leitstand-Update spielt der Leitstand den neuen Agenten selbst ein (erst ns2, dann ns1; BIND läuft weiter). Läuft die neue Version nicht an, kehrt der Agent von selbst zur vorherigen zurück (ab Agent 1.6).'))));
+        const autoErr = data.servers.filter(s => s.autoUpdate && !s.autoUpdate.ok).map(s => h('div', { class: 'dhcp-msg warn' }, t('{0}: automatisches Update auf {1} fehlgeschlagen – {2}', s.name, s.autoUpdate.to, s.autoUpdate.error)));
+        const running = data.servers.filter(s => s.updating).map(s => h('div', { class: 'dhcp-msg' }, h('span', { class: 'probe-spin' }), ' ', t('{0}: Agent wird aktualisiert …', s.name)));
+        if (!old.length) return [h('p', {}, t('Alle Agenten haben Version {0}.', data.agentLatest || '?')), auto, ...autoErr];
         const oldest = old.some(s => s.agent.startsWith('1.0'));
         const upd = h('div', {});
         return [
@@ -297,7 +303,9 @@ export function createDnsUI(ctx) {
             } catch (err) { toast(err.message, 'error'); }
           }, 'btn small-btn primary')) : null,
           upd,
-          h('div', { class: 'dns-row' }, old.filter(s => !s.agent.startsWith('1.0')).map(s => busyBtn(t('{0} aktualisieren ({1} → {2})', s.name, s.agent, data.agentLatest), () => run(() => api('POST', `${API}/dns/servers/${s.id}/agent-update`), r => t('{0}: Agent {1} → {2}', s.name, r.from, r.to), after))))
+          ...running, ...autoErr,
+          h('div', { class: 'dns-row' }, old.filter(s => !s.agent.startsWith('1.0') && !s.updating).map(s => updBtn(s, t('{0} aktualisieren ({1} → {2})', s.name, s.agent, data.agentLatest), r => t('{0}: Agent {1} → {2}', s.name, r.from, r.to)))),
+          auto
         ];
       }
       case 'ns': return p ? [nameserverForm(p)] : [h('p', { class: 'muted' }, t('Zuerst ns1 verbinden.'))];
@@ -1332,13 +1340,30 @@ export function createDnsUI(ctx) {
     return wrap;
   }
 
+  // Agent aktualisieren: Knopf zeigt, dass es läuft (Hochladen, Neustart, Warten auf die neue Version)
+  function updBtn(s, label, okMsg) {
+    const b = h('button', { class: 'btn small-btn' }, label);
+    b.addEventListener('click', async e => {
+      e.stopPropagation();
+      if (b.disabled) return;
+      b.disabled = true;
+      const t0 = Date.now();
+      const tick = () => { if (b.isConnected) put(b, h('span', { class: 'probe-spin' }), ` ${t('{0} wird aktualisiert … {1} s', s.name, Math.round((Date.now() - t0) / 1000))}`); };
+      tick();
+      const iv = setInterval(tick, 1000);
+      try { await run(() => api('POST', `${API}/dns/servers/${s.id}/agent-update`), okMsg, after); } finally { clearInterval(iv); if (b.isConnected) { b.disabled = false; b.textContent = label; } }
+    });
+    return b;
+  }
   function statusTab(s) {
     const st = s.status;
     const out = [];
     if (s.error) out.push(h('div', { class: 'dhcp-msg err' }, t('Nicht erreichbar: {0}', t(s.error))));
     out.push(nameWarn(s));
-    if (s.agentOld) out.push(h('div', { class: 'dhcp-msg warn' }, t('Agent {0} – im Leitstand ist {1} enthalten.', s.agent, s.agentLatest), ' ',
-      canWrite() ? busyBtn(t('Jetzt aktualisieren'), () => run(() => api('POST', `${API}/dns/servers/${s.id}/agent-update`), r => t('Agent {0} → {1}', r.from, r.to), after)) : null));
+    if (s.updating) out.push(h('div', { class: 'dhcp-msg' }, h('span', { class: 'probe-spin' }), ' ', t('Agent wird aktualisiert – der Leitstand wartet, bis die neue Version antwortet …')));
+    else if (s.agentOld) out.push(h('div', { class: 'dhcp-msg warn' }, t('Agent {0} – im Leitstand ist {1} enthalten.', s.agent, s.agentLatest), ' ',
+      canWrite() ? updBtn(s, t('Jetzt aktualisieren'), r => t('Agent {0} → {1}', r.from, r.to)) : null,
+      s.autoUpdate && !s.autoUpdate.ok ? h('div', { class: 'small' }, t('Automatisches Update fehlgeschlagen: {0}', s.autoUpdate.error)) : null));
     if (!st) { out.push(h('div', { class: 'muted' }, t('Noch kein Status – „Abfragen“.'))); return out; }
     out.push(h('div', { class: 'info-grid dns-info' },
       ...[[t('BIND'), st.running ? t('läuft') : t('läuft nicht')], [t('Version'), (st.bind || '').replace(/\(.*$/, '').trim()], [t('Agent'), s.agent], [t('Rolle'), roleText(s.role)],

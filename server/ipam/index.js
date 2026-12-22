@@ -536,6 +536,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     return Buffer.isBuffer(req.body) && req.body.length ? dns.restore(req.params.id, { data: req.body }) : dns.restore(req.params.id, { file: req.query.file });
   }));
   router.post('/dns/servers/:id/agent-update', slow(req => { dnsWrite(req); return dns.updateAgent(req.params.id); }));
+  router.put('/dns/agent-auto', route(req => { dnsWrite(req); return dns.setAgentAuto(!!body(req).auto); }));
   router.get('/resolver', read(req => dns.getResolver()));
   router.put('/resolver', route(req => { need(req, 'g'); return dns.setResolver(body(req)); }));
   router.post('/dns/install-link', read(req => { dnsWrite(req); return dns.createInstallLink(); }));
@@ -809,7 +810,13 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/probes/:id/enroll', read(req => probes.reEnroll(accOf(req), req.params.id, { revoke: !!body(req).revoke })));
   router.post('/probes/:id/update', read(req => probes.requestUpdate(accOf(req), req.params.id)));
   router.post('/probes/:id/position', read(req => probes.requestPosition(accOf(req), req.params.id)));
-  router.get('/probes/:id/series/:test', read(req => probes.series(accOf(req), req.params.id, req.params.test, req.query.hours, req.query.iface)));
+  router.get('/probes/:id/series/:test', read(req => probes.series(accOf(req), req.params.id, req.params.test, req.query.hours, req.query.iface, req.query.value)));
+  router.post('/probes/:id/jobs', read(req => probes.createJob(accOf(req), req.params.id, body(req))));
+  router.get('/probe-jobs/:id', read(req => probes.job(accOf(req), req.params.id)));
+  router.get('/probe-profiles', read(req => probes.profiles(accOf(req))));
+  router.post('/probe-profiles', read(req => probes.saveProfile(accOf(req), null, body(req))));
+  router.put('/probe-profiles/:id', read(req => probes.saveProfile(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-profiles/:id', read(req => probes.removeProfile(accOf(req), req.params.id)));
   router.post('/probe-tests', read(req => probes.saveTest(accOf(req), null, body(req))));
   router.put('/probe-tests/:id', read(req => probes.saveTest(accOf(req), req.params.id, body(req))));
   router.delete('/probe-tests/:id', read(req => probes.removeTest(accOf(req), req.params.id)));

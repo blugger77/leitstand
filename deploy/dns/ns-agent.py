@@ -50,7 +50,7 @@ import urllib.request
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = '1.5.0'
+VERSION = '1.6.0'
 CONF_DIR = os.environ.get('LEITSTAND_DNS_DIR', '/etc/leitstand-dns')
 AGENT_FILE = os.path.join(CONF_DIR, 'agent.json')
 SETTINGS_FILE = os.path.join(CONF_DIR, 'settings.json')
@@ -1116,6 +1116,49 @@ def sync_apex_ns(cfg, st, zones=None):
     return {'zones': len(zones or st['zones']), 'errors': errors}
 
 
+# ---------------------------------------------------------------- Probelauf nach einem Update
+# Nach einem Update wird die vorherige Datei aufgehoben und jeder Start gezählt. Kommt die neue Version dreimal nicht
+# bis zum „läuft sauber“, holt der nächste Start die vorherige zurück (systemd startet dann die alte Version).
+TRIAL_FILE = os.path.abspath(__file__) + '.probelauf'
+PREV_FILE = os.path.abspath(__file__) + '.vorher'
+
+
+def trial_begin():
+    shutil.copy2(os.path.abspath(__file__), PREV_FILE)
+    with open(TRIAL_FILE, 'w', encoding='utf-8') as f:
+        f.write('0')
+
+
+def trial_start():
+    if not os.path.exists(TRIAL_FILE):
+        return
+    try:
+        with open(TRIAL_FILE, encoding='utf-8') as f:
+            n = int(f.read().strip() or 0) + 1
+    except (OSError, ValueError):
+        n = 1
+    if n > 3 and os.path.exists(PREV_FILE):
+        _trial_log('Neue Agent-Version läuft nicht sauber – zurück zur vorherigen Version')
+        os.replace(PREV_FILE, os.path.abspath(__file__))
+        os.remove(TRIAL_FILE)
+        sys.exit(3)
+    with open(TRIAL_FILE, 'w', encoding='utf-8') as f:
+        f.write(str(n))
+
+
+def trial_ok():
+    if os.path.exists(TRIAL_FILE):
+        try:
+            os.remove(TRIAL_FILE)
+        except OSError:
+            pass
+        _trial_log(f'Update auf {VERSION} läuft sauber')
+
+
+def _trial_log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
 def self_update(cfg, data):
     """Neue Agent-Version einspielen (vom Leitstand hochgeladen) und den Agenten neu starten."""
     try:
@@ -1130,7 +1173,7 @@ def self_update(cfg, data):
     except SyntaxError as e:
         raise AgentError(f'Agent-Datei fehlerhaft: {e}')
     path = os.path.abspath(__file__)
-    shutil.copy2(path, path + '.vorher')
+    trial_begin()
     tmp = path + '.neu'
     with open(tmp, 'w', encoding='utf-8') as f:
         f.write(src)
@@ -1723,6 +1766,7 @@ def upgrade(cfg):
 
 
 def serve():
+    trial_start()
     cfg = agent_cfg()
     ensure_log_dir(cfg)
     _load_bl_state()
@@ -1735,6 +1779,7 @@ def serve():
     ctx.load_cert_chain(cfg['cert'], cfg['key'])
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     print(f'Leitstand DNS-Agent {VERSION} auf https://{cfg["listen"]}:{cfg["port"]}', flush=True)
+    threading.Timer(60, trial_ok).start()  # eine Minute erreichbar = Update in Ordnung
     srv.serve_forever()
 
 

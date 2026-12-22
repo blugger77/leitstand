@@ -104,14 +104,37 @@ export const PROBE_SCHEMA = `
     PRIMARY KEY (probe_id, at)
   );
   CREATE TABLE IF NOT EXISTS probe_settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+  -- Geräteprofile: welche Werte (OIDs bzw. Pfade) von einer Geräteart abgefragt werden; mitgelieferte (builtin) und eigene
+  CREATE TABLE IF NOT EXISTS probe_profiles (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    builtin    TEXT,
+    tenant_id  INTEGER,
+    kind       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    data       TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS probe_profiles_builtin ON probe_profiles (builtin) WHERE builtin IS NOT NULL;
+  -- Aufträge an eine Probe (Antwort holen, OIDs erkunden, Interfaces holen) – kommen mit der nächsten Meldung
+  CREATE TABLE IF NOT EXISTS probe_jobs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    probe_id   INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    params     TEXT NOT NULL DEFAULT '{}',
+    status     TEXT NOT NULL DEFAULT 'queued',
+    result     TEXT,
+    error      TEXT,
+    created_at TEXT NOT NULL,
+    done_at    TEXT
+  );
 `;
 
-export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed'];
-const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900 };
+export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api'];
+const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900, api: 30 };
 const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
 const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
-const DEFAULTS = { public_url: '', position_url: 'https://ipinfo.io/json', sync_s: 60, retention_days: 30, raw_days: 14, p2p_port: 8862 };
+const DEFAULTS = { public_url: '', position_url: 'https://ipinfo.io/json', sync_s: 60, retention_days: 30, raw_days: 14, p2p_port: 8862, auto_update: true };
 const ENROLL_TTL = 24 * 3600 * 1000;
 const HEALTH_EVERY = 5 * 60 * 1000;
 const DEPLOY_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../deploy/probe');
@@ -125,7 +148,7 @@ const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(
 
 export function createProbes({ db, logger = console, accounting = null, acl, AccessError, fail, isUserError, secrets = null }) {
   db.exec(PROBE_SCHEMA);
-  for (const [col, def] of Object.entries({ position_req: 'INTEGER NOT NULL DEFAULT 0' })) {
+  for (const [col, def] of Object.entries({ position_req: 'INTEGER NOT NULL DEFAULT 0', update_at: 'TEXT' })) {
     if (!db.prepare('PRAGMA table_info(probes)').all().some(c => c.name === col)) db.exec(`ALTER TABLE probes ADD COLUMN ${col} ${def}`);
   }
 
@@ -168,6 +191,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       if (u && !/^https:\/\/\S+$/i.test(u)) fail(T('Adresse mit https:// angeben'));
       cur.position_url = u;
     }
+    if ('auto_update' in b) cur.auto_update = !!b.auto_update;
     if ('sync_s' in b) cur.sync_s = Math.min(900, Math.max(15, Math.round(Number(b.sync_s) || 60)));
     if ('retention_days' in b) cur.retention_days = Math.min(90, Math.max(1, Math.round(Number(b.retention_days) || 30)));
     if ('raw_days' in b) cur.raw_days = Math.min(60, Math.max(2, Math.round(Number(b.raw_days) || 14)));
@@ -186,6 +210,19 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const probeRow = id => db.prepare('SELECT * FROM probes WHERE id = ?').get(Number(id)) || fail(T('Probe nicht gefunden'));
   const online = p => !!p.last_seen && Date.now() - Date.parse(p.last_seen) < Math.max(3 * settings().sync_s * 1000, 180000);
   const locRow = id => (id ? db.prepare('SELECT id, name, code, tenant_id FROM locations WHERE id = ?').get(Number(id)) : null);
+  // Update-Zustand: läuft (angefordert, Probe hat die neue Version noch nicht gemeldet) oder hängt (nach 10 Minuten noch alt –
+  // die neue Version ist nicht angelaufen, der Probelauf hat die vorherige zurückgeholt)
+  function updateState(p) {
+    const old = !!(p.agent && agentInfo().version && cmpVersion(p.agent, agentInfo().version) < 0);
+    const failed = json(p.health, {}).update_failed;
+    if (old && failed?.version === agentInfo().version && !p.update_req) return { updating: false, update_at: null, update_stuck: false, update_failed: failed };
+    const at = p.update_at || autoOffered.get(p.id)?.at || null;
+    if (!old || !at) return { updating: false, update_at: null, update_stuck: false };
+    const since = Date.now() - Date.parse(at);
+    if (!p.update_req && since > 20 * 60000) return { updating: false, update_at: null, update_stuck: false };
+    return { updating: true, update_at: at, update_stuck: since > 10 * 60000 && online(p), update_auto: !p.update_req };
+  }
+  const autoOffered = new Map(); // Probe → letzter automatischer Update-Versuch
   function publicProbe(p) {
     const h = json(p.health, {});
     return {
@@ -193,7 +230,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       enrolled: !!p.token_sha256, enrolled_at: p.enrolled_at, enroll_pending: !!(p.enroll_sha256 && p.enroll_exp && Date.parse(p.enroll_exp) > Date.now()),
       enroll_exp: p.enroll_exp, last_seen: p.last_seen, online: online(p), last_ip: p.last_ip, agent: p.agent, hostname: p.hostname,
       health: h, position: json(p.position, {}), position_at: p.position_at, update_req: !!p.update_req, disabled: !!p.disabled,
-      agentLatest: agentInfo().version, agentOld: !!(p.agent && agentInfo().version && cmpVersion(p.agent, agentInfo().version) < 0)
+      agentLatest: agentInfo().version, agentOld: !!(p.agent && agentInfo().version && cmpVersion(p.agent, agentInfo().version) < 0),
+      ...updateState(p)
     };
   }
   function list(acc) {
@@ -262,7 +300,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   function requestUpdate(acc, id) {
     const p = probeRow(id);
     need(acc, 'admin', p.tenant_id);
-    db.prepare('UPDATE probes SET update_req = 1 WHERE id = ?').run(p.id);
+    db.prepare('UPDATE probes SET update_req = 1, update_at = ? WHERE id = ?').run(nowIso(), p.id);
     note('Probe: Agent-Update angefordert', p.name, p.tenant_id);
     return { ok: true };
   }
@@ -334,7 +372,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       if (!hostOk(host)) fail(T('Gerät: IP-Adresse oder Name'));
       const version = String(p.version) === '3' ? '3' : '2c';
       const out = { host, port: Math.min(65535, Math.max(1, Math.round(Number(p.port) || 161))), version, timeout: Math.min(10, Math.max(1, Number(p.timeout) || 3)),
-        interfaces: String(p.interfaces || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 64).join(', ') };
+        interfaces: String(p.interfaces || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 64).join(', '),
+        no_interfaces: !!p.no_interfaces, values: cleanValues(p.values, 'snmp'), profile_id: profileRef(p.profile_id, 'snmp') };
       // Zugangsdaten verschlüsselt; leer beim Ändern = bisherigen Wert behalten
       const keep = (k, v) => (v ? enc(v) : cur[`${k}_enc`] || '');
       const clean = v => String(v || '').replace(/[\r\n]/g, '').slice(0, 200);
@@ -365,13 +404,74 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       const url = v => { const u = String(v || '').trim(); if (u && !/^https?:\/\/\S+$/i.test(u)) fail(T('Adresse mit http(s):// angeben')); return u; };
       return { down_mb: Math.min(200, Math.max(1, Number(p.down_mb) || 25)), up_mb: Math.min(100, Math.max(0, Number(p.up_mb ?? 10) || 0)), down_url: url(p.down_url), up_url: url(p.up_url) };
     }
+    if (kind === 'api') {
+      const url = String(p.url || '').trim();
+      if (!/^https?:\/\/[^\s/]+(\/\S*)?$/i.test(url)) fail(T('Adresse mit http(s):// angeben'));
+      const st = String(p.expect_status || '').trim();
+      if (st && !/^\d{3}(\s*,\s*\d{3})*$/.test(st)) fail(T('Erwarteter Status: z. B. 200 oder 200, 301'));
+      const auth = ['none', 'header', 'bearer', 'basic', 'query'].includes(p.auth) ? p.auth : 'none';
+      const clean = v => String(v || '').replace(/[\r\n]/g, '').slice(0, 500);
+      const headers = (Array.isArray(p.headers) ? p.headers : []).map(x => ({ name: String(x?.name || '').trim(), value: clean(x?.value) }))
+        .filter(x => x.name).slice(0, 10);
+      for (const x of headers) if (!/^[A-Za-z0-9-]{1,64}$/.test(x.name)) fail(T('Kopfzeile „{0}“: nur Buchstaben, Ziffern und -', raw(x.name)));
+      const authName = String(p.auth_name || '').trim();
+      if ((auth === 'header' || auth === 'query') && !/^[A-Za-z0-9_.-]{1,64}$/.test(authName)) fail(T('Name für den Schlüssel angeben (z. B. X-API-Key)'));
+      const out = { url, method: ['GET', 'POST', 'PUT'].includes(p.method) ? p.method : 'GET', auth, auth_name: authName, auth_prefix: clean(p.auth_prefix).slice(0, 40), user: clean(p.user), headers,
+        body: String(p.body || '').slice(0, 4000), format: ['auto', 'json', 'xml', 'text'].includes(p.format) ? p.format : 'auto',
+        verify_tls: p.verify_tls !== false, timeout: Math.min(60, Math.max(1, Number(p.timeout) || 10)), expect_status: st,
+        values: cleanValues(p.values, 'api'), profile_id: profileRef(p.profile_id, 'api') };
+      out.secret_enc = auth === 'none' ? '' : p.secret ? enc(clean(p.secret)) : cur.secret_enc || '';
+      if (auth !== 'none' && !out.secret_enc) fail(T('Schlüssel bzw. Kennwort angeben'));
+      return out;
+    }
     return fail(T('Unbekannte Testart'));
+  }
+  // Wert-Festlegungen (API: Pfad, SNMP: OID): Bezeichnung, Quelle, Art, Zusammenfassen, Faktor, Teiler, Grenzwerte
+  function cleanValues(list, kind) {
+    const out = [];
+    for (const v of (Array.isArray(list) ? list : []).slice(0, 30)) {
+      const src = String(v?.src || '').trim().slice(0, 300);
+      if (!src && kind === 'snmp') continue;
+      if (kind === 'snmp' && !/^\.?\d+(\.\d+)*$/.test(src)) fail(T('OID „{0}“: nur Ziffern und Punkte', raw(src)));
+      const div = String(v?.div || '').trim().slice(0, 300);
+      if (div && kind === 'snmp' && !/^\.?\d+(\.\d+)*$/.test(div)) fail(T('OID „{0}“: nur Ziffern und Punkte', raw(div)));
+      const n = x => { const r = num(x); return r === null ? undefined : r; };
+      out.push({
+        label: String(v?.label || src).trim().slice(0, 60) || fail(T('Bezeichnung fehlt')), src: src.replace(/^\./, ''),
+        mode: kind === 'snmp' ? (v?.mode === 'walk' ? 'walk' : 'get') : undefined,
+        kind: ['number', 'counter', 'text'].includes(v?.kind) ? v.kind : 'number',
+        agg: ['first', 'sum', 'avg', 'min', 'max', 'count'].includes(v?.agg) ? v.agg : 'first',
+        scale: n(v?.scale) ?? 1, unit: String(v?.unit || '').slice(0, 16), div: div.replace(/^\./, ''), div_mode: v?.div_mode === 'sum' ? 'sum' : 'div',
+        warn: n(v?.warn), crit: n(v?.crit), dir: v?.dir === 'below' ? 'below' : 'above', ok: String(v?.ok || '').slice(0, 200)
+      });
+    }
+    return out;
+  }
+  function profileRef(id, kind) {
+    if (!id) return null;
+    const pr = db.prepare('SELECT id, kind FROM probe_profiles WHERE id = ?').get(Number(id)) || fail(T('Profil nicht gefunden'));
+    if (pr.kind !== kind) fail(T('Profil passt nicht zur Testart'));
+    return pr.id;
   }
   // Für den Browser: Zugangsdaten nie mitschicken, nur ob sie gesetzt sind
   function maskParams(kind, p) {
+    if (kind === 'api') { const { secret_enc: x, ...rest } = p; return { ...rest, has_secret: !!x }; }
     if (kind !== 'snmp') return p;
     const { community_enc: c, auth_pass_enc: a, priv_pass_enc: v, ...rest } = p;
     return { ...rest, has_community: !!c, has_auth: !!a, has_priv: !!v };
+  }
+  // Profil + Test zusammen: Werte des Profils zuerst, dann die eigenen des Tests
+  function mergedParams(kind, pr) {
+    const prof = pr.profile_id ? db.prepare('SELECT * FROM probe_profiles WHERE id = ?').get(pr.profile_id) : null;
+    if (!prof) return pr;
+    const d = json(prof.data, {});
+    const out = { ...pr, values: [...(d.values || []), ...(pr.values || [])] };
+    if (kind === 'snmp' && d.no_interfaces && pr.no_interfaces === undefined) out.no_interfaces = true;
+    if (kind === 'api') {
+      for (const k of ['method', 'auth', 'auth_name', 'auth_prefix', 'format', 'expect_status', 'body']) if ((pr[k] === undefined || pr[k] === '' || (k === 'auth' && pr[k] === 'none' && !pr.secret_enc) || (k === 'method' && pr[k] === 'GET')) && d[k]) out[k] = d[k];
+      try { const u = new URL(pr.url); if ((u.pathname === '/' || !u.pathname) && d.path) out.url = `${u.origin}${d.path}${u.search}`; } catch { /* bleibt */ }
+    }
+    return out;
   }
   function cleanTarget(t, tid) {
     t = t || {};
@@ -395,7 +495,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     need(acc, 'tests', tid);
     const kind = cur ? cur.kind : PROBE_KINDS.includes(b.kind) ? b.kind : fail(T('Unbekannte Testart'));
     const name = String(b.name ?? cur?.name ?? '').trim().slice(0, 100) || fail(T('Name fehlt'));
-    const params = b.params ? cleanParams(kind, b.params, json(cur?.params, {})) : json(cur?.params, {});
+    // Kopie eines Tests: leere Zugangsdaten = die des Originals übernehmen
+    const from = !cur && b.copy_from ? testRow(b.copy_from) : null;
+    if (from) { need(acc, 'tests', from.tenant_id); if (from.kind !== kind) fail(T('Test passt nicht zum Auftrag')); }
+    const params = b.params ? cleanParams(kind, b.params, json((cur || from)?.params, {})) : json(cur?.params, {});
+    if (params.profile_id) { const pr = db.prepare('SELECT tenant_id, name FROM probe_profiles WHERE id = ?').get(params.profile_id); if (pr?.tenant_id && pr.tenant_id !== tid) fail(T('Profil „{0}“ gehört zu einem anderen Mandanten', raw(pr.name))); }
     if (kind === 'p2p' && tid) { const peer = probeRow(params.peer_id); if (peer.tenant_id !== tid) fail(T('Probe „{0}“ gehört zu einem anderen Mandanten', raw(peer.name))); }
     const interval = Math.min(86400, Math.max(MIN_INTERVAL[kind], Math.round(Number(b.interval ?? cur?.interval_s) || 60)));
     const target = cleanTarget(b.target ?? json(cur?.target, {}), tid);
@@ -435,8 +539,12 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   function agentParams(t, p) {
     const pr = json(t.params, {});
     if (t.kind === 'snmp') {
-      const { community_enc: c, auth_pass_enc: a, priv_pass_enc: v, ...rest } = pr;
+      const { community_enc: c, auth_pass_enc: a, priv_pass_enc: v, ...rest } = mergedParams('snmp', pr);
       return { ...rest, ...(c ? { community: dec(c) } : {}), ...(a ? { auth_pass: dec(a) } : {}), ...(v ? { priv_pass: dec(v) } : {}) };
+    }
+    if (t.kind === 'api') {
+      const { secret_enc: x, ...rest } = mergedParams('api', pr);
+      return { ...rest, ...(x ? { secret: dec(x) } : {}) };
     }
     if (t.kind === 'p2p') {
       const peer = db.prepare('SELECT id, name, position FROM probes WHERE id = ?').get(pr.peer_id);
@@ -484,6 +592,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (kind === 'snmp') return [num(d.in_bps), num(d.out_bps)];
     if (kind === 'p2p') return [num(d.loss), num(d.jitter)];
     if (kind === 'speed') return [num(d.up_mbps), num(d.latency)];
+    if (kind === 'api') return [num(d.ms), num(d.status)];
     return [null, null];
   }
   function enroll(body, ip) {
@@ -563,13 +672,163 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const ver = sha256(JSON.stringify(tl)).slice(0, 16);
     const out = { ack, config_version: ver, settings: { sync_s: st.sync_s, retention_days: st.retention_days, public_url: st.position_url, position_s: 1800, p2p_port: st.p2p_port || 0, p2p_key: st.p2p_port ? p2pKey() : '' } };
     if (b.config_version !== ver) out.tests = tl;
-    if (p.update_req) {
+    {
       const ai = agentInfo();
-      if (ai.version && cmpVersion(b.version || '0', ai.version) < 0) out.update = { version: ai.version, sha256: ai.sha256 };
-      else db.prepare('UPDATE probes SET update_req = 0 WHERE id = ?').run(p.id);
+      const old = ai.version && cmpVersion(b.version || '0', ai.version) < 0;
+      if (p.agent && b.version && p.agent !== b.version) note('Probe: Agent aktualisiert', `${p.name}: ${p.agent} → ${b.version}`, p.tenant_id);
+      // die Probe meldet: diese Version lief nach dem Update nicht an (zurück zur vorherigen) – Anforderung erledigt
+      const failed = b.health?.update_failed;
+      const failedNow = failed?.version === ai.version && (!p.update_at || Date.parse(failed.at) > Date.parse(p.update_at));
+      if (p.update_req && (!old || failedNow)) {
+        db.prepare('UPDATE probes SET update_req = 0, update_at = NULL WHERE id = ?').run(p.id);
+        if (failedNow) note('Probe: Agent-Update lief nicht an, vorherige Version läuft', `${p.name}: ${ai.version}`, p.tenant_id);
+      }
+      if (old && p.update_req && !failedNow) out.update = { version: ai.version, sha256: ai.sha256, force: true };
+      else if (old && st.auto_update && failed?.version !== ai.version && cmpVersion(b.version || '0', '1.0.0') >= 0) {
+        // automatisch: höchstens alle 30 Minuten anbieten (falls die neue Version nicht anläuft)
+        const last = autoOffered.get(p.id);
+        if (!last || last.version !== ai.version || Date.now() - Date.parse(last.at) > 30 * 60000) {
+          autoOffered.set(p.id, { at: nowIso(), version: ai.version });
+          out.update = { version: ai.version, sha256: ai.sha256 };
+        }
+      }
     }
     if (p.position_req) { out.position_now = true; db.prepare('UPDATE probes SET position_req = 0 WHERE id = ?').run(p.id); }
+    takeJobResults(p, b.job_results);
+    const jobs = db.prepare("SELECT * FROM probe_jobs WHERE probe_id = ? AND status IN ('queued', 'sent') ORDER BY id").all(p.id);
+    if (jobs.length) {
+      out.jobs = jobs.map(j => ({ id: j.id, kind: j.kind, params: json(dec(j.params), {}) }));
+      db.prepare("UPDATE probe_jobs SET status = 'sent' WHERE probe_id = ? AND status = 'queued'").run(p.id);
+    }
+    // nach einem Auftrag eine Weile öfter melden, damit die nächsten Antworten schnell da sind
+    if (db.prepare('SELECT 1 FROM probe_jobs WHERE probe_id = ? AND created_at > ? LIMIT 1').get(p.id, new Date(now - 10 * 60000).toISOString())) out.fast_s = 300;
     return out;
+  }
+
+  // ---------- Geräteprofile (mitgeliefert und eigene) ----------
+  const V = (label, src, o = {}) => ({ label, src, kind: 'number', agg: 'first', scale: 1, unit: '', div: '', div_mode: 'div', dir: 'above', ok: '', ...o });
+  const BUILTIN_PROFILES = [
+    { key: 'portainer', kind: 'api', name: 'Portainer', data: {
+      hint: 'Adresse z. B. https://portainer:9443 · Schlüssel: Portainer › Mein Konto › Zugriffsschlüssel', path: '/api/endpoints', auth: 'header', auth_name: 'X-API-Key', format: 'json',
+      values: [V('Umgebungen offline', '[?Status!=1]', { agg: 'count', crit: 1 }), V('Umgebungen gesamt', '[*]', { agg: 'count' }),
+        V('Container laufend', '[*].Snapshots[0].RunningContainerCount', { agg: 'sum' }), V('Container gestoppt', '[*].Snapshots[0].StoppedContainerCount', { agg: 'sum' }),
+        V('Container ungesund', '[*].Snapshots[0].UnhealthyContainerCount', { agg: 'sum', warn: 1 })] } },
+    { key: 'proxmox', kind: 'api', name: 'Proxmox VE', data: {
+      hint: 'Adresse z. B. https://proxmox:8006 · Schlüssel: Benutzer@Bereich!TokenID=Geheimnis (API-Token, Rolle PVEAuditor reicht)', path: '/api2/json/nodes', auth: 'header', auth_name: 'Authorization', auth_prefix: 'PVEAPIToken=', format: 'json',
+      values: [V('Knoten offline', 'data[?status!=online]', { agg: 'count', crit: 1 }), V('Knoten online', 'data[?status=online]', { agg: 'count' }),
+        V('CPU (höchster Knoten)', 'data[*].cpu', { agg: 'max', scale: 100, unit: '%', warn: 80, crit: 95 }),
+        V('RAM belegt', 'data[*].mem', { agg: 'sum', div: 'data[*].maxmem', scale: 100, unit: '%', warn: 85, crit: 95 })] } },
+    { key: 'opnsense-api', kind: 'api', name: 'OPNsense (API)', data: {
+      hint: 'Adresse z. B. https://opnsense · Benutzer = API-Key, Kennwort = API-Secret (System › Zugang › Benutzer › API-Schlüssel)', path: '/api/diagnostics/system/system_resources', auth: 'basic', format: 'json',
+      values: [V('RAM belegt', 'memory.used', { div: 'memory.total', scale: 100, unit: '%', warn: 85, crit: 95 }), V('RAM gesamt', 'memory.total', { scale: 1 / 1048576, unit: 'MB' })] } },
+    { key: 'homeassistant', kind: 'api', name: 'Home Assistant', data: {
+      hint: 'Adresse z. B. http://homeassistant:8123 · Schlüssel: Profil › Sicherheit › Langlebiges Zugriffstoken', path: '/api/', auth: 'bearer', format: 'json',
+      values: [V('Status', 'message', { kind: 'text', ok: 'API running.' })] } },
+    { key: 'snmp-cisco', kind: 'snmp', name: 'Cisco (IOS/IOS-XE)', data: {
+      hint: 'CPU und Speicher zusätzlich zu den Interfaces', values: [
+        V('CPU 5 min', '1.3.6.1.4.1.9.9.109.1.1.1.1.8', { mode: 'walk', agg: 'max', unit: '%', warn: 80, crit: 95 }),
+        V('CPU 1 min', '1.3.6.1.4.1.9.9.109.1.1.1.1.7', { mode: 'walk', agg: 'max', unit: '%' }),
+        V('Speicher belegt', '1.3.6.1.4.1.9.9.48.1.1.1.5.1', { mode: 'get', div: '1.3.6.1.4.1.9.9.48.1.1.1.6.1', div_mode: 'sum', scale: 100, unit: '%', warn: 85, crit: 95 })] } },
+    { key: 'snmp-paloalto', kind: 'snmp', name: 'Palo Alto (PAN-OS)', data: {
+      hint: 'Sitzungen und CPU zusätzlich zu den Interfaces', values: [
+        V('Sitzungen Auslastung', '1.3.6.1.4.1.25461.2.1.2.3.1.0', { mode: 'get', unit: '%', warn: 80, crit: 95 }),
+        V('Sitzungen aktiv', '1.3.6.1.4.1.25461.2.1.2.3.3.0', { mode: 'get' }), V('Sitzungen max.', '1.3.6.1.4.1.25461.2.1.2.3.2.0', { mode: 'get' }),
+        V('CPU Management', '1.3.6.1.2.1.25.3.3.1.2.1', { mode: 'get', unit: '%', warn: 80, crit: 95 }),
+        V('CPU Datenebene', '1.3.6.1.2.1.25.3.3.1.2.2', { mode: 'get', unit: '%', warn: 80, crit: 95 })] } },
+    { key: 'snmp-netsnmp', kind: 'snmp', name: 'OPNsense / Linux (net-snmp)', data: {
+      hint: 'OPNsense: Plugin os-net-snmp · Linux: snmpd', values: [
+        V('CPU', '1.3.6.1.2.1.25.3.3.1.2', { mode: 'walk', agg: 'avg', unit: '%', warn: 80, crit: 95 }),
+        V('Last 1 min', '1.3.6.1.4.1.2021.10.1.3.1', { mode: 'get' }),
+        V('RAM frei', '1.3.6.1.4.1.2021.4.6.0', { mode: 'get', div: '1.3.6.1.4.1.2021.4.5.0', scale: 100, unit: '%', dir: 'below', warn: 15, crit: 5 })] } }
+  ];
+  {
+    const up = db.prepare(`INSERT INTO probe_profiles (builtin, tenant_id, kind, name, data, updated_at) VALUES (?, NULL, ?, ?, ?, ?)
+      ON CONFLICT (builtin) WHERE builtin IS NOT NULL DO UPDATE SET kind = excluded.kind, name = excluded.name, data = excluded.data`);
+    for (const b of BUILTIN_PROFILES) up.run(b.key, b.kind, b.name, JSON.stringify(b.data), nowIso());
+  }
+  const pubProfile = r => ({ id: r.id, builtin: !!r.builtin, key: r.builtin || null, tenant_id: r.tenant_id, kind: r.kind, name: r.name, ...json(r.data, {}),
+    used: db.prepare('SELECT COUNT(*) AS n FROM probe_tests WHERE json_extract(params, \'$.profile_id\') = ?').get(r.id).n });
+  function profiles(acc) {
+    return db.prepare('SELECT * FROM probe_profiles ORDER BY builtin IS NULL, kind, name').all().filter(r => allowed(acc, 'view', r.tenant_id)).map(pubProfile);
+  }
+  function saveProfile(acc, id, b) {
+    const cur = id ? db.prepare('SELECT * FROM probe_profiles WHERE id = ?').get(Number(id)) || fail(T('Profil nicht gefunden')) : null;
+    if (cur?.builtin) fail(T('Mitgelieferte Profile lassen sich nicht ändern – bitte kopieren'));
+    const tid = 'tenant_id' in b ? (b.tenant_id ? Number(b.tenant_id) : null) : cur?.tenant_id ?? null;
+    if (cur) need(acc, 'tests', cur.tenant_id);
+    need(acc, 'tests', tid);
+    const kind = cur ? cur.kind : ['snmp', 'api'].includes(b.kind) ? b.kind : fail(T('Unbekannte Testart'));
+    const name = String(b.name ?? cur?.name ?? '').trim().slice(0, 80) || fail(T('Name fehlt'));
+    const d = { hint: String(b.hint || '').slice(0, 300), values: cleanValues(b.values, kind) };
+    if (!d.values.length) fail(T('Mindestens einen Wert festlegen'));
+    if (kind === 'snmp') d.no_interfaces = !!b.no_interfaces;
+    else {
+      const path = String(b.path || '').trim();
+      if (path && !/^\/\S*$/.test(path)) fail(T('Pfad beginnt mit /'));
+      Object.assign(d, { path, auth: ['none', 'header', 'bearer', 'basic', 'query'].includes(b.auth) ? b.auth : 'none', auth_name: String(b.auth_name || '').slice(0, 64),
+        auth_prefix: String(b.auth_prefix || '').replace(/[\r\n]/g, '').slice(0, 40), format: ['auto', 'json', 'xml', 'text'].includes(b.format) ? b.format : 'auto',
+        method: ['GET', 'POST', 'PUT'].includes(b.method) ? b.method : 'GET', body: String(b.body || '').slice(0, 4000), expect_status: String(b.expect_status || '').trim().slice(0, 40) });
+    }
+    if (cur) db.prepare('UPDATE probe_profiles SET tenant_id = ?, name = ?, data = ?, updated_at = ? WHERE id = ?').run(tid, name, JSON.stringify(d), nowIso(), cur.id);
+    else id = Number(db.prepare('INSERT INTO probe_profiles (builtin, tenant_id, kind, name, data, updated_at) VALUES (NULL, ?, ?, ?, ?, ?)').run(tid, kind, name, JSON.stringify(d), nowIso()).lastInsertRowid);
+    note(cur ? 'Geräteprofil geändert' : 'Geräteprofil angelegt', name, tid);
+    dirty = true;
+    return pubProfile(db.prepare('SELECT * FROM probe_profiles WHERE id = ?').get(id));
+  }
+  function removeProfile(acc, id) {
+    const r = db.prepare('SELECT * FROM probe_profiles WHERE id = ?').get(Number(id)) || fail(T('Profil nicht gefunden'));
+    if (r.builtin) fail(T('Mitgelieferte Profile lassen sich nicht löschen'));
+    need(acc, 'tests', r.tenant_id);
+    const n = pubProfile(r).used;
+    if (n) fail(T('Profil wird noch von {0} Test(s) verwendet', n));
+    db.prepare('DELETE FROM probe_profiles WHERE id = ?').run(r.id);
+    note('Geräteprofil gelöscht', r.name, r.tenant_id);
+    return { ok: true };
+  }
+
+  // ---------- Aufträge an eine Probe: Antwort holen, OIDs erkunden, Interfaces holen ----------
+  // Zugangsdaten gehen verschlüsselt in die Warteschlange und werden nach der Antwort gelöscht.
+  function createJob(acc, probeId, b) {
+    const p = probeRow(probeId);
+    need(acc, 'tests', p.tenant_id);
+    if (p.disabled) fail(T('Probe ist gesperrt'));
+    const kind = ['api_sample', 'snmp_walk', 'snmp_ifaces'].includes(b.kind) ? b.kind : fail(T('Unbekannter Auftrag'));
+    const base = b.test_id ? testRow(b.test_id) : null;
+    if (base) need(acc, 'tests', base.tenant_id);
+    const tk = kind === 'api_sample' ? 'api' : 'snmp';
+    if (base && base.kind !== tk) fail(T('Test passt nicht zum Auftrag'));
+    const pr = cleanParams(tk, { ...(b.params || {}), values: [] }, base ? json(base.params, {}) : {});
+    let params = agentParams({ kind: tk, params: JSON.stringify(pr) }, pr);
+    if (kind === 'snmp_walk') {
+      const oid = String(b.oid || '1.3.6.1.2.1.1').trim().replace(/^\./, '');
+      if (!/^\d+(\.\d+)*$/.test(oid)) fail(T('OID „{0}“: nur Ziffern und Punkte', raw(oid)));
+      params = { ...params, oid };
+    }
+    const n = db.prepare("SELECT COUNT(*) AS n FROM probe_jobs WHERE probe_id = ? AND status IN ('queued', 'sent')").get(p.id).n;
+    if (n >= 5) fail(T('Die Probe hat noch {0} Aufträge offen – bitte kurz warten', n));
+    const id = Number(db.prepare("INSERT INTO probe_jobs (probe_id, kind, params, status, created_at) VALUES (?, ?, ?, 'queued', ?)")
+      .run(p.id, kind, enc(JSON.stringify(params)), nowIso()).lastInsertRowid);
+    const fast = p.last_seen && db.prepare('SELECT 1 FROM probe_jobs WHERE probe_id = ? AND id < ? AND created_at > ? LIMIT 1').get(p.id, id, new Date(Date.now() - 10 * 60000).toISOString());
+    return { id, status: 'queued', wait_s: fast ? 5 : settings().sync_s };
+  }
+  function job(acc, id) {
+    const j = db.prepare('SELECT * FROM probe_jobs WHERE id = ?').get(Number(id)) || fail(T('Auftrag nicht gefunden'));
+    need(acc, 'tests', probeRow(j.probe_id).tenant_id);
+    if (j.status !== 'done' && j.status !== 'error' && Date.now() - Date.parse(j.created_at) > 10 * 60000) {
+      db.prepare("UPDATE probe_jobs SET status = 'error', error = ?, params = '', done_at = ? WHERE id = ?").run(T('Die Probe hat nicht geantwortet'), nowIso(), j.id);
+      return job(acc, id);
+    }
+    return { id: j.id, kind: j.kind, status: j.status, error: j.error || '', result: j.result ? json(j.result, null) : null, created_at: j.created_at, done_at: j.done_at };
+  }
+  function takeJobResults(p, list) {
+    for (const r of (Array.isArray(list) ? list : []).slice(0, 20)) {
+      const j = db.prepare('SELECT id FROM probe_jobs WHERE id = ? AND probe_id = ?').get(Number(r?.id), p.id);
+      if (!j) continue;
+      let res = r.ok ? JSON.stringify(r.result ?? null) : null;
+      if (res && res.length > 700000) res = JSON.stringify({ error: 'zu groß' });
+      db.prepare('UPDATE probe_jobs SET status = ?, result = ?, error = ?, params = \'\', done_at = ? WHERE id = ?')
+        .run(r.ok ? 'done' : 'error', res, r.ok ? null : String(r.error || '').slice(0, 300), nowIso(), j.id);
+    }
   }
 
   // Router ohne Sitzung: nur Einmalcode bzw. Schlüssel der Probe. Fehlversuche je Adresse begrenzt.
@@ -676,10 +935,44 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   });
 
   // ---------- Auswertung ----------
+  // Stufe eines einzelnen Werts nach seiner Festlegung (Zahl: über/unter Grenzwert; Text: erlaubte Werte)
+  function valueLevel(cfg, v) {
+    if (!cfg || !v) return 'none';
+    if (v.error) return v.first ? 'none' : 'bad';
+    if (cfg.kind === 'text') {
+      const okList = String(cfg.ok || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+      return !okList.length ? 'ok' : okList.includes(String(v.text ?? '').trim().toLowerCase()) ? 'ok' : 'bad';
+    }
+    if (v.value === null || v.value === undefined) return 'none';
+    const below = cfg.dir === 'below';
+    const hit = x => x !== undefined && x !== null && (below ? v.value <= x : v.value >= x);
+    return hit(cfg.crit) ? 'bad' : hit(cfg.warn) ? 'warn' : 'ok';
+  }
+  const ORDER = { none: 0, ok: 1, warn: 2, bad: 3 };
+  function valueLevels(t, data) {
+    const cfgs = mergedParams(t.kind, json(t.params, {})).values || [];
+    return (data?.values || []).map((v, i) => valueLevel(cfgs[i], v));
+  }
+  // kurzer Hinweis, welcher Wert die Warnung auslöst (z. B. „Container ungesund: 2“)
+  function valueProblem(t, l) {
+    if (!l || (t.kind !== 'api' && t.kind !== 'snmp')) return '';
+    const data = json(l.data, {});
+    const lv = valueLevels(t, data);
+    const i = lv.indexOf('bad') >= 0 ? lv.indexOf('bad') : lv.indexOf('warn');
+    if (i < 0) return '';
+    const v = data.values[i];
+    return `${v.label}: ${v.error || (v.text ?? (v.value === null ? '–' : `${+Number(v.value).toFixed(2)}${v.unit ? ` ${v.unit}` : ''}`))}`;
+  }
   const levelOf = (t, last) => {
     if (!last) return 'none';
     if (!last.ok) return 'bad';
     const th = t ? json(t.thresholds, {}) : {};
+    if (t && (t.kind === 'api' || t.kind === 'snmp')) {
+      const lv = valueLevels(t, json(last.data, last.data || {})).reduce((a, b) => (ORDER[b] > ORDER[a] ? b : a), 'ok');
+      if (t.kind === 'api' || json(t.params, {}).no_interfaces) return lv;
+      if (lv === 'bad') return 'bad';
+      if (lv === 'warn') return json(last.data, last.data || {}).down > 0 || (last.value !== null && last.value >= (th.crit ?? 95)) ? 'bad' : 'warn';
+    }
     if (t?.kind === 'speed') {
       if (last.value !== null && th.crit !== undefined && last.value <= th.crit) return 'bad';
       if (last.value !== null && th.warn !== undefined && last.value <= th.warn) return 'warn';
@@ -725,7 +1018,13 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       .map(r => { const d = json(r.data, {}); return { t: r.at, cpu: d.cpu ?? null, mem: d.mem_total ? (1 - d.mem_avail / d.mem_total) * 100 : null, disk: d.disk_total ? (1 - d.disk_free / d.disk_total) * 100 : null, backlog: d.backlog ?? null }; });
     return {
       probe: publicProbe(p), health: healthSeries,
-      tests: ts.map(t => { const l = lasts.get(t.id); return { ...pubTest(t), last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data: json(l.data, {}) } : null, level: levelOf(t, l), spark: byTest.get(t.id) || [] }; })
+      tests: ts.map(t => {
+        const l = lasts.get(t.id);
+        const data = l ? json(l.data, {}) : {};
+        const cfgs = (t.kind === 'api' || t.kind === 'snmp') ? mergedParams(t.kind, json(t.params, {})).values || [] : [];
+        return { ...pubTest(t), last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data } : null, level: levelOf(t, l), spark: byTest.get(t.id) || [],
+          value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
+      })
     };
   }
   // Verlauf eines Tests auf einer Probe: bis 2 Tage aus den Rohwerten (5/15 Minuten), darüber je Stunde/6 Stunden
@@ -750,12 +1049,29 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: 1, in: b.in / b.n, out: b.out / b.n, inMax: b.inMax, outMax: b.outMax, util: b.util.length ? Math.max(...b.util) : null }));
     return { hours: hh, bucketMs, iface: info, points, test: pubTest(t), limited: hh < h };
   }
-  function series(acc, probeId, testId, hours, iface) {
+  // Verlauf eines einzelnen Werts (API oder eigene SNMP-Werte) aus den Einzelwerten
+  function valueSeries(p, t, h, idx) {
+    const hh = Math.min(h, settings().raw_days * 24);
+    const bucketMs = hh <= 6 ? 60000 : hh <= 24 ? 5 * 60000 : hh <= 48 ? 15 * 60000 : hh <= 24 * 7 ? 3600000 : 3 * 3600000;
+    const m = new Map();
+    for (const r of db.prepare('SELECT at, ok, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? ORDER BY at').iterate(p.id, t.id, new Date(Date.now() - hh * 3600000).toISOString())) {
+      const v = (json(r.data, {}).values || [])[idx];
+      const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
+      const b = m.get(k) || m.set(k, { n: 0, ok: 0, vs: [] }).get(k);
+      b.n++; b.ok += r.ok && v && !v.error ? 1 : 0;
+      if (v && typeof v.value === 'number') b.vs.push(v.value);
+    }
+    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: b.ok / b.n, avg: b.vs.length ? b.vs.reduce((x, y) => x + y, 0) / b.vs.length : null, min: b.vs.length ? Math.min(...b.vs) : null, max: b.vs.length ? Math.max(...b.vs) : null }));
+    const cfg = (mergedParams(t.kind, json(t.params, {})).values || [])[idx] || null;
+    return { hours: hh, bucketMs, value: cfg ? { index: idx, label: cfg.label, unit: cfg.unit, warn: cfg.warn, crit: cfg.crit, dir: cfg.dir, kind: cfg.kind } : null, points, test: pubTest(t), limited: hh < h };
+  }
+  function series(acc, probeId, testId, hours, iface, valueIdx) {
     const p = probeRow(probeId);
     need(acc, 'view', p.tenant_id);
     const t = testRow(testId);
     const h = Math.min(Math.max(Number(hours) || 24, 1), 24 * 400);
     if (t.kind === 'snmp' && iface !== undefined && iface !== '') return ifaceSeries(p, t, h, iface);
+    if (valueIdx !== undefined && valueIdx !== '' && valueIdx !== null) return valueSeries(p, t, h, Number(valueIdx));
     const since = new Date(Date.now() - h * 3600000);
     let bucketMs;
     let points;
@@ -819,7 +1135,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const l = lasts.get(t.id);
         const lv = levelOf(t, l);
         levels[lv]++;
-        if (lv === 'bad' || lv === 'warn') problems.push({ probe_id: p.id, probe: p.name, test_id: t.id, test: t.name, kind: t.kind, level: lv, at: l?.at, value: l?.value ?? null, a1: l?.a1 ?? null, error: json(l?.data, {}).error || '' });
+        if (lv === 'bad' || lv === 'warn') problems.push({ probe_id: p.id, probe: p.name, test_id: t.id, test: t.name, kind: t.kind, level: lv, at: l?.at, value: l?.value ?? null, a1: l?.a1 ?? null, error: json(l?.data, {}).error || valueProblem(t, l) });
       }
       const health = db.prepare('SELECT at, data FROM probe_health WHERE probe_id = ? AND at >= ? ORDER BY at').all(p.id, since)
         .map(r => { const d = json(r.data, {}); return { t: r.at, cpu: d.cpu ?? null, mem: d.mem_total ? (1 - d.mem_avail / d.mem_total) * 100 : null, disk: d.disk_total ? (1 - d.disk_free / d.disk_total) * 100 : null }; });
@@ -858,6 +1174,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     db.prepare('DELETE FROM probe_results WHERE at < ?').run(cutRaw);
     db.prepare('DELETE FROM probe_hourly WHERE hour < ?').run(new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 13));
     db.prepare('DELETE FROM probe_health WHERE at < ?').run(new Date(Date.now() - 8 * 86400000).toISOString());
+    db.prepare('DELETE FROM probe_jobs WHERE created_at < ?').run(new Date(Date.now() - 3600000).toISOString());
     db.prepare("UPDATE probes SET enroll_sha256 = NULL, enroll_exp = NULL WHERE enroll_exp IS NOT NULL AND enroll_exp < ?").run(nowIso());
   }
   setInterval(() => { try { cleanup(); } catch (err) { logger.warn?.('Probes aufräumen:', err.message); } }, 3600000).unref?.();
@@ -865,6 +1182,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, series, dashboard, agentRouter, installRouter, allowed, agentInfo,
+    profiles, saveProfile, removeProfile, createJob, job,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };
 }

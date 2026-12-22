@@ -31,16 +31,17 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
 DB_FILE = os.path.join(DATA_DIR, 'probe.db')
 AGENT_FILE = os.path.abspath(__file__)
 
-KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed')
-MIN_INTERVAL = {'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 900}
+KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api')
+MIN_INTERVAL = {'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 900, 'api': 30}
 BATCH = 2000                  # Ergebnisse je Übertragung
 MAX_DB_MB = 300               # darüber werden die ältesten Ergebnisse verworfen (auch unbestätigte)
 LOCK = threading.Lock()
@@ -239,7 +240,7 @@ def health():
     except OSError:
         pass
     return {
-        'agent': VERSION, 'python': sys.version.split()[0], 'os': osname, 'hostname': socket.gethostname(),
+        'agent': VERSION, 'update_failed': update_failed(), 'python': sys.version.split()[0], 'os': osname, 'hostname': socket.gethostname(),
         'cpu': cpu_percent(), 'ncpu': os.cpu_count(), 'load': os.getloadavg()[0] if hasattr(os, 'getloadavg') else None,
         'mem_total': m.get('MemTotal'), 'mem_avail': m.get('MemAvailable'),
         'disk_total': st.f_blocks * st.f_frsize, 'disk_free': st.f_bavail * st.f_frsize,
@@ -503,7 +504,13 @@ def test_dns(p):
     except OSError as e:
         return False, None, {'server': server, 'name': qname, 'error': str(e)[:200]}
     d.update(server=server, name=qname, type=qtype, uncached=uncached)
-    if uncached:
+    exp_rc = str(p.get('expect') or '').strip().upper()
+    if exp_rc in ('NXDOMAIN', 'NOERROR', 'REFUSED', 'SERVFAIL'):
+        # erwarteter Antwortcode, z. B. NXDOMAIN für einen gesperrten Namen (Filter) oder REFUSED für einen fremden Client
+        ok = d['rcode'] == exp_rc
+        if not ok:
+            d['error'] = f'erwartet {exp_rc}, Antwort {d["rcode"]}'
+    elif uncached:
         ok = d['rcode'] in ('NOERROR', 'NXDOMAIN')
     else:
         ok = d['rcode'] == 'NOERROR' and d['count'] > 0
@@ -634,6 +641,225 @@ def test_http(p):
     return ok, d['total'], d
 
 
+# ---------------------------------------------------------------- Werte aus Antworten (API und SNMP)
+# Pfade wie  data[*].cpu  ·  Snapshots[0].RunningContainerCount  ·  [?Status=1]  ·  items[?state!=ok].name
+# Ein Pfad liefert eine Liste von Treffern; „Zusammenfassen“ macht daraus einen Wert (erster, Summe, Mittel, …).
+VALUE_STATE = {}  # letzte Zählerstände je Test/Wert (für Raten)
+_SEG = re.compile(r'([^.\[\]]+)|\[(\*|-?\d+|\?[^\]]+)\]')
+
+
+def path_eval(doc, path):
+    cur = [doc]
+    path = str(path or '').strip()
+    if path in ('', '$', '.'):
+        return cur
+    if path.startswith('$'):
+        path = path[1:].lstrip('.')
+    for m in _SEG.finditer(path):
+        key, br = m.group(1), m.group(2)
+        nxt = []
+        for c in cur:
+            if key is not None:
+                if isinstance(c, dict) and key in c:
+                    nxt.append(c[key])
+                elif isinstance(c, list):  # Schlüssel auf Liste: für jedes Element
+                    nxt.extend(x[key] for x in c if isinstance(x, dict) and key in x)
+            elif br == '*':
+                if isinstance(c, list):
+                    nxt.extend(c)
+                elif isinstance(c, dict):
+                    nxt.extend(c.values())
+            elif br.startswith('?'):
+                cond = br[1:]
+                neg = '!=' in cond
+                k, _, v = cond.partition('!=' if neg else '=')
+                k, v = k.strip(), v.strip().strip('"\'')
+                items = c if isinstance(c, list) else list(c.values()) if isinstance(c, dict) else []
+                for x in items:
+                    if isinstance(x, dict) and k in x:
+                        hit = str(x[k]).lower() == v.lower()
+                        if hit != neg:
+                            nxt.append(x)
+            else:
+                i = int(br)
+                if isinstance(c, list) and -len(c) <= i < len(c):
+                    nxt.append(c[i])
+        cur = nxt
+    return cur
+
+
+def xml_to_obj(text):
+    """XML in dieselbe Struktur wie JSON: Elemente → Objekte, Attribute als @name, Text als #text (oder direkt)."""
+    def conv(el):
+        kids = list(el)
+        attrs = {f'@{k.split("}")[-1]}': v for k, v in el.attrib.items()}
+        txt = (el.text or '').strip()
+        if not kids and not attrs:
+            return txt
+        out = dict(attrs)
+        groups = {}
+        for k in kids:
+            groups.setdefault(k.tag.split('}')[-1], []).append(conv(k))
+        for tag, vs in groups.items():
+            out[tag] = vs if len(vs) > 1 else vs[0]
+        if txt:
+            out['#text'] = txt
+        return out
+    root = ET.fromstring(text)
+    return {root.tag.split('}')[-1]: conv(root)}
+
+
+def num_of(v):
+    if isinstance(v, bool):
+        return 1.0 if v else 0.0
+    if isinstance(v, (int, float)):
+        return float(v)
+    m = re.search(r'-?\d+(?:[.,]\d+)?(?:[eE][-+]?\d+)?', str(v or ''))
+    return float(m.group(0).replace(',', '.')) if m else None
+
+
+def aggregate(vals, agg):
+    agg = agg or 'first'
+    if agg == 'count':
+        return float(len(vals))
+    if agg == 'first':
+        return vals[0] if vals else None
+    nums = [n for n in (num_of(v) for v in vals) if n is not None]
+    if not nums:
+        return None
+    return {'sum': sum(nums), 'avg': sum(nums) / len(nums), 'min': min(nums), 'max': max(nums)}.get(agg, nums[0])
+
+
+def compute_values(cfgs, fetch, key):
+    """cfgs: Liste der Wert-Festlegungen; fetch(quelle) → Liste roher Treffer. Ergebnis: Liste {label, value|text, unit}."""
+    out = []
+    now = time.time()
+    prev = VALUE_STATE.get(key) or {}
+    state = {}
+    for i, c in enumerate(cfgs[:30]):
+        e = {'label': str(c.get('label') or f'Wert {i + 1}')[:60], 'unit': str(c.get('unit') or '')[:16]}
+        try:
+            raw = fetch(c.get('src') or '')
+            kind = c.get('kind') or 'number'
+            if kind == 'text':
+                v = aggregate(raw, 'first' if (c.get('agg') or 'first') not in ('count',) else 'count')
+                e['text'] = '' if v is None else str(v)[:200]
+                if isinstance(v, (dict, list)):
+                    e['text'] = json.dumps(v)[:200]
+            else:
+                v = aggregate(raw, c.get('agg'))
+                v = num_of(v) if not isinstance(v, float) else v
+                if v is not None and c.get('div'):
+                    d = num_of(aggregate(fetch(c['div']), c.get('agg') if c.get('agg') != 'count' else 'sum'))
+                    den = (v + d) if (d is not None and c.get('div_mode') == 'sum') else d
+                    v = v / den if den else None
+                if v is not None and kind == 'counter':
+                    state[i] = (now, v)
+                    pv = prev.get(i)
+                    v = (v - pv[1]) / (now - pv[0]) if pv and now > pv[0] and v >= pv[1] else None
+                    if v is None:
+                        e['first'] = True
+                if v is not None:
+                    v = v * float(c.get('scale') or 1)
+                    e['value'] = round(v, 6)
+                else:
+                    e['value'] = None
+                    if not raw and 'first' not in e:
+                        e['error'] = 'nicht gefunden'
+        except Exception as ex:  # noqa: BLE001
+            e['error'] = str(ex)[:120]
+        out.append(e)
+    VALUE_STATE[key] = state
+    return out
+
+
+def _api_request(p, limit=512 << 10):
+    url = str(p.get('url') or '').strip()
+    u = urllib.parse.urlparse(url)
+    if u.scheme not in ('http', 'https') or not u.hostname:
+        raise ValueError('Adresse mit http(s):// angeben')
+    headers = {'User-Agent': f'leitstand-probe/{VERSION}', 'Accept': 'application/json, application/xml;q=0.9, */*;q=0.5'}
+    for hd in p.get('headers') or []:
+        n, v = str(hd.get('name') or '').strip(), str(hd.get('value') or '')
+        if n and re.match(r'^[A-Za-z0-9-]+$', n) and '\n' not in v and '\r' not in v:
+            headers[n] = v
+    auth = p.get('auth') or 'none'
+    secret = str(p.get('secret') or '')
+    query = u.query
+    if auth == 'bearer':
+        headers['Authorization'] = f'Bearer {secret}'
+    elif auth == 'header':
+        headers[str(p.get('auth_name') or 'X-API-Key')] = str(p.get('auth_prefix') or '') + secret
+    elif auth == 'basic':
+        import base64  # noqa: PLC0415
+        headers['Authorization'] = 'Basic ' + base64.b64encode(f'{p.get("user") or ""}:{secret}'.encode()).decode()
+    elif auth == 'query':
+        query = '&'.join(x for x in (query, urllib.parse.urlencode({str(p.get('auth_name') or 'apikey'): secret})) if x)
+    body = p.get('body')
+    data = None
+    if body not in (None, '') and (p.get('method') or 'GET') in ('POST', 'PUT'):
+        data = str(body).encode()
+        headers.setdefault('Content-Type', 'application/json' if str(body).lstrip()[:1] in '{[' else 'text/plain')
+    port = u.port or (443 if u.scheme == 'https' else 80)
+    ip = resolve(u.hostname)
+    timeout = max(1.0, min(float(p.get('timeout') or 10), 60))
+    t0 = time.perf_counter()
+    sock = socket.create_connection((ip, port), timeout=timeout)
+    try:
+        if u.scheme == 'https':
+            ctx = ssl.create_default_context()
+            if p.get('verify_tls') is False:
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+            sock = ctx.wrap_socket(sock, server_hostname=u.hostname)
+        c = (http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection)(u.hostname, port, timeout=timeout)
+        c.sock = sock
+        c.request(str(p.get('method') or 'GET').upper(), (u.path or '/') + (f'?{query}' if query else ''), body=data, headers=headers)
+        r = c.getresponse()
+        raw = r.read(limit + 1)
+        ms = (time.perf_counter() - t0) * 1000
+        return {'status': r.status, 'ms': round(ms, 2), 'ip': ip, 'ctype': r.getheader('Content-Type') or '', 'body': raw[:limit], 'truncated': len(raw) > limit}
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def parse_body(res, fmt='auto'):
+    text = res['body'].decode('utf-8', 'replace')
+    fmt = fmt or 'auto'
+    if fmt == 'auto':
+        ct = res.get('ctype', '').lower()
+        t = text.lstrip()
+        fmt = 'json' if 'json' in ct or t[:1] in '{[' else 'xml' if 'xml' in ct or t[:1] == '<' else 'text'
+    if fmt == 'json':
+        return json.loads(text), 'json'
+    if fmt == 'xml':
+        return xml_to_obj(text), 'xml'
+    return text, 'text'
+
+
+def test_api(p, test_id=None):
+    res = _api_request(p)
+    d = {'status': res['status'], 'ms': res['ms'], 'ip': res['ip']}
+    exp = str(p.get('expect_status') or '').strip()
+    ok = str(res['status']) in [x.strip() for x in exp.split(',')] if exp else 200 <= res['status'] < 300
+    if not ok:
+        d['error'] = f'HTTP {res["status"]}'
+        return False, None, d
+    try:
+        doc, fmt = parse_body(res, p.get('format'))
+    except (ValueError, ET.ParseError) as e:
+        d['error'] = f'Antwort nicht lesbar: {e}'[:200]
+        return False, None, d
+    d['format'] = fmt
+    vals = compute_values(p.get('values') or [], lambda src: path_eval(doc, src) if fmt != 'text' else ([doc] if not src else re.findall(src, doc)), f'api{test_id}')
+    d['values'] = vals
+    main = next((v['value'] for v in vals if v.get('value') is not None), None)
+    return True, main if main is not None else res['ms'], d
+
+
 # ---------------------------------------------------------------- SNMP (Interface-Statistik von Router, Firewall, Switch)
 # Über die net-snmp-Programme (Paket „snmp“). Zugangsdaten stehen nur in einer kurzlebigen Konfigurationsdatei
 # (0600, eigener Ordner) – nie in der Befehlszeile, wo andere Prozesse sie sehen könnten.
@@ -714,13 +940,30 @@ def _int(v):
         return None
 
 
+def _snmp_fetch(sess, mode):
+    def fetch(oid):
+        oid = str(oid or '').strip().lstrip('.')
+        if not re.match(r'^\d+(\.\d+)*$', oid):
+            raise ValueError(f'OID „{oid}“ ungültig')
+        if mode(oid) == 'get':
+            return [v for v in sess.get(oid).values()]
+        return list(sess.walk(oid).values())
+    return fetch
+
+
 def test_snmp(p, test_id=None):
     sess = SnmpSession(p)
+    cfgs = p.get('values') or []
+    modes = {str(c.get('src') or '').strip().lstrip('.'): c.get('mode') or 'get' for c in cfgs}
+    for c in cfgs:
+        if c.get('div'):
+            modes.setdefault(str(c['div']).strip().lstrip('.'), c.get('mode') or 'get')
     try:
         sysd = sess.get('1.3.6.1.2.1.1.5.0', '1.3.6.1.2.1.1.1.0', '1.3.6.1.2.1.1.3.0')
         t_now = time.time()
-        cols = {}
-        for k, oid in IF_COLS.items():
+        values = compute_values(cfgs, _snmp_fetch(sess, lambda o: modes.get(o, 'get')), f'snmp{test_id}') if cfgs else []
+        cols = {k: {} for k in IF_COLS}
+        for k, oid in (IF_COLS.items() if not p.get('no_interfaces') else ()):
             try:
                 cols[k] = sess.walk(oid)
             except ValueError:
@@ -728,7 +971,7 @@ def test_snmp(p, test_id=None):
                     cols[k] = {}
                     continue
                 raise
-        for k, oid in IF_FALLBACK.items():
+        for k, oid in (IF_FALLBACK.items() if not p.get('no_interfaces') else ()):
             if not cols.get(k):
                 cols[k] = sess.walk(oid)
                 if k == 'speed':  # ifSpeed in bit/s → Mbit/s wie ifHighSpeed
@@ -786,9 +1029,14 @@ def test_snmp(p, test_id=None):
     d = {'host': sess.host, 'sysname': sysd.get('1.3.6.1.2.1.1.5.0', ''), 'sysdescr': sysd.get('1.3.6.1.2.1.1.1.0', '')[:200],
          'uptime': up / 100 if up is not None else None, 'interfaces': ifs, 'in_bps': round(tin) if rated else None, 'out_bps': round(tout) if rated else None,
          'down': down, 'first': not rated}
-    if not sel:
+    if values:
+        d['values'] = values
+    if not sel and not p.get('no_interfaces'):
         d['error'] = 'keine passenden Interfaces'
         return False, None, d
+    if p.get('no_interfaces'):
+        main = next((v['value'] for v in values if v.get('value') is not None), None)
+        return True, main, d
     return True, worst, d
 
 
@@ -1020,18 +1268,97 @@ def test_speed(p):
     return True, d['down_mbps'], d
 
 
-RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http, 'snmp': test_snmp, 'p2p': test_p2p, 'speed': test_speed}
+RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http, 'snmp': test_snmp, 'p2p': test_p2p, 'speed': test_speed, 'api': test_api}
 
 
 def run_test(t):
     try:
-        if t['kind'] == 'snmp':
-            ok, value, data = test_snmp(t.get('params') or {}, t['id'])
+        if t['kind'] in ('snmp', 'api'):
+            ok, value, data = RUNNERS[t['kind']](t.get('params') or {}, t['id'])
         else:
             ok, value, data = RUNNERS[t['kind']](t.get('params') or {})
     except Exception as e:  # noqa: BLE001 – Fehler gehört zum Ergebnis
         ok, value, data = False, None, {'error': str(e)[:300]}
     store_result(t['id'], ok, value, data)
+
+
+# ---------------------------------------------------------------- Probelauf nach einem Update
+# Nach einem Update wird die vorherige Datei aufgehoben und jeder Start gezählt. Kommt die neue Version dreimal nicht
+# bis zum „läuft sauber“, holt der nächste Start die vorherige zurück (systemd startet dann die alte Version).
+TRIAL_FILE = AGENT_FILE + '.probelauf'
+PREV_FILE = AGENT_FILE + '.vorher'
+FAILED_FILE = AGENT_FILE + '.fehlgeschlagen'  # Version, die nicht anlief – nicht automatisch noch einmal versuchen
+
+
+def update_failed():
+    try:
+        with open(FAILED_FILE, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def trial_begin():
+    shutil.copy2(AGENT_FILE, PREV_FILE)
+    with open(TRIAL_FILE, 'w', encoding='utf-8') as f:
+        f.write('0')
+
+
+def trial_start():
+    if not os.path.exists(TRIAL_FILE):
+        return
+    try:
+        with open(TRIAL_FILE, encoding='utf-8') as f:
+            n = int(f.read().strip() or 0) + 1
+    except (OSError, ValueError):
+        n = 1
+    if n > 3 and os.path.exists(PREV_FILE):
+        log('Neue Agent-Version läuft nicht sauber – zurück zur vorherigen Version')
+        try:
+            with open(FAILED_FILE, 'w', encoding='utf-8') as f:
+                json.dump({'version': VERSION, 'at': datetime.datetime.now(datetime.timezone.utc).isoformat()}, f)
+        except OSError:
+            pass
+        os.replace(PREV_FILE, AGENT_FILE)
+        os.remove(TRIAL_FILE)
+        sys.exit(3)
+    with open(TRIAL_FILE, 'w', encoding='utf-8') as f:
+        f.write(str(n))
+
+
+def trial_ok():
+    if os.path.exists(TRIAL_FILE):
+        try:
+            os.remove(TRIAL_FILE)
+        except OSError:
+            pass
+        log(f'Update auf {VERSION} läuft sauber')
+
+
+# ---------------------------------------------------------------- Aufträge vom Leitstand (Antwort holen, OIDs erkunden)
+def run_job(j):
+    kind, p = j.get('kind'), j.get('params') or {}
+    if kind == 'api_sample':
+        res = _api_request(p, limit=512 << 10)
+        return {'status': res['status'], 'ms': res['ms'], 'ip': res['ip'], 'ctype': res['ctype'], 'truncated': res['truncated'],
+                'body': res['body'].decode('utf-8', 'replace')}
+    if kind in ('snmp_walk', 'snmp_ifaces'):
+        sess = SnmpSession(p)
+        try:
+            if kind == 'snmp_walk':
+                oid = str(p.get('oid') or '1.3.6.1.2.1.1').strip().lstrip('.')
+                if not re.match(r'^\d+(\.\d+)*$', oid):
+                    raise ValueError('OID ungültig')
+                rows = sess._run('snmpbulkwalk', '-Cr25', oid)
+                items = list(rows.items())
+                return {'oid': oid, 'rows': [[k, v[:200]] for k, v in items[:1000]], 'more': len(items) > 1000}
+            cols = {k: sess.walk(IF_COLS[k]) for k in ('descr', 'name', 'alias', 'oper', 'speed')}
+        finally:
+            sess.close()
+        idxs = sorted({*cols['descr'], *cols['name']}, key=lambda i: int(i) if i.isdigit() else 0)
+        return {'interfaces': [{'idx': i, 'name': cols['name'].get(i) or cols['descr'].get(i) or i, 'alias': cols['alias'].get(i, ''),
+                                'oper': {1: 'up', 2: 'down'}.get(_int(cols['oper'].get(i)), str(cols['oper'].get(i) or '')), 'speed': _int(cols['speed'].get(i)) or 0} for i in idxs[:2000]]}
+    raise ValueError('unbekannter Auftrag')
 
 
 # ---------------------------------------------------------------- Ablauf
@@ -1054,6 +1381,10 @@ class Agent:
         self.sync_s = int(self.settings.get('sync_s') or 60)
         self.fail = 0
         self.stop = threading.Event()
+        self.wake = threading.Event()  # früher melden (z. B. Auftrag erledigt)
+        self.job_results = []
+        self.jobs_seen = set()
+        self.fast_until = 0  # solange im Leitstand jemand Aufträge stellt: öfter melden
 
     def schedule_loop(self):
         sem = threading.Semaphore(8)
@@ -1099,12 +1430,19 @@ class Agent:
                     con.close()
             hl = health()
             hl['backlog'] = max(0, hl['backlog'] - len(rows))  # nach dieser Übertragung
-            body = {'version': VERSION, 'config_version': self.cfg_version, 'health': hl,
+            with LOCK:
+                done, self.job_results = self.job_results, []
+            body = {'version': VERSION, 'config_version': self.cfg_version, 'health': hl, 'job_results': done,
                     'results': [{'seq': r[0], 'test_id': r[1], 'at': r[2], 'ok': bool(r[3]), 'value': r[4], 'data': json.loads(r[5])} for r in rows]}
             if send_pos:
                 body['position'] = self.pos
                 send_pos = False
-            resp = self.central.call('POST', '/sync', body, timeout=90)
+            try:
+                resp = self.central.call('POST', '/sync', body, timeout=90)
+            except Exception:
+                with LOCK:  # Auftragsergebnisse beim nächsten Mal noch einmal schicken
+                    self.job_results = done + self.job_results
+                raise
             ack = int(resp.get('ack') or 0)
             with LOCK:
                 con = db()
@@ -1123,6 +1461,13 @@ class Agent:
                 finally:
                     con.close()
             self.apply_p2p()
+            if resp.get('fast_s'):
+                self.fast_until = time.time() + min(900, float(resp['fast_s']))
+            for j in resp.get('jobs') or []:
+                if j.get('id') in self.jobs_seen:
+                    continue
+                self.jobs_seen.add(j.get('id'))
+                threading.Thread(target=self.do_job, args=(j,), daemon=True).start()
             if resp.get('position_now'):
                 self.last_pos = 0
             upd = resp.get('update')
@@ -1131,8 +1476,20 @@ class Agent:
             if len(rows) < BATCH:
                 return
 
+    def do_job(self, j):
+        try:
+            res = {'id': j['id'], 'ok': True, 'result': run_job(j)}
+        except Exception as e:  # noqa: BLE001
+            res = {'id': j['id'], 'ok': False, 'error': str(e)[:300]}
+        with LOCK:
+            self.job_results.append(res)
+        self.wake.set()
+
     def self_update(self, upd):
         """Neue Agent-Version vom Leitstand: nur übernehmen, wenn die Prüfsumme stimmt; danach startet systemd neu."""
+        failed = update_failed()
+        if failed and failed.get('version') == upd.get('version') and not upd.get('force'):
+            return  # lief schon einmal nicht an – nur auf ausdrücklichen Wunsch (Agent aktualisieren) noch einmal
         data = self.central.call('GET', '/agent', raw=True, timeout=60)
         if hashlib.sha256(data).hexdigest() != upd.get('sha256'):
             log('Update verworfen: Prüfsumme stimmt nicht')
@@ -1146,6 +1503,7 @@ class Agent:
             os.remove(tmp)
             return
         os.chmod(tmp, 0o755)
+        trial_begin()
         os.replace(tmp, AGENT_FILE)
         log(f'Agent aktualisiert auf {upd.get("version")} – Neustart')
         self.stop.set()
@@ -1156,6 +1514,7 @@ class Agent:
         while not self.stop.is_set():
             try:
                 self.sync_once()
+                trial_ok()
                 if self.fail:
                     log('Leitstand wieder erreichbar')
                 self.fail = 0
@@ -1171,7 +1530,10 @@ class Agent:
                 last_house = time.time()
             # bei Ausfall seltener versuchen (bis 10 Minuten)
             wait = self.sync_s if not self.fail else min(600, self.sync_s * (2 ** min(self.fail, 4)))
-            self.stop.wait(wait + random.uniform(0, 3))
+            if not self.fail and time.time() < self.fast_until:
+                wait = 3
+            self.wake.wait(wait + random.uniform(0, 3 if wait > 3 else 0.5))
+            self.wake.clear()
 
     def apply_p2p(self):
         P2P_KEY['key'] = self.settings.get('p2p_key') or None
@@ -1183,6 +1545,7 @@ class Agent:
 
     def run(self):
         log(f'Leitstand Probe-Agent {VERSION} – meldet an {self.central.url}')
+        trial_start()
         cpu_percent()
         self.apply_p2p()
         threading.Thread(target=self.schedule_loop, daemon=True).start()

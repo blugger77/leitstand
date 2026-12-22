@@ -144,7 +144,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       hostname: st.hostname || '', agent: st.agent || '', agentLatest: latest, agentOld: !!(st.agent && latest && cmpVersion(st.agent, latest) < 0),
       status: st.status || null, statusAt: st.statusAt || null, error: st.error || '', open: st.open ?? null, openZones: st.openZones || {}, checkedAt: st.checkedAt || null,
       checkError: st.checkError || '', issues: st.issues || null, autoState: st.autoState || null, lastBackup: st.lastBackup || null,
-      settings: st.settings || null
+      settings: st.settings || null, updating: !!updating.get(row.id), autoUpdate: st.autoUpdate || null
     };
   }
   const list = () => db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, name").all().map(publicServer);
@@ -1597,8 +1597,15 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
 
   // ---------- Agent aktualisieren ----------
 
+  const updating = new Map(); // Server → Update läuft gerade (Knopf oder automatisch)
   async function updateAgent(id) {
     const row = rowOf(id);
+    if (updating.get(row.id)) fail(T('Für {0} läuft schon ein Update', raw(row.name)));
+    updating.set(row.id, true);
+    onChange();
+    try { return await doUpdateAgent(row); } finally { updating.delete(row.id); onChange(); }
+  }
+  async function doUpdateAgent(row) {
     const { src, version } = bundledAgent();
     if (!src) fail(T('Agent-Datei fehlt im Leitstand'));
     let r;
@@ -1742,6 +1749,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
 
   let lastStats = 0;
   let lastRecount = 0;
+  let lastAutoUpd = Date.now() - 8 * 60000; // erster Versuch etwa zwei Minuten nach dem Start
   let ticking = false;
   async function tick() {
     if (ticking) return;
@@ -1749,6 +1757,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
     try {
       if (Date.now() - lastStats >= STATS_EVERY - 5000) { lastStats = Date.now(); await sampleStats(); }
       if (Date.now() - lastRecount >= 10 * 60000) { lastRecount = Date.now(); await recount(); }
+      if (Date.now() - lastAutoUpd >= 10 * 60000) { lastAutoUpd = Date.now(); await autoUpdateAgents(); }
       for (const row of db.prepare('SELECT * FROM dns_servers WHERE backup_every > 0').all()) {
         const last = stateOf(row).lastAuto ? new Date(stateOf(row).lastAuto).getTime() : 0;
         if (Date.now() - last < row.backup_every * 3600000) continue;
@@ -1766,6 +1775,33 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   // Für die Übersicht des Netzplans: Server, Zonen, freie Einträge, Agent-Version
   // ---------- Namensauflösung für die Spalte „Reverse-DNS“ (Prüfen/Scannen im Netzplan) ----------
   // system = DNS-Server des Leitstand-Containers, leitstand = eigene DNS-Server (ns1/ns2), custom = eingetragene IPs
+  // Agents automatisch aktualisieren (Standard: an) – nach einem Leitstand-Update holt der Leitstand die Agents nach
+  const agentAuto = () => db.prepare("SELECT value FROM ipam_settings WHERE key = 'dns_agent_auto'").get()?.value !== '0';
+  function setAgentAuto(on) {
+    db.prepare("INSERT INTO ipam_settings (key, value) VALUES ('dns_agent_auto', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(on ? '1' : '0');
+    note(on ? 'DNS: Agents automatisch aktualisieren an' : 'DNS: Agents automatisch aktualisieren aus', '');
+    return { auto: agentAuto() };
+  }
+  // je Server höchstens alle 6 Stunden versuchen; Secondaries zuerst, damit die Auflösung über ns1 weiterläuft
+  async function autoUpdateAgents() {
+    if (!agentAuto()) return;
+    const latest = bundledAgent().version;
+    if (!latest) return;
+    const rows = db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'secondary' THEN 0 ELSE 1 END, id").all();
+    for (const row of rows) {
+      const st = stateOf(row);
+      if (!st.agent || st.error || st.agent.startsWith('1.0') || cmpVersion(st.agent, latest) >= 0) continue;
+      const last = st.autoUpdate?.at ? Date.parse(st.autoUpdate.at) : 0;
+      if (st.autoUpdate?.to === latest && Date.now() - last < 6 * 3600000) continue;
+      try {
+        const r = await updateAgent(row.id);
+        setState(row.id, { autoUpdate: { at: nowIso(), ok: true, from: r.from, to: latest } });
+      } catch (err) {
+        setState(row.id, { autoUpdate: { at: nowIso(), ok: false, from: st.agent, to: latest, error: err.msg ?? err.message } });
+        logger.warn?.(`DNS: Agent-Update ${row.name}:`, err.msg ?? err.message);
+      }
+    }
+  }
   function getResolver() {
     const row = db.prepare("SELECT value FROM ipam_settings WHERE key = 'resolver'").get();
     const r = json(row?.value, {}) || {};
@@ -1831,7 +1867,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
       servers: view && !view.infra ? list().map(slimServer) : list(),
       zones: zones.map(publicZone),
       records: db.prepare('SELECT * FROM dns_records ORDER BY zone_id, name, type').all().filter(r => zoneIds.has(r.zone_id)),
-      agentLatest: bundledAgent().version,
+      agentLatest: bundledAgent().version, agentAuto: agentAuto(),
       open: db.prepare("SELECT state FROM dns_servers WHERE role = 'primary'").all().reduce((n, r) => {
         const st = json(r.state, {});
         return n + (view ? Object.entries(st.openZones || {}).filter(([z]) => zoneOk(view, z)).reduce((x, [, c]) => x + c, 0) : st.open || 0);
@@ -1840,7 +1876,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   }
 
   return {
-    list, dump, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
+    list, dump, setAgentAuto, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
     createZone, createZones, updateZone, zoneUsage, removeZone, createRecord, updateRecord, removeRecords,
     planView, diff, push, pushAddresses, ignore, queries, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
     updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats, dashboard,
