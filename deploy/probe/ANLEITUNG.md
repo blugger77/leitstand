@@ -63,7 +63,7 @@ if ($request_uri !~ ^/(api/probe-agent/|probe-install/)) { return 404; }
 client_max_body_size 16m;
 ```
 
-6. Im Leitstand unter **Probes › Einrichtung** die Adresse eintragen: `https://probes.example.com`. Die Einrichtungsbefehle verwenden dann diese Adresse.
+6. Im Leitstand unter **Probes › Einrichtung** die öffentliche Adresse eintragen: `https://probes.example.com` (mit Port, wenn es nicht 443 ist). Beim Einrichten einer Probe an einem anderen Standort verwendet der Befehl dann diese Adresse.
 
 Prüfen von außen (z. B. Handy ohne WLAN):
 
@@ -71,6 +71,18 @@ Prüfen von außen (z. B. Handy ohne WLAN):
 curl -s https://probes.example.com/            # → 404
 curl -s https://probes.example.com/api/probe-agent/v1/x   # → {"error":"unbekannt"}
 ```
+
+### Eigener Port über OPNsense (Portweiterleitung auf Nginx Proxy Manager)
+
+Wenn Port 443 schon belegt ist oder die Probes einen eigenen Port bekommen sollen – z. B. von außen **8443** auf den Nginx Proxy Manager in **192.168.5.2**:
+
+1. **OPNsense › Firewall › NAT › Port Forward › Hinzufügen:** Interface WAN, Protokoll TCP, Ziel *WAN address*, Zielport **8443**, Weiterleiten an **192.168.5.2** Port **443**. Die passende Firewall-Regel lässt OPNsense automatisch anlegen. Quelle optional auf die Adressen deiner Standorte beschränken.
+2. **Nginx Proxy Manager:** Proxy-Host wie oben (eigener Name, nur die zwei Pfade, Advanced-Eintrag). Er hört weiter auf 443 – die 8443 gibt es nur außen.
+3. **Zertifikat:** Let's Encrypt prüft per HTTP über Port 80. Ist der nicht nach außen offen, im Nginx Proxy Manager beim Zertifikat **DNS Challenge** wählen (Zugang beim DNS-Anbieter der Domain) oder ein vorhandenes Wildcard-Zertifikat nehmen.
+4. **Weg zum Leitstand:** Der Nginx Proxy Manager muss den Leitstand erreichen (z. B. 192.168.11.11 mit dem Port des Leitstands) – Regel auf der OPNsense vom Netz 192.168.5.0/24 zu dieser Adresse und diesem Port.
+5. **Im Leitstand** unter Probes › Einrichtung als öffentliche Adresse eintragen: `https://probes.example.com:8443` (mit Port).
+
+Beim Einrichten einer Probe wählst du dann „im eigenen Netz“ (direkt zum Leitstand) oder „an einem anderen Standort“ (über die öffentliche Adresse). Die erste Probe im eigenen Netz braucht nichts davon.
 
 ### OPNsense
 

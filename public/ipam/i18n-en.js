@@ -3440,7 +3440,6 @@ export default {
   'Auf dem Proxmox-Host (legt einen LXC an)': 'On the Proxmox host (creates an LXC)',
   'Oder direkt auf einem Debian/Ubuntu-Rechner': 'Or directly on a Debian/Ubuntu machine',
   'Als root ausführen. Der Code gilt bis {0} und nur für eine Einrichtung; danach hat die Probe ihren eigenen Schlüssel.': 'Run as root. The code is valid until {0} and for one setup only; afterwards the probe has its own key.',
-  'Die Probe erreicht den Leitstand unter {0}.': 'The probe reaches Leitstand at {0}.',
   'Für Standorte außerhalb: unter Einrichtung die öffentliche Adresse eintragen.': 'For remote sites: enter the public address under Setup.',
   'Leitstand hat ein selbst signiertes Zertifikat': 'Leitstand has a self-signed certificate',
   'Die Probe merkt sich beim Einrichten den Fingerabdruck und nimmt danach nur noch genau dieses Zertifikat an.': 'The probe remembers the fingerprint during setup and afterwards accepts only exactly this certificate.',
@@ -3464,8 +3463,6 @@ export default {
   'So funktioniert es: Eine Probe ist ein kleiner LXC (oder Rechner) mit dem Leitstand Probe-Agent. Sie baut die Verbindung zum Leitstand immer selbst auf (HTTPS, ausgehend), misst nach den zugewiesenen Tests und hält alle Ergebnisse lokal vor, bis der Leitstand sie bestätigt hat – auch tagelange Ausfälle gehen so nicht verloren.': 'How it works: a probe is a small LXC (or machine) running the Leitstand probe agent. It always opens the connection to Leitstand itself (HTTPS, outbound), measures according to the assigned tests and keeps all results locally until Leitstand has confirmed them – so even outages lasting days lose nothing.',
   'Ablauf: „Probe anlegen …“ → angezeigten Befehl auf dem Proxmox-Host (oder direkt auf dem Rechner) ausführen → die Probe meldet sich hier.': 'Steps: “Create probe …” → run the command shown on the Proxmox host (or directly on the machine) → the probe reports here.',
   'Erreichbarkeit': 'Reachability',
-  'Adresse des Leitstands für Probes': 'Leitstand address for probes',
-  'Leer = die Adresse, unter der du den Leitstand gerade öffnest (reicht für Probes im eigenen Netz). Für Standorte außerhalb die öffentliche Adresse, z. B. über Nginx Proxy Manager.': 'Empty = the address you are using to open Leitstand right now (enough for probes in your own network). For remote sites the public address, e.g. via Nginx Proxy Manager.',
   'Von außen dürfen nur diese zwei Pfade erreichbar sein – alles andere (Anmeldung, Netzplan, Startseite) bleibt intern:': 'Only these two paths may be reachable from outside – everything else (login, network plan, start page) stays internal:',
   'Beide kennen nur den Einmalcode bzw. den Schlüssel der jeweiligen Probe, begrenzen Fehlversuche je Adresse und geben sonst nichts heraus. Die Anleitung zeigt die passende Einstellung für Nginx Proxy Manager.': 'Both only know the one-time code or the key of the respective probe, limit failed attempts per address and reveal nothing else. The guide shows the matching Nginx Proxy Manager settings.',
   'Messung und Aufbewahrung': 'Measurement and retention',
@@ -3500,5 +3497,11 @@ export default {
   'Die Gruppe gehört zu einem anderen Mandanten': 'The group belongs to another tenant',
   'Einrichtungscode ungültig': 'Setup code invalid',
   'Einrichtungscode ungültig oder abgelaufen – im Leitstand neu erzeugen': 'Setup code invalid or expired – create a new one in Leitstand',
-  'Probe ist gesperrt': 'Probe is disabled'
+  'Probe ist gesperrt': 'Probe is disabled',
+  'im eigenen Netz – über {0}': 'in your own network – via {0}',
+  'an einem anderen Standort – über {0}': 'at another site – via {0}',
+  'Wo steht die Probe?': 'Where is the probe?',
+  'Die Probe meldet sich künftig über diese Adresse beim Leitstand.': 'The probe will report to Leitstand via this address.',
+  'Öffentliche Adresse für Probes an anderen Standorten': 'Public address for probes at other sites',
+  'z. B. https://probes.example.com:8443 – über Nginx Proxy Manager und eine Portweiterleitung der OPNsense. Probes im eigenen Netz brauchen sie nicht: sie melden sich über die Adresse, unter der du den Leitstand öffnest.': 'e.g. https://probes.example.com:8443 – via Nginx Proxy Manager and a port forward on OPNsense. Probes in your own network don\'t need it: they report via the address you use to open Leitstand.'
 };

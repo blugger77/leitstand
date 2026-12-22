@@ -63,7 +63,7 @@ if ($request_uri !~ ^/(api/probe-agent/|probe-install/)) { return 404; }
 client_max_body_size 16m;
 ```
 
-6. In Leitstand under **Probes › Setup** enter the address: `https://probes.example.com`. The setup commands then use this address.
+6. In Leitstand under **Probes › Setup** enter the public address: `https://probes.example.com` (with port if it is not 443). When setting up a probe at another site, the command then uses this address.
 
 Check from outside (e.g. phone without Wi-Fi):
 
@@ -71,6 +71,18 @@ Check from outside (e.g. phone without Wi-Fi):
 curl -s https://probes.example.com/            # → 404
 curl -s https://probes.example.com/api/probe-agent/v1/x   # → {"error":"unbekannt"}
 ```
+
+### Own port via OPNsense (port forward to Nginx Proxy Manager)
+
+If port 443 is already taken or the probes should get a port of their own – e.g. **8443** from outside to Nginx Proxy Manager at **192.168.5.2**:
+
+1. **OPNsense › Firewall › NAT › Port Forward › Add:** interface WAN, protocol TCP, destination *WAN address*, destination port **8443**, redirect to **192.168.5.2** port **443**. Let OPNsense create the matching firewall rule. Optionally restrict the source to the addresses of your sites.
+2. **Nginx Proxy Manager:** proxy host as above (own name, only the two paths, Advanced entry). It keeps listening on 443 – 8443 only exists outside.
+3. **Certificate:** Let's Encrypt checks via HTTP on port 80. If that is not open from outside, choose **DNS Challenge** for the certificate in Nginx Proxy Manager (access at the domain's DNS provider) or use an existing wildcard certificate.
+4. **Path to Leitstand:** Nginx Proxy Manager must reach Leitstand (e.g. 192.168.11.11 on Leitstand's port) – rule on OPNsense from network 192.168.5.0/24 to this address and port.
+5. **In Leitstand** under Probes › Setup enter the public address: `https://probes.example.com:8443` (with port).
+
+When setting up a probe you then choose “in your own network” (directly to Leitstand) or “at another site” (via the public address). The first probe in your own network needs none of this.
 
 ### OPNsense
 

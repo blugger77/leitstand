@@ -577,7 +577,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   const installRouter = express.Router();
   const baseOf = req => `${String(req.headers['x-forwarded-proto'] || req.protocol).split(',')[0]}://${req.headers['x-forwarded-host'] || req.headers.host}`;
   installRouter.get('/:code/get.sh', (req, res) => {
-    const s = installScript(req.params.code, settings().public_url || baseOf(req), req.query.k === '1');
+    // pub=1: Probe an einem anderen Standort – sie meldet sich über die öffentliche Adresse; sonst über die Adresse,
+    // unter der dieses Skript gerade geholt wird (Probe im eigenen Netz)
+    const pub = settings().public_url;
+    const s = installScript(req.params.code, req.query.pub === '1' && pub ? pub : baseOf(req), req.query.k === '1');
     if (!s) { failed(ipOf(req)); return res.status(404).type('text/plain').send('echo "Code abgelaufen oder ungültig – im Leitstand (Netzplan › Probes) neu erzeugen" >&2; exit 1\n'); }
     res.type('text/x-shellscript; charset=utf-8').set('Cache-Control', 'no-store').send(s);
   });

@@ -610,29 +610,36 @@ export function createProbesUI(ctx) {
 
   // ---------- Einrichtung ----------
 
-  function installCommands(code, base, insecure) {
+  function installCommands(code, base, insecure, pub) {
     const k = insecure ? 'k' : '';
-    const url = `${base}/probe-install/${code}/get.sh${insecure ? '?k=1' : ''}`;
+    const q = [insecure ? 'k=1' : '', pub ? 'pub=1' : ''].filter(Boolean).join('&');
+    const url = `${base}/probe-install/${code}/get.sh${q ? `?${q}` : ''}`;
     return {
       proxmox: `bash <(curl -fsSL${k} '${url}')`,
       debian: `curl -fsSL${k} '${url}' | bash -s -- --here`
     };
   }
   function enrollBox(p, enroll) {
-    const base = data.publicUrl || location.origin;
+    // Wo steht die Probe? Im eigenen Netz meldet sie sich über die Adresse, unter der du den Leitstand gerade öffnest;
+    // an einem anderen Standort über die öffentliche Adresse (Einrichtung)
+    const pubUrl = data.publicUrl && data.publicUrl !== location.origin ? data.publicUrl : '';
+    const where = selectEl([['in', t('im eigenen Netz – über {0}', location.origin)], ...(pubUrl ? [['pub', t('an einem anderen Standort – über {0}', pubUrl)]] : [])], 'in');
     const insecure = h('input', { type: 'checkbox' });
     const out = h('div', {});
     const draw = () => {
-      const c = installCommands(enroll.code, base, insecure.checked);
+      const pub = where.value === 'pub';
+      const c = installCommands(enroll.code, pub ? pubUrl : location.origin, insecure.checked, pub);
       put(out,
         h('div', { class: 'section-title' }, t('Auf dem Proxmox-Host (legt einen LXC an)')), code(c.proxmox),
         h('div', { class: 'section-title' }, t('Oder direkt auf einem Debian/Ubuntu-Rechner')), code(c.debian));
     };
     insecure.addEventListener('change', draw);
+    where.addEventListener('change', draw);
     draw();
     return h('div', { class: 'dns-form' },
       helpBox(h('p', {}, t('Als root ausführen. Der Code gilt bis {0} und nur für eine Einrichtung; danach hat die Probe ihren eigenen Schlüssel.', new Date(enroll.expires).toLocaleString(locale()))),
-        h('p', {}, t('Die Probe erreicht den Leitstand unter {0}.', base), data.publicUrl ? null : h('span', { class: 'warn-text' }, ` ${t('Für Standorte außerhalb: unter Einrichtung die öffentliche Adresse eintragen.')}`))),
+        pubUrl ? null : h('p', { class: 'muted' }, t('Für Standorte außerhalb: unter Einrichtung die öffentliche Adresse eintragen.'))),
+      field(t('Wo steht die Probe?'), where, t('Die Probe meldet sich künftig über diese Adresse beim Leitstand.')),
       h('label', { class: 'check-row' }, insecure, h('span', {}, t('Leitstand hat ein selbst signiertes Zertifikat'), h('div', { class: 'muted small' }, t('Die Probe merkt sich beim Einrichten den Fingerabdruck und nimmt danach nur noch genau dieses Zertifikat an.')))),
       out);
   }
@@ -687,7 +694,7 @@ export function createProbesUI(ctx) {
     if (!data.canAdmin) { put(wrap, wrap.firstChild, h('div', { class: 'ipam-empty muted' }, t('Nur für Administratoren.'))); return wrap; }
     api('GET', `${API}/probes/settings`).then(st => {
       if (!wrap.isConnected) return;
-      const pub = input(st.public_url || '', { class: 'mono', placeholder: 'https://probes.example.com' });
+      const pub = input(st.public_url || '', { class: 'mono', placeholder: 'https://probes.example.com:8443' });
       const posUrl = input(st.position_url || '', { class: 'mono' });
       const sync = input(String(st.sync_s), { type: 'number', min: 15, max: 900, class: 'dns-num' });
       const keep = input(String(st.retention_days), { type: 'number', min: 1, max: 90, class: 'dns-num' });
@@ -698,7 +705,7 @@ export function createProbesUI(ctx) {
           h('p', {}, t('Ablauf: „Probe anlegen …“ → angezeigten Befehl auf dem Proxmox-Host (oder direkt auf dem Rechner) ausführen → die Probe meldet sich hier.'))),
         h('div', { class: 'section-title' }, t('Erreichbarkeit')),
         h('div', { class: 'dns-form' },
-          field(t('Adresse des Leitstands für Probes'), pub, t('Leer = die Adresse, unter der du den Leitstand gerade öffnest (reicht für Probes im eigenen Netz). Für Standorte außerhalb die öffentliche Adresse, z. B. über Nginx Proxy Manager.')),
+          field(t('Öffentliche Adresse für Probes an anderen Standorten'), pub, t('z. B. https://probes.example.com:8443 – über Nginx Proxy Manager und eine Portweiterleitung der OPNsense. Probes im eigenen Netz brauchen sie nicht: sie melden sich über die Adresse, unter der du den Leitstand öffnest.')),
           helpBox(h('p', {}, t('Von außen dürfen nur diese zwei Pfade erreichbar sein – alles andere (Anmeldung, Netzplan, Startseite) bleibt intern:')),
             code('/api/probe-agent/\n/probe-install/'),
             h('p', {}, t('Beide kennen nur den Einmalcode bzw. den Schlüssel der jeweiligen Probe, begrenzen Fehlversuche je Adresse und geben sonst nichts heraus. Die Anleitung zeigt die passende Einstellung für Nginx Proxy Manager.')))),
