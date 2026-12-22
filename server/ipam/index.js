@@ -537,6 +537,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   }));
   router.post('/dns/servers/:id/agent-update', slow(req => { dnsWrite(req); return dns.updateAgent(req.params.id); }));
   router.put('/dns/agent-auto', route(req => { dnsWrite(req); return dns.setAgentAuto(!!body(req).auto); }));
+  router.get('/dns/proxy', slow(req => { dnsWrite(req); return dns.proxyOverview(req.query.refresh === '1'); }));
+  router.put('/dns/proxy/settings', route(req => { dnsWrite(req); return dns.putProxyCfg(body(req)); }));
+  router.post('/dns/proxy/create', route(req => { dnsWrite(req); return dns.proxyCreate(body(req).names, body(req).comment, body(req).replace); }));
   router.get('/resolver', read(req => dns.getResolver()));
   router.put('/resolver', route(req => { need(req, 'g'); return dns.setResolver(body(req)); }));
   router.post('/dns/install-link', read(req => { dnsWrite(req); return dns.createInstallLink(); }));

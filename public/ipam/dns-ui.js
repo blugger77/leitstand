@@ -2100,6 +2100,95 @@ export function createDnsUI(ctx) {
 
   // ---------- Filter (Blocklisten wie Pi-hole) ----------
 
+  // ---------- Reverse-Proxy: je Dienst ein Name statt Wildcard ----------
+  // Liest (optional) die Proxy-Hosts aus dem Nginx Proxy Manager und zeigt je Name, ob er im DNS steht.
+  let proxyFilter = 'all';
+  function proxyView() {
+    const wrap = h('div', { class: 'ipam-detail dns-proxy' },
+      h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-arrow-decision-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Proxy-Namen')), h('span', { class: 'dt-name' }, t('Dienste hinter dem Nginx Proxy Manager')))),
+      h('div', { class: 'muted dns-loading' }, t('Lade …')));
+    const load = force => api('GET', `${API}/dns/proxy${force ? '?refresh=1' : ''}`).then(o => { if (wrap.isConnected || wrap.closest('.dns-offscreen')) put(wrap, wrap.firstChild, ...proxyBody(o, load)); })
+      .catch(err => put(wrap, wrap.firstChild, h('div', { class: 'kv-error' }, err.message)));
+    load(false);
+    return wrap;
+  }
+  function proxyBody(o, reload) {
+    const c = o.config;
+    const ST = { ok: [t('im DNS'), 'ok'], missing: [t('fehlt im DNS'), 'warn'], conflict: [t('Name schon anders belegt'), 'err'], orphan: [t('nicht im Proxy'), 'muted'], foreign: [t('keine eigene Zone'), 'muted'], wildcard: [t('Wildcard im Proxy'), 'muted'] };
+    const targetText = c.type === 'CNAME' ? (c.target_name ? `CNAME → ${c.target_name}` : '–') : (c.target_ip ? `A → ${c.target_ip}` : '–');
+    const rows = o.rows.filter(r => proxyFilter === 'all' || r.status === proxyFilter);
+    const sel = new Set();
+    const create = async (names, replace = []) => {
+      const r = await api('POST', `${API}/dns/proxy/create`, { names, replace });
+      toast(r.made.length ? t('{0} Einträge angelegt', r.made.length) + (r.skipped.length ? t(' · {0} übersprungen', r.skipped.length) : '') : t('Nichts angelegt'), r.skipped.length && !r.made.length ? 'error' : undefined);
+      for (const x of r.skipped) toast(`${x.name}: ${x.error}`, 'error');
+      await after(); reload(false);
+    };
+    const chip = (id, label, n) => h('button', { class: `chip${proxyFilter === id ? ' on' : ''}`, onclick: () => { proxyFilter = id; reload(false); } }, n === null ? label : `${label} (${n})`);
+    const missing = o.rows.filter(r => r.status === 'missing');
+    // Einstellungen
+    const tName = input(c.target_name, { class: 'mono', placeholder: 'npm.my.home' });
+    const tIp = input(c.target_ip, { class: 'mono', placeholder: '192.168.5.2' });
+    const tType = selectEl([['CNAME', t('CNAME auf den Proxy-Namen (empfohlen – IP nur an einer Stelle)')], ['A', t('A-Eintrag mit der IP des Proxys')]], c.type);
+    const npmUrl = input(c.npm_url, { class: 'mono', placeholder: 'http://192.168.5.2:81' });
+    const npmUser = input(c.npm_user, { placeholder: t('E-Mail des NPM-Benutzers') });
+    const npmPass = input('', { type: 'password', autocomplete: 'new-password', placeholder: c.has_pass ? t('gespeichert – leer lassen = behalten') : '' });
+    const insecure = h('input', { type: 'checkbox', checked: c.insecure !== false });
+    const auto = h('input', { type: 'checkbox', checked: !!c.auto_create });
+    const settings = h('details', { class: 'dhcp-howto', open: !c.target_name && !c.target_ip },
+      h('summary', {}, t('Einstellungen: Proxy und Nginx Proxy Manager')),
+      h('div', { class: 'dns-form' },
+        h('div', { class: 'ipam-three dns-three' }, field(t('Name des Proxys'), tName, t('z. B. npm.my.home – bekommt den A-Eintrag')), field(t('IP des Proxys'), tIp), field(t('Einträge als'), tType)),
+        h('div', { class: 'ipam-three dns-three' }, field(t('Nginx Proxy Manager'), npmUrl, t('Adresse der Verwaltung, meist Port 81 (optional)')), field(t('Benutzer'), npmUser), field(t('Kennwort'), npmPass, t('verschlüsselt gespeichert, nie im Browser angezeigt'))),
+        h('label', { class: 'check-row' }, insecure, h('span', {}, t('Zertifikat des Nginx Proxy Managers nicht prüfen'))),
+        h('label', { class: 'check-row' }, auto, h('span', {}, t('Fehlende Namen automatisch anlegen'), h('div', { class: 'muted small' }, t('alle 5 Minuten: neue Proxy-Hosts bekommen ihren DNS-Eintrag von selbst. Gelöscht wird nie automatisch.')))),
+        h('div', { class: 'dns-row' }, busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/dns/proxy/settings`, { target_name: tName.value, target_ip: tIp.value, type: tType.value, npm_url: npmUrl.value, npm_user: npmUser.value, npm_pass: npmPass.value, insecure: insecure.checked, auto_create: auto.checked }), t('Gespeichert'), () => reload(true)), 'btn small-btn primary'),
+          c.npm_url ? busyBtn(t('Verbindung entfernen'), () => run(() => api('PUT', `${API}/dns/proxy/settings`, { npm_clear: true }), t('Entfernt'), () => reload(true))) : null)));
+    // Name von Hand anlegen
+    const manual = input('', { class: 'mono', placeholder: t('z. B. portainer.my.home – mehrere mit Komma') });
+    const manualBtn = busyBtn(t('Anlegen'), () => create(manual.value.split(/[,\s]+/).filter(Boolean)), 'btn small-btn');
+    const table = h('table', { class: 'ipam-table dns-proxy-table' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'pick' }), h('th', {}, t('Name')), h('th', {}, t('Stand')), h('th', {}, t('DNS')), h('th', {}, t('Nginx Proxy Manager')), h('th', {}))),
+      h('tbody', {}, rows.map(r => {
+        const [label, cls] = ST[r.status] || [r.status, 'muted'];
+        const cb = r.status === 'missing' ? h('input', { type: 'checkbox', onchange: e => (e.target.checked ? sel.add(r.name) : sel.delete(r.name)) }) : null;
+        const freeOnly = r.other.length && r.other.every(x => x.rec_id);
+        return h('tr', {},
+          h('td', { class: 'pick' }, cb),
+          h('td', { class: 'mono' }, r.name, r.zone ? h('div', { class: 'muted small' }, t('Zone {0}', r.zone)) : null),
+          h('td', {}, h('span', { class: `chip tiny ${cls === 'ok' ? '' : cls}` }, label)),
+          h('td', { class: 'small mono' }, r.dns.length ? r.dns.map(x => h('div', {}, `${x.type} → ${x.data}`, x.generated ? h('span', { class: 'muted' }, ` (${x.src})`) : null))
+            : r.other.length ? r.other.map(x => h('div', { class: 'warn-text' }, `${x.type} → ${x.data}`, h('span', { class: 'muted' }, ` · ${x.rec_id ? t('freier Eintrag') : t('aus dem Netzplan: {0}', x.src)}`))) : '–'),
+          h('td', { class: 'small' }, r.npm.length ? r.npm.map(x => h('div', {}, h('span', { class: 'mono' }, x.target), x.enabled ? '' : h('span', { class: 'chip tiny' }, t('aus')), x.ssl ? h('span', { class: 'muted' }, ' · SSL') : null)) : '–'),
+          h('td', { class: 'nowrap' },
+            r.status === 'missing' && canWrite() ? busyBtn(t('Anlegen'), () => create([r.name])) : null,
+            r.status === 'conflict' && freeOnly && canWrite() ? busyBtn(t('Ersetzen'), async () => { if (await confirmDialog({ title: t('Eintrag ersetzen'), message: t('Die vorhandenen Einträge von {0} löschen und auf den Proxy zeigen lassen?', r.name) })) await create([r.name], [r.name]); }) : null,
+            r.status === 'conflict' && !freeOnly ? h('span', { class: 'muted small' }, t('im Netzplan ändern')) : null,
+            r.status === 'orphan' && canWrite() ? r.dns.filter(x => x.rec_id).map(x => busyBtn(t('Löschen'), async () => { if (await confirmDialog({ title: t('Eintrag löschen'), message: t('{0} zeigt auf den Proxy, steht aber nicht (mehr) im Nginx Proxy Manager. Löschen?', r.name) })) await run(() => api('POST', `${API}/dns/records/delete`, { ids: [x.rec_id] }), t('Gelöscht'), async () => { await after(); reload(false); }); }, 'btn small-btn danger')) : null));
+      })));
+    return [
+      helpBox(h('p', {}, t('Statt eines Wildcard-Eintrags (*.my.home) bekommt jeder Dienst hinter dem Nginx Proxy Manager einen eigenen Namen – als CNAME auf den Proxy. So landen gesperrte oder falsch geschriebene Namen nicht mehr beim Proxy, und die IP des Proxys steht nur an einer Stelle.')),
+        o.npm ? null : h('p', {}, t('Mit Zugang zum Nginx Proxy Manager liest der Leitstand dessen Proxy-Hosts und zeigt, welche Namen im DNS fehlen oder übrig sind.'))),
+      settings,
+      o.npm?.error ? h('div', { class: 'dhcp-msg err' }, t('Nginx Proxy Manager: {0}', o.npm.error)) : null,
+      !o.target_ok ? h('div', { class: 'dhcp-msg warn' }, t('{0} hat noch keinen A-Eintrag – er wird beim ersten Anlegen mit {1} erzeugt.', c.target_name, c.target_ip || '?')) : null,
+      ...o.wildcards.map(w => h('div', { class: 'dhcp-msg warn' }, t('Wildcard {0} zeigt noch auf den Proxy ({1}). Sind alle Namen angelegt, den Wildcard-Eintrag löschen – dann landen unbekannte Namen nicht mehr beim Proxy.', w.name, `${w.type} → ${w.data}`),
+        w.rec_id && canWrite() ? [' ', busyBtn(t('Wildcard löschen'), async () => { if (await confirmDialog({ title: t('Wildcard löschen'), message: t('{0} löschen? Namen ohne eigenen Eintrag sind danach nicht mehr erreichbar.', w.name) })) await run(() => api('POST', `${API}/dns/records/delete`, { ids: [w.rec_id] }), t('Gelöscht'), async () => { await after(); reload(false); }); }, 'btn small-btn danger')] : null)),
+      h('div', { class: 'dhcp-kpis' },
+        ...[['ok', t('Im DNS'), t('zeigen auf den Proxy')], ['missing', t('Fehlen'), t('im Proxy, nicht im DNS')], ['conflict', t('Anders belegt'), t('Name zeigt woanders hin')], ['orphan', t('Übrig'), t('im DNS, nicht im Proxy')]].map(([k, l, sub]) =>
+          h('button', { class: `dhcp-kpi${k === 'missing' && o.counts.missing ? ' pend' : k === 'conflict' && o.counts.conflict ? ' warn' : ''}`, onclick: () => { proxyFilter = proxyFilter === k ? 'all' : k; reload(false); } }, h('span', { class: 'info-key' }, l), h('strong', {}, String(o.counts[k] || 0)), h('span', { class: 'muted small' }, sub)))),
+      h('div', { class: 'dns-row' },
+        chip('all', t('alle'), o.rows.length), chip('missing', t('fehlen'), o.counts.missing), chip('conflict', t('anders belegt'), o.counts.conflict), chip('orphan', t('übrig'), o.counts.orphan), chip('ok', t('im DNS'), o.counts.ok),
+        h('span', { class: 'tb-space' }),
+        h('span', { class: 'muted small' }, t('Einträge als {0}', targetText)),
+        o.npm ? busyBtn(t('Neu einlesen'), () => reload(true)) : null,
+        missing.length && canWrite() ? busyBtn(t('Alle fehlenden anlegen ({0})', missing.length), () => create(missing.map(r => r.name)), 'btn small-btn primary') : null,
+        canWrite() ? busyBtn(t('Markierte anlegen'), () => (sel.size ? create([...sel]) : toast(t('Keine markiert'), 'error'))) : null),
+      rows.length ? h('div', { class: 'ipam-table-wrap' }, table) : h('div', { class: 'ipam-empty muted' }, o.rows.length ? t('Keine Namen in dieser Auswahl.') : t('Noch keine Namen – Einstellungen ausfüllen und Namen anlegen.')),
+      canWrite() ? h('div', { class: 'dns-proxy-manual' }, h('span', { class: 'small muted' }, t('Name von Hand:')), manual, manualBtn) : null
+    ];
+  }
+
   function filterView() {
     const wrap = h('div', { class: 'ipam-detail dns-filter' },
       h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-shield-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Filter')), h('span', { class: 'dt-name' }, t('Werbung, Tracker und Schadseiten sperren')))),
@@ -2257,6 +2346,7 @@ export function createDnsUI(ctx) {
         canWrite() ? item('queries', t('Abfrage-Log'), null, 'mdi-format-list-text') : null,
         !canWrite() ? null : item('filter', t('Filter'), null, 'mdi-shield-outline', data.servers.some(sv => sv.status?.blocking?.paused_until && new Date(sv.status.blocking.paused_until) > new Date()) ? h('span', { class: 'mode-badge muted', title: t('Filter pausiert') }, t('Pause')) : null),
         !infra() ? null : item('check', t('Prüfung'), null, 'mdi-clipboard-check-outline', iss.error ? h('span', { class: 'mode-badge err', title: t('{0} Fehler', iss.error) }, String(iss.error)) : iss.warn ? h('span', { class: 'mode-badge muted', title: t('{0} Warnungen', iss.warn) }, String(iss.warn)) : null),
+        canWrite() ? item('proxy', t('Proxy-Namen'), null, 'mdi-arrow-decision-outline') : null,
         item('sync', t('Abgleich'), null, 'mdi-sync', openShown(p) ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen', openShown(p)) }, String(openShown(p))) : null),
         group(t('Zonen')),
         item('zones', t('Alle Zonen'), zones.length, 'mdi-folder-network-outline'),
@@ -2281,6 +2371,7 @@ export function createDnsUI(ctx) {
     else if (section === 'guide') main = guideView();
     else if (section === 'queries') main = queriesView();
     else if (section === 'filter') main = filterView();
+    else if (section === 'proxy') main = proxyView();
     else if (section === 'resolver') main = resolverView();
     else main = infra() ? dashboardView() : zonesView();
     if (section !== 'import') busyWith = '';

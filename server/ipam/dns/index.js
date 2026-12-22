@@ -16,6 +16,7 @@ import * as D from '../../../public/ipam/dnsname.js';
 import { call, rawRequest, cmpVersion, normFp, fpText } from './agent.js';
 import { parseZone, zoneFromFilename } from './zonefile.js';
 import { createDnsQueries } from './queries.js';
+import { request as httpRequest } from '../../http.js';
 import { T, raw } from '../i18n.js';
 import { AccessError } from '../access.js';
 
@@ -588,6 +589,137 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     for (const r of list) db.prepare('DELETE FROM dns_records WHERE id = ?').run(r.id);
     note('DNS-Einträge gelöscht', `${list.length}`);
     return { removed: list.length };
+  }
+
+  // ---------- Namen hinter dem Reverse-Proxy (Nginx Proxy Manager) ----------
+  // Statt Wildcard: je Dienst ein Eintrag (CNAME auf den Proxy-Namen oder A auf seine IP). Optional liest der Leitstand
+  // die Proxy-Hosts aus dem Nginx Proxy Manager und zeigt, welche Namen im DNS fehlen oder übrig sind.
+  const PROXY_KEY = 'dns_proxy';
+  function proxyCfg() {
+    const v = json(db.prepare('SELECT value FROM ipam_settings WHERE key = ?').get(PROXY_KEY)?.value, {}) || {};
+    return { target_name: v.target_name || '', target_ip: v.target_ip || '', type: v.type === 'A' ? 'A' : 'CNAME', npm_url: v.npm_url || '', npm_user: v.npm_user || '',
+      npm_pass_enc: v.npm_pass_enc || '', insecure: v.insecure !== false, auto_create: !!v.auto_create, last_auto: v.last_auto || null };
+  }
+  const pubProxyCfg = c => { const { npm_pass_enc: x, ...rest } = c; return { ...rest, has_pass: !!x }; };
+  function putProxyCfg(b) {
+    const c = proxyCfg();
+    if ('target_name' in b) {
+      const n = String(b.target_name || '').trim().toLowerCase().replace(/\.$/, '');
+      if (n && !D.validName(n)) fail(T('Ungültiger Name „{0}“', raw(n)));
+      c.target_name = n;
+    }
+    if ('target_ip' in b) {
+      const ip = String(b.target_ip || '').trim();
+      if (ip && !parseAddr(ip)) fail(T('Ungültige IP-Adresse „{0}“', raw(ip)));
+      c.target_ip = ip;
+    }
+    if ('type' in b) c.type = b.type === 'A' ? 'A' : 'CNAME';
+    if ('npm_url' in b) {
+      const u = String(b.npm_url || '').trim().replace(/\/+$/, '');
+      if (u && !/^https?:\/\/[^\s/]+(:\d+)?$/i.test(u)) fail(T('Adresse des Nginx Proxy Managers wie http://192.168.5.2:81'));
+      c.npm_url = u;
+    }
+    if ('npm_user' in b) c.npm_user = String(b.npm_user || '').trim().slice(0, 200);
+    if (b.npm_pass) c.npm_pass_enc = secrets.encrypt(String(b.npm_pass));
+    if (b.npm_clear) { c.npm_pass_enc = ''; c.npm_user = ''; c.npm_url = ''; }
+    if ('insecure' in b) c.insecure = !!b.insecure;
+    if ('auto_create' in b) c.auto_create = !!b.auto_create;
+    if (c.type === 'CNAME' && !c.target_name && (c.target_ip || 'target_name' in b)) fail(T('Für CNAME den Namen des Proxys angeben (z. B. npm.my.home)'));
+    db.prepare('INSERT INTO ipam_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(PROXY_KEY, JSON.stringify(c));
+    npmCache = null;
+    note('DNS: Reverse-Proxy-Einstellungen', c.target_name || c.target_ip);
+    return pubProxyCfg(c);
+  }
+  // Proxy-Hosts aus dem Nginx Proxy Manager (API: Token holen, dann /api/nginx/proxy-hosts), kurz zwischengespeichert
+  let npmCache = null;
+  async function npmHosts(force = false) {
+    const c = proxyCfg();
+    if (!c.npm_url || !c.npm_user || !c.npm_pass_enc) return null;
+    if (!force && npmCache && Date.now() - npmCache.at < 60000) return npmCache.data;
+    let data;
+    try {
+      const tok = await httpRequest(`${c.npm_url}/api/tokens`, { method: 'POST', body: { identity: c.npm_user, secret: secrets.decrypt(c.npm_pass_enc) }, insecure: c.insecure, timeout: 8000 });
+      if (tok.status === 401 || tok.status === 400) throw new Error(T('Anmeldung beim Nginx Proxy Manager abgelehnt – E-Mail und Kennwort prüfen'));
+      if (tok.status >= 300) throw new Error(`HTTP ${tok.status}`);
+      const token = tok.json().token;
+      const hdr = { Authorization: `Bearer ${token}` };
+      const get = async path => { const r = await httpRequest(`${c.npm_url}${path}`, { headers: hdr, insecure: c.insecure, timeout: 8000 }); if (r.status >= 300) throw new Error(`HTTP ${r.status} (${path})`); return r.json(); };
+      const [proxy, redir] = await Promise.all([get('/api/nginx/proxy-hosts'), get('/api/nginx/redirection-hosts').catch(() => [])]);
+      data = { hosts: [...proxy.map(x => ({ id: x.id, kind: 'proxy', names: x.domain_names || [], enabled: !!x.enabled, target: `${x.forward_scheme || 'http'}://${x.forward_host}:${x.forward_port}`, ssl: !!x.certificate_id })),
+        ...redir.map(x => ({ id: x.id, kind: 'redirect', names: x.domain_names || [], enabled: !!x.enabled, target: x.forward_domain_name ? `→ ${x.forward_domain_name}` : '', ssl: !!x.certificate_id }))], error: '' };
+    } catch (err) { data = { hosts: [], error: err.message }; }
+    npmCache = { at: Date.now(), data };
+    return data;
+  }
+  const allZones = () => db.prepare("SELECT z.* FROM dns_zones z JOIN dns_servers s ON s.id = z.server_id WHERE s.role = 'primary'").all();
+  const zoneFor = fq => allZones().filter(z => fq === z.name || fq.endsWith(`.${z.name}`)).sort((a, b) => b.name.length - a.name.length)[0] || null;
+  async function proxyOverview(force = false) {
+    const c = proxyCfg();
+    const tgt = c.target_name ? `${c.target_name}.` : '';
+    const byName = new Map();
+    const row = fq => byName.get(fq) || byName.set(fq, { name: fq, dns: [], npm: [] }).get(fq);
+    const wildcards = [];
+    const others = new Map(); // Name → andere Einträge (zeigen nicht auf den Proxy)
+    let targetOk = false;
+    for (const sv of primaries()) {
+      for (const r of plan(sv).records) {
+        if (r.type !== 'PTR' && r.type !== 'NS') (others.get(r.name) || others.set(r.name, []).get(r.name)).push({ type: r.type, data: r.data, src: r.src?.label || '', rec_id: r.src?.kind === 'rec' ? r.src.id : null });
+        const points = (r.type === 'CNAME' && tgt && r.data === tgt) || ((r.type === 'A' || r.type === 'AAAA') && c.target_ip && r.data === c.target_ip);
+        if (c.target_name && r.name === c.target_name && (r.type === 'A' || r.type === 'AAAA')) targetOk = true;
+        if (!points || r.name === c.target_name) continue;
+        const e = { type: r.type, data: r.data, zone: r.zone, rec_id: r.src?.kind === 'rec' ? r.src.id : null, src: r.src?.label || '', generated: r.src?.kind !== 'rec' };
+        if (r.name.startsWith('*.')) wildcards.push({ name: r.name, ...e }); else row(r.name).dns.push(e);
+      }
+    }
+    const npm = await npmHosts(force);
+    for (const h of npm?.hosts || []) for (const n of h.names) row(String(n).toLowerCase().replace(/\.$/, '')).npm.push(h);
+    const rows = [...byName.values()].map(r => {
+      const z = zoneFor(r.name);
+      const wildNpm = r.name.startsWith('*.');
+      const other = r.dns.length ? [] : (others.get(r.name) || []);
+      const status = wildNpm ? 'wildcard' : r.dns.length && r.npm.length ? 'ok' : r.npm.length ? (!z ? 'foreign' : other.length ? 'conflict' : 'missing') : npm ? 'orphan' : 'ok';
+      return { ...r, zone: z?.name || null, status, other };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+    return { config: pubProxyCfg(c), target_ok: !c.target_name || c.type === 'A' || targetOk, npm: npm ? { error: npm.error, hosts: npm.hosts.length } : null, wildcards, rows,
+      counts: { conflict: rows.filter(r => r.status === 'conflict').length, ok: rows.filter(r => r.status === 'ok').length, missing: rows.filter(r => r.status === 'missing').length, orphan: rows.filter(r => r.status === 'orphan').length, foreign: rows.filter(r => r.status === 'foreign').length } };
+  }
+  // Namen anlegen: je Name ein Eintrag in der passenden Zone (CNAME auf den Proxy bzw. A auf seine IP); fehlt der
+  // Proxy-Name selbst, wird er mit angelegt
+  function proxyCreate(names, comment = '', replace = []) {
+    // ersetzen: freie Einträge (nicht aus dem Netzplan) dieser Namen vorher löschen
+    const rep0 = new Set((replace || []).map(n => String(n).toLowerCase().replace(/\.$/, '')));
+    if (rep0.size) {
+      const ids = [];
+      for (const sv of primaries()) for (const r of plan(sv).records) if (rep0.has(r.name) && r.src?.kind === 'rec' && r.type !== 'PTR') ids.push(r.src.id);
+      if (ids.length) removeRecords([...new Set(ids)]);
+    }
+    const c = proxyCfg();
+    if (c.type === 'CNAME' ? !c.target_name : !c.target_ip) fail(T('Zuerst unter „Einstellungen“ den Proxy festlegen'));
+    const made = []; const skipped = [];
+    if (c.type === 'CNAME' && c.target_ip) {
+      const tz = zoneFor(c.target_name);
+      if (tz && !plan(rowOf(tz.server_id)).records.some(r => r.name === c.target_name && (r.type === 'A' || r.type === 'AAAA'))) {
+        try { createRecord(tz.id, { name: `${c.target_name}.`, type: parseAddr(c.target_ip)?.fam?.v === 6 ? 'AAAA' : 'A', data: c.target_ip, comment: T('Reverse-Proxy') }); made.push(c.target_name); } catch (err) { skipped.push({ name: c.target_name, error: err.message }); }
+      }
+    }
+    for (const raw0 of (names || []).slice(0, 500)) {
+      const fq = String(raw0 || '').trim().toLowerCase().replace(/\.$/, '');
+      const z = zoneFor(fq);
+      if (!z) { skipped.push({ name: fq, error: T('keine eigene Zone für diesen Namen') }); continue; }
+      try {
+        createRecord(z.id, { name: `${fq}.`, type: c.type, data: c.type === 'CNAME' ? `${c.target_name}.` : c.target_ip, comment: comment || T('Reverse-Proxy') });
+        made.push(fq);
+      } catch (err) { skipped.push({ name: fq, error: err.message }); }
+    }
+    if (made.length) { note('DNS: Proxy-Namen angelegt', made.join(', ')); onChange(); }
+    return { made, skipped };
+  }
+  async function proxyAuto() {
+    const c = proxyCfg();
+    if (!c.auto_create || !c.npm_url) return;
+    const o = await proxyOverview(true);
+    const miss = o.rows.filter(r => r.status === 'missing').map(r => r.name);
+    if (miss.length) proxyCreate(miss, T('Reverse-Proxy (automatisch)'));
   }
 
   // ---------- Soll-Stand aus dem Netzplan + Prüfung ----------
@@ -1749,6 +1881,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
 
   let lastStats = 0;
   let lastRecount = 0;
+  let lastProxy = 0;
   let lastAutoUpd = Date.now() - 8 * 60000; // erster Versuch etwa zwei Minuten nach dem Start
   let ticking = false;
   async function tick() {
@@ -1758,6 +1891,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
       if (Date.now() - lastStats >= STATS_EVERY - 5000) { lastStats = Date.now(); await sampleStats(); }
       if (Date.now() - lastRecount >= 10 * 60000) { lastRecount = Date.now(); await recount(); }
       if (Date.now() - lastAutoUpd >= 10 * 60000) { lastAutoUpd = Date.now(); await autoUpdateAgents(); }
+      if (Date.now() - lastProxy >= 5 * 60000) { lastProxy = Date.now(); await proxyAuto().catch(err => logger.warn?.('DNS: Proxy-Namen:', err.message)); }
       for (const row of db.prepare('SELECT * FROM dns_servers WHERE backup_every > 0').all()) {
         const last = stateOf(row).lastAuto ? new Date(stateOf(row).lastAuto).getTime() : 0;
         if (Date.now() - last < row.backup_every * 3600000) continue;
@@ -1876,7 +2010,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   }
 
   return {
-    list, dump, setAgentAuto, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
+    list, dump, setAgentAuto, proxyOverview, putProxyCfg, proxyCreate, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
     createZone, createZones, updateZone, zoneUsage, removeZone, createRecord, updateRecord, removeRecords,
     planView, diff, push, pushAddresses, ignore, queries, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
     updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats, dashboard,

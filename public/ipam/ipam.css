@@ -1850,3 +1850,5 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-mchart { margin-bottom: 14px; }
 .probe-chart.tall { height: 220px; }
 .probe-chart.kpi { height: 180px; }
+.dns-proxy-manual { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.dns-proxy-manual > input { flex: 1 1 auto; }
