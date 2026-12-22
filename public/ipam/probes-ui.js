@@ -82,7 +82,25 @@ export function createProbesUI(ctx) {
   const kit = createValuesKit({ h, icon, input, selectEl, field, api, API, toast });
   let data = { probes: [], tests: [], groups: [], canAdmin: false, agentLatest: '' };
   let section = (() => { try { return localStorage.getItem(SECTION_KEY) || 'dash'; } catch { return 'dash'; } })();
-  const openTests = new Set(); // in der Probe aufgeklappte Tests (mehrere gleichzeitig, z. B. zum Vergleichen)
+  // in der Probe aufgeklappte Tests (mehrere gleichzeitig, z. B. zum Vergleichen) – je Probe im Browser gemerkt
+  const OPEN_KEY = 'leitstand.ipam.probes.open';
+  const readOpen = () => { try { return JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') || {}; } catch { return {}; } };
+  const persistOpen = set => {
+    if (!section.startsWith('p:')) return;
+    const all = readOpen();
+    const k = section.slice(2);
+    if (set.size) all[k] = [...set]; else delete all[k];
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify(all)); } catch { /* egal */ }
+  };
+  class OpenSet extends Set {
+    add(v) { super.add(v); if (this.ready) persistOpen(this); return this; }
+    delete(v) { const r = super.delete(v); if (this.ready) persistOpen(this); return r; }
+    clear() { super.clear(); if (this.ready) persistOpen(this); }
+    // beim Wechsel der Probe: deren gemerkte Tests laden (ohne zu speichern)
+    load() { this.ready = false; super.clear(); if (section.startsWith('p:')) for (const id of readOpen()[section.slice(2)] || []) super.add(Number(id)); this.ready = true; }
+  }
+  const openTests = new OpenSet();
+  openTests.load();
   let testSort = { key: 'name', dir: 1 };
   // Tests auf einer Probe nach OSI-Schicht gruppiert (gemerkt)
   const OSI_KEY = 'leitstand.ipam.probes.osi';
@@ -120,7 +138,7 @@ export function createProbesUI(ctx) {
   const refreshRange = () => { if (typeof range === 'object') { const r = fixedRanges().find(x => x.key === range.key); if (r) range = r; } };
   let container = null;
   let timer = null;
-  const setSection = s => { section = s; openTests.clear(); testQuery = ''; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
+  const setSection = s => { section = s; openTests.load(); testQuery = ''; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
 
   const probes = () => data.probes.filter(p => visibleTenant(p.tenant_id));
   const tests = () => data.tests.filter(x => visibleTenant(x.tenant_id));
@@ -406,7 +424,7 @@ export function createProbesUI(ctx) {
         h('div', { class: 'dash-srvs' }, ps.map(probeTile)),
         problems.length ? h('div', { class: 'dns-rank dash-top' },
           h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Probleme')), h('span', { class: 'muted small' }, t('Alarme und laufende Verletzungen – Klick öffnet den Verlauf'))),
-          h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTests.clear(); openTests.add(x.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
+          h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTests.load(); openTests.add(x.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
             lvDot(x.level), h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.test), h('span', { class: 'dns-rank-ip' }, x.probe)),
             h('span', { class: `small ${x.level === 'bad' ? 'warn-text' : 'muted'}` }, x.error || ((x.kind === 'ping' || x.kind === 'p2p') && x.a1 ? t('Verlust {0}', pctText(x.a1)) : x.kind === 'snmp' ? t('{0} Auslastung', pctText(x.value)) : x.kind === 'speed' ? `↓ ${mbpsText(x.value)}` : msText(x.value))),
             h('span', { class: 'muted small num nowrap' }, x.pending ? t('verletzt seit {0} · Alarm nach {1}', durText(Math.max(0, (Date.now() - Date.parse(x.since)) / 1000)), durText(x.alert_after_s)) : x.since ? t('seit {0}', durText(Math.max(0, (Date.now() - Date.parse(x.since)) / 1000))) : x.at ? ago(x.at) : ''))))) : null,
@@ -428,7 +446,7 @@ export function createProbesUI(ctx) {
   // Leitungen (SNMP): Gerät, am stärksten ausgelastetes Interface, Summen – zum Vergleich mit den Messungen
   function linesBox(lines) {
     if (!lines.length) return null;
-    const open = l => { section = `p:${l.probe_id}`; openTests.clear(); openTests.add(l.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
+    const open = l => { section = `p:${l.probe_id}`; openTests.load(); openTests.add(l.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
     return [h('div', { class: 'dash-sec' }, t('Leitungen (SNMP)')),
       h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-lines' },
         h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Gerät')), h('th', {}, t('Probe')), h('th', {}, t('Am stärksten ausgelastet')), h('th', {}, t('Auslastung')), h('th', { class: 'num' }, t('Eingehend')), h('th', { class: 'num' }, t('Ausgehend')), h('th', { class: 'num' }, t('Zuletzt')))),
@@ -2520,7 +2538,7 @@ export function createProbesUI(ctx) {
       const rows = list.filter(a => (!alertOnlyActive || !a.ended_at) && visibleTenant(data.probes.find(p => p.id === a.probe_id)?.tenant_id ?? null));
       const active = rows.filter(a => !a.ended_at);
       const fmtAt = v => new Date(v).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      const open = a => { section = `p:${a.probe_id}`; openTests.clear(); openTests.add(a.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
+      const open = a => { section = `p:${a.probe_id}`; openTests.load(); openTests.add(a.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
       put(wrap, wrap.firstChild, wrap.children[1],
         h('div', { class: 'dhcp-kpis' },
           kpi(t('Aktiv'), String(active.length), active.length ? t('{0} Fehler · {1} Warnung', active.filter(a => a.level === 'bad').length, active.filter(a => a.level === 'warn').length) : t('kein aktiver Alarm'), null, active.some(a => a.level === 'bad') ? ' warn' : active.length ? ' pend' : ''),
