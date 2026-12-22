@@ -1684,6 +1684,8 @@ export function createProbesUI(ctx) {
   }
   // Zeitanteile gestapelt (Säulen je Abschnitt) – zusammen die Gesamtzeit; Umschalter zu den Linien je Schicht
   let phaseMode = true;
+  // Zeitanteile als Linien statt gestapelter Flächen
+  const PHASE_LINES = new Set(['dns']);
   const hasPhases = s => s.points.some(q => q.ph);
   // Farben je Schicht – überall gleich: Gateway grau, L3 blau, L4 ocker, L7 grün (in Abstufungen)
   const PHASES = () => ({
@@ -1715,7 +1717,7 @@ export function createProbesUI(ctx) {
       const ih = H - pad.t - pad.b;
       const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
       const tot = q => parts.reduce((a, [k]) => a + (q.ph?.[k] || 0), 0);
-      const peak = Math.max(0.01, ...s.points.filter(q => q.ph).map(tot), ...(s.baseline?.band || []).map(q => q.m), ...(tho.thForce ? [warn ?? 0, crit ?? 0] : []));
+      const peak = Math.max(0.01, ...s.points.filter(q => q.ph).map(q => (PHASE_LINES.has(x.kind) ? Math.max(...parts.map(([k]) => q.ph[k] || 0)) : tot(q))), ...(s.baseline?.band || []).map(q => q.m), ...(tho.thForce ? [warn ?? 0, crit ?? 0] : []));
       const raw = peak / 3;
       const p10 = 10 ** Math.floor(Math.log10(raw));
       const step = [1, 2, 2.5, 5, 10].map(f => f * p10).find(v => v >= raw);
@@ -1738,7 +1740,17 @@ export function createProbesUI(ctx) {
         if (q.ph) { run.push({ x: xs(tt), ph: q.ph }); prevT = tt; } else prevT = null;
       }
       if (run.length) runs.push(run);
-      for (const r of runs) {
+      // DNS: je Anteil eine eigene Linie (nicht gestapelt) – Netz und Bearbeitung im Server lassen sich so direkt vergleichen
+      const asLines = PHASE_LINES.has(x.kind);
+      if (asLines) for (const r of runs) {
+        parts.forEach(([k, , cls]) => {
+          const pts = r.filter(pt => Number.isFinite(pt.ph[k]));
+          if (!pts.length) return;
+          if (pts.length === 1) { kids.push(S('circle', { cx: pts[0].x, cy: y(Math.max(0, pts[0].ph[k])), r: 2, class: `probe-pt ${cls}` })); return; }
+          kids.push(S('path', { d: pts.map((pt, n) => `${n ? 'L' : 'M'}${pt.x.toFixed(1)},${y(Math.max(0, pt.ph[k])).toFixed(1)}`).join(''), class: `probe-line ${cls}` }));
+        });
+      }
+      if (!asLines) for (const r of runs) {
         const cum = r.map(pt => { let a = 0; return parts.map(([k]) => (a += Math.max(0, pt.ph[k] || 0))); });
         parts.forEach(([, , cls], i) => {
           const upper = r.map((pt, j) => [pt.x, y(cum[j][i])]);
