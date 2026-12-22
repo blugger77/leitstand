@@ -19,8 +19,10 @@ import http.client
 import ipaddress
 import json
 import os
+import pty
 import random
 import re
+import select
 import socket
 import sqlite3
 import ssl
@@ -36,16 +38,16 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.4.0'
+VERSION = '1.5.0'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
 DB_FILE = os.path.join(DATA_DIR, 'probe.db')
 AGENT_FILE = os.path.abspath(__file__)
 
-KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp')
+KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp', 'ssh')
 MIN_INTERVAL = {'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 900, 'api': 30,
-                'ntp': 30, 'dhcp': 60, 'ldap': 30, 'radius': 30, 'smtp': 60, 'tcp': 30}
+                'ntp': 30, 'dhcp': 60, 'ldap': 30, 'radius': 30, 'smtp': 60, 'tcp': 30, 'ssh': 60}
 BATCH = 2000                  # Ergebnisse je Übertragung
 MAX_DB_MB = 300               # darüber werden die ältesten Ergebnisse verworfen (auch unbestätigte)
 LOCK = threading.Lock()
@@ -1485,6 +1487,155 @@ def _test_udp(p, host, ip, port, count, timeout, lay):
     return ok, avg, d
 
 
+# SSH: anmelden (Kennwort oder Schlüssel) und warten, bis die Eingabeaufforderung kommt; optional ein Befehl
+ANSI = re.compile(r'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]|\x1b[=>]|\r')
+DEFAULT_PROMPT = r'[\w.@:~/()\[\] -]*[$#>%]\s*$'
+
+
+def test_ssh(p, test_id=0):
+    host = _host_ok(p.get('host'))
+    port = int(p.get('port') or 22)
+    user = str(p.get('user') or '').strip()
+    if not re.match(r'^[A-Za-z0-9._@\\-]{1,64}$', user):
+        raise ValueError('Benutzer fehlt oder ungültig')
+    if not shutil_which('ssh'):
+        return False, None, {'error': 'ssh fehlt auf der Probe – apt-get install -y openssh-client'}
+    timeout = max(3.0, min(float(p.get('timeout') or 15), 60))
+    try:
+        prompt = re.compile(str(p.get('prompt') or '').strip() or DEFAULT_PROMPT, re.M)
+    except re.error as e:
+        raise ValueError(f'Muster für die Eingabeaufforderung ungültig: {e}')
+    ip = resolve(host)
+    lay = _layers_ip(ip) if layers_wanted(p) else None
+    d = {'host': host, 'ip': ip, 'port': port, 'user': user}
+    # L4 und Kennung des Servers (SSH-2.0-…) mit eigener Verbindung
+    t0 = time.perf_counter()
+    try:
+        sk = socket.create_connection((ip, port), timeout=min(timeout, 5))
+        t_conn = time.perf_counter()
+        sk.settimeout(min(timeout, 5))
+        banner = sk.recv(256).split(b'\n')[0].decode('ascii', 'replace').strip()
+        sk.close()
+        d['banner'] = banner[:80]
+        d['banner_ms'] = round((time.perf_counter() - t0) * 1000, 3)
+        if lay is not None:
+            lay['l4'] = {'ok': True, 'ms': round((t_conn - t0) * 1000, 3), 'port': port}
+    except OSError as e:
+        d['error'] = f'keine Verbindung zu Port {port} ({getattr(e, "strerror", None) or e})'
+        if lay is not None:
+            lay['l4'] = {'ok': False, 'port': port}
+            lay['l7'] = {'ok': False}
+            d.update(layers=lay, layer_fail=_layer_fail(lay))
+        return False, None, d
+
+    def done(ok, ms, err=None):
+        if err:
+            d['error'] = err
+        if lay is not None:
+            lay['l7'] = {'ok': ok, 'ms': ms}
+            d['layers'] = lay
+            if not ok:
+                d['layer_fail'] = 'l7'
+        return ok, ms, d
+    work = tempfile.mkdtemp(prefix='lsp-ssh-')
+    os.chmod(work, 0o700)
+    # Hostschlüssel je Test merken: ändert er sich, schlägt der Test fehl (Schutz vor vertauschtem Gerät)
+    kh = os.path.join(DATA_DIR, f'ssh_known_hosts_{int(test_id or 0)}_{int(p.get("hostkey_gen") or 0)}')
+    env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': work, 'TERM': 'dumb', 'LANG': 'C'}
+    args = ['ssh', '-tt', '-p', str(port), '-o', f'UserKnownHostsFile={kh}', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'GlobalKnownHostsFile=/dev/null',
+            '-o', f'ConnectTimeout={int(min(timeout, 10))}', '-o', 'NumberOfPasswordPrompts=1', '-o', 'ServerAliveInterval=5', '-o', 'LogLevel=ERROR', '-F', '/dev/null']
+    secret = str(p.get('secret') or '')
+    try:
+        if p.get('auth') == 'key':
+            kf = os.path.join(work, 'key')
+            with open(kf, 'w', encoding='utf-8') as f:
+                f.write(secret.strip() + '\n')
+            os.chmod(kf, 0o600)
+            args += ['-i', kf, '-o', 'IdentitiesOnly=yes', '-o', 'PreferredAuthentications=publickey', '-o', 'BatchMode=yes']
+        else:
+            ap = os.path.join(work, 'pw.sh')
+            with open(ap, 'w', encoding='utf-8') as f:
+                f.write('#!/bin/sh\nprintf \'%s\\n\' "$LSP_SSH_PW"\n')
+            os.chmod(ap, 0o700)
+            env.update(SSH_ASKPASS=ap, SSH_ASKPASS_REQUIRE='force', DISPLAY=':0', LSP_SSH_PW=secret)
+            args += ['-o', 'PreferredAuthentications=password,keyboard-interactive', '-o', 'PubkeyAuthentication=no']
+        args += [f'{user}@{ip}']
+        master, slave = pty.openpty()
+        t1 = time.perf_counter()
+        proc = subprocess.Popen(args, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True, start_new_session=True)
+        os.close(slave)
+        buf = ''
+        end = t1 + timeout
+
+        def read_until(rx, limit):
+            nonlocal buf
+            while time.perf_counter() < limit:
+                r, _, _ = select.select([master], [], [], 0.2)
+                if r:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError:
+                        chunk = b''
+                    if not chunk:
+                        return None
+                    buf += ANSI.sub('', chunk.decode('utf-8', 'replace'))
+                    if len(buf) > 65536:
+                        buf = buf[-32768:]
+                    lines = buf.rstrip('\n').split('\n')
+                    if rx.search(lines[-1] if lines else ''):
+                        return True
+                elif proc.poll() is not None:
+                    return None
+            return False
+        try:
+            got = read_until(prompt, end)
+            t_prompt = time.perf_counter()
+            tail = buf.strip().split('\n')[-3:]
+            low = buf.lower()
+            if got is not True:
+                if 'permission denied' in low or 'authentication failed' in low:
+                    return done(False, None, 'Anmeldung abgelehnt (Benutzer oder Kennwort/Schlüssel falsch)')
+                if 'host key' in low and ('changed' in low or 'verification failed' in low):
+                    return done(False, None, 'Hostschlüssel hat sich geändert – anderes Gerät oder neu installiert? Im Leitstand „Hostschlüssel vergessen“')
+                if 'connection refused' in low or 'timed out' in low or 'no route' in low:
+                    return done(False, None, (tail[-1] if tail else 'keine Verbindung')[:200])
+                return done(False, None, ('keine Eingabeaufforderung erkannt' if got is False else 'Verbindung beendet') + (f' – zuletzt: „{tail[-1][:80]}“' if tail else ''))
+            d['prompt'] = buf.rstrip().split('\n')[-1][-60:]
+            d['login_ms'] = round((t_prompt - t1) * 1000, 3)
+            cmd = str(p.get('command') or '').strip()
+            ok = True
+            if cmd:
+                buf = ''
+                os.write(master, (cmd + '\n').encode())
+                t2 = time.perf_counter()
+                got2 = read_until(prompt, time.perf_counter() + timeout)
+                d['command_ms'] = round((time.perf_counter() - t2) * 1000, 3)
+                out = '\n'.join(buf.split('\n')[1:-1]).strip()
+                d['output'] = out[:500]
+                exp = str(p.get('expect') or '')
+                if got2 is not True:
+                    ok = False
+                    d['error'] = 'nach dem Befehl kam keine Eingabeaufforderung'
+                elif exp and exp not in out:
+                    ok = False
+                    d['error'] = f'Ausgabe enthält „{exp[:40]}“ nicht'
+            try:
+                os.write(master, b'exit\n')
+            except OSError:
+                pass
+            total = round((time.perf_counter() - t1) * 1000, 3)
+            return done(ok, d['login_ms'] if not cmd else total)
+        finally:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                proc.kill()
+            os.close(master)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 NTP_EPOCH = 2208988800
 
 
@@ -1986,12 +2137,12 @@ def test_smtp(p):
 
 
 RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http, 'snmp': test_snmp, 'p2p': test_p2p, 'speed': test_speed, 'api': test_api,
-           'ntp': test_ntp, 'dhcp': test_dhcp, 'ldap': test_ldap, 'radius': test_radius, 'smtp': test_smtp, 'tcp': test_tcp}
+           'ntp': test_ntp, 'dhcp': test_dhcp, 'ldap': test_ldap, 'radius': test_radius, 'smtp': test_smtp, 'tcp': test_tcp, 'ssh': test_ssh}
 
 
 def run_test(t):
     try:
-        if t['kind'] in ('snmp', 'api'):
+        if t['kind'] in ('snmp', 'api', 'ssh'):
             ok, value, data = RUNNERS[t['kind']](t.get('params') or {}, t['id'])
         else:
             ok, value, data = RUNNERS[t['kind']](t.get('params') or {})
@@ -2128,6 +2279,10 @@ class Agent:
         try:
             self.tests = kv_get(con, 'tests', [])
             self.cfg_version = kv_get(con, 'config_version', 0)
+            # neue Agent-Version: Tests neu holen – sie kann Testarten, die die vorige noch aussortiert hat
+            if kv_get(con, 'tests_agent', '') != VERSION:
+                self.cfg_version = 0
+                kv_set(con, 'tests_agent', VERSION)
             self.settings = kv_get(con, 'settings', {})
         finally:
             con.close()

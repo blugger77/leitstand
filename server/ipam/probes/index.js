@@ -182,8 +182,8 @@ export const PROBE_SCHEMA = `
   );
 `;
 
-export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp'];
-const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60, tcp: 30 };
+export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp', 'ssh'];
+const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 900, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60, tcp: 30, ssh: 60 };
 const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
 const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
@@ -500,6 +500,21 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     // Geheimnis verschlüsselt; leer beim Ändern = bisherigen Wert behalten
     const keep = (k, v) => (v ? enc(clean(v)) : cur[`${k}_enc`] || '');
     const tmo = (v, d, max) => Math.min(max, Math.max(1, Number(v) || d));
+    if (kind === 'ssh') {
+      const prompt = String(p.prompt || '').trim().slice(0, 200);
+      if (prompt) { try { new RegExp(prompt); } catch { fail(T('Muster für die Eingabeaufforderung ungültig')); } }
+      const user = clean(p.user, 64).trim();
+      if (!/^[A-Za-z0-9._@\\-]{1,64}$/.test(user)) fail(T('Benutzer angeben'));
+      const auth = p.auth === 'key' ? 'key' : 'password';
+      const out = { host: host(p.host, T('Server')), port: port(p.port, 22), user, auth, prompt, command: clean(p.command, 200), expect: clean(p.expect, 200),
+        timeout: tmo(p.timeout, 15, 60), layers: p.layers !== false, hostkey_gen: (Number(cur.hostkey_gen) || 0) + (p.hostkey_reset ? 1 : 0) };
+      // Kennwort oder privater Schlüssel (mehrzeilig) verschlüsselt; leer = bisherigen behalten
+      const sec = auth === 'key' ? String(p.secret || '').replace(/\r/g, '').slice(0, 8000) : clean(p.secret);
+      if (auth === 'key' && sec && !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(sec)) fail(T('Privater Schlüssel im OpenSSH- oder PEM-Format (-----BEGIN … PRIVATE KEY-----)'));
+      out.secret_enc = sec ? enc(sec) : cur.auth === auth ? cur.secret_enc || '' : '';
+      if (!out.secret_enc) fail(auth === 'key' ? T('Privaten Schlüssel angeben') : T('Kennwort angeben'));
+      return out;
+    }
     if (kind === 'tcp') {
       const pay = String(p.payload || '').slice(0, 512);
       if (/^hex:/i.test(pay) && !/^hex:([0-9a-f]{2})*$/i.test(pay)) fail(T('Inhalt: hex: und dann Hex-Zeichen paarweise'));
@@ -570,7 +585,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   }
   // Für den Browser: Zugangsdaten nie mitschicken, nur ob sie gesetzt sind
   function maskParams(kind, p) {
-    if (['api', 'ldap', 'smtp', 'radius'].includes(kind)) { const { secret_enc: x, password_enc: pw, ...rest } = p; return { ...rest, has_secret: !!x, ...(kind === 'radius' ? { has_password: !!pw } : {}) }; }
+    if (['api', 'ldap', 'smtp', 'radius', 'ssh'].includes(kind)) { const { secret_enc: x, password_enc: pw, ...rest } = p; return { ...rest, has_secret: !!x, ...(kind === 'radius' ? { has_password: !!pw } : {}) }; }
     if (kind !== 'snmp') return p;
     const { community_enc: c, auth_pass_enc: a, priv_pass_enc: v, ...rest } = p;
     return { ...rest, has_community: !!c, has_auth: !!a, has_priv: !!v };
@@ -603,6 +618,15 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     for (const k of ['warn', 'crit', 'loss_warn', 'loss_crit']) { const v = num(th[k]); if (v !== null && v >= 0) out[k] = v; }
     for (const k of ['breach_s', 'clear_s']) { const v = num(th[k]); if (v !== null && v >= 0) out[k] = Math.min(7 * 86400, Math.round(v)); }
     if (th.dir === 'above' || th.dir === 'below') out.dir = th.dir;
+    // Baseline: gegen den Normalwert dieser Stunde prüfen (eigene Probe oder Referenz-Probe)
+    if (th.bl && typeof th.bl === 'object') {
+      const b = th.bl;
+      const o = { on: !!b.on, source: b.source && b.source !== 'self' ? Number(b.source) || 'self' : 'self', period: b.period === 'snapshot' ? 'snapshot' : 'rolling',
+        method: b.method === 'pct' ? 'pct' : 'sigma', weekdays: !!b.weekdays };
+      if (o.source !== 'self') probeRow(o.source);
+      for (const k of ['warn', 'crit']) { const v = num(b[k]); if (v !== null && v > 0) o[k] = v; }
+      out.bl = o;
+    }
     if (th.profile_id) {
       const pr = db.prepare('SELECT id, tenant_id, name FROM probe_thresholds WHERE id = ?').get(Number(th.profile_id)) || fail(T('Grenzwert-Profil nicht gefunden'));
       if (pr.tenant_id && pr.tenant_id !== (tid ?? null)) fail(T('Profil „{0}“ gehört zu einem anderen Mandanten', raw(pr.name)));
@@ -789,7 +813,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       const { secret_enc: x, ...rest } = mergedParams('api', pr);
       return { ...rest, ...(x ? { secret: dec(x) } : {}) };
     }
-    if (['ldap', 'smtp', 'radius'].includes(t.kind)) {
+    if (['ldap', 'smtp', 'radius', 'ssh'].includes(t.kind)) {
       const { secret_enc: x, password_enc: pw, ...rest } = pr;
       return { ...rest, ...(x ? { secret: dec(x) } : {}), ...(pw ? { password: dec(pw) } : {}) };
     }
@@ -842,6 +866,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (kind === 'api') return [num(d.ms), num(d.status)];
     if (kind === 'ntp') return [num(d.offset), num(d.stratum)];
     if (kind === 'tcp') return [num(d.loss), num(d.rtt)];
+    if (kind === 'ssh') return [num(d.banner_ms), num(d.command_ms)];
     if (kind === 'dhcp') return [Array.isArray(d.servers) ? d.servers.length : null, null];
     if (kind === 'ldap') return [num(d.bind), num(d.cert_days)];
     if (kind === 'smtp') return [num(d.banner_ms), num(d.cert_days)];
@@ -924,9 +949,9 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
           const t = testsById.get(Number(r.test_id));
           (data.values || []).forEach((v, i) => { if (typeof v?.value === 'number' && Number.isFinite(v.value)) vh.run(p.id, t.id, i, iso.slice(0, 13), v.value, v.value, v.value); });
           try {
-            const last = { ok, value, a1, a2, data };
-            const lv = levelOf(t, last);
-            evalAlert(p, t, iso, lv, value, lv === 'ok' ? '' : data.error || valueProblem(t, { data: ds }) || thresholdText(t, last, lv));
+            const last = { ok, value, a1, a2, data, at: iso };
+            const lv = levelOf(t, last, p.id);
+            evalAlert(p, t, iso, lv, value, lv === 'ok' ? '' : data.error || valueProblem(t, { data: ds }) || thresholdText(t, last, lv, p.id));
           } catch (err) { logger.warn?.('Probe-Alarm:', err.message); }
         }
       }
@@ -1258,7 +1283,13 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const v = data.values[i];
     return `${v.label}: ${v.error || (v.text ?? (v.value === null ? '–' : `${+Number(v.value).toFixed(2)}${v.unit ? ` ${v.unit}` : ''}`))}`;
   }
-  const levelOf = (t, last) => {
+  const levelOf = (t, last, probeId) => {
+    const lv = levelOf0(t, last);
+    if (lv === 'none' || lv === 'bad' || !probeId || !last?.ok || t?.kind === 'snmp' || t?.kind === 'api') return lv;
+    const be = evalBaseline(t, probeId, last.value, Date.parse(last.at) || Date.now());
+    return be && ORDER[be.level] > ORDER[lv] ? be.level : lv;
+  };
+  const levelOf0 = (t, last) => {
     if (!last) return 'none';
     if (!last.ok) return 'bad';
     const th = t ? effTh(t) : {};
@@ -1288,14 +1319,151 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   };
 
   // Kurzer Text, welcher Grenzwert verletzt ist (für Alarme ohne Fehlermeldung)
-  function thresholdText(t, last, lv) {
+  function thresholdText(t, last, lv, probeId) {
     const th = effTh(t);
     const r = x => +Number(x).toFixed(2);
+    if (probeId && levelOf0(t, last) !== lv) {
+      const be = evalBaseline(t, probeId, last.value, Date.parse(last.at) || Date.now());
+      if (be && be.level === lv) return be.method === 'pct' ? T('{0} % gegenüber der Baseline ({1} {2})', `${be.dev >= 0 ? '+' : ''}${Math.round(be.dev)}`, r(be.m), UNIT_OF[t.kind] || '') : T('{0} × Streuung gegenüber der Baseline ({1} {2})', `${be.dev >= 0 ? '+' : ''}${r(be.dev)}`, r(be.m), UNIT_OF[t.kind] || '');
+    }
     if ((t.kind === 'ping' || t.kind === 'p2p' || t.kind === 'tcp') && last.a1 !== null && last.a1 >= (lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1)) return T('Verlust {0} % (Grenze {1} %)', r(last.a1), lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1);
     const x = lv === 'bad' ? th.crit : th.warn;
     if (last.value === null || x === undefined) return '';
     return T('Wert {0} {1} Grenze {2}', r(last.value), th.dir === 'below' ? '≤' : '≥', r(x));
   }
+  // ---------- Baseline: Normalwert je Stunde des Tages (wahlweise je Wochentag) ----------
+  // Aus den Einzelwerten eines Zeitraums: Median, 95-%-Perzentil und normale Streuung (MAD × 1,4826) je Stunde.
+  // Mitlaufend = die letzten 14 Tage (höchstens so weit, wie Einzelwerte aufbewahrt werden), stündlich neu berechnet;
+  // Schnappschuss = fest gespeichert (ein Tag, 7 Tage oder eigener Zeitraum).
+  db.exec(`CREATE TABLE IF NOT EXISTS probe_baselines (
+    probe_id INTEGER NOT NULL, test_id INTEGER NOT NULL, kind TEXT NOT NULL, from_at TEXT NOT NULL, to_at TEXT NOT NULL,
+    weekdays INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, created_at TEXT, PRIMARY KEY (probe_id, test_id))`);
+  const BL_TZ = process.env.TZ || 'Europe/Vienna';
+  const BL_DEF = { sigma: { warn: 3, crit: 5 }, pct: { warn: 50, crit: 100 } };
+  const slotFmt = new Intl.DateTimeFormat('en-GB', { timeZone: BL_TZ, hour: '2-digit', hourCycle: 'h23', weekday: 'short' });
+  const WDAY = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+  const slotCache = new Map();
+  const slotOf = (ms, weekdays) => {
+    const hk = Math.floor(ms / 3600000);
+    let v = slotCache.get(hk);
+    if (!v) {
+      const parts = Object.fromEntries(slotFmt.formatToParts(new Date(hk * 3600000)).map(x => [x.type, x.value]));
+      v = { h: Number(parts.hour) % 24, wd: WDAY[parts.weekday] ?? 0 };
+      if (slotCache.size > 20000) slotCache.clear();
+      slotCache.set(hk, v);
+    }
+    return weekdays ? v.wd * 24 + v.h : v.h;
+  };
+  const statsOf = vals => {
+    if (!vals.length) return null;
+    const a = vals.slice().sort((x, y) => x - y);
+    const q = f => a[Math.min(a.length - 1, Math.max(0, Math.round(f * (a.length - 1))))];
+    const m = q(0.5);
+    const dev = a.map(x => Math.abs(x - m)).sort((x, y) => x - y);
+    const mad = dev[Math.floor((dev.length - 1) / 2)] * 1.4826;
+    const r = x => +x.toFixed(4);
+    return { m: r(m), p: r(q(0.95)), s: r(mad), n: a.length };
+  };
+  function computeBaseline(probeId, testId, fromMs, toMs, weekdays) {
+    const t = testRow(testId);
+    let rows = db.prepare('SELECT at, value FROM probe_results WHERE probe_id = ? AND test_id = ? AND ok = 1 AND value IS NOT NULL AND at >= ? AND at < ?')
+      .all(probeId, testId, new Date(fromMs).toISOString(), new Date(toMs).toISOString()).map(r => [Date.parse(r.at), r.value]);
+    let fromHourly = false;
+    // ohne Einzelwerte (z. B. „Nur Stundenwerte“): Stunden-Durchschnitte – grober, aber besser als nichts
+    if (rows.length < 20) {
+      const hr = db.prepare('SELECT hour, v_n, v_sum FROM probe_hourly WHERE probe_id = ? AND test_id = ? AND hour >= ? AND hour < ? AND v_n > 0')
+        .all(probeId, testId, new Date(fromMs).toISOString().slice(0, 13), new Date(toMs).toISOString().slice(0, 13)).map(r => [Date.parse(`${r.hour}:30:00Z`), r.v_sum / r.v_n]);
+      if (hr.length > rows.length) { rows = hr; fromHourly = true; }
+    }
+    if (rows.length < (fromHourly ? 6 : 20)) fail(T('Zu wenige erfolgreiche Messungen im Zeitraum ({0}) – mindestens 20 nötig', rows.length));
+    const by = new Map();
+    for (const [ms, v] of rows) { const k = slotOf(ms, weekdays); (by.get(k) || by.set(k, []).get(k)).push(v); }
+    const slots = {};
+    for (const [k, vals] of by) slots[k] = statsOf(vals);
+    return { slots, all: statsOf(rows.map(r => r[1])), n: rows.length, weekdays: !!weekdays, hourly: fromHourly, unit: UNIT_OF[t.kind] || '' };
+  }
+  const rollCache = new Map();
+  function baselineFor(t, probeId) {
+    const cfg = effTh(t).bl;
+    if (!cfg?.on) return null;
+    const src = cfg.source && cfg.source !== 'self' ? Number(cfg.source) : probeId;
+    if (cfg.period === 'snapshot') {
+      const r = db.prepare('SELECT * FROM probe_baselines WHERE probe_id = ? AND test_id = ?').get(src, t.id);
+      return r ? { cfg, src, kind: r.kind, from: r.from_at, to: r.to_at, ...json(r.data, {}) } : { cfg, src, missing: true };
+    }
+    const key = `${src}:${t.id}:${cfg.weekdays ? 1 : 0}`;
+    const c = rollCache.get(key);
+    if (c && Date.now() - c.at < 3600000) return c.v;
+    const days = Math.min(14, settings().raw_days);
+    const to = Date.now();
+    let v;
+    try { v = { cfg, src, kind: 'rolling', from: new Date(to - days * 86400000).toISOString(), to: new Date(to).toISOString(), ...computeBaseline(src, t.id, to - days * 86400000, to, cfg.weekdays) }; }
+    catch (err) { v = { cfg, src, kind: 'rolling', missing: true, error: err.message }; }
+    rollCache.set(key, { at: Date.now(), v });
+    return v;
+  }
+  const slotFor = (b, ms) => { const sl = b.slots?.[slotOf(ms, b.weekdays)]; return sl && sl.n >= 5 ? sl : b.all; };
+  // Abweichung eines Werts von der Baseline: Stufe, Normalwert, Abweichung (σ oder %)
+  function evalBaseline(t, probeId, value, ms) {
+    if (value === null || value === undefined || !Number.isFinite(value)) return null;
+    const b = baselineFor(t, probeId);
+    if (!b || b.missing) return null;
+    const sl = slotFor(b, ms);
+    if (!sl) return null;
+    const below = effTh(t).dir === 'below';
+    const def = BL_DEF[b.cfg.method];
+    const warn = b.cfg.warn ?? def.warn;
+    const crit = b.cfg.crit ?? def.crit;
+    let dev;
+    if (b.cfg.method === 'pct') dev = sl.m > 0 ? ((value - sl.m) / sl.m) * 100 : 0;
+    else dev = (value - sl.m) / Math.max(sl.s, sl.m * 0.05, 0.02);
+    const d = below ? -dev : dev;
+    return { level: d >= crit ? 'bad' : d >= warn ? 'warn' : 'ok', m: sl.m, p: sl.p, dev, method: b.cfg.method, warn, crit };
+  }
+  function baselineInfo(acc, probeId, testId) {
+    const p = probeRow(probeId);
+    need(acc, 'view', p.tenant_id);
+    const t = testRow(testId);
+    const snap = db.prepare('SELECT probe_id, test_id, kind, from_at, to_at, weekdays, n, created_at, data FROM probe_baselines WHERE probe_id = ? AND test_id = ?').get(p.id, t.id);
+    const b = baselineFor(t, p.id);
+    const prof = src => { if (!src?.slots) return null; const n = src.weekdays ? 168 : 24; return Array.from({ length: n }, (_, i) => src.slots[i] || null); };
+    return {
+      config: effTh(t).bl || null, defaults: BL_DEF, tz: BL_TZ, raw_days: settings().raw_days,
+      active: b ? { kind: b.kind, src: b.src, from: b.from, to: b.to, n: b.n, missing: !!b.missing, error: b.error || '', weekdays: b.weekdays, hourly: !!b.hourly, all: b.all, profile: prof(b) } : null,
+      snapshot: snap ? { kind: snap.kind, from: snap.from_at, to: snap.to_at, weekdays: !!snap.weekdays, n: snap.n, created_at: snap.created_at, profile: prof(json(snap.data, {})), all: json(snap.data, {}).all } : null
+    };
+  }
+  function setBaseline(acc, probeId, testId, b) {
+    const p = probeRow(probeId);
+    need(acc, 'tests', p.tenant_id);
+    const t = testRow(testId);
+    const now = Date.now();
+    const range = ['day', '7d', 'custom'].includes(b?.range) ? b.range : 'day';
+    let from;
+    let to;
+    if (range === 'custom') {
+      from = Date.parse(b.from); to = Date.parse(b.to);
+      if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) fail(T('Zeitraum: von und bis angeben'));
+      if (to - from > 31 * 86400000) fail(T('Zeitraum höchstens 31 Tage'));
+    } else {
+      // „Tag“ = die letzten vollen 24 Stunden, „7 Tage“ = die letzten 7 × 24 Stunden
+      to = Math.floor(now / 3600000) * 3600000;
+      from = to - (range === '7d' ? 7 : 1) * 86400000;
+    }
+    const weekdays = range !== 'day' && !!b?.weekdays;
+    const d = computeBaseline(p.id, t.id, from, to, weekdays);
+    db.prepare('INSERT OR REPLACE INTO probe_baselines (probe_id, test_id, kind, from_at, to_at, weekdays, data, n, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(p.id, t.id, range, new Date(from).toISOString(), new Date(to).toISOString(), weekdays ? 1 : 0, JSON.stringify(d), d.n, nowIso());
+    note('Probe: Baseline gesetzt', `${p.name} · ${t.name}: ${new Date(from).toISOString().slice(0, 16)} – ${new Date(to).toISOString().slice(0, 16)} (${d.n} Werte)`, p.tenant_id);
+    return baselineInfo(acc, p.id, t.id);
+  }
+  function removeBaseline(acc, probeId, testId) {
+    const p = probeRow(probeId);
+    need(acc, 'tests', p.tenant_id);
+    db.prepare('DELETE FROM probe_baselines WHERE probe_id = ? AND test_id = ?').run(p.id, Number(testId));
+    return { ok: true };
+  }
+
   // ---------- Alarme: erst nach der Alarm-Dauer, Entwarnung erst nach der Entwarn-Dauer ----------
   const LV = { ok: 0, warn: 1, bad: 2 };
   function evalAlert(p, t, at, level, value, message) {
@@ -1454,9 +1622,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const l = lasts.get(t.id);
         const data = l ? json(l.data, {}) : {};
         const cfgs = (t.kind === 'api' || t.kind === 'snmp') ? mergedParams(t.kind, json(t.params, {})).values || [] : [];
-        const raw = levelOf(t, l);
+        const raw = levelOf(t, l, p.id);
         const as = alertStateOf(p.id, t.id);
-        return { ...pubTest(t), last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
+        return { ...pubTest(t), baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
           value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
       })
     };
@@ -1500,7 +1668,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     return { hours: hh, bucketMs, value: cfg ? { index: idx, label: cfg.label, unit: cfg.unit, warn: cfg.warn, crit: cfg.crit, dir: cfg.dir, kind: cfg.kind } : null, points, test: pubTest(t), limited: hh < h };
   }
   // Zeitanteile einer Messung (für das gestapelte Diagramm): Teile ergeben zusammen die Gesamtzeit
-  const PHASE_KINDS = new Set(['http', 'dns', 'ldap', 'smtp', 'radius', 'ntp']);
+  const PHASE_KINDS = new Set(['http', 'dns', 'ldap', 'smtp', 'radius', 'ntp', 'ssh']);
   function phasesOf(kind, d, value) {
     if (value === null || value === undefined) return null;
     const L = d.layers || {};
@@ -1516,6 +1684,11 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const c = L.l4?.ok ? pos(Number(L.l4.ms)) : null;
       if (c === null || d.bind === undefined || d.search === undefined) return null;
       return { connect: c, bind: pos(d.bind), search: pos(d.search), rest: Math.max(0, value - c - d.bind - d.search) };
+    }
+    if (kind === 'ssh') {
+      const c = L.l4?.ok ? pos(Number(L.l4.ms)) : null;
+      if (c === null || d.login_ms === undefined) return null;
+      return { connect: c, login: Math.max(0, d.login_ms - c), command: pos(d.command_ms ?? 0) };
     }
     if (kind === 'smtp') {
       const c = L.l4?.ok ? pos(Number(L.l4.ms)) : null;
@@ -1533,6 +1706,21 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     ['gw', 'l3', 'l4'].forEach((k, i) => { o[k] = L[i][0] ? L[i][1] / L[i][0] : null; o[`${k}_ms`] = M[i][0] ? M[i][1] / M[i][0] : null; });
     return o;
   };
+  // Baseline als Band je Abschnitt (Normalwert und 95 %) für den Verlauf
+  function baselineBand(t, probeId, points, bucketMs, hoursOf) {
+    const b = baselineFor(t, probeId);
+    if (!b) return {};
+    if (b.missing) return { baseline: { missing: true, kind: b.kind, error: b.error || '' } };
+    for (const q of points) { const sl = slotFor(b, Date.parse(q.t) + bucketMs / 2); if (sl) { q.bl = sl.m; q.bl95 = sl.p; } }
+    // durchgehendes Band über den ganzen Zeitraum (je Stunde), auch wo gerade keine Messung ist
+    const band = [];
+    const end = Date.now();
+    for (let ms = Math.floor((end - hoursOf * 3600000) / 3600000) * 3600000; ms <= end; ms += 3600000) {
+      const sl = slotFor(b, ms + 1800000);
+      if (sl) band.push({ t: new Date(ms).toISOString(), m: sl.m, p: sl.p });
+    }
+    return { baseline: { kind: b.kind, from: b.from, to: b.to, n: b.n, method: b.cfg.method, src: b.src, weekdays: b.weekdays, band } };
+  }
   function series(acc, probeId, testId, hours, iface, valueIdx) {
     const p = probeRow(probeId);
     need(acc, 'view', p.tenant_id);
@@ -1592,7 +1780,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       }
       paths = paths.slice(-10);
     }
-    return { hours: h, bucketMs, test: pubTest(t), points, last: last ? { at: last.at, ok: !!last.ok, value: last.value, a1: last.a1, a2: last.a2, data: json(last.data, {}) } : null, level: levelOf(t, last), paths };
+    return { hours: h, bucketMs, test: pubTest(t), points, last: last ? { at: last.at, ok: !!last.ok, value: last.value, a1: last.a1, a2: last.a2, data: json(last.data, {}) } : null, level: levelOf(t, last, p.id), paths, ...baselineBand(t, p.id, points, bucketMs, h) };
   }
   // ---------- Eigene Diagramme ----------
   // Messreihe: Probe + Test, bei SNMP ein Interface (ein/aus/Summe/Auslastung) oder ein eigener Wert, sonst der Hauptwert
@@ -1634,7 +1822,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     note('Diagramm gelöscht', r.name, r.tenant_id);
     return { ok: true };
   }
-  const UNIT_OF = { ping: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', api: 'ms', ntp: 'ms', dhcp: 'ms', ldap: 'ms', radius: 'ms', smtp: 'ms', tcp: 'ms' };
+  const UNIT_OF = { ping: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', api: 'ms', ntp: 'ms', dhcp: 'ms', ldap: 'ms', radius: 'ms', smtp: 'ms', tcp: 'ms', ssh: 'ms' };
   // Daten für ein Diagramm (gespeichert oder nur zur Vorschau): Reihen auf ein gemeinsames Raster, Summen addiert
   function chartData(acc, id, hours, draft = null) {
     const r = draft ? null : db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(id)) || fail(T('Diagramm nicht gefunden'));
@@ -1695,7 +1883,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const levels = { ok: 0, warn: 0, bad: 0, none: 0 };
       for (const t of ts) {
         const l = lasts.get(t.id);
-        const raw = levelOf(t, l);
+        const raw = levelOf(t, l, p.id);
         const as = alertStateOf(p.id, t.id);
         // bestätigte Stufe (nach Alarm- bzw. Entwarn-Dauer); ohne Alarmzustand die aktuelle
         const lv = as && raw !== 'none' ? as.level : raw;
@@ -1719,7 +1907,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const l = db.prepare('SELECT * FROM probe_last WHERE probe_id = ? AND test_id = ?').get(p.id, t.id);
         const d = json(l?.data, {});
         const top = (d.interfaces || []).filter(x => x.util !== null && x.util !== undefined).sort((a, b) => b.util - a.util)[0] || null;
-        lines.push({ probe_id: p.id, probe: p.name, location_id: p.location_id, test_id: t.id, test: t.name, at: l?.at || null, level: levelOf(t, l), sysname: d.sysname || '', host: d.host || '',
+        lines.push({ probe_id: p.id, probe: p.name, location_id: p.location_id, test_id: t.id, test: t.name, at: l?.at || null, level: levelOf(t, l, p.id), sysname: d.sysname || '', host: d.host || '',
           in_bps: d.in_bps ?? null, out_bps: d.out_bps ?? null, interfaces: (d.interfaces || []).length, down: d.down || 0, error: d.error || '',
           top: top ? { idx: top.idx, name: top.name, alias: top.alias, util: top.util, in_bps: top.in_bps, out_bps: top.out_bps, speed: top.speed } : null });
       }
@@ -1753,7 +1941,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
 
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
-    tests, saveTest, removeTest, probeDetail, packages, savePackage, removePackage, detachTest, series, dashboard, agentRouter, installRouter, allowed, agentInfo,
+    tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };

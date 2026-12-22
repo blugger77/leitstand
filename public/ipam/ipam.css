@@ -2033,3 +2033,14 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .chart-tip .ct-sw.dh-res { background: var(--a-reserved); }
 .chart-tip .ct-sw.avg { background: var(--accent); }
 .ipam-detail .probe-osi-blocks .ipam-table-wrap { width: auto; min-width: 0; }
+/* Baseline: Normalwert (gestrichelt) und Band bis 95 % */
+.probe-bl-band { fill: rgba(220, 226, 232, 0.045); stroke: none; }
+.probe-bl-line { fill: none; stroke: rgba(220, 226, 232, 0.55); stroke-width: 1.2; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.probe-sw.bl { background: rgba(220, 226, 232, 0.6); }
+.probe-bl-bar { fill: rgba(220, 226, 232, 0.12); }
+.probe-bl-med { fill: rgba(220, 226, 232, 0.7); }
+.probe-bl-note { display: flex; align-items: center; gap: 4px; margin: 2px 0 6px; }
+.probe-bl-note .ct-sw { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
+.probe-ph-field { display: grid; gap: 4px; }
+.probe-ph-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.probe-ph-chips .chip { cursor: pointer; }

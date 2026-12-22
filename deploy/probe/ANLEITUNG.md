@@ -1,10 +1,21 @@
 # Leitstand Probes
 
-Eine **Probe** ist ein kleiner Messpunkt an einem Standort: ein LXC auf Proxmox oder ein beliebiger Debian/Ubuntu-Rechner mit dem Leitstand Probe-Agent. Sie misst aus Sicht dieses Standorts (Ping, DNS, Traceroute, HTTP) und meldet die Ergebnisse an den Leitstand.
+Eine **Probe** ist ein kleiner Messpunkt an einem Standort: ein LXC auf Proxmox oder ein beliebiger Debian/Ubuntu-Rechner mit dem Leitstand Probe-Agent. Sie misst aus Sicht dieses Standorts – vom Ping zum Gateway bis zur Anmeldung am Domänencontroller – und meldet die Ergebnisse an den Leitstand. Diese Anleitung erklärt alles, was es im Bereich Probes gibt: Einrichtung, Tests, Schichten, Diagramme, Grenzwerte, Baseline, Kennzahlen, Datenhaltung und Betrieb.
 
-- Die Probe baut die Verbindung **immer selbst** auf (HTTPS, ausgehend). Der Leitstand muss die Probe nie erreichen – eingehend ist am Standort nichts freizugeben.
-- Alle Ergebnisse liegen zuerst **auf der Probe** (eigene kleine Datenbank) und werden erst gelöscht, wenn der Leitstand sie bestätigt hat. Fällt die Leitung oder der Leitstand aus, holt die Probe alles nach (Standard: bis 30 Tage).
-- Der Agent läuft als eigener Benutzer **ohne root**; für Ping und Traceroute bekommt der Dienst nur das Recht `CAP_NET_RAW`.
+## Überblick: wie es zusammenspielt
+
+```
+Probe (am Standort)                              Leitstand
+  misst nach Plan  ──►  eigene kleine Datenbank  ──HTTPS, ausgehend──►  speichert, wertet aus, zeigt an
+                        (Puffer bis bestätigt)   ◄── Tests, Einstellungen, Aufträge ──
+```
+
+- Die Probe baut die Verbindung **immer selbst** auf (HTTPS, ausgehend). Der Leitstand muss die Probe nie erreichen – am Standort ist eingehend nichts freizugeben (Ausnahme: „Probe zu Probe“, siehe unten).
+- Bei jeder Meldung (Standard: jede Minute) holt sich die Probe die **Tests**, die ihr zugewiesen sind, und liefert die **Ergebnisse**. Neue oder geänderte Tests gelten also spätestens nach einer Minute.
+- Alle Ergebnisse liegen zuerst **auf der Probe** und werden erst gelöscht, wenn der Leitstand sie bestätigt hat. Fällt die Leitung oder der Leitstand aus, holt die Probe alles nach (bis 30 Tage, höchstens 300 MB).
+- Der Leitstand bewertet jedes Ergebnis beim Eintreffen (Grenzwerte, Baseline, Alarm) und verdichtet es zu Stundenwerten.
+- Der Agent läuft als eigener Benutzer **ohne root**; der Dienst bekommt nur das Recht `CAP_NET_RAW` (für Ping, Traceroute und das Mitlesen der DHCP-Antworten).
+- Zugangsdaten (SNMP-Community, API-Schlüssel, Kennwörter, Shared Secrets) speichert der Leitstand **verschlüsselt**, zeigt sie nie im Browser und gibt sie nur über die verschlüsselte Verbindung an die Probe.
 
 ## Erste Probe einrichten
 
@@ -26,35 +37,91 @@ Ohne Abfragen (alles angeben):
 bash <(curl -fsSL 'https://leitstand.example/probe-install/<CODE>/get.sh') --yes --ctid 160 --hostname probe1 --ip 192.168.5.60/24 --gw 192.168.5.1 --vlan 5
 ```
 
+## Die Ansicht „Probes“
+
+Links in der Seitenleiste:
+
+| Eintrag | was du dort findest |
+|---|---|
+| **Dashboard** | alle Probes mit Zustand (meldet sich, CPU, Speicher, Platte, offener Puffer), Probleme, Übersicht je Standort und Standortgruppe, Leitungen (SNMP) |
+| **Alarme** | aktive und vergangene Alarme mit Beginn, Dauer und Spitzenwert |
+| **Probes** | jede Probe einzeln: Position im Netz, Zustand, alle ihre Tests nach Schicht |
+| **Tests** | alle Tests: anlegen, aus Vorlage, bearbeiten, ankreuzen und als Testpaket speichern |
+| **Testpakete** | mehrere Tests gemeinsam zuweisen |
+| **Diagramme** | eigene Diagramme aus beliebigen Messreihen, auch als Summe |
+| **Standortgruppen** | Standorte zusammenfassen, z. B. „alle Filialen“ – Tests lassen sich einer Gruppe zuweisen |
+| **Geräteprofile** | fertige Werte für API- und SNMP-Tests (mitgeliefert oder eigene) |
+| **Grenzwert-Profile** | Grenzwerte, Alarm-Dauer und Baseline für viele Tests auf einmal |
+| **Einrichtung** | Probes anlegen, öffentliche Adresse, Aufbewahrung, automatische Agent-Updates |
+
+Der Knopf **Kurzname** oben zeigt die Standorte in der Seitenleiste mit ihrem Kürzel statt dem vollen Namen.
+
+### Seite einer Probe
+
+- **Position im Netz:** interne Adressen, Gateway, DNS-Server der Probe, öffentliche Adresse, Anbieter, Ort (laut Anbieter). „Position neu ermitteln“ fragt sie sofort neu ab.
+- **Zustand:** CPU, Speicher, Platte, Puffer (noch nicht übertragene Messungen), Agent-Version, Uhrzeit.
+- **Tests auf dieser Probe**, wie im OSI-Modell von oben nach unten: **L7 – Web und API**, **L7 – Netzdienste**, **L7 – Geräte (SNMP)**, **L4 – Transport** (Port-Checks), **L3 – Netzwerk** (Ping, Traceroute, Probe zu Probe). Jede Schicht ist ein eigener Block mit Zählern für Fehler und Warnungen. „eine Liste“ zeigt alle Tests ohne Gruppen.
+- Die Tabelle lässt sich nach jeder Spalte **sortieren** und oben **durchsuchen** (Name, Art, Ziel, Fehler). Ein Klick auf einen Test klappt seinen **Verlauf** auf; „Alle aufklappen“ öffnet alle – zusammen mit der gemeinsamen Zeitlinie (siehe „Diagramme lesen“) lassen sich so mehrere Tests zur selben Zeit vergleichen.
+
 ## Tests
 
 Unter **Probes › Tests** legst du fest, was gemessen wird, und weist es zu – einzelnen Probes, Standorten, Standortgruppen oder allen Probes (des Mandanten).
 
-| Test | misst | Hinweise |
+Jeder Test steht in der **höchsten OSI-Schicht, die er prüft** – er prüft die Schichten darunter mit. Ein HTTP-Test (L7) funktioniert nur, wenn auch die TCP-Verbindung (L4) und die IP-Erreichbarkeit (L3) stimmen.
+
+| Schicht | Test | misst | Hinweise |
+|---|---|---|---|
+| L7 | HTTP | Zeiten für DNS, Verbindung, TLS, erstes Byte, gesamt; Status; Zertifikat | optional erwarteter Status und Text, der vorkommen muss |
+| L7 | API | beliebige Werte aus der JSON- oder XML-Antwort eines Geräts (z. B. Container bei Portainer, Knoten bei Proxmox) | Anmeldung per Schlüssel, Token oder Kennwort; fertige Vorlagen unter „Geräteprofile“ |
+| L7 | Speedtest | Download, Upload, Latenz ohne Last | gegen speed.cloudflare.com (oder eigenen Server); belastet die Leitung – selten messen |
+| L7 | DNS | Antwortzeit eines bestimmten DNS-Servers, Antwortcode, Antwort | die Probe fragt den Server **direkt** (kein Cache auf der Probe). „Ohne Cache messen“ fragt einen zufälligen Namen unter der Domain: der Server muss wirklich auflösen |
+| L7 | NTP | Antwortzeit, Zeitabweichung zur Uhr der Probe, Stratum, Quelle | optional höchste erlaubte Abweichung; Stratum 16 (nicht synchron) gilt als Fehler |
+| L7 | DHCP | Zeit bis zum Angebot (DHCPOFFER), angebotene Adresse, Gateway, DNS, Lease | nur im Netz der Probe; mit „Erwarteter DHCP-Server“ wird jeder andere als **fremder DHCP-Server** gemeldet; es wird keine Adresse angefordert |
+| L7 | LDAP | Anmeldung (Bind) und Suche, auch Active Directory | ohne TLS, LDAPS oder StartTLS; anonym oder mit Benutzer; Filter in einfacher Form `(attr=wert)` |
+| L7 | RADIUS | Access-Request mit Testbenutzer (PAP, Message-Authenticator), Signatur der Antwort | die Probe muss am RADIUS-Server als Client mit dem Shared Secret eingetragen sein |
+| L7 | SMTP | Begrüßung, EHLO, STARTTLS bzw. SSL/TLS, Zertifikat, optional Anmeldung | es wird keine Mail verschickt |
+| L7 | SSH | Anmeldung (Kennwort oder Schlüssel) bis zur Eingabeaufforderung, optional ein Befehl und dessen Ausgabe | Hostschlüssel wird beim ersten Mal gelernt; ändert er sich, schlägt der Test fehl |
+| L7 | SNMP | Durchsatz ein/aus, Auslastung, Fehler und Status je Interface von Router, Firewall, Switch; eigene OIDs | v2c oder v3; Abstand ab 1 Minute |
+| L4 | Port-Check | TCP: Verbindungsaufbau zum Port (mehrere Versuche, Zeit bis zur Annahme); UDP: Paket an den Port; dazu Gateway und Ziel per Ping | prüft nur bis Schicht 4 – ob der Dienst richtig antwortet, zeigen die L7-Tests |
+| L3 | Ping | Laufzeit (RTT), Paketverlust, Jitter | z. B. 10 Pakete je Messung; Grenzwerte für Laufzeit und Verlust |
+| L3 | Traceroute | Weg ins Ziel (mtr), Verlust und Zeit je Hop | Wegwechsel werden angezeigt; Abstand ab 5 Minuten |
+| L3 | Probe zu Probe | Laufzeit, Verlust, Jitter, vertauschte Pakete zwischen zwei Probes (UDP) | die Gegenstelle antwortet nur auf signierte Pakete anderer Probes |
+
+**Abstand:** wie oft gemessen wird – Ping, DNS, HTTP, API, NTP, LDAP, RADIUS, Port-Check und Probe zu Probe ab 30 s, SNMP, DHCP, SMTP und SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 900 s.
+
+**Zuweisung:** direkt an Probes, an Standorte (alle Probes dort), an Standortgruppen oder an alle Probes des Mandanten. Ein Test kann gleichzeitig auf vielen Probes laufen; jede misst und speichert für sich.
+
+### Schichten mitmessen
+
+Bei DNS, HTTP, NTP, LDAP, RADIUS, SMTP und SSH ist **„Schichten mitmessen“** standardmäßig an. Die Probe misst dann zu jedem Ergebnis zusätzlich:
+
+| Schicht | was | wie |
 |---|---|---|
-| Ping | Laufzeit (RTT), Paketverlust, Jitter | z. B. 10 Pakete je Messung; Grenzwerte für Laufzeit und Verlust |
-| DNS | Antwortzeit eines bestimmten DNS-Servers, Antwortcode, Antwort | die Probe fragt den Server **direkt** (nicht über ihren eigenen Resolver – kein Cache auf der Probe). „Ohne Cache messen“ fragt einen zufälligen Namen unter der Domain: der Server muss wirklich auflösen |
-| HTTP | Zeiten für DNS, Verbindung, TLS, erstes Byte, gesamt; Status; Zertifikat | optional erwarteter Status und Text, der vorkommen muss |
-| Traceroute | Weg ins Ziel (mtr), Verlust und Zeit je Hop | Wegwechsel werden angezeigt; Abstand ab 5 Minuten |
-| SNMP | Durchsatz ein/aus, Auslastung, Fehler und Status je Interface von Router, Firewall, Switch | v2c oder v3; ohne Auswahl alle verbundenen Interfaces; Abstand ab 1 Minute |
-| Probe zu Probe | Laufzeit, Verlust, Jitter, vertauschte Pakete zwischen zwei Probes (UDP) | die Gegenstelle antwortet nur auf signierte Pakete anderer Probes |
-| Speedtest | Download, Upload, Latenz ohne Last | gegen speed.cloudflare.com (oder eigenen Server); belastet die Leitung – selten messen |
-| API | beliebige Werte aus der JSON- oder XML-Antwort eines Geräts (z. B. Container bei Portainer, Knoten bei Proxmox) | Anmeldung per Schlüssel, Token oder Kennwort; fertige Vorlagen unter „Geräteprofile“ |
-| NTP | Antwortzeit, Zeitabweichung zur Uhr der Probe, Stratum, Quelle | optional höchste erlaubte Abweichung; Stratum 16 (nicht synchron) gilt als Fehler |
-| DHCP | Zeit bis zum Angebot (DHCPOFFER), angebotene Adresse, Gateway, DNS, Lease | nur im Netz der Probe; mit „Erwarteter DHCP-Server“ wird jeder andere als **fremder DHCP-Server** gemeldet; es wird keine Adresse angefordert |
-| LDAP | Anmeldung (Bind) und Suche, auch Active Directory | ohne TLS, LDAPS oder StartTLS; anonym oder mit Benutzer; Filter in einfacher Form `(attr=wert)` |
-| RADIUS | Access-Request mit Testbenutzer (PAP, Message-Authenticator), Signatur der Antwort | die Probe muss am RADIUS-Server als Client mit dem Shared Secret eingetragen sein; „Erwartet: Ablehnung“ prüft nur, ob der Server antwortet |
-| SMTP | Begrüßung, EHLO, STARTTLS bzw. SSL/TLS, Zertifikat, optional Anmeldung | es wird keine Mail verschickt |
-| Port-Check (L4) | TCP: Verbindungsaufbau zum Port (mehrere Versuche, Zeit bis zur Annahme); UDP: Paket an den Port – Absage (ICMP „nicht erreichbar“) = geschlossen; dazu Gateway und Ziel per Ping | prüft nur bis Schicht 4 – ob der Dienst richtig antwortet, zeigen die L7-Tests |
+| Gateway | lokaler Router auf dem Weg zum Ziel | Ping (3 Pakete); das Ergebnis gilt 15 Sekunden für alle Tests |
+| L3 | Ziel per IP erreichbar | Ping zum Ziel (3 Pakete) |
+| L4 | Port nimmt Verbindungen an | TCP-Verbindungsaufbau zum Port (bei DNS zusätzlich: hat UDP 53 geantwortet) |
+| L7 | der Dienst antwortet richtig | die eigentliche Abfrage |
 
-**Schichten (DNS, HTTP, NTP, LDAP, RADIUS, SMTP):** Mit „Schichten mitmessen“ (Standard: an) pingt die Probe zusätzlich das lokale **Gateway** auf dem Weg zum Ziel und das **Ziel** selbst (L3) und misst den **TCP-Verbindungsaufbau** zum Port (L4); L7 ist die eigentliche Abfrage. Im Diagramm zeigt ein Streifen je Schicht, wann sie erreichbar war, darunter die **Zeitanteile** gestapelt (z. B. bei HTTP: DNS, TCP-Aufbau, TLS, Warten auf das erste Byte, Übertragung; bei DNS: Netz und Bearbeitung im Server) – umschaltbar auf Linien je Schicht. Schlägt ein Test fehl, steht dabei, an welcher Schicht es hängt (Gateway, L3, L4 oder L7). Manche Ziele beantworten grundsätzlich keinen Ping – dann bleibt L3 rot, obwohl der Dienst läuft. Die Zeitanteile gibt es für Zeiträume bis 48 Stunden; darüber zeigt das Diagramm die Linien.
+Im Verlauf zeigt ein **Schichten-Streifen** je Schicht, wann sie erreichbar war (grün = immer, gelb = teilweise, rot = nie), von **L7 oben bis Gateway unten** – wie im OSI-Modell. Schlägt ein Test fehl, steht dabei, **an welcher Schicht es hängt**:
 
-**DHCP-Test:** Die Probe braucht dafür Root-Rechte (Port 68) und misst nur das Netz, in dem sie selbst steht.
+- **Gateway:** schon der eigene Router antwortet nicht – Problem im eigenen Netz (Kabel, WLAN, VLAN, Router).
+- **L3:** das Ziel antwortet nicht auf Ping, das Gateway schon – Weg, Routing oder Ziel ausgefallen. Manche Ziele beantworten grundsätzlich keinen Ping; dann bleibt L3 rot, obwohl der Dienst läuft.
+- **L4:** das Ziel ist erreichbar, aber der Port nimmt keine Verbindung an – Dienst läuft nicht oder Firewall.
+- **L7:** Verbindung steht, aber die Antwort stimmt nicht (Status, Inhalt, Zertifikat, Antwortcode).
 
-**Vorlagen:** „Tests › Aus Vorlage …“ bietet Beispiel-Tests (Ping Gateway, DNS ns1 mit und ohne Cache, Filter wirkt, Webseite, Speedtest, SNMP für OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant, NTP1/NTP2, DHCP, LDAP/AD, RADIUS, SMTP). Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Jeder eigene Test lässt sich im Dialog mit „Kopieren …“ klonen – die gespeicherten Zugangsdaten gehen dabei mit.
+### Zeitanteile (gestapelt)
 
-**Testpakete:** Mehrere Tests lassen sich als Paket zusammenfassen und in einem Schritt Probes, Standorten oder Standortgruppen zuweisen (Probes › Testpakete). Für Werte, die an jedem Standort anders sind, gibt es Platzhalter: `{gateway}` (Gateway der Probe), `{dns1}` und `{dns2}` (DNS-Server der Probe) – jede Probe setzt ihre eigenen ein.
+Über dem Schichten-Streifen zeigt der Verlauf die **Zeitanteile** einer Messung als gestapelte Säulen – zusammen ergeben sie die Gesamtzeit:
 
+| Test | Anteile (von unten nach oben) |
+|---|---|
+| HTTP | DNS-Auflösung · L4 TCP-Aufbau · TLS · Warten auf erstes Byte · Übertragung |
+| DNS, NTP, RADIUS | Netz (L3-Laufzeit, aus dem Ping) · Bearbeitung im Server |
+| LDAP | L4 TCP-Aufbau · Anmeldung · Suche · Rest (TLS u. a.) |
+| SMTP | L4 TCP-Aufbau · Begrüßung · EHLO, TLS, Anmeldung |
+| SSH | L4 TCP-Aufbau · Anmeldung bis Eingabeaufforderung · Befehl |
+
+„als Linien je Schicht“ schaltet auf Linien um (L7 gesamt, L4 TCP-Aufbau, L3 Ping Ziel, Ping Gateway). Die Zeitanteile gibt es für Zeiträume bis 48 Stunden; darüber zeigt das Diagramm die Linien.
 
 ### DNS: was messe ich womit?
 
@@ -70,36 +137,148 @@ Die Probe stellt die Frage selbst (eigener DNS-Client, ohne Cache des Betriebssy
 | Vergleich mit öffentlichem DNS | example.com | A | 1.1.1.1 | – |
 
 - **Erwartete Antwort** ist ein Teil der Antwort (z. B. eine IP) oder ein Antwortcode: `NXDOMAIN`, `REFUSED`, `SERVFAIL`, `NOERROR`.
-- **Gesperrte Namen:** Ist ein Name im Filter gesperrt, antwortet ns1 mit NXDOMAIN – ein Test darauf schlägt fehl, obwohl DNS funktioniert. Für die Antwortzeit einen sicher nicht gesperrten Namen nehmen; ob ein Name gesperrt ist, zeigt *DNS › Filter › „Warum gesperrt?“*.
+- **Gesperrte Namen:** Ist ein Name im Filter gesperrt, antwortet ns1 mit NXDOMAIN – ein Test darauf schlägt fehl, obwohl DNS funktioniert. Für die Antwortzeit einen sicher nicht gesperrten Namen nehmen; ob ein Name gesperrt ist, zeigt *DNS › Filter › „Warum gesperrt?“* oder die Spalte „Grund“ im Abfrage-Log.
 - **Zeitüberschreitung:** IP falsch, Port 53 in der Firewall zu, oder der Server lässt die Probe nicht fragen (*DNS › Server › Einstellungen › „Abfragen erlaubt von“ / „Rekursion erlaubt von“*).
 - **REFUSED:** Die Probe darf den Server nicht fragen oder er ist für die Zone nicht zuständig. **SERVFAIL:** Forwarder nicht erreichbar oder DNSSEC-Fehler.
+
+### Port-Check (L4): TCP oder UDP
+
+- **TCP:** Die Probe baut mehrmals (Standard 3) eine Verbindung zum Port auf und misst die Zeit bis zur Annahme. Der Wert ist der Durchschnitt; „Fehlgeschlagene Verbindungen“ zählt wie der Paketverlust beim Ping (Grenzwerte dafür im Test).
+- **UDP:** UDP kennt keinen Verbindungsaufbau. Die Probe schickt ein Paket an den Port (optional mit eigenem Inhalt, Text oder `hex:…`):
+  - Antwort → **offen**
+  - Absage per ICMP „Port nicht erreichbar“ → **geschlossen** (Fehler)
+  - keine Antwort → **offen oder gefiltert**; mit „Antwort verlangen“ zählt das als Fehler. Manche Dienste antworten nur auf eine passende Anfrage – dann den passenden Inhalt mitgeben.
+- Gateway und Ziel werden wie bei „Schichten mitmessen“ zusätzlich per Ping geprüft.
+
+### NTP
+
+Die Probe fragt den Zeitserver direkt (SNTP) und rechnet **Laufzeit** und **Zeitabweichung** zu ihrer eigenen Uhr aus. Stratum 16 heißt: der Server ist selbst nicht synchron (Fehler). Stratum 0 mit Kennung („Kiss-o'-Death“) heißt: der Server verweigert. „Höchste Abweichung“ macht aus einer zu großen Abweichung einen Fehler. Die Abweichung ist nur so gut wie die Uhr der Probe – sie sollte selbst per NTP gestellt sein (im LXC: vom Proxmox-Host).
+
+### DHCP
+
+Die Probe schickt ein **DHCPDISCOVER** als Broadcast in ihr eigenes Netz und sammelt eine Sekunde lang die Angebote ein. Sie fordert **keine Adresse an** (kein REQUEST) – der Server hält das Angebot höchstens kurz zurück.
+
+- **Erwarteter DHCP-Server:** jeder andere, der antwortet, wird als **fremder DHCP-Server** gemeldet (Fehler) – z. B. ein versehentlich angeschlossener Router. Ohne Angabe gibt es bei mehreren Servern eine Warnung.
+- **Zufällige MAC-Adresse:** fragt als unbekanntes Gerät – zeigt, was ein neues Gerät bekommt.
+- Gemessen wird nur das Netz, in dem die Probe steht. Für andere VLANs braucht es dort eine Probe.
+- Läuft auf der Probe ein eigener DHCP-Client, der Port 68 belegt, liest die Probe die Antworten mit einem Paket-Socket mit (Recht `CAP_NET_RAW`, das sie schon hat).
+
+### LDAP, RADIUS, SMTP
+
+- **LDAP:** Verbindung (ohne TLS 389, LDAPS 636 oder StartTLS), Anmeldung (Bind – anonym oder mit Bind-DN und Kennwort), dann eine Suche (Basis, Bereich, Filter, mindestens Treffer). Für Active Directory z. B. Bind-DN `CN=probe,OU=Dienste,DC=my,DC=home`, Basis `DC=my,DC=home`, Bereich „ganzer Teilbaum“, Filter `(sAMAccountName=probe)`, mindestens 1 Treffer. Ein eigener Benutzer nur für die Probe, ohne Rechte, reicht.
+- **RADIUS:** Access-Request mit Testbenutzer (PAP). Am RADIUS-Server muss die IP der Probe als **Client** mit diesem **Shared Secret** eingetragen sein – sonst verwirft er die Anfrage still (Zeitüberschreitung). Die Antwort wird mit dem Secret geprüft; eine falsche Signatur heißt: Secret stimmt nicht. „Erwartet: Ablehnung“ prüft nur, ob der Server antwortet – ohne echtes Kennwort.
+- **SMTP:** Verbindung, Begrüßung (220), EHLO, STARTTLS (oder SSL/TLS ab Verbindungsbeginn), Zertifikat, optional Anmeldung. Es wird keine Mail verschickt. Zertifikate, die in weniger als 14 Tagen ablaufen, ergeben eine Warnung (auch bei HTTP und LDAP).
+
+### SSH: Anmeldung bis zur Eingabeaufforderung
+
+Die Probe meldet sich mit dem SSH-Programm an (Paket `openssh-client`, bei neuen Probes dabei; sonst `apt-get install -y openssh-client` im Container), wartet, bis die **Eingabeaufforderung** kommt, schickt optional einen **Befehl** und meldet sich wieder ab.
+
+- **Anmeldung:** Kennwort oder privater Schlüssel (OpenSSH- oder PEM-Format, ohne Passphrase). Beides wird verschlüsselt gespeichert, nie im Browser angezeigt und auf der Probe nur für die Dauer der Messung in einer geschützten Datei abgelegt. Am besten ein eigener Benutzer nur für die Probe, mit Leserechten.
+- **Eingabeaufforderung erkennen:** Leer gelassen erkennt die Probe die übliche Form – die letzte Zeile endet mit `$`, `#`, `>` oder `%` (z. B. `probe@server:~$`, `switch01#`, `admin@fw>`). Für ein bestimmtes Gerät ein eigenes Muster (regulärer Ausdruck) für die letzte Zeile, z. B. `^switch01#` – dann zählt nur genau diese Aufforderung als Erfolg. Steuerzeichen (Farben) werden vorher entfernt.
+- **Befehl und Ausgabe:** z. B. `show version` mit „muss enthalten: 17.9“ oder `uptime`. Die Probe wartet nach dem Befehl wieder auf die Eingabeaufforderung.
+- **Hostschlüssel:** Beim ersten Mal lernt die Probe den Schlüssel des Servers (je Test). Ändert er sich später, schlägt der Test fehl – Schutz vor einem vertauschten Gerät. Wurde das Gerät wirklich ersetzt, im Test „Hostschlüssel vergessen“ anhaken und speichern.
+- **Gemessen:** TCP-Aufbau (L4), die Kennung des Servers (z. B. `OpenSSH_9.6`) und die Zeit bis zur Eingabeaufforderung, mit Befehl die Zeit bis zur Antwort. Fehlermeldungen: „Anmeldung abgelehnt“, „keine Eingabeaufforderung erkannt – zuletzt: …“ (Muster prüfen), „Hostschlüssel hat sich geändert“.
+
+#### Test-Benutzer mit minimalen Rechten anlegen (Linux)
+
+Für den SSH-Test reicht ein Benutzer **ohne** sudo und ohne besondere Gruppen. Beispiel: Benutzer `probe`, die Probe hat die IP `192.168.5.60`.
+
+**1. Benutzer anlegen**
+
+```
+# Debian / Ubuntu
+sudo adduser --disabled-password --gecos "Leitstand Probe" probe
+
+# Fedora (RHEL, Rocky, Alma ebenso)
+sudo useradd -m -c "Leitstand Probe" probe
+```
+
+Prüfen, dass er in keiner Admin-Gruppe ist: `id probe` – es darf weder `sudo` (Debian/Ubuntu) noch `wheel` (Fedora) dabei sein.
+
+**2a. Anmeldung mit Schlüssel (empfohlen)**
+
+Schlüsselpaar auf deinem eigenen Rechner erzeugen (nicht auf dem Server, ohne Passphrase):
+
+```
+ssh-keygen -t ed25519 -N '' -C leitstand-probe -f probe_key
+```
+
+Den **öffentlichen** Schlüssel (`probe_key.pub`) auf dem Server eintragen – mit Einschränkungen: nur von der Probe, keine Weiterleitungen, aber mit Terminal (das braucht der Test für die Eingabeaufforderung):
+
+```
+sudo install -d -m 700 -o probe -g probe /home/probe/.ssh
+echo 'restrict,pty,from="192.168.5.60" ssh-ed25519 AAAA…inhalt-von-probe_key.pub… leitstand-probe' | sudo tee /home/probe/.ssh/authorized_keys
+sudo chown probe:probe /home/probe/.ssh/authorized_keys && sudo chmod 600 /home/probe/.ssh/authorized_keys
+# nur Fedora/RHEL (SELinux): Kennzeichnung richtig setzen
+sudo restorecon -R /home/probe/.ssh
+```
+
+Den **privaten** Schlüssel (`probe_key`, beginnt mit `-----BEGIN OPENSSH PRIVATE KEY-----`) trägst du im Test unter „Privater Schlüssel“ ein – direkt im Leitstand, nirgends sonst hineinkopieren. Danach `probe_key` auf deinem Rechner löschen oder sicher verwahren.
+
+**2b. Anmeldung mit Kennwort**
+
+```
+sudo passwd probe
+```
+
+Ist auf dem Server die Kennwort-Anmeldung abgeschaltet (`PasswordAuthentication no`), sie nur für diesen Benutzer und nur von der Probe erlauben (siehe Schritt 3).
+
+**3. SSH-Server für diesen Benutzer einschränken**
+
+Datei `/etc/ssh/sshd_config.d/leitstand-probe.conf` anlegen:
+
+```
+Match User probe Address 192.168.5.60
+    AllowTcpForwarding no
+    AllowAgentForwarding no
+    X11Forwarding no
+    PermitTunnel no
+    # nur für Kennwort-Anmeldung nötig, wenn sie sonst aus ist:
+    # PasswordAuthentication yes
+```
+
+Nutzt der Server `AllowUsers` oder `AllowGroups`, dort `probe` ergänzen. Prüfen und neu starten:
+
+```
+sudo sshd -t
+sudo systemctl restart ssh      # Debian / Ubuntu
+sudo systemctl restart sshd     # Fedora / RHEL
+```
+
+**4. Optional noch enger**
+
+- Eingeschränkte Shell – kein `cd`, keine eigenen Programmpfade: `sudo usermod -s /bin/rbash probe`. Für einen Befehl im Test (z. B. `uptime`) reicht das.
+- Firewall: SSH nur von der Probe zulassen – `sudo ufw allow from 192.168.5.60 to any port 22 proto tcp` (Ubuntu) bzw. `sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.5.60" service name="ssh" accept' && sudo firewall-cmd --reload` (Fedora).
+
+**5. Ausprobieren** (vom eigenen Rechner bzw. von der Probe):
+
+```
+ssh -i probe_key probe@server
+```
+
+Es muss die Eingabeaufforderung kommen, z. B. `probe@server:~$`. Genau diese Form erkennt der Test ohne eigenes Muster.
+
+**Netzwerkgeräte:** ebenfalls einen eigenen Benutzer mit den kleinsten Rechten anlegen – z. B. Cisco `username probe privilege 1 secret <kennwort>` (Eingabeaufforderung `switch01>`), OPNsense ein Benutzer ohne Gruppen mit Shell-Zugriff nur, wenn wirklich nötig, Palo Alto eine Admin-Rolle „Read Only“ für CLI.
 
 ### API: Werte aus JSON oder XML
 
 Der API-Test ruft eine Adresse des Geräts ab (GET, POST oder PUT) und holt einzelne Werte aus der Antwort.
 
 - **Vorlage wählen** (Portainer, Proxmox VE, OPNsense, Home Assistant) oder ohne Vorlage selbst festlegen. Unter *Probes › Geräteprofile* lassen sich eigene Vorlagen anlegen oder mitgelieferte kopieren.
-- **Anmeldung:** Schlüssel in einer Kopfzeile (z. B. `X-API-Key` bei Portainer, `Authorization` mit Vorsatz `PVEAPIToken=` bei Proxmox), Bearer-Token (Home Assistant), Benutzer und Kennwort (OPNsense: API-Key und Secret) oder Schlüssel in der Adresse. Der Schlüssel wird verschlüsselt gespeichert und nie im Browser angezeigt. Am Gerät einen eigenen Schlüssel nur mit Leserechten anlegen.
+- **Anmeldung:** Schlüssel in einer Kopfzeile (z. B. `X-API-Key` bei Portainer, `Authorization` mit Vorsatz `PVEAPIToken=` bei Proxmox), Bearer-Token (Home Assistant), Benutzer und Kennwort (OPNsense: API-Key und Secret) oder Schlüssel in der Adresse. Am Gerät einen eigenen Schlüssel nur mit Leserechten anlegen.
 - **Antwort ansehen:** „Antwort von der Probe holen“ lässt die Probe das Gerät einmal abfragen (sie erreicht es, der Leitstand oft nicht) und zeigt die Antwort als Baum. Ein Klick auf einen Wert legt ihn an, „+ aus allen“ nimmt den Wert aus allen Einträgen einer Liste. Alternativ eine Beispiel-Antwort einfügen.
 - **Pfade:** `data.cpu` (Unterobjekt), `[0]` (ein Eintrag), `[*]` (alle), `[?status=online]` bzw. `[?status!=online]` (filtern). XML wird wie JSON gelesen: Attribute mit `@`, Text mit `#text`.
 - **Werte:** Zahl, Zähler (wird zu „pro Sekunde“) oder Text; mehrere Treffer zusammenfassen (Summe, Durchschnitt, kleinster, größter, Anzahl); Faktor und Einheit; „geteilt durch“ für Anteile (z. B. Speicher belegt ÷ gesamt × 100 = %); Warnung und Fehler über oder unter einem Grenzwert, bei Text die erlaubten Werte.
 
-### SNMP: eigene OIDs und Geräteprofile
+### SNMP: Interfaces, eigene OIDs, Geräteprofile
 
-Neben den Interfaces kann ein SNMP-Test eigene Werte abfragen – einzelne OIDs (get) oder ganze Tabellen (walk, z. B. CPU je Kern zusammengefasst). Profile für Cisco (CPU, Speicher), Palo Alto (Sitzungen, CPU Management und Datenebene) und net-snmp/OPNsense (CPU, Last, Speicher) sind dabei.
+Die Probe fragt Router, Firewall oder Switch am Standort per SNMP ab (Interface-Zähler wie Cacti). Neben den Interfaces kann ein SNMP-Test eigene Werte abfragen – einzelne OIDs (get) oder ganze Tabellen (walk, z. B. CPU je Kern zusammengefasst). Profile für Cisco (CPU, Speicher), Palo Alto (Sitzungen, CPU Management und Datenebene) und net-snmp/OPNsense (CPU, Last, Speicher) sind dabei.
 
-- **Interfaces von der Probe holen** zeigt alle Interfaces des Geräts zum Ankreuzen.
+- **Interfaces von der Probe holen** zeigt alle Interfaces des Geräts zum Ankreuzen. Ohne Auswahl nimmt die Probe alle **verbundenen** Interfaces (höchstens 64) – für Switches besser gezielt die Uplinks angeben, z. B. `Gi1/0/1, Gi1/0/2`.
 - **OIDs erkunden** lässt die Probe einen Teilbaum abfragen (z. B. `1.3.6.1.4.1.9` für Cisco); „+“ legt einen Wert an, „+ Tabelle“ fasst eine Spalte zusammen.
 - **Keine Interfaces abfragen** für Geräte, bei denen nur die eigenen Werte zählen.
-
-### SNMP: Leitung und Messungen vergleichen
-
-Die Probe fragt Router, Firewall oder Switch am Standort per SNMP ab (Interface-Zähler wie Cacti). Im Verlauf jedes anderen Tests lässt sich die **Auslastung eines Interfaces dahinter einblenden** („Vergleichen mit Auslastung“) – so sieht man, ob schlechte Ping- oder DNS-Werte mit einer vollen Leitung zusammenfallen. Das Dashboard zeigt unter **Leitungen** je Gerät das am stärksten ausgelastete Interface.
-
 - **Am Gerät** nur Lesezugriff freigeben und nur für die IP der Probe: Cisco z. B. `snmp-server community <community> RO <ACL>` bzw. ein SNMPv3-Benutzer mit `priv`; Palo Alto unter *Device › Setup › Operations › SNMP Setup* (und SNMP im Management-Profil des Interfaces); OPNsense über das Plugin **os-net-snmp** (*Dienste › Net-SNMP*).
-- **Zugangsdaten** (Community, Kennwörter) speichert der Leitstand verschlüsselt, zeigt sie nie im Browser und gibt sie nur über die verschlüsselte Verbindung an die Probe. Auf der Probe stehen sie nie in der Befehlszeile.
-- **Probes vor Agent 1.1** brauchen einmal das Paket: `pct exec <CTID> -- apt-get install -y snmp`.
-- Ohne Interface-Auswahl nimmt die Probe alle **verbundenen** Interfaces (höchstens 64). Für Switches besser gezielt die Uplinks angeben, z. B. `Gi1/0/1, Gi1/0/2`.
+- **Vergleichen:** Im Verlauf jedes anderen Tests lässt sich die **Auslastung oder der Durchsatz eines Interfaces dahinter einblenden** („Vergleichen mit“) – so sieht man, ob schlechte Ping- oder DNS-Werte mit einer vollen Leitung zusammenfallen. Das Dashboard zeigt unter **Leitungen** je Gerät das am stärksten ausgelastete Interface.
 
 ### Probe zu Probe
 
@@ -110,21 +289,153 @@ Jede Probe beantwortet auf **UDP 8862** (Einrichtung, 0 = aus) Pakete anderer Pr
 
 ### Speedtest
 
-Misst Download, Upload und Latenz ohne Last gegen speed.cloudflare.com (oder einen eigenen Server). Während der Messung ist die Leitung voll ausgelastet; der Dialog zeigt die Datenmenge pro Tag. Standard: stündlich mit 25 MB Download und 10 MB Upload.
+Misst Download, Upload und Latenz ohne Last gegen speed.cloudflare.com (oder einen eigenen Server). Während der Messung ist die Leitung voll ausgelastet; der Dialog zeigt die Datenmenge pro Tag. Standard: stündlich mit 25 MB Download und 10 MB Upload. Grenzwerte gelten hier nach unten („Warnung unter 50 Mbit/s“).
 
-Neue oder geänderte Tests holen sich die Probes mit ihrer nächsten Meldung (Standard: jede Minute).
+## Vorlagen, Kopieren, Testpakete
 
-## Grenzwerte, Alarme, Kennzahlen, Prognose
+- **Aus Vorlage …** (unter Tests): Beispiel-Tests zum Klonen, geordnet wie im OSI-Modell – oben L7 (DNS, Netzdienste, Web, Internet, SNMP, API), darunter L4 (Port-Checks), unten L3 (Ping, Traceroute). Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. „← Zurück zu den Vorlagen“ führt aus dem Test-Dialog zurück zur Auswahl.
+- **Kopieren …:** jeder eigene Test lässt sich im Dialog klonen – die gespeicherten Zugangsdaten gehen dabei mit.
+- **Testpakete** (*Probes › Testpakete*): mehrere Tests als Paket – z. B. „Standard-Standort“ mit Ping zum Gateway, DNS ns1/ns2, NTP und DHCP. Das Paket weist du in einem Schritt Probes, Standorten oder Standortgruppen zu; alle seine Tests laufen dann dort. Eine geänderte Zuweisung gilt sofort für alle Tests des Pakets.
+  - Tests kommen als **Kopie** ins Paket: unter Tests ankreuzen › „Als Testpaket speichern“ bzw. „Zu Paket hinzufügen“, oder im Paket „Tests hinzufügen …“ und „Neuer Test im Paket …“.
+  - „herauslösen“ macht aus einem Paket-Test wieder einen einzelnen Test (gleiche Zuweisung).
+  - Löschen: nur das Paket (Tests bleiben als einzelne Tests) oder „Mit Tests löschen“ (samt Messwerten).
+- **Platzhalter** für Werte, die an jedem Standort anders sind: `{gateway}` (Gateway der Probe), `{dns1}` und `{dns2}` (DNS-Server der Probe). Jede Probe setzt ihre eigenen Werte ein – „Ping auf `{gateway}`“ pingt an jedem Standort das dortige Gateway. Im Test-Dialog stehen unter **Ziel** bzw. **DNS-Server** Knöpfe zur Schnellwahl („Gateway der Probe“, „DNS-Server der Probe“, „2. DNS-Server der Probe“); eine eingetippte Adresse überschreibt das. Auf der Seite einer Probe steht dann der eingesetzte Wert, z. B. „192.168.5.1 (Gateway der Probe)“. Die Werte kommen aus der **Position im Netz** der Probe (Gateway laut Standardroute, DNS-Server aus `/etc/resolv.conf`). Die Vorlagen „Ping Gateway“, „Ping DNS-Server der Probe“ und „DNS-Server der Probe“ nutzen sie schon.
 
-- **Grenzwert-Profile** (*Probes › Grenzwert-Profile*): Warnung, Fehler, Richtung, Verlust, Alarm-Dauer und Entwarn-Dauer für viele Tests auf einmal. Im Test leer gelassene Felder kommen aus dem Profil.
-- **Alarm-Dauer:** so lange muss ein Grenzwert durchgehend verletzt sein, bevor ein Alarm entsteht – kurze Ausreißer lösen so nichts aus. **Entwarn-Dauer:** so lange muss alles wieder in Ordnung sein, bevor der Alarm endet – so flattert ein Alarm nicht.
-- **Alarme** (*Probes › Alarme*): aktive und vergangene Alarme mit Dauer und Spitzenwert. Eine Benachrichtigung per Mail oder Push gibt es noch nicht.
-- **Prognose:** im Verlauf „Prognose“ einschalten – Trendlinie mit Schwankungsband in die Zukunft, dazu „Warnung in etwa …“.
-- **Kennzahlen:** im Verlauf auf „Kennzahlen“ umschalten – Stunden-, Tages- oder Wochenmaximum (oder Ø, Min) mit Überschreitungen und Prognose der nächsten Perioden. Die Stundenwerte bleiben 400 Tage; mit „Nur Stundenwerte aufbewahren“ speichert der Leitstand für diesen Test keine Einzelwerte über 2 Stunden hinaus.
+## Diagramme lesen
+
+- **Zeitraum:** 6 h, 24 h, 7 Tage, 30 Tage. Bis 48 Stunden zeigt der Verlauf Abschnitte von 1 Minute (6 h), 5 Minuten (24 h) bzw. 15 Minuten (48 h), darüber Stunden (bis 14 Tage) bzw. 6 Stunden.
+- **Zeitachse:** Beschriftung je nach Zeitraum (z. B. jede Stunde), feine Hilfslinien dazwischen; an der Achse lange Striche bei den Beschriftungen, mittlere je halbe Stunde, kurze je 5 Minuten.
+- **Gemeinsame Zeitlinie:** Die Maus zeigt eine gestrichelte Linie zur selben Zeit in **allen offenen Diagrammen** gleichzeitig; Klick hält sie fest, erneuter Klick löst sie.
+- **Tooltip:** oben die Zeit, darunter eine Zeile je Wert mit **Farbmarke wie die Linie bzw. der Balken**, Bezeichnung und Wert, bei Bedarf eine Summe und ein Hinweis (z. B. „5 von 5 erfolgreich“). Die Reihenfolge entspricht dem Diagramm: bei gestapelten Säulen der oberste Anteil zuerst, bei Linien der höchste Wert oben, beim Schichten-Streifen L7 oben bis Gateway unten.
+- **Farben je Schicht** – überall gleich: **Gateway grau**, **L3 blau**, **L4 ocker**, **L7 grün** (Anteile innerhalb der Anwendung in Grün-Abstufungen). Die Linie eines Tests hat die Farbe seiner Schicht: Ping blau, Port-Check ocker, DNS/HTTP grün. Zustände (in Ordnung, teilweise, ausgefallen) sind grün, gelb und rot.
+- **Fehlschläge** stehen als rote Marken am unteren Rand.
+- **Grenzwerte** stehen als gestrichelte Linie im Diagramm, wenn sie in der Nähe der Werte liegen.
+- **Baseline:** heller Band-Bereich (normal bis 95 %) mit gestrichelter Linie für den Normalwert (siehe „Baseline“).
+- **Prognose:** „Prognose“ einschalten – siehe „Kennzahlen und Prognose“.
+- **Vergleichen mit:** Auslastung oder Durchsatz eines SNMP-Interfaces dahinter einblenden (rechte Achse).
+- Pro Test zusätzlich, wo es passt: Paketverlust je Abschnitt (Ping, Probe zu Probe), fehlgeschlagene Verbindungen (Port-Check), Zeit bis zum ersten Byte (HTTP), Zeitabweichung (NTP), Angebote (DHCP), Hops und Wegwechsel (Traceroute).
 
 ### Eigene Diagramme und Summen
 
 *Probes › Diagramme* zeigt beliebige Messreihen zusammen: Probe, Test und – bei SNMP – Interface mit eingehend, ausgehend, ein + aus oder Auslastung, bei API/SNMP auch eigene Werte. Zwei Einheiten bekommen je eine Achse. Reihen mit gleichem Summen-Namen und gleicher Einheit werden addiert – so ergeben die ISP-Interfaces zweier Geräte eine gemeinsame Kurve (Summe nur zu Zeitpunkten, an denen alle Reihen einen Wert haben). Interface-Werte gibt es für die Aufbewahrung der Einzelwerte (Standard 14 Tage).
+
+## Grenzwerte und Alarme
+
+Jedes Ergebnis bekommt beim Eintreffen eine **Stufe**: in Ordnung, Warnung oder Fehler.
+
+- **Fehler** ist immer, wenn die Messung fehlschlägt (keine Antwort, falscher Status, falsche Antwort …).
+- **Warnung/Fehler ab:** fester Grenzwert in der Einheit des Tests (ms, %, Mbit/s). **Richtung:** Alarm, wenn der Wert darüber liegt (üblich) oder darunter (Speedtest).
+- **Verlust:** bei Ping und Probe zu Probe der Paketverlust, beim Port-Check die fehlgeschlagenen Verbindungen (Standard: Warnung ab 1 %, Fehler ab 20 %).
+- **Zertifikat:** läuft es in weniger als 14 Tagen ab, gibt es eine Warnung (HTTP, LDAP, SMTP).
+- **API- und SNMP-Werte:** Grenzwerte je Wert im Test; bei SNMP zusätzlich die Interface-Auslastung (Standard 80 % / 95 %).
+- **Baseline:** zusätzlich die Abweichung vom Normalwert dieser Stunde (siehe nächster Abschnitt). Es gilt die schlechtere Stufe.
+
+**Alarm-Dauer** und **Entwarn-Dauer** (in Minuten):
+
+- Ein **Alarm** entsteht erst, wenn ein Grenzwert so lange **durchgehend** verletzt ist – kurze Ausreißer lösen nichts aus. 0 = sofort.
+- Er **endet** erst, wenn alles so lange wieder in Ordnung ist – so flattert ein Alarm nicht. 0 = sofort.
+- Wird während eines Warn-Alarms der Fehler-Grenzwert verletzt, steigt der Alarm auf „Fehler“.
+- Beim Test steht, was gerade läuft: „Grenzwert verletzt seit … – Alarm, wenn es … anhält“ bzw. „Alarm (Fehler) seit … – wieder in Ordnung seit …, Entwarnung nach …“.
+
+**Grenzwert-Profile** (*Probes › Grenzwert-Profile*): Warnung, Fehler, Richtung, Verlust, Alarm- und Entwarn-Dauer und Baseline für viele Tests auf einmal. Im Test leer gelassene Felder kommen aus dem Profil, ausgefüllte überschreiben es. Mitgeliefert sind einige Profile (z. B. für LAN, WAN, Internet), die du anpassen kannst.
+
+**Alarme** (*Probes › Alarme*): aktive und vergangene Alarme mit Beginn, Ende, Dauer, Stufe und Spitzenwert (400 Tage). Eine Benachrichtigung per Mail oder Push gibt es noch nicht.
+
+## Baseline: gegen den Normalwert prüfen
+
+Feste Grenzwerte passen schlecht, wenn „normal“ je nach Tageszeit anders aussieht – um 9 Uhr ist mehr los als um 3 Uhr – oder wenn ein Wert sehr klein ist (0,3 ms). Die **Baseline** lernt aus vergangenen Messungen, was **für diese Stunde normal** ist, und prüft jeden neuen Wert dagegen.
+
+### Was gespeichert wird
+
+Aus den Einzelwerten eines Zeitraums berechnet der Leitstand **je Stunde des Tages** (Ortszeit, Standard Europe/Vienna, über `TZ` im Container änderbar):
+
+| Kennzahl | Bedeutung |
+|---|---|
+| **Normalwert** | Median – die Hälfte der Messungen war schneller, die Hälfte langsamer |
+| **95 %** | 95-%-Perzentil – 95 von 100 Messungen waren schneller |
+| **Streuung** | normale Schwankung (MAD × 1,4826 – robust gegen einzelne Ausreißer) |
+| **Werte** | wie viele Messungen eingeflossen sind |
+
+- **Fehlgeschlagene Messungen** zählen nicht mit.
+- Hat eine Stunde weniger als 5 Werte, gilt für sie der Wert über den ganzen Zeitraum.
+- Mindestens **20 erfolgreiche Messungen** sind nötig.
+- **Wochentage getrennt** (ab 7 Tagen sinnvoll): Montag 9 Uhr wird gegen Montag 9 Uhr geprüft, Sonntag gegen Sonntag.
+- Tests mit „Nur Stundenwerte aufbewahren“ haben keine Einzelwerte – die Baseline kommt dann aus den Stunden-Durchschnitten (grober).
+- Für **API- und SNMP-Tests** gibt es keine Baseline (dort gelten die Grenzwerte je Wert).
+
+### Zeitraum
+
+| Variante | wann | Hinweise |
+|---|---|---|
+| **mitlaufend – letzte 14 Tage** *(Standard, empfohlen)* | immer aktuell, ohne Pflege | stündlich neu berechnet; höchstens so weit zurück, wie Einzelwerte aufbewahrt werden (Standard 14 Tage). Langsame Verschlechterungen wandern mit in den Normalwert – dafür ist die Prognose da |
+| **Schnappschuss – die letzten 24 Stunden** | „so war es gestern, als alles lief“ | schmale Grundlage: ein Ausreißer oder ein Wochenende verfälscht sie |
+| **Schnappschuss – die letzten 7 Tage** | Wochenmuster, wahlweise Wochentage getrennt | gute feste Referenz, z. B. nach einem Umbau neu setzen |
+| **Schnappschuss – eigener Zeitraum** | gezielt eine ruhige Woche nehmen | bis 31 Tage, nur innerhalb der Aufbewahrung der Einzelwerte |
+
+Ein Schnappschuss gilt **je Probe und Test**, bleibt gespeichert, bis du ihn neu setzt oder löschst, und ist auch dann noch da, wenn die Einzelwerte längst gelöscht sind.
+
+### Gegen wen geprüft wird
+
+- **Diese Probe selbst** *(Standard, empfohlen):* jede Probe hat ihr eigenes „normal“ – die Filiale mit DSL wird nicht am Glasfaser-Standort gemessen.
+- **Referenz-Probe:** die Normalwerte kommen von einer anderen Probe für denselben Test – z. B. „so schnell ist DNS am Hauptstandort“, und die Außenstellen werden dagegen geprüft. Der Test muss dafür auch auf der Referenz-Probe laufen.
+
+### Wie die Abweichung gemessen wird
+
+| Methode | Rechnung | Standard | wofür |
+|---|---|---|---|
+| **Streuung** *(Standard, empfohlen)* | (Wert − Normalwert) ÷ Streuung | Warnung ab 3 ×, Fehler ab 5 × | robust auch bei sehr kleinen Werten; berücksichtigt, wie stark der Wert normalerweise schwankt. Als Streuung gilt mindestens 5 % des Normalwerts bzw. 0,02 |
+| **Prozent** | (Wert − Normalwert) ÷ Normalwert × 100 | Warnung ab 50 %, Fehler ab 100 % | leicht verständlich („doppelt so langsam wie sonst“), aber empfindlich bei sehr kleinen Werten |
+
+Es zählt die Richtung des Tests: normalerweise „langsamer als normal“, beim Speedtest „weniger als normal“. Die Baseline kommt **zusätzlich** zu den festen Grenzwerten – es gilt die schlechtere Stufe. Alarm- und Entwarn-Dauer gelten wie bei festen Grenzwerten. Der Alarmtext nennt die Abweichung, z. B. „+4,2 × Streuung gegenüber der Baseline (0,4 ms)“.
+
+### Einrichten
+
+1. **Einschalten:** im Test-Dialog unter **Baseline** „Gegen Baseline prüfen: ja“ – oder im **Grenzwert-Profil**, dann gilt es für alle Tests mit diesem Profil (im Test „wie im Grenzwert-Profil“). Dort auch Quelle, Zeitraum, Methode, Grenzen und „Wochentage getrennt“ wählen. Leere Grenzen = Standard.
+2. **Schnappschuss setzen** (nur bei „fester Schnappschuss“): im Verlauf des Tests auf der Probe **„Baseline …“** › Zeitraum wählen › „Schnappschuss setzen“. Nimm einen Zeitraum, in dem alles normal lief.
+3. **Ansehen:** „Baseline …“ zeigt, welche Baseline gerade gilt (Zeitraum, Anzahl Werte) und ein Profil je Stunde (Strich = Normalwert, Balken = bis 95 %).
+
+### Anzeige
+
+- Im Verlauf liegt die Baseline als **heller Bereich** (Normalwert bis 95 %) mit **gestrichelter Linie** (Normalwert) hinter den Werten – je Stunde als Stufe, auch dort, wo gerade keine Messung ist.
+- Der **Tooltip** zeigt „Baseline (normal) … · 95 % …“.
+- Unter dem Kopf des Verlaufs steht, welche Baseline gilt und wie weit der letzte Wert abweicht, z. B. „Baseline: mitlaufend, letzte 14 Tage · 264 Werte · letzter Wert +0,4 × Streuung gegenüber normal 0,3 ms“. Fehlt ein Schnappschuss oder gibt es noch zu wenige Werte, steht das dort.
+
+### Empfehlung
+
+- Für die meisten Tests: **eigene Probe, mitlaufend, Streuung 3 / 5** – das ist die Voreinstellung.
+- Nach einem Umbau (neue Leitung, neuer Server): eine Woche laufen lassen, dann einen **7-Tage-Schnappschuss** setzen, wenn du gezielt gegen den neuen Stand prüfen willst.
+- Bei Standorten mit sehr unterschiedlichem Betrieb an Werktagen und am Wochenende: **Wochentage getrennt**.
+- Feste Grenzwerte trotzdem setzen für das, was nie passieren darf (z. B. „Fehler ab 200 ms“) – die Baseline erkennt Abweichungen vom Gewohnten, der feste Grenzwert das absolut Unzumutbare.
+
+## Kennzahlen und Prognose
+
+- **Kennzahlen:** im Verlauf auf „Kennzahlen“ umschalten – je Stunde, Tag oder Woche das **Maximum**, den **Durchschnitt** oder das **Minimum**, mit Überschreitungen der Grenzwerte und der Prognose der nächsten Perioden. Grundlage sind die **Stundenwerte** (400 Tage); Tage und Wochen beginnen nach der Ortszeit deines Browsers.
+- **Prognose im Verlauf:** „Prognose“ einschalten – eine **Trendgerade** aus den Werten des gewählten Zeitraums (lineare Regression), um 30 % des Zeitraums in die Zukunft verlängert, mit Schwankungsband (± Streuung). Darunter „Trend … je Tag“ und, wenn ein Grenzwert in Sicht ist, „Warnung in etwa …“ bzw. „Fehler in etwa …“. Mit wenigen Werten ist die Prognose unsicher (steht dabei).
+- Prognose und Baseline ergänzen sich: die Prognose zeigt eine **langsame Verschlechterung** über Tage, die Baseline eine **plötzliche Abweichung** vom Gewohnten.
+
+## Daten: was wird wie lange aufbewahrt?
+
+| Was | wo | wie lange |
+|---|---|---|
+| Ergebnisse, die noch nicht beim Leitstand sind | auf der Probe (Puffer) | bis bestätigt, höchstens 30 Tage bzw. 300 MB (älteste fallen zuerst weg) |
+| **Einzelwerte** (jede Messung mit allen Details) | Leitstand | **14 Tage** (Einrichtung: 2–60 Tage) |
+| **Stundenwerte** (je Stunde: Anzahl, erfolgreich, Min, Ø, Max; je Schicht erreicht und Zeiten; API/SNMP je Wert) | Leitstand | **400 Tage** |
+| Baseline-Schnappschüsse | Leitstand | bis neu gesetzt oder gelöscht |
+| Alarme | Leitstand | 400 Tage |
+| Zustand der Probe (CPU, Speicher, Platte) | Leitstand | wie die Einzelwerte |
+
+Die Stundenwerte werden nicht erst am Ende der Stunde berechnet: **jede eintreffende Messung aktualisiert sofort die Zeile ihrer Stunde** (Anzahl +1, Summe, Minimum, Maximum). Die laufende Stunde ist also immer auf dem Stand, so weit bisher gemessen wurde; ist die Stunde vorbei, ist ihre Zeile vollständig, und die nächste Stunde beginnt mit einer neuen Zeile. Kommen Messungen nach einem Ausfall verspätet an, landen sie trotzdem in der richtigen Stunde.
+
+**„Nur Stundenwerte aufbewahren“** (im Test unter „Grenzwerte und Alarm“): Einzelwerte bleiben nur **2 Stunden**, danach gibt es nur die Stundenwerte. Das spart Platz bei Tests, bei denen der Stundenverlauf reicht (z. B. Speedtest, Langzeit-Ping). Folgen:
+
+- Im Verlauf gibt es für die Zeit älter als 2 Stunden nur Stunden-Abschnitte (6 h und 24 h zeigen dann Stunden).
+- Ein kurzer Ausreißer taucht nur als Maximum der Stunde auf.
+- Zeitanteile gibt es nicht; die Baseline kommt aus den Stunden-Durchschnitten.
+- Alarme sind nicht betroffen – sie werden beim Eintreffen jeder Messung geprüft.
+
+Kennzahlen, Prognose über lange Zeiträume und „7 Tage“/„30 Tage“ im Verlauf kommen immer aus den Stundenwerten; 6 h und 24 h aus den Einzelwerten (außer bei „Nur Stundenwerte“).
+
+**Speicherbedarf:** Probe: 1 CPU, 512 MB, 4 GB Platte reichen für viele Tests. Leitstand: ein Test alle 30 s erzeugt 2.880 Einzelwerte am Tag; bei 14 Tagen Aufbewahrung sind das rund 40.000 Zeilen je Test und Probe, die Stundenwerte dagegen nur 24 Zeilen am Tag.
 
 ## Von außen erreichbar machen (Standorte außerhalb)
 
@@ -185,9 +496,10 @@ Erreichen die Probes den Leitstand nur über ein selbst signiertes Zertifikat, i
 
 - **Zustand im Container:** `systemctl status leitstand-probe` · Protokoll: `journalctl -u leitstand-probe -f`
 - **Anzeigen:** `runuser -u leitstand-probe -- python3 /opt/leitstand-probe/probe-agent.py info` (Leitstand, Puffer, Uhrzeit, Werkzeuge)
-- **Agent aktualisieren:** Standardmäßig holen sich die Probes eine neue Version nach einem Leitstand-Update selbst (*Einrichtung › Agents automatisch aktualisieren*). Von Hand: bei der Probe „Agent aktualisieren“ – solange es läuft, zeigt die Probe „Update läuft …“. Die Probe prüft die Prüfsumme, startet neu und hebt die vorherige Version auf: Läuft die neue dreimal nicht sauber an, kehrt sie von selbst zur vorherigen zurück und versucht diese Version nicht automatisch noch einmal („Noch einmal versuchen“ im Leitstand).
+- **Agent aktualisieren:** Standardmäßig holen sich die Probes eine neue Version nach einem Leitstand-Update selbst (*Einrichtung › Agents automatisch aktualisieren*). Von Hand: bei der Probe „Agent aktualisieren“ – solange es läuft, zeigt die Probe „Update läuft …“ (auch in der Seitenleiste). Die Probe prüft die Prüfsumme, startet neu und hebt die vorherige Version auf: Läuft die neue dreimal nicht sauber an, kehrt sie von selbst zur vorherigen zurück und versucht diese Version nicht automatisch noch einmal („Noch einmal versuchen“ im Leitstand).
 - **Puffer:** Das Dashboard zeigt je Probe, wie viele Messungen noch nicht übertragen sind. Nach einem Ausfall sinkt die Zahl von selbst.
 - **Uhrzeit:** Messungen brauchen eine richtige Uhr. Im LXC kommt sie vom Proxmox-Host; „Uhrzeit nicht synchron“ heißt: NTP auf dem Host oder Rechner prüfen.
+- **Aufträge:** „Antwort von der Probe holen“, „Interfaces holen“, „OIDs erkunden“ und das DNS-Werkzeug „von Probe …“ schicken der Probe einen Auftrag. Solange jemand im Leitstand Aufträge stellt, meldet sich die Probe alle 3 Sekunden statt jede Minute (höchstens 15 Minuten lang).
 
 ## Probe ersetzen oder entfernen
 
@@ -195,7 +507,22 @@ Erreichen die Probes den Leitstand nur über ein selbst signiertes Zertifikat, i
 - **Schlüssel verloren oder Gerät gestohlen:** „Neu einrichten …“ mit „Bisherigen Schlüssel sofort sperren“ – die alte Probe wird sofort abgewiesen. Oder bei der Probe „Gesperrt“ setzen.
 - **Entfernen:** Probe im Leitstand löschen (mit allen Messwerten), dann den Container auf dem Proxmox-Host löschen: `pct stop <CTID> && pct destroy <CTID>`.
 
-## Speicherbedarf
+## Fehlersuche
 
-- Probe: 1 CPU, 512 MB, 4 GB Platte reichen für viele Tests. Der Puffer ist auf 300 MB begrenzt; darüber verwirft die Probe die ältesten Messungen.
-- Leitstand: Einzelwerte bleiben 14 Tage (einstellbar), Stundenwerte gut ein Jahr.
+| Meldung | Bedeutung und was tun |
+|---|---|
+| Probe meldet sich nicht (grauer Punkt) | Container aus, keine Verbindung zum Leitstand (öffentliche Adresse, Nginx Proxy Manager, Firewall) oder Schlüssel gesperrt. Im Container `journalctl -u leitstand-probe -f` |
+| „Name or service not known“ | die Probe kann den Namen des Ziels nicht auflösen – DNS-Server der Probe prüfen (Position im Netz), ggf. gesperrt im DNS-Filter |
+| „keine Antwort (Zeitüberschreitung)“ bei DNS | IP falsch, Port 53 zu oder die Probe darf den Server nicht fragen |
+| Fehler auf Schicht Gateway | Problem im eigenen Netz der Probe |
+| Fehler auf Schicht L3 | Ziel nicht per Ping erreichbar – Routing, Ziel aus oder Ping gesperrt |
+| Fehler auf Schicht L4 | Port zu – Dienst läuft nicht oder Firewall |
+| Fehler auf Schicht L7 | Dienst antwortet falsch – Status, Inhalt, Anmeldung, Zertifikat |
+| RADIUS: „keine Antwort“ | Probe ist am RADIUS-Server nicht als Client eingetragen oder das Shared Secret stimmt nicht |
+| DHCP: „fremder DHCP-Server“ | im Netz antwortet ein weiterer DHCP-Server – Adresse steht in der Tabelle der Angebote |
+| NTP: „Stratum 16“ | der Zeitserver ist selbst nicht synchron |
+| SSH: „keine Eingabeaufforderung erkannt“ | die letzte Zeile passt nicht zum Muster – Muster anpassen (die letzte Zeile steht in der Meldung) |
+| SSH: „Hostschlüssel hat sich geändert“ | anderes Gerät unter der Adresse oder neu installiert – wenn gewollt, „Hostschlüssel vergessen“ |
+| Baseline: „noch zu wenige Messwerte“ | mindestens 20 erfolgreiche Messungen im Zeitraum nötig – etwas warten |
+| Baseline: „noch kein Schnappschuss“ | Zeitraum „fester Schnappschuss“ gewählt, aber noch keiner gesetzt – „Baseline …“ im Verlauf |
+| „Update läuft nicht an“ | neue Agent-Version startet nicht – die Probe ist zur vorherigen zurückgekehrt; Protokoll im Container ansehen |
