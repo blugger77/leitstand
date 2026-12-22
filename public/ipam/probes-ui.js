@@ -1782,7 +1782,24 @@ export function createProbesUI(ctx) {
           kids.push(S('path', { d: pts.map((pt, n) => `${n ? 'L' : 'M'}${pt.x.toFixed(1)},${y(Math.max(0, pt.ph[k])).toFixed(1)}`).join(''), class: `probe-line ${cls}` }));
         });
       }
-      if (!asLines) for (const r of runs) {
+      // bis 6 Stunden gestapelte Balken je Messung (auf dem Raster des Abstands), darüber gestapelte Flächen
+      const asBars = !asLines && t1 - t0 <= 7 * 3600000;
+      if (asBars) {
+        const slot = Math.max(s.bucketMs, (s.test?.interval || x.interval || 0) * 1000);
+        const bw = barWidth(Math.max(2, xs(t0 + slot) - xs(t0) - 1), t1 - t0, 0.5);
+        for (const q of s.points) {
+          if (!q.ph) continue;
+          const cx = xs(barTime(q, slot, s.bucketMs));
+          let acc = 0;
+          parts.forEach(([k, , cls]) => {
+            const v = Math.max(0, q.ph[k] || 0);
+            if (v <= 0) return;
+            kids.push(S('rect', { x: cx - bw / 2, width: bw, y: y(acc + v), height: Math.max(0.5, y(acc) - y(acc + v)), class: `probe-ph ${cls}` }));
+            acc += v;
+          });
+        }
+      }
+      if (!asLines && !asBars) for (const r of runs) {
         const cum = r.map(pt => { let a = 0; return parts.map(([k]) => (a += Math.max(0, pt.ph[k] || 0))); });
         parts.forEach(([, , cls], i) => {
           const upper = r.map((pt, j) => [pt.x, y(cum[j][i])]);

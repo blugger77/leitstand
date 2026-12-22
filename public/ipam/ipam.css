@@ -2097,15 +2097,15 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 
 /* Schichten und Zeitanteile als gefüllte Flächen: deckend in gedämpfter Schichtfarbe, feine Linie als Trennung */
 .dhcp-days-svg path.probe-area { stroke: none; }
-.dhcp-days-svg path.probe-area.lay-l7 { fill: color-mix(in srgb, var(--lay-l7) 48%, #12151a); }
-.dhcp-days-svg path.probe-area.lay-l4 { fill: color-mix(in srgb, var(--lay-l4) 48%, #12151a); }
-.dhcp-days-svg path.probe-area.lay-l3 { fill: color-mix(in srgb, var(--lay-l3) 48%, #12151a); }
-.dhcp-days-svg path.probe-area.lay-gw { fill: color-mix(in srgb, var(--lay-gw) 48%, #12151a); }
+.dhcp-days-svg path.probe-area.lay-l7 { fill: var(--lay-l7); fill-opacity: .26; }
+.dhcp-days-svg path.probe-area.lay-l4 { fill: var(--lay-l4); fill-opacity: .26; }
+.dhcp-days-svg path.probe-area.lay-l3 { fill: var(--lay-l3); fill-opacity: .26; }
+.dhcp-days-svg path.probe-area.lay-gw { fill: var(--lay-gw); fill-opacity: .26; }
 .dhcp-days-svg path.probe-line.thin { stroke-width: 1.1; }
 .dhcp-days-svg path.probe-ph-area { stroke: none; }
 .dhcp-days-svg path.probe-ph-area.lay-l4 { fill: var(--lay-l4); } .dhcp-days-svg path.probe-ph-area.lay-l3 { fill: var(--lay-l3); } .dhcp-days-svg path.probe-ph-area.lay-gw { fill: var(--lay-gw); }
 .dhcp-days-svg path.probe-ph-area.lay-l7 { fill: var(--lay-l7); } .dhcp-days-svg path.probe-ph-area.lay-l7b { fill: var(--lay-l7b); } .dhcp-days-svg path.probe-ph-area.lay-l7c { fill: var(--lay-l7c); } .dhcp-days-svg path.probe-ph-area.lay-l7d { fill: var(--lay-l7d); }
-.dhcp-days-svg path.probe-ph-area { opacity: .85; }
+.dhcp-days-svg path.probe-ph-area { opacity: .7; }
 .dhcp-days-svg path.probe-ph-edge { fill: none; stroke: rgba(10, 12, 15, .55); stroke-width: .8; vector-effect: non-scaling-stroke; }
 .dhcp-days-svg line.probe-layer-sep { stroke: rgba(10, 12, 15, .6); stroke-width: 1; }
 
@@ -2118,3 +2118,4 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-hops tr[data-hop], .probe-path span[data-hop] { cursor: default; }
 .probe-pt.io-in { fill: #8fb3c9; } .probe-pt.io-out { fill: #c9b07e; }
 .probe-hop-own { color: var(--text); }
+.dhcp-days-svg rect.probe-ph { stroke: rgba(10, 12, 15, .45); stroke-width: .6; }
