@@ -3503,5 +3503,6 @@ export default {
   'Wo steht die Probe?': 'Where is the probe?',
   'Die Probe meldet sich künftig über diese Adresse beim Leitstand.': 'The probe will report to Leitstand via this address.',
   'Öffentliche Adresse für Probes an anderen Standorten': 'Public address for probes at other sites',
-  'z. B. https://probes.example.com:8443 – über Nginx Proxy Manager und eine Portweiterleitung der OPNsense. Probes im eigenen Netz brauchen sie nicht: sie melden sich über die Adresse, unter der du den Leitstand öffnest.': 'e.g. https://probes.example.com:8443 – via Nginx Proxy Manager and a port forward on OPNsense. Probes in your own network don\'t need it: they report via the address you use to open Leitstand.'
+  'z. B. https://probes.example.com:8443 – über Nginx Proxy Manager und eine Portweiterleitung der OPNsense. Probes im eigenen Netz brauchen sie nicht: sie melden sich über die Adresse, unter der du den Leitstand öffnest.': 'e.g. https://probes.example.com:8443 – via Nginx Proxy Manager and a port forward on OPNsense. Probes in your own network don\'t need it: they report via the address you use to open Leitstand.',
+  'an {0}': 'to {0}'
 };

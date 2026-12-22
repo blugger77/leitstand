@@ -104,7 +104,7 @@ export function createProbesUI(ctx) {
   function extraText(kind, last) {
     if (!last) return '';
     const d = last.data || {};
-    if (d.error) return d.error;
+    if (d.error) return d.ip && kind === 'http' ? `${d.error} · ${t('an {0}', d.ip)}` : d.error;
     if (kind === 'ping') return t('Verlust {0} · Jitter {1}', pctText(d.loss), msText(d.jitter));
     if (kind === 'dns') return [d.rcode, d.answers?.length ? d.answers.slice(0, 2).join(', ') : '', d.server ? t('über {0}', d.server) : ''].filter(Boolean).join(' · ');
     if (kind === 'http') return [d.status ? `HTTP ${d.status}` : '', d.ttfb !== undefined ? t('erstes Byte {0}', msText(d.ttfb)) : '', d.cert_days !== null && d.cert_days !== undefined ? t('Zertifikat noch {0} Tage', Math.floor(d.cert_days)) : ''].filter(Boolean).join(' · ');
@@ -284,7 +284,7 @@ export function createProbesUI(ctx) {
         h('tbody', {}, d.tests.flatMap(x => {
           const tr = h('tr', { class: `row${openTest === x.id ? ' picked' : ''}`, title: t('Verlauf öffnen'), onclick: () => { openTest = openTest === x.id ? null : x.id; paint(); } },
             h('td', { class: 'pick' }, lvDot(x.level)),
-            h('td', {}, h('div', {}, icon(KIND_ICON[x.kind], '', 'sm'), ' ', x.name), h('div', { class: 'muted small' }, `${KIND()[x.kind]} · ${t('alle {0}', everyText(x.interval))}`)),
+            h('td', {}, h('div', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name)), h('div', { class: 'muted small' }, `${KIND()[x.kind]} · ${t('alle {0}', everyText(x.interval))}`)),
             h('td', { class: 'mono small' }, targetText(x)),
             h('td', { class: 'num mono' }, valueText(x.kind, x.last)),
             h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}` }, extraText(x.kind, x.last)),
@@ -473,7 +473,7 @@ export function createProbesUI(ctx) {
         h('thead', {}, h('tr', {}, h('th', {}, t('Test')), h('th', {}, t('Art')), h('th', {}, t('Ziel')), h('th', {}, t('Abstand')), h('th', {}, t('Läuft auf')), h('th', {}, t('Grenzwerte')))),
         h('tbody', {}, list.map(x => h('tr', { class: `row${x.enabled ? '' : ' muted'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
           h('td', {}, x.name, tenantChip(x.tenant_id), x.enabled ? null : h('span', { class: 'chip tiny' }, t('aus'))),
-          h('td', {}, icon(KIND_ICON[x.kind], '', 'sm'), ' ', KIND()[x.kind]),
+          h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
           h('td', { class: 'mono small' }, targetText(x)),
           h('td', { class: 'nowrap' }, everyText(x.interval)),
           h('td', { class: 'small' }, assignText(x)),

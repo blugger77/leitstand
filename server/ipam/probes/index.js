@@ -610,12 +610,21 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   function probeDetail(acc, id) {
     const p = probeRow(id);
     need(acc, 'view', p.tenant_id);
-    const since = new Date(Date.now() - 24 * 3600000).toISOString().slice(0, 13);
     const ts = testsFor(p);
     const lasts = new Map(db.prepare('SELECT * FROM probe_last WHERE probe_id = ?').all(p.id).map(r => [r.test_id, r]));
-    const hourly = db.prepare('SELECT * FROM probe_hourly WHERE probe_id = ? AND hour >= ? ORDER BY hour').all(p.id, since);
+    // kurzer Verlauf je Test: letzte 24 h aus den Einzelwerten, je halbe Stunde (gleich nach dem Einrichten schon sichtbar)
+    const STEP = 30 * 60000;
+    const t0 = Math.floor((Date.now() - 24 * 3600000) / STEP) * STEP;
     const byTest = new Map();
-    for (const r of hourly) (byTest.get(r.test_id) || byTest.set(r.test_id, []).get(r.test_id)).push({ t: `${r.hour}:00:00Z`, avg: r.v_n ? r.v_sum / r.v_n : null, ok: r.n ? r.ok_n / r.n : null, a1: r.a1_n ? r.a1_sum / r.a1_n : null });
+    const buckets = new Map();
+    for (const r of db.prepare('SELECT test_id, at, ok, value, a1 FROM probe_results WHERE probe_id = ? AND at >= ?').iterate(p.id, new Date(t0).toISOString())) {
+      const k = `${r.test_id}|${Math.floor(Date.parse(r.at) / STEP)}`;
+      const e = buckets.get(k) || buckets.set(k, { test: r.test_id, i: Math.floor(Date.parse(r.at) / STEP), n: 0, ok: 0, vn: 0, vs: 0, an: 0, as: 0 }).get(k);
+      e.n++; e.ok += r.ok;
+      if (r.value !== null) { e.vn++; e.vs += r.value; }
+      if (r.a1 !== null) { e.an++; e.as += r.a1; }
+    }
+    for (const e of [...buckets.values()].sort((a, b) => a.i - b.i)) (byTest.get(e.test) || byTest.set(e.test, []).get(e.test)).push({ t: new Date(e.i * STEP).toISOString(), avg: e.vn ? e.vs / e.vn : null, ok: e.ok / e.n, a1: e.an ? e.as / e.an : null });
     const healthSeries = db.prepare('SELECT at, data FROM probe_health WHERE probe_id = ? AND at >= ? ORDER BY at').all(p.id, new Date(Date.now() - 24 * 3600000).toISOString())
       .map(r => { const d = json(r.data, {}); return { t: r.at, cpu: d.cpu ?? null, mem: d.mem_total ? (1 - d.mem_avail / d.mem_total) * 100 : null, disk: d.disk_total ? (1 - d.disk_free / d.disk_total) * 100 : null, backlog: d.backlog ?? null }; });
     return {

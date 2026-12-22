@@ -1743,3 +1743,5 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-path-row .mono { overflow-wrap: anywhere; }
 .probe-grp-row td { background: rgba(255, 255, 255, 0.02); }
 @media (max-width: 1300px) { .probe-top { grid-template-columns: 1fr; } }
+.probe-tname { display: inline-flex; align-items: center; gap: 6px; }
+.probe-tname .ticon { flex: none; }
