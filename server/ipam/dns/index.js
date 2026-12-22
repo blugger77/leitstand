@@ -792,6 +792,9 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       else if (p.rcode === 'REFUSED') add('err', T('{0}: REFUSED – der Server verweigert die Antwort; {1} darf ihn nicht fragen (allow-query/allow-recursion) oder er ist nicht zuständig', who, viaProbe ? probeName : T('der Leitstand')));
       else add('warn', T('{0}: Antwortcode {1}', who, p.rcode));
       if (ede && p.rcode === 'NOERROR') add('info', T('{0} meldet {1}', who, ede));
+      // Sperre durch den eigenen Filter: BIND hängt den SOA der Sperrzone an (block.rpz.leitstand)
+      const rpz = [...(p.authority || []), ...(p.additional || [])].find(a => /\.rpz\.leitstand\.$/.test(a.name) || a.name === 'block.rpz.leitstand.');
+      if (rpz) add('err', T('{0}: vom DNS-Filter gesperrt (Sperrzone {1}) – unter „Filter“ die Liste prüfen oder den Namen erlauben', who, rpz.name.replace(/\.$/, '')));
       if (!p.flags.ra && o.rd && p.rcode !== 'NOERROR') add('info', T('{0} bietet keine Rekursion an (kein RA) – fragt nur eigene Zonen', who));
       if (o.dnssec && p.flags.ad) add('ok', T('{0}: DNSSEC geprüft (AD)', who));
       if (o.dnssec && !p.flags.ad && p.rcode === 'NOERROR' && !p.flags.aa) add('info', T('{0}: Antwort nicht DNSSEC-geprüft (kein AD) – Zone unsigniert oder Prüfung aus', who));

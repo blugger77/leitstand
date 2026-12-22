@@ -4125,5 +4125,6 @@ export default {
   '{0} gehört im Netzplan zu „{1}“ ({2})': '{0} belongs to “{1}” ({2}) in the network plan',
   'TTL {0} – so lange behalten Clients die Antwort': 'TTL {0} – clients keep the answer this long',
   'DNS-Server: IP-Adresse': 'DNS server: IP address',
-  'Anfrage ungültig': 'Invalid query'
+  'Anfrage ungültig': 'Invalid query',
+  '{0}: vom DNS-Filter gesperrt (Sperrzone {1}) – unter „Filter“ die Liste prüfen oder den Namen erlauben': '{0}: blocked by the DNS filter (block zone {1}) – check the list under “Filter” or allow the name'
 };
