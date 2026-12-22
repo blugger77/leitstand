@@ -1684,10 +1684,14 @@ export function createProbesUI(ctx) {
         let run = null;
         const end = () => { if (run) kids.push(S('rect', { x: run.a, y: y0, width: Math.max(1.5, run.b - run.a), height: RH, class: `probe-layer ${run.c}` })); run = null; };
         let prevT = null;
+        // ein Ausfall bleibt rot, egal wie groß der Abschnitt ist (sonst wird er bei 24 h im 5-Minuten-Abschnitt gelb)
+        const stripCls = v => (v === null || v === undefined ? null : v >= 0.999 ? 'ok' : 'bad');
+        const ticks = [];
         for (const q of s.points) {
-          const c = rateCls(q[r.k]);
+          const c = stripCls(q[r.k]);
           const tt = Date.parse(q.t);
           if (!c) { end(); prevT = null; continue; }
+          ticks.push(xs(tt));
           const a = Math.max(pad.l, xs(prevT !== null && tt - prevT <= slot * 2.5 ? prevT + s.bucketMs : tt));
           const b = Math.min(pad.l + iw, xs(tt + Math.min(slot, s.bucketMs * Math.max(1, Math.round(slot / s.bucketMs)))));
           if (run && run.c === c && a - run.b < 1) run.b = Math.max(run.b, b);
@@ -1695,6 +1699,8 @@ export function createProbesUI(ctx) {
           prevT = tt;
         }
         end();
+        // feine dunkle Linien zwischen den Messabschnitten (nur, wenn genug Platz ist)
+        if (ticks.length > 1 && (ticks[ticks.length - 1] - ticks[0]) / ticks.length >= 3) for (const tx of ticks.slice(1)) kids.push(S('line', { x1: tx, x2: tx, y1: y0, y2: y0 + RH, class: 'probe-layer-tick' }));
       });
       timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, H - pad.b, false);
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);

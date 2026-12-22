@@ -2119,3 +2119,4 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-pt.io-in { fill: #8fb3c9; } .probe-pt.io-out { fill: #c9b07e; }
 .probe-hop-own { color: var(--text); }
 .dhcp-days-svg rect.probe-ph { stroke: rgba(10, 12, 15, .45); stroke-width: .6; }
+.dhcp-days-svg line.probe-layer-tick { stroke: rgba(10, 12, 15, .38); stroke-width: .7; }
