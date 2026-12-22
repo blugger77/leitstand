@@ -1,5 +1,6 @@
 import express from 'express';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +71,31 @@ const MONITORS = ['none', 'http', 'ping'];
 
 const app = express();
 app.disable('x-powered-by');
+// JSON-Antworten komprimieren (Brotli bzw. gzip): der Netzplan schickt beim Öffnen viele MB – über eine Leitung von
+// außen dauert das sonst lange. Kleine Antworten bleiben unkomprimiert.
+app.use((req, res, next) => {
+  const ae = String(req.headers['accept-encoding'] || '');
+  const enc = /\bbr\b/.test(ae) ? 'br' : /\bgzip\b/.test(ae) ? 'gzip' : null;
+  if (!enc || req.path.startsWith('/api/probe-agent')) return next();
+  const orig = res.json.bind(res);
+  res.json = body => {
+    const text = JSON.stringify(body);
+    if (text === undefined || text.length < 8192 || res.headersSent) return orig(body);
+    const buf = Buffer.from(text);
+    const done = (err, out) => {
+      if (err || res.headersSent) return err ? orig(body) : undefined;
+      res.set('Content-Type', 'application/json; charset=utf-8');
+      res.set('Content-Encoding', enc);
+      res.append('Vary', 'Accept-Encoding');
+      res.set('Content-Length', String(out.length));
+      res.end(out);
+    };
+    if (enc === 'br') zlib.brotliCompress(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }, done);
+    else zlib.gzip(buf, { level: 5 }, done);
+    return res;
+  };
+  next();
+});
 // Diagnose: langsame Anfragen und blockierte Ereignisschleife ins Protokoll (docker logs)
 import('node:perf_hooks').then(({ monitorEventLoopDelay }) => {
   const h = monitorEventLoopDelay({ resolution: 50 });
@@ -1007,6 +1033,37 @@ app.use('/dns-install', ipam.install);
 
 app.use('/vendor/sortable.min.js', (req, res) => res.sendFile(path.join(root, 'node_modules/sortablejs/Sortable.min.js')));
 // Oberflächen-Dateien immer neu prüfen lassen (ETag), damit nach einem Update keine alten Skripte laufen
+// Oberfläche (JS/CSS/HTML) komprimiert ausliefern – einmal je Datei komprimiert und im Speicher gehalten
+const staticCache = new Map();
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const ae = String(req.headers['accept-encoding'] || '');
+  const enc = /\bbr\b/.test(ae) ? 'br' : /\bgzip\b/.test(ae) ? 'gzip' : null;
+  const rel = req.path === '/' ? '/index.html' : req.path;
+  const ext = path.extname(rel).toLowerCase();
+  const TYPES = { '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.html': 'text/html; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.md': 'text/markdown; charset=utf-8' };
+  if (!enc || !TYPES[ext]) return next();
+  const file = path.join(root, 'public', path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
+  if (!file.startsWith(path.join(root, 'public') + path.sep)) return next();
+  let st;
+  try { st = fs.statSync(file); } catch { return next(); }
+  if (!st.isFile() || st.size < 1024) return next();
+  const key = `${file}|${enc}`;
+  const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}-${enc}"`;
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('ETag', etag);
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (req.headers['if-none-match'] === etag) return res.status(304).end();
+  const hit = staticCache.get(key);
+  const send = buf => { res.setHeader('Content-Type', TYPES[ext]); res.setHeader('Content-Encoding', enc); res.setHeader('Content-Length', String(buf.length)); res.end(req.method === 'HEAD' ? undefined : buf); };
+  if (hit && hit.etag === etag) return send(hit.buf);
+  fs.readFile(file, (err, raw) => {
+    if (err) return next();
+    const done = (e, out) => { if (e) return next(); staticCache.set(key, { etag, buf: out }); send(out); };
+    if (enc === 'br') zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }, done);
+    else zlib.gzip(raw, { level: 9 }, done);
+  });
+});
 app.use(express.static(path.join(root, 'public'), { setHeaders: res => res.setHeader('Cache-Control', 'no-cache') }));
 
 app.listen(PORT, () => {
