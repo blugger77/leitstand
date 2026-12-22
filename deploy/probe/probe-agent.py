@@ -33,7 +33,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.2.1'
+VERSION = '1.2.2'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -1385,6 +1385,45 @@ def run_job(j):
         idxs = sorted({*cols['descr'], *cols['name']}, key=lambda i: int(i) if i.isdigit() else 0)
         return {'interfaces': [{'idx': i, 'name': cols['name'].get(i) or cols['descr'].get(i) or i, 'alias': cols['alias'].get(i, ''),
                                 'oper': {1: 'up', 2: 'down'}.get(_int(cols['oper'].get(i)), str(cols['oper'].get(i) or '')), 'speed': _int(cols['speed'].get(i)) or 0} for i in idxs[:2000]]}
+    if kind == 'dns_raw':
+        # DNS-Werkzeug im Leitstand: fertige Anfrage an einen DNS-Server schicken, Antwort unverändert zurück
+        import base64  # noqa: PLC0415
+        server = str(p.get('server') or '')
+        ipaddress.ip_address(server)
+        port = int(p.get('port') or 53)
+        q = base64.b64decode(p.get('packet') or '')
+        if not 12 <= len(q) <= 700:
+            raise ValueError('Anfrage ungültig')
+        timeout = max(0.5, min(float(p.get('timeout') or 3), 10))
+        fam = socket.AF_INET6 if ':' in server else socket.AF_INET
+        t0 = time.perf_counter()
+        if p.get('tcp'):
+            s = socket.socket(fam, socket.SOCK_STREAM)
+            s.settimeout(timeout)
+            try:
+                s.connect((server, port))
+                s.sendall(struct.pack('!H', len(q)) + q)
+                ln = struct.unpack('!H', s.recv(2))[0]
+                msg = b''
+                while len(msg) < ln:
+                    chunk = s.recv(ln - len(msg))
+                    if not chunk:
+                        break
+                    msg += chunk
+            finally:
+                s.close()
+        else:
+            s = socket.socket(fam, socket.SOCK_DGRAM)
+            s.settimeout(timeout)
+            try:
+                s.sendto(q, (server, port))
+                while True:
+                    msg, _ = s.recvfrom(65535)
+                    if msg[:2] == q[:2]:
+                        break
+            finally:
+                s.close()
+        return {'response': base64.b64encode(msg).decode(), 'ms': round((time.perf_counter() - t0) * 1000, 3)}
     raise ValueError('unbekannter Auftrag')
 
 

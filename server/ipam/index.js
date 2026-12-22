@@ -537,6 +537,15 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   }));
   router.post('/dns/servers/:id/agent-update', slow(req => { dnsWrite(req); return dns.updateAgent(req.params.id); }));
   router.put('/dns/agent-auto', route(req => { dnsWrite(req); return dns.setAgentAuto(!!body(req).auto); }));
+  router.get('/dns/tool/servers', read(req => { dnsWrite(req); const acc = accOf(req); return { ...dns.toolServers(), probes: probes.list(acc).filter(p => p.enrolled && !p.disabled).map(p => ({ id: p.id, name: p.name, online: p.online, agent: p.agent })) }; }));
+  router.post('/dns/tool', slow(async req => {
+    dnsWrite(req);
+    const b = body(req);
+    if (!b.via || b.via === 'leitstand') return dns.dnsTool(b);
+    const acc = accOf(req);
+    const pr = probes.list(acc).find(p => p.id === Number(b.via)) || store.internal.fail(T('Probe nicht gefunden'));
+    return dns.dnsTool(b, { probeName: pr.name, viaProbe: params => probes.runJobWait(acc, pr.id, { kind: 'dns_raw', params }, 150000) });
+  }));
   router.get('/dns/proxy', slow(req => { dnsWrite(req); return dns.proxyOverview(req.query.refresh === '1'); }));
   router.put('/dns/proxy/settings', route(req => { dnsWrite(req); return dns.putProxyCfg(body(req)); }));
   router.post('/dns/proxy/create', route(req => { dnsWrite(req); return dns.proxyCreate(body(req).names, body(req).comment, body(req).replace); }));

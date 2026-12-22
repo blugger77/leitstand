@@ -207,6 +207,9 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     const args = [];
     const hours = Math.min(24 * 90, Math.max(1, Number(q.hours) || 24));
     w.push('at >= ?'); args.push(new Date(Date.now() - hours * 3600000).toISOString());
+    // Ausschnitt (z. B. eine angeklickte Säule im Verlauf)
+    if (q.from && !Number.isNaN(Date.parse(q.from))) { w.push('at >= ?'); args.push(new Date(q.from).toISOString()); }
+    if (q.to && !Number.isNaN(Date.parse(q.to))) { w.push('at < ?'); args.push(new Date(q.to).toISOString()); }
     if (q.client) { w.push('client = ?'); args.push(String(q.client)); }
     if (q.name) { w.push('name LIKE ?'); args.push(`%${String(q.name).toLowerCase()}%`); }
     if (q.blocked === '1' || q.blocked === '0') { w.push('blocked = ?'); args.push(Number(q.blocked)); }
@@ -263,10 +266,11 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     const series = qdb.prepare(`SELECT CAST(strftime('%s', at) AS INTEGER) * 1000 / ${bucket} AS k, COUNT(*) AS n, SUM(blocked) AS b FROM queries ${sql} GROUP BY k ORDER BY k`).all(...args)
       .map(r => ({ t: new Date(r.k * bucket).toISOString(), n: r.n, b: r.b || 0 }));
     const types = top('qtype', '', 12);
-    // Geblockt im Detail: Clients mit den meisten Sperren, Verlauf je gesperrtem Namen (die 5 häufigsten + Rest)
+    // Geblockt im Detail: Clients mit den meisten Sperren, Verlauf je gesperrtem Namen (die häufigsten, Standard 15, + Rest)
     const blockedClients = qdb.prepare(`SELECT client AS k, SUM(blocked) AS b, COUNT(*) AS n FROM queries ${sql} GROUP BY client HAVING b > 0 ORDER BY b DESC LIMIT ${topN}`).all(...args)
       .map(r => ({ ...r, host: names.get(r.k) || '' }));
-    const top5 = qdb.prepare(`SELECT name FROM queries ${sql} AND blocked = 1 GROUP BY name ORDER BY COUNT(*) DESC LIMIT 5`).all(...args).map(r => r.name);
+    const btop = Math.min(20, Math.max(1, Number(q.btop) || 15));
+    const top5 = qdb.prepare(`SELECT name FROM queries ${sql} AND blocked = 1 GROUP BY name ORDER BY COUNT(*) DESC LIMIT ${btop}`).all(...args).map(r => r.name);
     const bseries = new Map();
     for (const r of qdb.prepare(`SELECT CAST(strftime('%s', at) AS INTEGER) * 1000 / ${bucket} AS k, name, COUNT(*) AS n FROM queries ${sql} AND blocked = 1 GROUP BY k, name`).all(...args)) {
       const e = bseries.get(r.k) || { t: new Date(r.k * bucket).toISOString(), v: {} };

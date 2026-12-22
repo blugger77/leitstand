@@ -914,7 +914,16 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const p = probeRow(probeId);
     need(acc, 'tests', p.tenant_id);
     if (p.disabled) fail(T('Probe ist gesperrt'));
-    const kind = ['api_sample', 'snmp_walk', 'snmp_ifaces'].includes(b.kind) ? b.kind : fail(T('Unbekannter Auftrag'));
+    const kind = ['api_sample', 'snmp_walk', 'snmp_ifaces', 'dns_raw'].includes(b.kind) ? b.kind : fail(T('Unbekannter Auftrag'));
+    if (kind === 'dns_raw') {
+      const q = b.params || {};
+      if (!ipOk(String(q.server || ''))) fail(T('DNS-Server: IP-Adresse'));
+      const pk = String(q.packet || '');
+      if (!/^[A-Za-z0-9+/=]{16,940}$/.test(pk)) fail(T('Anfrage ungültig'));
+      const params = { server: String(q.server), port: Math.min(65535, Math.max(1, Math.round(Number(q.port) || 53))), tcp: !!q.tcp, packet: pk, timeout: Math.min(10, Math.max(0.5, Number(q.timeout) || 3)) };
+      const jid = Number(db.prepare("INSERT INTO probe_jobs (probe_id, kind, params, status, created_at) VALUES (?, ?, ?, 'queued', ?)").run(p.id, kind, enc(JSON.stringify(params)), nowIso()).lastInsertRowid);
+      return { id: jid, status: 'queued', wait_s: settings().sync_s };
+    }
     const base = b.test_id ? testRow(b.test_id) : null;
     if (base) need(acc, 'tests', base.tenant_id);
     const tk = kind === 'api_sample' ? 'api' : 'snmp';
@@ -941,6 +950,18 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       return job(acc, id);
     }
     return { id: j.id, kind: j.kind, status: j.status, error: j.error || '', result: j.result ? json(j.result, null) : null, created_at: j.created_at, done_at: j.done_at };
+  }
+  // Auftrag stellen und auf das Ergebnis warten (für das DNS-Werkzeug); wirft bei Fehler oder nach der Wartezeit
+  async function runJobWait(acc, probeId, body, waitMs = 120000) {
+    const j = createJob(acc, probeId, body);
+    const t0 = Date.now();
+    while (Date.now() - t0 < waitMs) {
+      await new Promise(r => setTimeout(r, 500));
+      const r = db.prepare('SELECT status, result, error FROM probe_jobs WHERE id = ?').get(j.id);
+      if (r?.status === 'done') return json(r.result, null);
+      if (r?.status === 'error') fail(r.error || T('Die Probe konnte den Auftrag nicht ausführen'));
+    }
+    fail(T('Die Probe hat nicht geantwortet'));
   }
   function takeJobResults(p, list) {
     for (const r of (Array.isArray(list) ? list : []).slice(0, 20)) {
@@ -1536,7 +1557,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, series, dashboard, agentRouter, installRouter, allowed, agentInfo,
-    profiles, saveProfile, removeProfile, createJob, job, charts, saveChart, removeChart, chartData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
+    profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };
 }

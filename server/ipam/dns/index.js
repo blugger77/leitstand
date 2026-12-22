@@ -17,6 +17,7 @@ import { call, rawRequest, cmpVersion, normFp, fpText } from './agent.js';
 import { parseZone, zoneFromFilename } from './zonefile.js';
 import { createDnsQueries } from './queries.js';
 import { request as httpRequest } from '../../http.js';
+import * as DT from './dnstool.js';
 import { T, raw } from '../i18n.js';
 import { AccessError } from '../access.js';
 
@@ -720,6 +721,160 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     const o = await proxyOverview(true);
     const miss = o.rows.filter(r => r.status === 'missing').map(r => r.name);
     if (miss.length) proxyCreate(miss, T('Reverse-Proxy (automatisch)'));
+  }
+
+  // ---------- DNS-Werkzeug: Abfrage wie dig, an mehrere Server, mit Auswertung ----------
+  const PUBLIC_DNS = [['1.1.1.1', 'Cloudflare'], ['9.9.9.9', 'Quad9'], ['8.8.8.8', 'Google']];
+  const systemResolvers = () => { try { return [...fs.readFileSync('/etc/resolv.conf', 'utf8').matchAll(/^nameserver\s+(\S+)/gm)].map(m => m[1]).filter(x => parseAddr(x)); } catch { return []; } };
+  function toolServers() {
+    const own = db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, name").all().map(r => {
+      let ip = ''; try { ip = new URL(r.url).hostname.replace(/^\[|\]$/g, ''); } catch { /* egal */ }
+      return { key: `srv:${r.id}`, label: r.name, ip, port: 53, kind: 'own', role: r.role };
+    }).filter(x => parseAddr(x.ip));
+    return { own, system: systemResolvers().map(ip => ({ key: `ip:${ip}`, label: T('DNS des Leitstands ({0})', ip), ip, port: 53, kind: 'system' })),
+      public: PUBLIC_DNS.map(([ip, n]) => ({ key: `ip:${ip}`, label: `${n} (${ip})`, ip, port: 53, kind: 'public' })) };
+  }
+  const parseTarget = key => {
+    const all = toolServers();
+    const hit = [...all.own, ...all.system, ...all.public].find(x => x.key === key);
+    if (hit) return hit;
+    const v = String(key || '').replace(/^ip:/, '').trim();
+    const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(v) || /^([\d.]+)(?::(\d+))?$/.exec(v) || /^([0-9a-f:]+)$/i.exec(v);
+    if (!m || !parseAddr(m[1])) fail(T('„{0}“ ist keine IP-Adresse', raw(v)));
+    return { key: `ip:${v}`, label: v, ip: m[1], port: Number(m[2]) || 53, kind: 'custom' };
+  };
+  async function ask(target, name, type, o, via) {
+    const q = DT.buildQuery(name, type, o);
+    let res;
+    let viaText = o.tcp ? 'TCP' : 'UDP';
+    const send = async tcp => {
+      if (via) { const r = await via({ server: target.ip, port: target.port, tcp, packet: q.buf.toString('base64'), timeout: 4 }); return { buf: Buffer.from(r.response, 'base64'), ms: r.ms }; }
+      return tcp ? DT.sendTcp(target.ip, target.port, q.buf) : DT.sendUdp(target.ip, target.port, q.buf);
+    };
+    res = await send(!!o.tcp);
+    let parsed = DT.parse(res.buf);
+    let retried = false;
+    if (parsed.flags.tc && !o.tcp) { res = await send(true); parsed = DT.parse(res.buf); retried = true; viaText = 'TCP, nach Abschneiden über UDP'; }
+    return { parsed, ms: res.ms, retried, dig: DT.digText(name, type, target.ip, target.port, parsed, res.ms, { ...o, via: viaText }) };
+  }
+  async function dnsTool(body, { viaProbe = null, probeName = '' } = {}) {
+    let name = String(body.name || '').trim().replace(/\.$/, '').toLowerCase();
+    let type = String(body.type || 'A').toUpperCase();
+    if (!name) fail(T('Namen eingeben'));
+    // IP eingegeben: Rückwärts-Abfrage (PTR)
+    const asIp = parseAddr(name) ? name : null;
+    if (asIp && (type === 'A' || type === 'AAAA' || type === 'PTR')) { name = DT.reverseName(asIp); type = 'PTR'; }
+    if (!D.validName(name) && !/^[a-z0-9_.-]+$/.test(name)) fail(T('Ungültiger Name „{0}“', raw(name)));
+    if (!DT.TYPES[type]) fail(T('Typ {0} wird nicht unterstützt', raw(type)));
+    const keys = (Array.isArray(body.servers) && body.servers.length ? body.servers : [toolServers().own[0]?.key || toolServers().system[0]?.key]).filter(Boolean).slice(0, 8);
+    if (!keys.length) fail(T('DNS-Server wählen'));
+    const o = { rd: body.rd !== false, cd: !!body.cd, dnssec: !!body.dnssec, tcp: !!body.tcp, nsid: !!body.nsid, edns: body.edns !== false };
+    const targets = keys.map(parseTarget);
+    const results = await Promise.all(targets.map(async tg => {
+      try { const r = await ask(tg, name, type, o, viaProbe); return { ...tg, ok: true, rcode: r.parsed.rcode, ms: r.ms, parsed: r.parsed, dig: r.dig, retried: r.retried }; } catch (err) { return { ...tg, ok: false, error: err.message, timeout: !!err.timeout }; }
+    }));
+    const analysis = [];
+    const add = (level, text) => analysis.push({ level, text });
+    const first = results[0];
+    const ans = r => (r.parsed?.answer || []).filter(a => a.type === type).map(a => a.data).sort();
+    const chain = r => (r.parsed?.answer || []).filter(a => a.type === 'CNAME').map(a => `${a.name} → ${a.data}`);
+    // 1) Antwort des ersten Servers
+    for (const r of results) {
+      const who = `${r.label}`;
+      if (!r.ok) { add('err', r.timeout ? T('{0} antwortet nicht – IP oder Port falsch, Firewall (UDP/TCP 53) oder der Server lässt {1} nicht fragen', who, viaProbe ? probeName : T('den Leitstand')) : T('{0}: {1}', who, r.error)); continue; }
+      const p = r.parsed;
+      const ede = (p.edns?.ede || []).map(e => `EDE ${e.code} ${e.name}${e.text ? ` (${e.text})` : ''}`).join(', ');
+      if (p.rcode === 'NOERROR' && ans(r).length) add('ok', T('{0}: {1} Antwort(en) in {2} ms{3}', who, ans(r).length, Math.round(r.ms), p.flags.aa ? T(' – autoritativ (aus der eigenen Zone)') : T(' – aus Cache bzw. aufgelöst')));
+      else if (p.rcode === 'NOERROR' && chain(r).length) add('info', T('{0}: nur ein CNAME ({1}), das Ziel hat keinen {2}-Eintrag', who, chain(r).join(', '), type));
+      else if (p.rcode === 'NOERROR') add('warn', T('{0}: Der Name existiert, hat aber keinen {1}-Eintrag (NODATA)', who, type));
+      else if (p.rcode === 'NXDOMAIN') add('warn', T('{0}: NXDOMAIN – den Namen gibt es nicht, oder er ist gesperrt{1}', who, ede ? ` – ${ede}` : ''));
+      else if (p.rcode === 'SERVFAIL') add('err', T('{0}: SERVFAIL – der Server kommt selbst nicht weiter (Forwarder nicht erreichbar, DNSSEC-Fehler, Zone kaputt){1}', who, ede ? ` – ${ede}` : ''));
+      else if (p.rcode === 'REFUSED') add('err', T('{0}: REFUSED – der Server verweigert die Antwort; {1} darf ihn nicht fragen (allow-query/allow-recursion) oder er ist nicht zuständig', who, viaProbe ? probeName : T('der Leitstand')));
+      else add('warn', T('{0}: Antwortcode {1}', who, p.rcode));
+      if (ede && p.rcode === 'NOERROR') add('info', T('{0} meldet {1}', who, ede));
+      if (!p.flags.ra && o.rd && p.rcode !== 'NOERROR') add('info', T('{0} bietet keine Rekursion an (kein RA) – fragt nur eigene Zonen', who));
+      if (o.dnssec && p.flags.ad) add('ok', T('{0}: DNSSEC geprüft (AD)', who));
+      if (o.dnssec && !p.flags.ad && p.rcode === 'NOERROR' && !p.flags.aa) add('info', T('{0}: Antwort nicht DNSSEC-geprüft (kein AD) – Zone unsigniert oder Prüfung aus', who));
+      if (r.retried) add('info', T('{0}: Antwort zu groß für UDP – über TCP wiederholt', who));
+      if (r.ms > 300) add('warn', T('{0}: langsam ({1} ms)', who, Math.round(r.ms)));
+      if (p.edns?.nsid) add('info', T('{0}: NSID {1}', who, p.edns.nsid));
+    }
+    // 2) Vergleich der Server
+    const okRes = results.filter(r => r.ok);
+    if (okRes.length > 1) {
+      const sig = r => `${r.rcode}|${ans(r).join(',')}`;
+      const groups = new Map();
+      for (const r of okRes) (groups.get(sig(r)) || groups.set(sig(r), []).get(sig(r))).push(r.label);
+      if (groups.size === 1) add('ok', T('Alle {0} Server antworten gleich', okRes.length));
+      else add('warn', T('Server antworten unterschiedlich: {0}', [...groups].map(([k, v]) => `${v.join(', ')}: ${k.split('|')[0]}${k.split('|')[1] ? ` ${k.split('|')[1]}` : ''}`).join(' · ')));
+      const own = okRes.filter(r => r.kind === 'own');
+      const pub = okRes.filter(r => r.kind === 'public');
+      if (own.some(r => r.rcode === 'NXDOMAIN') && pub.some(r => r.rcode === 'NOERROR' && ans(r).length)) add('warn', T('Öffentliche Server kennen den Namen, die eigenen nicht – typisch für den DNS-Filter (Sperrliste) oder einen Filter beim Forwarder'));
+      if (own.some(r => r.rcode === 'SERVFAIL') && pub.some(r => r.rcode === 'NOERROR')) add('warn', T('Öffentliche Server lösen auf, die eigenen liefern SERVFAIL – Forwarder prüfen oder DNSSEC-Problem (mit „DNSSEC-Prüfung aus“ gegenprüfen)'));
+    }
+    // 3) SERVFAIL: mit CD gegenprüfen, ob DNSSEC schuld ist
+    const sf = results.find(r => r.ok && r.rcode === 'SERVFAIL');
+    if (sf && !o.cd) {
+      try { const r = await ask(sf, name, type, { ...o, cd: true }, viaProbe); if (r.parsed.rcode === 'NOERROR') add('err', T('{0}: mit abgeschalteter DNSSEC-Prüfung (CD) kommt eine Antwort – die Signatur der Zone ist fehlerhaft (DNSSEC bogus)', sf.label)); else add('info', T('{0}: auch ohne DNSSEC-Prüfung {1} – eher Forwarder oder Zone', sf.label, r.parsed.rcode)); } catch { /* egal */ }
+    }
+    // 4) Filter: gesperrt?
+    if (okRes.some(r => r.kind === 'own' && r.rcode === 'NXDOMAIN') || (body.filter_check && okRes.length)) {
+      try {
+        const w = await queries.why(name);
+        if (w?.blocked) add('err', T('Im DNS-Filter gesperrt: {0}', (w.by || []).join(', ')));
+        else if ((w?.by || []).length) add('info', T('Filter: {0}', w.by.join(', ')));
+        else add('info', T('Nicht im DNS-Filter gesperrt'));
+      } catch { /* kein Filter / kein Server */ }
+    }
+    // 5) Eigene Zone: was der Leitstand erwartet
+    const z = zoneFor(name);
+    const netplan = [];
+    if (z) {
+      const sv = rowOf(z.server_id);
+      const recs = plan(sv).records.filter(r => r.name === name);
+      const want = recs.filter(r => r.type === type).map(r => r.data).sort();
+      const cn = recs.filter(r => r.type === 'CNAME');
+      const wild = !recs.length ? plan(sv).records.filter(r => r.name.startsWith('*.') && name.endsWith(r.name.slice(1)) && (r.type === type || r.type === 'CNAME')) : [];
+      add('info', T('{0} gehört zur eigenen Zone {1}', name, z.name));
+      for (const r of recs) netplan.push({ type: r.type, data: r.data, src: r.src?.label || '', kind: r.src?.kind === 'rec' ? 'record' : 'netplan' });
+      const prim = okRes.find(r => r.kind === 'own' && r.role === 'primary') || okRes.find(r => r.kind === 'own');
+      if (prim) {
+        const got = ans(prim);
+        if (want.length && want.join(',') !== got.join(',')) add('warn', T('Abweichung zum Leitstand: erwartet {0}, {1} liefert {2} – Abgleich prüfen', want.join(', '), prim.label, got.join(', ') || prim.rcode));
+        else if (want.length) add('ok', T('Stimmt mit dem Leitstand überein ({0})', want.join(', ')));
+        if (!recs.length && got.length && wild.length) add('warn', T('Kein eigener Eintrag – die Antwort kommt aus der Wildcard {0}', wild.map(w => `${w.name} ${w.type} ${w.data}`).join(', ')));
+        else if (!recs.length && got.length) add('warn', T('Der Server kennt den Namen, im Leitstand gibt es dafür keinen Eintrag (direkt am Server angelegt?)'));
+        if (!want.length && cn.length && !got.length && type !== 'CNAME') add('info', T('{0} ist ein CNAME auf {1}', name, cn.map(c => c.data).join(', ')));
+        if (!recs.length && !got.length && prim.rcode === 'NXDOMAIN') add('info', T('Im Leitstand gibt es keinen Eintrag für {0}', name));
+      }
+    } else {
+      // Suchdomain-Falle: unbekannter Name + Wildcard in einer eigenen Zone
+      const ownWild = [];
+      for (const sv of primaries()) for (const r of plan(sv).records) if (r.name.startsWith('*.') && !r.name.slice(2).includes('*')) ownWild.push(r);
+      if (okRes.some(r => r.rcode === 'NXDOMAIN') && ownWild.length) add('warn', T('Achtung Suchdomain: Geräte mit Suchdomain {0} fragen danach {1} – das trifft die Wildcard und zeigt auf {2}', ownWild[0].name.slice(2), `${name}.${ownWild[0].name.slice(2)}`, ownWild[0].data));
+    }
+    // 6) Adressen im Netzplan
+    const ips = [...new Set(okRes.flatMap(r => (r.parsed.answer || []).filter(a => a.type === 'A' || a.type === 'AAAA').map(a => a.data)))].slice(0, 10);
+    const inPlan = [];
+    for (const ip of ips) {
+      const a = parseAddr(ip);
+      if (!a) continue;
+      const rows = db.prepare('SELECT a.address, a.hostname, a.description, a.status, s.name AS space FROM addresses a JOIN spaces s ON s.id = a.space_id WHERE a.skey = ? AND a.family = ?').all(keyOf(a.value), a.fam.v);
+      if (rows.length) for (const r of rows) inPlan.push({ ip, hostname: r.hostname, description: r.description, status: r.status, space: r.space });
+      else inPlan.push({ ip, missing: true });
+    }
+    for (const x of inPlan) if (x.missing && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|f[cd])/i.test(x.ip)) add('info', T('{0} ist eine interne Adresse, steht aber nicht im Netzplan', x.ip));
+    for (const x of inPlan) if (!x.missing && x.hostname && !name.startsWith(`${x.hostname.toLowerCase()}.`) && name !== x.hostname.toLowerCase() && type !== 'PTR') add('info', T('{0} gehört im Netzplan zu „{1}“ ({2})', x.ip, x.hostname, x.space));
+    const ttl = first?.ok ? Math.min(...(first.parsed.answer || []).map(a => a.ttl).concat([Infinity])) : Infinity;
+    if (Number.isFinite(ttl)) add('info', T('TTL {0} – so lange behalten Clients die Antwort', D.ttlText ? D.ttlText(ttl) : `${ttl} s`));
+    const t0 = targets[0];
+    return {
+      query: { name, type, asIp, options: o, via: viaProbe ? probeName : 'Leitstand' },
+      results: results.map(r => ({ key: r.key, label: r.label, ip: r.ip, port: r.port, kind: r.kind, ok: r.ok, error: r.error || '', rcode: r.rcode || '', ms: r.ms ?? null, flags: r.parsed?.flags || null,
+        answer: r.parsed?.answer || [], authority: r.parsed?.authority || [], additional: r.parsed?.additional || [], edns: r.parsed?.edns || null, dig: r.dig || '' })),
+      analysis, netplan, addresses: inPlan,
+      dig_cmd: `dig ${o.tcp ? '+tcp ' : ''}${o.dnssec ? '+dnssec ' : ''}${o.rd ? '' : '+norecurse '}${o.cd ? '+cd ' : ''}@${t0.ip}${t0.port !== 53 ? ` -p ${t0.port}` : ''} ${name} ${type}`
+    };
   }
 
   // ---------- Soll-Stand aus dem Netzplan + Prüfung ----------
@@ -2010,7 +2165,7 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
   }
 
   return {
-    list, dump, setAgentAuto, proxyOverview, putProxyCfg, proxyCreate, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
+    list, dump, setAgentAuto, dnsTool, toolServers, proxyOverview, putProxyCfg, proxyCreate, addrStateMap, fqdnResolver, getResolver, setResolver, resolverServers, test, checkConf, create, update, remove, refresh, overview, getSettings, putSettings,
     createZone, createZones, updateZone, zoneUsage, removeZone, createRecord, updateRecord, removeRecords,
     planView, diff, push, pushAddresses, ignore, queries, pull, importAnalyze, importApply, suggest, stats, backups, backupNow, backupPath, removeBackup, restore,
     updateAgent, deployFile, createInstallLink, installScript, installFile, installRegister, afterWrite, start, sampleStats, dashboard,

@@ -35,6 +35,8 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* ohne Speicher weiter */ } }
 };
 
+const REOPEN_KEY = 'leitstand.reopen'; // Netzplan nach automatischem Neuladen wieder öffnen
+
 // ---------- Laden ----------
 
 async function loadBoard() {
@@ -54,6 +56,11 @@ async function loadBoard() {
     }
     document.title = state.settings.title || 'Leitstand';
     render();
+    // nach einem automatischen Neuladen (neue Version) den Netzplan wieder öffnen – er merkt sich Ansicht und Auswahl selbst
+    if (sessionStorage.getItem(REOPEN_KEY) === 'ipam') {
+      sessionStorage.removeItem(REOPEN_KEY);
+      if (state.loggedIn && state.me?.ipam) openNetPlan();
+    }
   } catch (err) {
     if (err.status === 401) return showLogin(true);
     toast(err.message, 'error');
@@ -2277,11 +2284,16 @@ async function checkVersion() {
   if (!v) return;
   if (!uiVersion) { uiVersion = v; return; }
   if (v === uiVersion) return;
-  if (state.edit || document.querySelector('#modals .overlay')) {
+  // nicht mitten in der Arbeit: offenes Fenster, Bearbeiten oder Eingabe im Netzplan (Dialog oder Feld mit Fokus)
+  const netplan = document.querySelector('.ipam-overlay');
+  const busyNet = netplan && (netplan.querySelector('.overlay .modal') || netplan.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
+  if (state.edit || document.querySelector('#modals .overlay') || busyNet) {
     if (!versionNoted) toast('Neue Leitstand-Version verfügbar – wird nach dem Schließen geladen');
     versionNoted = true;
     return;
   }
+  // war der Netzplan offen, öffnet er sich nach dem Neuladen wieder (statt auf der Startseite zu landen)
+  try { if (netplan) sessionStorage.setItem(REOPEN_KEY, 'ipam'); } catch { /* egal */ }
   location.reload();
 }
 checkVersion();

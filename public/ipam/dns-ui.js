@@ -1514,7 +1514,8 @@ export function createDnsUI(ctx) {
     const bucketText = mins >= 60 ? t('{0} h', mins / 60) : t('{0} min', mins);
     wrap.append(h('div', { class: 'dns-chart-head' },
       h('span', { class: 'section-title' }, t(o.title, bucketText)), h('span', { class: 'tb-space' }),
-      h('div', { class: 'dns-legend small' }, KINDS.map(([k, l, col]) => h('span', { class: 'dns-leg' }, h('span', { class: `sw ${col ? '' : k}`, style: col ? { background: col } : {} }), l)))));
+      h('div', { class: `dns-legend small${o.onLegend ? ' clickable' : ''}` }, KINDS.map(([k, l, col]) => h(o.onLegend ? 'button' : 'span', { class: `dns-leg${o.hidden?.has(k) ? ' off' : ''}`, title: o.onLegend ? (o.hidden?.has(k) ? t('einblenden') : t('ausblenden')) : '', onclick: o.onLegend ? () => o.onLegend(k) : null }, h('span', { class: `sw ${col ? '' : k}`, style: col ? { background: col } : {} }), l)),
+        o.onLegend && o.hidden?.size ? h('button', { class: 'link-btn small', onclick: () => o.onLegend(null) }, t('alle einblenden')) : null)));
     if (!series.length) { wrap.append(h('div', { class: 'dns-chart-box dns-chart-empty muted small' }, t('Noch kein Verlauf.'))); return wrap; }
     const box = h('div', { class: 'dns-chart-box' });
     const tip = h('div', { class: 'map-tip dns-chart-tip', hidden: true });
@@ -1524,10 +1525,11 @@ export function createDnsUI(ctx) {
     const first = Math.floor(start / st.bucketMs);
     const n = Math.floor(end / st.bucketMs) - first + 1;
     const by = new Map(series.map(x => [Math.floor(new Date(x.t).getTime() / st.bucketMs), x]));
-    const parts = x => x.v;
+    const parts = x => (o.hidden?.size ? Object.fromEntries(Object.entries(x.v).filter(([k]) => !o.hidden.has(k))) : x.v);
+    const totalOf = x => (o.hidden?.size ? Object.values(parts(x)).reduce((a, b) => a + b, 0) : x.total);
     // runde Skala: 1/2/2,5/5 × 10^n, 4–5 Teilstriche
     const niceStep = m => { const raw = m / 4; const p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map(f => f * p).find(v => v >= raw); };
-    const peak = Math.max(1, ...series.map(x => x.total));
+    const peak = Math.max(1, ...series.map(totalOf));
     const ystep = Math.max(1, niceStep(peak));
     const ymax = Math.ceil(peak / ystep) * ystep;
     const HOUR = 3600000;
@@ -1584,7 +1586,8 @@ export function createDnsUI(ctx) {
         const it = by.get(first + i);
         if (!it) continue;
         const pt = parts(it);
-        const g = S('g', { class: 'dns-col' });
+        const colFrom = (first + i) * st.bucketMs;
+        const g = S('g', { class: `dns-col${o.picked && o.picked === colFrom ? ' picked' : ''}` });
         let base = 0;
         for (const [k, , col] of KINDS) {
           const v = pt[k] || 0;
@@ -1623,7 +1626,8 @@ export function createDnsUI(ctx) {
         const hm = d => d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
         tip.hidden = false;
         put(tip, h('strong', {}, `${from.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm(from)}–${hm(to)}`),
-          h('div', {}, t('{0} Anfragen', numText(it.total))),
+          h('div', {}, t('{0} Anfragen', numText(totalOf(it)))),
+          o.onPick ? h('div', { class: 'muted' }, t('Klick: nur diesen Abschnitt unten zeigen')) : null,
           ...KINDS.filter(([k]) => pt[k]).map(([k, l, col]) => h('div', { class: 'dns-tip-row' }, h('span', { class: `sw ${col ? '' : k}`, style: col ? { background: col } : {} }), h('span', {}, l), h('span', { class: 'num' }, numText(pt[k])))));
         const wr = wrap.getBoundingClientRect();
         const ww = wrap.offsetWidth;
@@ -1633,6 +1637,14 @@ export function createDnsUI(ctx) {
         tip.style.top = `${box.offsetTop + 8}px`;
       });
       hit.addEventListener('pointerleave', () => setHover(-1));
+      if (o.onPick) hit.addEventListener('click', e => {
+        const r = box.getBoundingClientRect();
+        const zoom = (r.width / (box.offsetWidth || r.width)) || 1;
+        const i = Math.floor(((e.clientX - r.left) / zoom - pad.l) / bw);
+        if (i < 0 || i >= n || !by.get(first + i)) return;
+        const from = (first + i) * st.bucketMs;
+        o.onPick(o.picked === from ? null : { from, to: from + st.bucketMs });
+      });
       svg.append(hit);
       box.replaceChildren(svg);
     }
@@ -1897,7 +1909,7 @@ export function createDnsUI(ctx) {
   const showList = patch => { qFilter = { ...qFilter, name: '', client: '', blocked: '', ...patch }; saveQF(); setQTab('list'); };
 
   // gedämpfte Farben für Anteile (Kreisdiagramme, Verlauf je Name)
-  const PALETTE = ['#8fa7a0', '#86a1c0', '#c9b07e', '#a69cc4', '#9cb48a', '#c4a08a', '#7f99a6', '#b5a3b8'];
+  const PALETTE = ['#8fa7a0', '#86a1c0', '#c9b07e', '#a69cc4', '#9cb48a', '#c4a08a', '#7f99a6', '#b5a3b8', '#a3b59a', '#c2a6a0', '#8ca5b8', '#b8ad8a', '#9c97b8', '#8fb0a6', '#b89a9f'];
   const REST = 'rgba(160, 166, 178, 0.35)';
   // Filter kurz pausieren (10/30/60 min) – die Server schalten ihn danach von selbst wieder ein
   function pauseCtl(cfg, done) {
@@ -2022,6 +2034,10 @@ export function createDnsUI(ctx) {
   // Geblockt: Verlauf je gesperrtem Namen, welche Namen und welche Geräte am meisten geblockt werden
   function drawBlocked(body, cfg, st, reload) {
     const c = cfg.config;
+    // ausgeblendete Namen im Verlauf (Klick in der Legende) und angeklickte Säule (nur dieser Abschnitt unten)
+    for (const k of [...blHidden]) if (k && !st.blockedTop.includes(k)) blHidden.delete(k);
+    const pickedOk = blPick && blPick.from >= Date.now() - st.hours * 3600000;
+    if (!pickedOk) blPick = null;
     const tot = st.totals;
     const listCount = cfg.servers.find(x => x.ok)?.status?.state?.count;
     const kinds = [...st.blockedTop.map((n, i) => [n, n, PALETTE[i % PALETTE.length]]), ['', t('übrige'), REST]];
@@ -2033,6 +2049,7 @@ export function createDnsUI(ctx) {
         onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) };
     });
     // Geräte: Balken = Anteil geblockt an ihren eigenen Anfragen
+    const ranksHolder = h('div', {});
     const devRows = st.blockedClients.map(r => ({ n: r.b, b: r.b, bText: t('von {0}', numText(r.n)), label: r.host || r.k, ip: r.host ? r.k : '', pct: pctTxt(r.b, r.n), tip: t('Nur diesen Client zeigen'),
       onPick: () => setFocus({ client: r.k, label: r.host || r.k }), acts: [listLink({ client: r.k, blocked: '1' }), hideBtn(r.k, r.host || r.k)] }));
     put(body,
@@ -2044,11 +2061,32 @@ export function createDnsUI(ctx) {
         kpiTile(t('Gesperrte Namen'), listCount !== undefined ? numText(listCount) : '–', t('in den Listen und der eigenen Sperrliste')),
         kpiTile(t('Verschiedene geblockt'), st.blockedDomains.length >= 25 ? '25+' : numText(st.blockedDomains.length), t('Namen in diesem Zeitraum')),
         kpiTile(t('Am meisten geblockt bei'), topClient ? (topClient.host || topClient.k) : '–', topClient ? t('{0} Sperren · {1} seiner Anfragen', numText(topClient.b), pctTxt(topClient.b, topClient.n)) : '')),
-      stackChart({ hours: st.hours, bucketMs: st.bucketMs, title: 'Geblockt je {0}', kinds, series }),
+      stackChart({ hours: st.hours, bucketMs: st.bucketMs, title: 'Geblockt je {0}', kinds, series, hidden: blHidden, picked: blPick?.from ?? null,
+        onLegend: k => { if (k === null) blHidden.clear(); else if (blHidden.has(k)) blHidden.delete(k); else blHidden.add(k); drawBlocked(body, cfg, st, reload); },
+        onPick: sel => { blPick = sel; drawBlocked(body, cfg, st, reload); } }),
+      ranksHolder);
+    // Ranglisten: ganzer Zeitraum oder nur die angeklickte Säule
+    const ranks = (nr, dr, total) => [
+      blPick ? h('div', { class: 'dns-pick-bar' }, h('span', { class: 'chip on' }, t('Nur {0}–{1}', fmtPick(blPick.from), fmtPick(blPick.to, true))), h('button', { class: 'link-btn small', onclick: () => { blPick = null; drawBlocked(body, cfg, st, reload); } }, t('ganzen Zeitraum zeigen'))) : null,
       h('div', { class: 'dns-ranks two' },
-        rankBox({ title: t('Geblockte Namen'), sub: t('Sperren · Anteil an allen Sperren'), ico: 'mdi-shield-off-outline', rows: nameRows, kind: 'blocked', total: tot.blocked }),
-        rankBox({ title: t('Geräte mit den meisten Sperren'), sub: t('Sperren · von Anfragen · Anteil'), ico: 'mdi-devices', rows: devRows, kind: 'devices', total: tot.blocked, cls: 'bar-share' })));
+        rankBox({ title: t('Geblockte Namen'), sub: t('Sperren · Anteil an allen Sperren'), ico: 'mdi-shield-off-outline', rows: nr, kind: 'blocked', total }),
+        rankBox({ title: t('Geräte mit den meisten Sperren'), sub: t('Sperren · von Anfragen · Anteil'), ico: 'mdi-devices', rows: dr, kind: 'devices', total, cls: 'bar-share' }))];
+    if (!blPick) { put(ranksHolder, ...ranks(nameRows, devRows, tot.blocked)); return; }
+    put(ranksHolder, h('div', { class: 'muted small' }, t('Lade …')));
+    const p = new URLSearchParams(statsQs());
+    p.set('from', new Date(blPick.from).toISOString()); p.set('to', new Date(blPick.to).toISOString());
+    api('GET', `${API}/dns/queries/stats?${p}`).then(s2 => {
+      if (!ranksHolder.isConnected) return;
+      const nr = s2.blockedDomains.map(r => { const i = st.blockedTop.indexOf(r.k); return { ...nameRows.find(x => x.label === r.k) || {}, n: r.n, b: r.n, bText: '', label: r.k, mono: true, sw: i >= 0 ? PALETTE[i % PALETTE.length] : REST, pct: pctTxt(r.n, s2.totals.blocked),
+        onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) }; });
+      const dr = s2.blockedClients.map(r => ({ n: r.b, b: r.b, bText: t('von {0}', numText(r.n)), label: r.host || r.k, ip: r.host ? r.k : '', pct: pctTxt(r.b, r.n), tip: t('Nur diesen Client zeigen'),
+        onPick: () => setFocus({ client: r.k, label: r.host || r.k }), acts: [listLink({ client: r.k, blocked: '1' }), hideBtn(r.k, r.host || r.k)] }));
+      put(ranksHolder, ...ranks(nr, dr, s2.totals.blocked));
+    }).catch(err => put(ranksHolder, h('div', { class: 'kv-error' }, err.message)));
   }
+  let blHidden = new Set();
+  let blPick = null;
+  const fmtPick = (ms, timeOnly = false) => { const d = new Date(ms); const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }); return timeOnly ? hm : `${d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm}`; };
 
   // Letzte Abfragen: Tabelle mit Filtern, erlaubt grün / geblockt rot
   function drawList(body, cfg, rows, reload) {
@@ -2099,6 +2137,90 @@ export function createDnsUI(ctx) {
   }
 
   // ---------- Filter (Blocklisten wie Pi-hole) ----------
+
+  // ---------- DNS-Werkzeug: Abfrage wie dig an mehrere Server, Auswertung mit Netzplan und Filter ----------
+  const TOOL_KEY = 'leitstand.ipam.dns.tool';
+  const toolState = (() => { try { return { name: '', type: 'A', servers: null, via: 'leitstand', dnssec: false, norec: false, cd: false, tcp: false, custom: '', history: [], ...JSON.parse(localStorage.getItem(TOOL_KEY) || '{}') }; } catch { return { name: '', type: 'A', servers: null, via: 'leitstand', history: [] }; } })();
+  const saveTool = () => { try { localStorage.setItem(TOOL_KEY, JSON.stringify({ ...toolState, result: undefined })); } catch { /* egal */ } };
+  let toolServersCache = null;
+  let toolResult = null;
+  function toolView() {
+    const wrap = h('div', { class: 'ipam-detail dns-tool' },
+      h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-magnify', '', 'sm'), h('span', { class: 'dt-net' }, t('DNS-Werkzeug')), h('span', { class: 'dt-name' }, t('Abfragen wie dig – mit Auswertung')))),
+      h('div', { class: 'muted dns-loading' }, t('Lade …')));
+    (toolServersCache ? Promise.resolve(toolServersCache) : api('GET', `${API}/dns/tool/servers`).then(x => (toolServersCache = x)))
+      .then(sv => { if (wrap.isConnected || wrap.closest('.dns-offscreen')) put(wrap, wrap.firstChild, ...toolBody(sv)); })
+      .catch(err => put(wrap, wrap.firstChild, h('div', { class: 'kv-error' }, err.message)));
+    return wrap;
+  }
+  function toolBody(sv) {
+    const all = [...sv.own, ...sv.system, ...sv.public];
+    if (!toolState.servers) toolState.servers = [sv.own[0]?.key || sv.system[0]?.key].filter(Boolean);
+    const chosen = new Set(toolState.servers);
+    const name = input(toolState.name, { class: 'mono dns-tool-name', placeholder: t('Name oder IP, z. B. www.orf.at oder 192.168.5.2'), autocomplete: 'off', spellcheck: false });
+    const type = selectEl(['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SOA', 'PTR', 'SRV', 'CAA', 'DS', 'DNSKEY', 'HTTPS', 'ANY'].map(v => [v, v]), toolState.type);
+    const via = selectEl([['leitstand', t('vom Leitstand aus')], ...sv.probes.map(p => [String(p.id), t('von Probe {0}{1}', p.name, p.online ? '' : ` (${t('meldet sich nicht')})`)])], String(toolState.via));
+    const custom = input(toolState.custom || '', { class: 'mono', placeholder: t('weitere IP[:Port], mit Komma') });
+    const opt = (k, label, help) => { const cb = h('input', { type: 'checkbox', checked: !!toolState[k], onchange: e => { toolState[k] = e.target.checked; saveTool(); } }); return h('label', { class: 'check-row small', title: help || '' }, cb, h('span', {}, label)); };
+    const chipFor = x => h('button', { class: `chip${chosen.has(x.key) ? ' on' : ''}`, title: `${x.ip}${x.port !== 53 ? `:${x.port}` : ''}`, onclick: e => { if (chosen.has(x.key)) chosen.delete(x.key); else chosen.add(x.key); toolState.servers = [...chosen]; saveTool(); e.currentTarget.classList.toggle('on'); } }, x.label);
+    const out = h('div', { class: 'dns-tool-out' }, toolResult ? toolResultView(toolResult) : null);
+    const go = async btn => {
+      const n = name.value.trim();
+      if (!n) { name.focus(); return; }
+      Object.assign(toolState, { name: n, type: type.value, via: via.value, custom: custom.value });
+      toolState.history = [{ name: n, type: type.value }, ...(toolState.history || []).filter(x => !(x.name === n && x.type === type.value))].slice(0, 12);
+      saveTool();
+      const servers = [...chosen, ...custom.value.split(',').map(x => x.trim()).filter(Boolean).map(x => `ip:${x}`)];
+      if (btn) btn.disabled = true;
+      put(out, h('div', { class: 'muted' }, via.value === 'leitstand' ? t('Frage …') : t('Die Probe stellt die Frage – das kann bis zur nächsten Meldung der Probe dauern …')));
+      try {
+        toolResult = await api('POST', `${API}/dns/tool`, { name: n, type: type.value, servers, via: via.value, dnssec: toolState.dnssec, rd: !toolState.norec, cd: toolState.cd, tcp: toolState.tcp, filter_check: true });
+        put(out, toolResultView(toolResult));
+      } catch (err) { put(out, h('div', { class: 'kv-error' }, err.message)); } finally { if (btn) btn.disabled = false; }
+    };
+    const goBtn = h('button', { class: 'btn primary' }, t('Abfragen'));
+    goBtn.addEventListener('click', () => go(goBtn));
+    name.addEventListener('keydown', e => { if (e.key === 'Enter') go(goBtn); });
+    return [
+      h('div', { class: 'dns-tool-form' },
+        h('div', { class: 'dns-tool-line' }, name, type, goBtn),
+        h('div', { class: 'dns-tool-servers' },
+          h('span', { class: 'muted small' }, t('Server:')),
+          ...sv.own.map(chipFor), h('span', { class: 'dns-tool-sep' }), ...sv.system.map(chipFor), h('span', { class: 'dns-tool-sep' }), ...sv.public.map(chipFor), custom),
+        h('div', { class: 'dns-tool-opts' }, via,
+          opt('dnssec', t('DNSSEC anfordern'), t('setzt das DO-Bit – Signaturen und AD-Flag sichtbar')),
+          opt('norec', t('ohne Rekursion'), t('nur was der Server selbst weiß (eigene Zonen, Cache)')),
+          opt('cd', t('DNSSEC-Prüfung aus'), t('CD-Flag: zeigt, ob ein SERVFAIL an DNSSEC liegt')),
+          opt('tcp', t('über TCP'))),
+        (toolState.history || []).length ? h('div', { class: 'dns-tool-hist small' }, h('span', { class: 'muted' }, t('Zuletzt:')), ...toolState.history.map(x => h('button', { class: 'link-btn mono', onclick: () => { name.value = x.name; type.value = x.type; go(goBtn); } }, `${x.name} ${x.type}`))) : null),
+      out];
+  }
+  function toolResultView(r) {
+    const LV = { ok: ['mdi-check-circle-outline', 'ok'], info: ['mdi-information-outline', 'info'], warn: ['mdi-alert-outline', 'warn'], err: ['mdi-close-circle-outline', 'err'] };
+    const order = { err: 0, warn: 1, ok: 2, info: 3 };
+    const ana = [...r.analysis].sort((a, b) => order[a.level] - order[b.level]);
+    const rc = x => h('span', { class: `chip tiny ${!x.ok ? 'err' : x.rcode === 'NOERROR' ? (x.answer.length ? '' : 'warn') : x.rcode === 'NXDOMAIN' ? 'warn' : 'err'}` }, x.ok ? x.rcode : t('keine Antwort'));
+    const flags = f => (f ? Object.entries(f).filter(([, v]) => v).map(([k]) => k).join(' ') : '');
+    return [
+      h('div', { class: 'section-title' }, t('Auswertung'), h('span', { class: 'muted small' }, ` · ${r.query.name} ${r.query.type} · ${r.query.via}`)),
+      h('div', { class: 'dns-tool-ana' }, ana.map(a => h('div', { class: `dns-tool-a ${LV[a.level][1]}` }, icon(LV[a.level][0], '', 'sm'), h('span', {}, a.text)))),
+      h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dns-tool-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, t('Server')), h('th', {}, t('Status')), h('th', { class: 'num' }, t('Zeit')), h('th', {}, t('Flags')), h('th', {}, t('Antwort')))),
+        h('tbody', {}, r.results.map(x => h('tr', {},
+          h('td', {}, x.label, h('div', { class: 'muted small mono' }, `${x.ip}${x.port !== 53 ? `:${x.port}` : ''}`)),
+          h('td', {}, rc(x)),
+          h('td', { class: 'num mono' }, x.ms === null ? '–' : `${Math.round(x.ms)} ms`),
+          h('td', { class: 'mono small' }, flags(x.flags), (x.edns?.ede || []).map(e => h('div', { class: 'warn-text' }, `EDE ${e.code} ${e.name}`))),
+          h('td', { class: 'mono small' }, x.ok ? (x.answer.length ? x.answer.map(a => h('div', {}, `${a.type} ${a.data}`, h('span', { class: 'muted' }, ` · TTL ${a.ttl}`))) : x.authority.filter(a => a.type === 'SOA').map(a => h('div', { class: 'muted' }, `SOA ${a.name} (${t('negativ, TTL {0}', a.ttl)})`))) : h('span', { class: 'warn-text' }, x.error))))))),
+      r.netplan.length || r.addresses.length ? h('div', { class: 'dns-tool-plan' },
+        h('div', { class: 'section-title' }, t('Im Netzplan')),
+        r.netplan.length ? h('div', { class: 'small' }, h('span', { class: 'muted' }, t('Erwartete Einträge: ')), r.netplan.map(n => h('div', { class: 'mono' }, `${n.type} ${n.data}`, h('span', { class: 'muted' }, ` · ${n.kind === 'netplan' ? t('aus dem Netzplan: {0}', n.src) : t('freier Eintrag')}`)))) : null,
+        r.addresses.length ? h('div', { class: 'small' }, h('span', { class: 'muted' }, t('Adressen: ')), r.addresses.map(a => h('div', { class: 'mono' }, a.ip, ' ', a.missing ? h('span', { class: 'muted' }, t('nicht im Netzplan')) : h('span', {}, `${a.hostname || '–'} · ${a.space}${a.description ? ` · ${a.description}` : ''}`)))) : null) : null,
+      h('div', { class: 'section-title' }, t('Ausgabe wie dig')),
+      code(r.dig_cmd),
+      ...r.results.filter(x => x.dig).map((x, i) => h('details', { class: 'dhcp-howto', open: i === 0 }, h('summary', {}, x.label), code(x.dig)))
+    ];
+  }
 
   // ---------- Reverse-Proxy: je Dienst ein Name statt Wildcard ----------
   // Liest (optional) die Proxy-Hosts aus dem Nginx Proxy Manager und zeigt je Name, ob er im DNS steht.
@@ -2343,6 +2465,7 @@ export function createDnsUI(ctx) {
       h('div', { class: 'ipam-tree' },
         infra() ? item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline') : null,
         infra() || canWrite() ? group(t('Betrieb')) : null,
+        infra() ? item('tool', t('DNS-Werkzeug'), null, 'mdi-magnify') : null,
         canWrite() ? item('queries', t('Abfrage-Log'), null, 'mdi-format-list-text') : null,
         !canWrite() ? null : item('filter', t('Filter'), null, 'mdi-shield-outline', data.servers.some(sv => sv.status?.blocking?.paused_until && new Date(sv.status.blocking.paused_until) > new Date()) ? h('span', { class: 'mode-badge muted', title: t('Filter pausiert') }, t('Pause')) : null),
         !infra() ? null : item('check', t('Prüfung'), null, 'mdi-clipboard-check-outline', iss.error ? h('span', { class: 'mode-badge err', title: t('{0} Fehler', iss.error) }, String(iss.error)) : iss.warn ? h('span', { class: 'mode-badge muted', title: t('{0} Warnungen', iss.warn) }, String(iss.warn)) : null),
@@ -2372,6 +2495,7 @@ export function createDnsUI(ctx) {
     else if (section === 'queries') main = queriesView();
     else if (section === 'filter') main = filterView();
     else if (section === 'proxy') main = proxyView();
+    else if (section === 'tool') main = toolView();
     else if (section === 'resolver') main = resolverView();
     else main = infra() ? dashboardView() : zonesView();
     if (section !== 'import') busyWith = '';
@@ -2406,7 +2530,7 @@ export function createDnsUI(ctx) {
   return {
     render: el => { if (container !== el || !el.childElementCount) put(el, h('div', { class: 'ipam-empty muted' }, t('Lade …'))); container = el; refresh(); },
     // nicht automatisch neu zeichnen, solange Formulare/Import offen sind
-    isBusy: () => !!busyWith || section === 'setup' || section === 'sync' || section === 'filter' || (section.startsWith('srv:') && ['settings', 'conn', 'backup'].includes(srvTab)) || !!container?.querySelector('.dns-form input:focus, textarea:focus'),
+    isBusy: () => !!busyWith || section === 'setup' || section === 'tool' || section === 'sync' || section === 'filter' || (section.startsWith('srv:') && ['settings', 'conn', 'backup'].includes(srvTab)) || !!container?.querySelector('.dns-form input:focus, textarea:focus'),
     openZone: name => { const z = data.zones.find(x => x.name === name); if (z) section = `z:${z.id}`; }
   };
 }
