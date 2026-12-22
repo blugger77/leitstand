@@ -52,6 +52,9 @@ Unter **Probes › Tests** legst du fest, was gemessen wird, und weist es zu –
 
 **Vorlagen:** „Tests › Aus Vorlage …“ bietet Beispiel-Tests (Ping Gateway, DNS ns1 mit und ohne Cache, Filter wirkt, Webseite, Speedtest, SNMP für OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant, NTP1/NTP2, DHCP, LDAP/AD, RADIUS, SMTP). Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Jeder eigene Test lässt sich im Dialog mit „Kopieren …“ klonen – die gespeicherten Zugangsdaten gehen dabei mit.
 
+**Testpakete:** Mehrere Tests lassen sich als Paket zusammenfassen und in einem Schritt Probes, Standorten oder Standortgruppen zuweisen (Probes › Testpakete). Für Werte, die an jedem Standort anders sind, gibt es Platzhalter: `{gateway}` (Gateway der Probe), `{dns1}` und `{dns2}` (DNS-Server der Probe) – jede Probe setzt ihre eigenen ein.
+
+
 ### DNS: was messe ich womit?
 
 Die Probe stellt die Frage selbst (eigener DNS-Client, ohne Cache des Betriebssystems und ohne Suchdomain) und misst die Zeit bis zur Antwort.

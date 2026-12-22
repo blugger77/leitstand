@@ -213,6 +213,12 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const HL = ['g_ms_n', 'g_ms_sum', 'l3_ms_n', 'l3_ms_sum', 'l4_ms_n', 'l4_ms_sum', 'g_n', 'g_okn', 'l3_n', 'l3_okn', 'l4_n', 'l4_okn'];
   addCols('probe_hourly', Object.fromEntries(HL.map(c => [c, c.endsWith('sum') ? 'REAL NOT NULL DEFAULT 0' : 'INTEGER NOT NULL DEFAULT 0'])));
 
+  // Testpakete: mehrere Tests gemeinsam zuweisen; die Tests eines Pakets laufen dort, wohin das Paket zugewiesen ist
+  db.exec(`CREATE TABLE IF NOT EXISTS probe_packages (
+    id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT)`);
+  addCols('probe_tests', { package_id: 'INTEGER' });
+
   const note = (action, detail, tid) => accounting?.note(action, detail, { scopes: [tKey(tid ?? null)] });
 
   // ---------- Rechte (eine Stelle – ein späteres IAM ersetzt nur diese Funktion) ----------
@@ -392,11 +398,14 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const testRow = id => db.prepare('SELECT * FROM probe_tests WHERE id = ?').get(Number(id)) || fail(T('Test nicht gefunden'));
   const pubTest = t => ({
     id: t.id, tenant_id: t.tenant_id ?? null, name: t.name, kind: t.kind, params: maskParams(t.kind, json(t.params, {})), interval: t.interval_s,
-    target: json(t.target, {}), thresholds: json(t.thresholds, {}), effective: effTh(t), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at, store: t.store || 'all'
+    target: json(t.target, {}), thresholds: json(t.thresholds, {}), effective: effTh(t), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at, store: t.store || 'all',
+    package_id: t.package_id ?? null
   });
   const tests = acc => db.prepare('SELECT * FROM probe_tests ORDER BY kind, lower(name)').all().filter(t => allowed(acc, 'view', t.tenant_id)).map(pubTest);
-  const hostOk = v => /^[A-Za-z0-9.:_\-[\]]{1,253}$/.test(v) && !v.startsWith('-');
-  const ipOk = v => /^[\d.]+$/.test(v) ? v.split('.').length === 4 && v.split('.').every(x => Number(x) <= 255) : /^[0-9a-f:]+$/i.test(v) && v.includes(':');
+  // Platzhalter, die jede Probe selbst füllt: ihr Gateway und ihre DNS-Server (für Testpakete an vielen Standorten)
+  const PH = /^\{(gateway|dns1|dns2)\}$/;
+  const hostOk = v => PH.test(v) || (/^[A-Za-z0-9.:_\-[\]]{1,253}$/.test(v) && !v.startsWith('-'));
+  const ipOk = v => PH.test(v) || (/^[\d.]+$/.test(v) ? v.split('.').length === 4 && v.split('.').every(x => Number(x) <= 255) : /^[0-9a-f:]+$/i.test(v) && v.includes(':'));
   const enc = v => (secrets ? secrets.encrypt(String(v)) : String(v));
   const dec = v => { try { return secrets ? secrets.decrypt(v) : v; } catch { return ''; } };
   function cleanParams(kind, p, cur = {}) {
@@ -658,7 +667,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (params.profile_id) { const pr = db.prepare('SELECT tenant_id, name FROM probe_profiles WHERE id = ?').get(params.profile_id); if (pr?.tenant_id && pr.tenant_id !== tid) fail(T('Profil „{0}“ gehört zu einem anderen Mandanten', raw(pr.name))); }
     if (kind === 'p2p' && tid) { const peer = probeRow(params.peer_id); if (peer.tenant_id !== tid) fail(T('Probe „{0}“ gehört zu einem anderen Mandanten', raw(peer.name))); }
     const interval = Math.min(86400, Math.max(MIN_INTERVAL[kind], Math.round(Number(b.interval ?? cur?.interval_s) || 60)));
-    const target = cleanTarget(b.target ?? json(cur?.target, {}), tid);
+    const pkgId = cur ? cur.package_id : b.package_id ? pkgRow(b.package_id).id : null;
+    const pkg = pkgId ? pkgRow(pkgId) : null;
+    if (pkg && (pkg.tenant_id ?? null) !== tid) fail(T('Das Paket gehört zu einem anderen Mandanten'));
+    // Tests eines Pakets laufen dort, wohin das Paket zugewiesen ist
+    const target = pkg ? json(pkg.target, {}) : cleanTarget(b.target ?? json(cur?.target, {}), tid);
     const thresholds = cleanThresholds(b.thresholds ?? json(cur?.thresholds, {}), tid);
     const store = ['all', 'hourly'].includes(b.store) ? b.store : cur?.store || 'all';
     const enabled = 'enabled' in b ? (b.enabled ? 1 : 0) : cur ? cur.enabled : 1;
@@ -667,11 +680,72 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ? WHERE id = ?')
         .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, cur.id);
     } else {
-      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store).lastInsertRowid);
+      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, package_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, pkgId).lastInsertRowid);
     }
     note(cur ? 'Probe-Test geändert' : 'Probe-Test angelegt', name, tid);
     return pubTest(testRow(id));
+  }
+  // ---------- Testpakete ----------
+  const pkgRow = id => db.prepare('SELECT * FROM probe_packages WHERE id = ?').get(Number(id)) || fail(T('Paket nicht gefunden'));
+  const pubPkg = r => ({ id: r.id, tenant_id: r.tenant_id ?? null, name: r.name, description: r.description, target: json(r.target, {}), updated_at: r.updated_at,
+    tests: db.prepare('SELECT id FROM probe_tests WHERE package_id = ? ORDER BY lower(name)').all(r.id).map(x => x.id) });
+  const packages = acc => db.prepare('SELECT * FROM probe_packages ORDER BY lower(name)').all().filter(r => allowed(acc, 'view', r.tenant_id)).map(pubPkg);
+  // Kopie eines Tests ins Paket (mit Zugangsdaten, Grenzwerten, Abstand); das Original bleibt
+  function copyIntoPkg(pkg, src) {
+    if ((src.tenant_id ?? null) !== (pkg.tenant_id ?? null) && src.tenant_id) fail(T('Test „{0}“ gehört zu einem anderen Mandanten', raw(src.name)));
+    const taken = new Set(db.prepare('SELECT lower(name) AS n FROM probe_tests WHERE package_id = ?').all(pkg.id).map(x => x.n));
+    let name = src.name;
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${src.name} (${i})`;
+    db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, package_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(pkg.tenant_id ?? null, name, src.kind, src.params, src.interval_s, pkg.target, src.thresholds, src.enabled, src.description || '', nowIso(), src.store || 'all', pkg.id);
+  }
+  function savePackage(acc, id, b) {
+    b = b || {};
+    const cur = id ? pkgRow(id) : null;
+    const tid = cur ? cur.tenant_id ?? null : b.tenant_id ? Number(b.tenant_id) : null;
+    need(acc, 'tests', tid);
+    const name = String(b.name ?? cur?.name ?? '').trim().slice(0, 100) || fail(T('Name fehlt'));
+    const dup = db.prepare('SELECT id FROM probe_packages WHERE lower(name) = lower(?) AND id != ?').get(name, cur?.id ?? 0);
+    if (dup) fail(T('Ein Paket „{0}“ gibt es schon', raw(name)));
+    const desc = String(b.description ?? cur?.description ?? '').slice(0, 500);
+    const target = cleanTarget(b.target ?? json(cur?.target, {}), tid);
+    db.exec('BEGIN');
+    try {
+      let pid = cur?.id;
+      if (cur) db.prepare('UPDATE probe_packages SET name = ?, description = ?, target = ?, updated_at = ? WHERE id = ?').run(name, desc, JSON.stringify(target), nowIso(), cur.id);
+      else pid = Number(db.prepare('INSERT INTO probe_packages (tenant_id, name, description, target, updated_at) VALUES (?, ?, ?, ?, ?)').run(tid, name, desc, JSON.stringify(target), nowIso()).lastInsertRowid);
+      const pkg = pkgRow(pid);
+      // Zuweisung an alle Tests des Pakets weitergeben
+      db.prepare('UPDATE probe_tests SET target = ?, updated_at = ? WHERE package_id = ?').run(pkg.target, nowIso(), pid);
+      for (const tId of (Array.isArray(b.copy_tests) ? b.copy_tests : []).slice(0, 200)) {
+        const src = testRow(tId);
+        need(acc, 'tests', src.tenant_id);
+        copyIntoPkg(pkg, src);
+      }
+      db.exec('COMMIT');
+      note(cur ? 'Testpaket geändert' : 'Testpaket angelegt', name, tid);
+      dirty = true;
+      return pubPkg(pkg);
+    } catch (err) { db.exec('ROLLBACK'); throw err; }
+  }
+  function removePackage(acc, id, withTests) {
+    const pkg = pkgRow(id);
+    need(acc, 'tests', pkg.tenant_id);
+    const ids = db.prepare('SELECT id FROM probe_tests WHERE package_id = ?').all(pkg.id).map(x => x.id);
+    if (withTests) for (const tId of ids) removeTest(acc, tId);
+    // sonst: Tests bleiben als einzelne Tests mit der bisherigen Zuweisung
+    else db.prepare('UPDATE probe_tests SET package_id = NULL WHERE package_id = ?').run(pkg.id);
+    db.prepare('DELETE FROM probe_packages WHERE id = ?').run(pkg.id);
+    note('Testpaket gelöscht', `${pkg.name}${withTests ? ` (${ids.length} Tests mit gelöscht)` : ''}`, pkg.tenant_id);
+    return { ok: true };
+  }
+  // Test aus dem Paket lösen (läuft als einzelner Test weiter, gleiche Zuweisung)
+  function detachTest(acc, id) {
+    const t = testRow(id);
+    need(acc, 'tests', t.tenant_id);
+    db.prepare('UPDATE probe_tests SET package_id = NULL WHERE id = ?').run(t.id);
+    return pubTest(testRow(t.id));
   }
   function removeTest(acc, id) {
     const t = testRow(id);
@@ -694,6 +768,13 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   }
   // Für die Probe: SNMP-Zugangsdaten entschlüsselt (nur über die verschlüsselte Verbindung), Gegenstelle als Adresse
   function agentParams(t, p) {
+    const pos = json(p.position, {});
+    const res = (pos.resolvers || []).filter(Boolean);
+    const vals = { gateway: pos.gateway?.via || '', dns1: res[0] || '', dns2: res[1] || res[0] || '' };
+    const fill = v => (typeof v === 'string' ? v.replace(/\{(gateway|dns1|dns2)\}/g, (m, k) => vals[k] || m) : Array.isArray(v) ? v.map(fill) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)])) : v);
+    return fill(agentParams0(t, p));
+  }
+  function agentParams0(t, p) {
     const pr = json(t.params, {});
     if (t.kind === 'snmp') {
       const { community_enc: c, auth_pass_enc: a, priv_pass_enc: v, ...rest } = mergedParams('snmp', pr);
@@ -1665,7 +1746,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
 
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
-    tests, saveTest, removeTest, probeDetail, series, dashboard, agentRouter, installRouter, allowed, agentInfo,
+    tests, saveTest, removeTest, probeDetail, packages, savePackage, removePackage, detachTest, series, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };

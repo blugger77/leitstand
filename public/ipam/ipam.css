@@ -1944,3 +1944,9 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-osi-count { float: right; display: inline-flex; gap: 10px; }
 .probe-l4-row td { opacity: 0.92; }
 .probe-test-tools .small-seg button { padding: 3px 10px; font-size: 12px; }
+/* Testpakete */
+.probe-pick-bar { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; min-height: 30px; }
+.probe-pkg-chip { margin-left: 6px; display: inline-flex; align-items: center; gap: 3px; }
+.probe-pkgs { display: grid; gap: 12px; }
+.probe-pkg .dns-rank-head { gap: 8px; flex-wrap: wrap; }
+.probe-pick.tall { max-height: 360px; overflow: auto; }

@@ -48,6 +48,9 @@ Under **Probes › Tests** you define what is measured and assign it – to sing
 
 **Templates:** “Tests › From template …” offers example tests (ping gateway, DNS ns1 with and without cache, filter works, website, speed test, SNMP for OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant, NTP1/NTP2, DHCP, LDAP/AD, RADIUS, SMTP). Pick one, adjust addresses and credentials, save. Each of your own tests can be cloned with “Copy …” – stored credentials are carried over.
 
+**Test packages:** Several tests can be grouped into a package and assigned to probes, locations or location groups in one step (Probes › Test packages). For values that differ per site there are placeholders: `{gateway}` (the probe's gateway), `{dns1}` and `{dns2}` (the probe's DNS servers) – each probe fills in its own.
+
+
 **Layers (DNS, HTTP, NTP, LDAP, RADIUS, SMTP):** With “Measure layers” (default: on) the probe additionally pings the local **gateway** on the way to the target and the **target** itself (L3) and times the **TCP connection** to the port (L4); L7 is the actual query. In the chart a strip per layer shows when it was reachable, below it the **time breakdown** stacked (e.g. for HTTP: DNS, TCP setup, TLS, waiting for the first byte, transfer; for DNS: network and processing in the server) – switchable to lines per layer. When a test fails, it says which layer is failing (gateway, L3, L4 or L7). Some targets never answer ping – L3 then stays red although the service works. The time breakdown is available for ranges up to 48 hours; beyond that the chart shows the lines.
 
 **DHCP test:** the probe needs root rights for this (port 68) and only measures the network it is in itself.

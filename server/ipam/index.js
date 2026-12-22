@@ -807,7 +807,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/probes', read(req => {
     const acc = accOf(req);
     const admin = probes.allowed(acc, 'admin', null) || Object.values(acc.tenants || {}).includes('admin');
-    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, publicUrl: admin ? probes.settings().public_url : '' };
+    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, publicUrl: admin ? probes.settings().public_url : '' };
   }));
   router.get('/probes/guide', (req, res) => {
     const f = path.join(path.dirname(new URL(import.meta.url).pathname), '../../deploy/probe', req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md');
@@ -845,6 +845,10 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/probe-tests', read(req => probes.saveTest(accOf(req), null, body(req))));
   router.put('/probe-tests/:id', read(req => probes.saveTest(accOf(req), req.params.id, body(req))));
   router.delete('/probe-tests/:id', read(req => probes.removeTest(accOf(req), req.params.id)));
+  router.post('/probe-tests/:id/detach', read(req => probes.detachTest(accOf(req), req.params.id)));
+  router.post('/probe-packages', read(req => probes.savePackage(accOf(req), null, body(req))));
+  router.put('/probe-packages/:id', read(req => probes.savePackage(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-packages/:id', read(req => probes.removePackage(accOf(req), req.params.id, req.query.tests === '1')));
   router.post('/probe-groups', read(req => probes.saveGroup(accOf(req), null, body(req))));
   router.put('/probe-groups/:id', read(req => probes.saveGroup(accOf(req), req.params.id, body(req))));
   router.delete('/probe-groups/:id', read(req => probes.removeGroup(accOf(req), req.params.id)));
