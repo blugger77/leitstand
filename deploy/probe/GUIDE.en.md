@@ -327,7 +327,7 @@ For **Azure** one usually measures against blob storage in a region (TCP 443 or 
 - **Shared time cursor:** the mouse shows a dashed line at the same time in **all open charts** at once; a click pins it, another click releases it.
 - **Tooltip:** the time at the top, below one line per value with a **colour mark like the line or bar**, label and value, where useful a total and a note (e.g. "5 of 5 successful"). The order matches the chart: for stacked columns the top part first, for lines the highest value at the top, for the layer strip L7 at the top down to the gateway.
 - **Colours per layer** – the same everywhere: **gateway grey**, **L3 blue**, **L4 ochre**, **L7 green** (parts within the application in shades of green). A test's line has its layer's colour: ping blue, port check ochre, DNS/HTTP green. States (fine, partly, down) are green, yellow and red.
-- **Failures** appear as red marks at the bottom edge.
+- **Failures** tint the time slot reddish across the full height – stronger if all measurements in the slot failed, lighter if only some did. The legend then shows “failed”, plus a red mark at the bottom edge. If the last measurement failed, the message is shown above the chart, for DHCP with the most common reasons (service off on the interface, DHCP relay missing, UDP 67/68 filtered).
 - **Thresholds** appear as a dashed line when they are near the values.
 - **Baseline:** a light band (normal up to 95 %) with a dashed line for the normal value (see "Baseline").
 - **Forecast:** switch on "Forecast" – see "KPIs and forecast".

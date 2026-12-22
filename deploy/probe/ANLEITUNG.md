@@ -327,7 +327,7 @@ Für **Azure** misst man üblicherweise gegen Blob-Storage einer Region (TCP 443
 - **Gemeinsame Zeitlinie:** Die Maus zeigt eine gestrichelte Linie zur selben Zeit in **allen offenen Diagrammen** gleichzeitig; Klick hält sie fest, erneuter Klick löst sie.
 - **Tooltip:** oben die Zeit, darunter eine Zeile je Wert mit **Farbmarke wie die Linie bzw. der Balken**, Bezeichnung und Wert, bei Bedarf eine Summe und ein Hinweis (z. B. „5 von 5 erfolgreich“). Die Reihenfolge entspricht dem Diagramm: bei gestapelten Säulen der oberste Anteil zuerst, bei Linien der höchste Wert oben, beim Schichten-Streifen L7 oben bis Gateway unten.
 - **Farben je Schicht** – überall gleich: **Gateway grau**, **L3 blau**, **L4 ocker**, **L7 grün** (Anteile innerhalb der Anwendung in Grün-Abstufungen). Die Linie eines Tests hat die Farbe seiner Schicht: Ping blau, Port-Check ocker, DNS/HTTP grün. Zustände (in Ordnung, teilweise, ausgefallen) sind grün, gelb und rot.
-- **Fehlschläge** stehen als rote Marken am unteren Rand.
+- **Fehlschläge** färben den Zeitabschnitt über die ganze Höhe rötlich – kräftiger, wenn in dem Abschnitt alle Messungen fehlschlugen, heller, wenn nur einzelne. In der Legende steht dann „fehlgeschlagen“, am unteren Rand zusätzlich eine rote Marke. Schlägt die letzte Messung fehl, steht die Meldung über dem Diagramm, bei DHCP mit den häufigsten Gründen (Dienst auf dem Interface aus, DHCP-Relay fehlt, UDP 67/68 gefiltert).
 - **Grenzwerte** stehen als gestrichelte Linie im Diagramm, wenn sie in der Nähe der Werte liegen.
 - **Baseline:** heller Band-Bereich (normal bis 95 %) mit gestrichelter Linie für den Normalwert (siehe „Baseline“).
 - **Prognose:** „Prognose“ einschalten – siehe „Kennzahlen und Prognose“.

@@ -408,6 +408,7 @@ From the DHCP leases of the sync (OPNsense “DHCP leases”, e.g. every minute)
 - In the OPNsense integration (Sync → Settings) enable **Manage DHCP with Kea**. The API user needs write access to “Services: Kea DHCP” for this.
 - The server appears on the left: comparison plan ↔ Kea. **Plan → server**: select creates/updates and **push** (Kea reloads afterwards). **Only on the server**: leave as is, import into the plan or delete on the server.
 - Options (router, DNS, domain) come from the plan; automatic collection of firewall values is turned off for pushed scopes.
+- **Interfaces are switched along:** Kea only hands out addresses on the interfaces selected in *Services › Kea DHCP › Kea DHCPv4 › General*. When pushing a new scope, the network plan adds the interface whose address lies in the scope's network (e.g. scope 192.168.20.0/24 → interface with 192.168.20.1/24). If a scope is deleted, it removes the interface again if no other scope remains there. Other interfaces are left as they are. If no interface lies in the network (e.g. a network behind a DHCP relay), assign it yourself – the message after pushing says so. Kea itself is not switched on if it is off on the firewall (ISC or Dnsmasq could still be running on the same interfaces); the message says that too. For this the API user additionally needs read access to “Status: Interfaces”.
 - More DHCP servers (e.g. Microsoft DHCP) can be added later as separate drivers.
 
 ### Open differences

@@ -40,6 +40,18 @@ const S = (tag, attrs = {}, ...kids) => {
   return n;
 };
 
+// Rückmeldung zu den Kea-Interfaces nach dem Übertragen (neuer Scope → Interface dazu, gelöschter → weg)
+function ifaceText(x) {
+  if (!x) return '';
+  return [
+    x.added?.length ? t('Kea hört jetzt auch auf: {0}', x.added.join(', ')) : '',
+    x.removed?.length ? t('Kea hört nicht mehr auf: {0}', x.removed.join(', ')) : '',
+    x.missing?.length ? t('Kein Interface der Firewall liegt in {0} – dort bitte selbst zuordnen', x.missing.join(', ')) : '',
+    x.added?.length && x.keaOff ? t('Kea selbst ist auf der Firewall aus – einschalten unter Dienste › Kea DHCP › Kea DHCPv4') : '',
+    x.error ? t('Interfaces nicht angepasst: {0}', t(x.error)) : ''
+  ].filter(Boolean).join(' · ');
+}
+
 export function createDhcpUI(ctx) {
   ensureBarFade();
   // Maus-x in Layout-Pixeln des Elements (die Ansicht kann per CSS-zoom vergrößert sein)
@@ -1152,11 +1164,11 @@ export function createDhcpUI(ctx) {
       const list = [...d.ops, ...d.remoteOnly].filter(o => keys.includes(o.key));
       if (!await confirmDialog({
         title: t('Zum DHCP-Server übertragen'), danger: list.some(o => o.op === 'delete'), confirmText: t('Übertragen'),
-        message: t('{0} Änderungen auf {1} ausführen und Kea neu laden:\n{2}', list.length, sv.name, list.slice(0, 12).map(o => `• ${whatLabel(o)} ${opLabel(o)}: ${o.label}`).join('\n') + (list.length > 12 ? '\n…' : ''))
+        message: t('{0} Änderungen auf {1} ausführen und Kea neu laden:\n{2}', list.length, sv.name, list.slice(0, 12).map(o => `• ${whatLabel(o)} ${opLabel(o)}: ${o.label}`).join('\n') + (list.length > 12 ? '\n…' : '') + (list.some(o => o.what === 'scope' && o.op !== 'update') ? `\n\n${t('Neue Scopes schalten ihr Interface in Kea dazu, gelöschte nehmen es heraus, wenn dort kein anderer Scope mehr liegt.')}` : ''))
       })) return;
       try {
         const r = await api('POST', `${API}/dhcp/servers/${sv.id}/push`, { keys });
-        toast(r.open ? t('{0} übertragen, {1} noch offen', r.applied, r.open) : t('{0} übertragen', r.applied));
+        toast([r.open ? t('{0} übertragen, {1} noch offen', r.applied, r.open) : t('{0} übertragen', r.applied), ifaceText(r.ifaces)].filter(Boolean).join(' · '), r.ifaces?.error || r.ifaces?.missing?.length || (r.ifaces?.added?.length && r.ifaces.keaOff) ? 'error' : undefined);
       } catch (err) { toast(err.message, 'error'); }
       diffCache = null;
       await load();
@@ -1181,7 +1193,7 @@ export function createDhcpUI(ctx) {
       h('div', { class: 'muted small' }, t('Kea {0} · Interfaces: {1} · verglichen {2}', d.enabled ? t('aktiv') : t('aus'), d.interfaces.join(', ') || '–', ago(d.at))),
       sv.auto ? h('div', { class: `dhcp-msg ${sv.autoState && !sv.autoState.ok ? 'err' : 'ok'}` },
         t('Sofort übertragen ist eingeschaltet – Änderungen gehen wenige Sekunden nach dem Speichern zur Firewall.'),
-        sv.autoState ? ` ${sv.autoState.ok ? t('Zuletzt {0}: {1} übertragen.', ago(sv.autoState.at), sv.autoState.applied) : t('Zuletzt {0} fehlgeschlagen: {1}', ago(sv.autoState.at), t(sv.autoState.error))}` : '') : null,
+        sv.autoState ? ` ${sv.autoState.ok ? [t('Zuletzt {0}: {1} übertragen.', ago(sv.autoState.at), sv.autoState.applied), ifaceText(sv.autoState.ifaces)].filter(Boolean).join(' ') : t('Zuletzt {0} fehlgeschlagen: {1}', ago(sv.autoState.at), t(sv.autoState.error))}` : '') : null,
       d.enabled ? null : h('div', { class: 'dhcp-msg warn' }, t('Kea ist auf der Firewall noch nicht aktiviert. Übertragen geht trotzdem; einschalten unter Dienste › Kea DHCP › Kea DHCPv4 (Interfaces wählen) – erst nachdem ISC auf diesen Interfaces aus ist.')),
       h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Plan → Server ({0})', pushTable.length)), h('span', { class: 'tb-space' }),
         pushTable.length ? h('button', { class: 'btn small-btn primary', onclick: () => doPush([...push]) }, t('Ausgewählte übertragen …')) : null),

@@ -1738,6 +1738,10 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-pt { fill: var(--accent); }
 .probe-fail { fill: #c2ad83; }
 .probe-fail.all { fill: #c48f86; }
+/* Ausfälle als Fläche über die ganze Höhe – gedämpft, damit Linien lesbar bleiben */
+.probe-fail-band { fill: #c2ad83; opacity: .14; }
+.probe-fail-band.all { fill: #c48f86; opacity: .24; }
+.probe-sw.fail { background: color-mix(in srgb, #c48f86 45%, transparent); border-radius: 2px; }
 .probe-pick { max-height: 170px; overflow: auto; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 .probe-pick.tall { max-height: 320px; }
 .probe-path-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; padding: 4px 8px; }
@@ -2044,3 +2048,5 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-ph-field { display: grid; gap: 4px; }
 .probe-ph-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .probe-ph-chips .chip { cursor: pointer; }
+/* Meldungen im Verlauf eines Tests: umbrechen, ohne den Kasten breiter zu machen */
+.probe-series > .dhcp-msg { width: 0; min-width: 100%; box-sizing: border-box; white-space: normal; }

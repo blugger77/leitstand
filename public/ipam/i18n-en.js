@@ -4491,5 +4491,17 @@ export default {
   'Eigene Namen': 'Own names',
   'Index oder Name = Bezeichnung, mit Komma getrennt. Nur für die Anzeige – gemessen und gespeichert wird weiter je Index.': 'Index or name = label, comma separated. Display only – measuring and storing still happens per index.',
   'Eigene Namen: je Eintrag „Index oder Name = Bezeichnung“, z. B. 3 = Internet': 'Own names: each entry “index or name = label”, e.g. 3 = Internet',
-  'Eigene Namen: höchstens 40 Zeichen je Teil': 'Own names: at most 40 characters per part'
+  'Eigene Namen: höchstens 40 Zeichen je Teil': 'Own names: at most 40 characters per part',
+  'Kein DHCP-Server hat geantwortet. Häufige Gründe: der DHCP-Dienst ist für dieses Interface/VLAN nicht eingeschaltet (bei Kea: Interface in den allgemeinen Einstellungen), es fehlt ein DHCP-Relay in dieses VLAN, oder UDP 67/68 wird gefiltert.': 'No DHCP server answered. Common reasons: the DHCP service is not enabled for this interface/VLAN (for Kea: interface in the general settings), a DHCP relay into this VLAN is missing, or UDP 67/68 is filtered.',
+  'Es antwortet ein DHCP-Server, der nicht erwartet ist – z. B. ein zweiter Router oder ein Access Point mit eingeschaltetem DHCP.': 'A DHCP server answers that is not expected – e.g. a second router or an access point with DHCP enabled.',
+  'Andere DHCP-Server antworten, der erwartete nicht – Dienst dort aus, oder das Interface ist dort nicht freigeschaltet.': 'Other DHCP servers answer, the expected one does not – service off there, or the interface is not enabled there.',
+  'fehlgeschlagen': 'failed',
+  'Letzte Messung fehlgeschlagen': 'Last measurement failed',
+  'Kea hört jetzt auch auf: {0}': 'Kea now also listens on: {0}',
+  'Kea hört nicht mehr auf: {0}': 'Kea no longer listens on: {0}',
+  'Kein Interface der Firewall liegt in {0} – dort bitte selbst zuordnen': 'No firewall interface lies in {0} – please assign it yourself',
+  'Kea selbst ist auf der Firewall aus – einschalten unter Dienste › Kea DHCP › Kea DHCPv4': 'Kea itself is off on the firewall – enable under Services › Kea DHCP › Kea DHCPv4',
+  'Interfaces nicht angepasst: {0}': 'Interfaces not adjusted: {0}',
+  'Neue Scopes schalten ihr Interface in Kea dazu, gelöschte nehmen es heraus, wenn dort kein anderer Scope mehr liegt.': 'New scopes add their interface to Kea, deleted ones remove it if no other scope remains there.',
+  'Interfaces der Firewall nicht lesbar (API-Recht „Status: Interfaces“ fehlt?)': 'Firewall interfaces not readable (API privilege “Status: Interfaces” missing?)',
 };

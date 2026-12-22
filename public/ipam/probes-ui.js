@@ -195,6 +195,19 @@ export function createProbesUI(ctx) {
   }
   // an welcher Schicht es hängt (Agent ab 1.3.0)
   const LAYER_NAME = () => ({ dns: t('Namensauflösung'), gw: t('Gateway'), l3: t('L3 Netzwerk'), l4: t('L4 Transport'), l7: t('L7 Anwendung') });
+  // Hinweise je Testart, wenn die Schichten nichts sagen (z. B. DHCP per Broadcast)
+  function kindHint(kind, d) {
+    if (kind === 'dhcp' && /DHCPOFFER/.test(d?.error || '')) return t('Kein DHCP-Server hat geantwortet. Häufige Gründe: der DHCP-Dienst ist für dieses Interface/VLAN nicht eingeschaltet (bei Kea: Interface in den allgemeinen Einstellungen), es fehlt ein DHCP-Relay in dieses VLAN, oder UDP 67/68 wird gefiltert.');
+    if (kind === 'dhcp' && /fremder/.test(d?.error || '')) return t('Es antwortet ein DHCP-Server, der nicht erwartet ist – z. B. ein zweiter Router oder ein Access Point mit eingeschaltetem DHCP.');
+    if (kind === 'dhcp' && /erwarteter/.test(d?.error || '')) return t('Andere DHCP-Server antworten, der erwartete nicht – Dienst dort aus, oder das Interface ist dort nicht freigeschaltet.');
+    return '';
+  }
+  // seit wann der Test ohne Unterbrechung fehlschlägt (aus dem Alarm, sonst aus den letzten Werten)
+  function failSince(x) {
+    const from = x.alert?.since || x.alert?.started_at || null;
+    if (from) return t('seit {0}', durText((Date.now() - Date.parse(from)) / 1000));
+    return '';
+  }
   function layerHint(kind, d) {
     const f = d?.layer_fail;
     if (!f) return '';
@@ -587,7 +600,11 @@ export function createProbesUI(ctx) {
     cmpSel?.addEventListener('change', () => { const [tid, ifc, mode] = cmpSel.value.split(':'); compare = tid ? { testId: Number(tid), iface: ifc, mode: mode || 'util' } : null; paint(); });
     const hint = x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '';
     const lhint = x.last && !x.last.ok ? layerHint(x.kind, x.last.data) : '';
-    const hintEl = hint || lhint ? h('div', { class: 'dhcp-msg warn' }, hint ? `${x.last.data.error}: ${hint}` : x.last.data.error, lhint ? h('div', { class: 'small' }, lhint) : null) : null;
+    const khint = x.last && !x.last.ok ? kindHint(x.kind, x.last.data) : '';
+    const err = x.last && !x.last.ok ? x.last.data?.error || t('fehlgeschlagen') : '';
+    const since = err ? failSince(x) : '';
+    const hintEl = err ? h('div', { class: 'dhcp-msg warn' }, [t('Letzte Messung fehlgeschlagen'), since ? ` (${since})` : '', ': ', hint ? `${err}: ${hint}` : err],
+      lhint ? h('div', { class: 'small' }, lhint) : null, khint ? h('div', { class: 'small' }, khint) : null) : null;
     const blBtn = x.kind === 'api' || x.kind === 'snmp' ? null : h('button', { class: 'chip probe-fc-toggle', title: t('Normalwert je Stunde: ansehen, Schnappschuss setzen'), onclick: e => { e.stopPropagation(); baselineDialog(p, x); } }, t('Baseline …'));
     put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }),
       cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit'), cmpSel) : null, blBtn, rangeSeg(x)),
@@ -1008,7 +1025,9 @@ export function createProbesUI(ctx) {
   function seriesChart(s, { lines, fmt = msText, band = false, warn, crit, below = false, fails = true, overlay = null, title = null, forecast = false }) {
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
-    const legend = lines.length > 1 || overlay ? h('div', { class: 'dns-types-leg small probe-legend' }, lines.map(l => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label)),
+    const anyFail = fails && s.points.some(q => q.ok !== null && q.ok !== undefined && q.ok < 1);
+    const legend = lines.length > 1 || overlay || anyFail ? h('div', { class: 'dns-types-leg small probe-legend' }, lines.map(l => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label)),
+      anyFail ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw fail' }), t('fehlgeschlagen')) : null,
       overlay?.mode === 'bps' ? [h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw ov-in' }), t('{0} ein', overlay.label)), h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw ov-out' }), t('{0} aus', overlay.label))]
         : overlay ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw util' }), overlay.label) : null) : null;
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, title ? h('div', { class: 'section-title dash-chart-title' }, title) : null, legend, box, tip);
@@ -1043,6 +1062,21 @@ export function createProbesUI(ctx) {
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmt(v)));
       }
       { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      // Ausfälle als Fläche über die ganze Höhe (alle fehlgeschlagen kräftiger als nur einzelne), hinter den Linien;
+      // aufeinanderfolgende Abschnitte werden zu einer Fläche zusammengefasst
+      if (fails) {
+        let run = null;
+        const end = () => { if (run) kids.push(S('rect', { x: run.a, width: Math.max(2, run.b - run.a), y: pad.t, height: ih, class: `probe-fail-band${run.all ? ' all' : ''}` })); run = null; };
+        for (const q of s.points) {
+          if (q.ok === null || q.ok === undefined || q.ok >= 1) { end(); continue; }
+          const tt = Date.parse(q.t);
+          const a = Math.max(pad.l, xs(tt));
+          const b = Math.min(pad.l + iw, xs(tt + s.bucketMs));
+          const all = q.ok === 0;
+          if (run && run.all === all && a - run.b < 1.5) run.b = b; else { end(); run = { a, b, all }; }
+        }
+        end();
+      }
       // Auslastung dahinter
       if (overlay?.mode === 'bps') {
         // Durchsatz ein/aus als Linien auf der rechten Achse

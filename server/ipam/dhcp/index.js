@@ -438,7 +438,7 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
           const keys = [...d.ops.map(o => o.key), ...delKeys];
           if (!keys.length) continue;
           const r = await push(sv.id, keys);
-          autoState.set(sv.id, { at: nowIso(), ok: true, applied: r.applied, open: r.open });
+          autoState.set(sv.id, { at: nowIso(), ok: true, applied: r.applied, open: r.open, ifaces: r.ifaces });
         } catch (err) {
           if (!sv.auto) { markError(sv.id, err); continue; }
           autoState.set(sv.id, { at: nowIso(), ok: false, error: err.msg ? String(err.msg.key ?? err.msg) : err.message });
@@ -661,9 +661,10 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
       const allSent = before.length > 0 && before.every(o => sent.has(o.key));
       if (!after.ops.some(o => o.scope_id === s.id) || allSent) db.prepare('UPDATE dhcp_scopes SET pushed = ? WHERE id = ?').run(hash(desired(s)), s.id);
     }
-    note('DHCP übertragen', `${d.server.name}: ${done.length} Änderungen`);
+    const ifaces = done.ifaces || failure?.ifaces || null;
+    note('DHCP übertragen', `${d.server.name}: ${done.length} Änderungen${ifaces?.added?.length ? ` · Interfaces dazu: ${ifaces.added.join(', ')}` : ''}${ifaces?.removed?.length ? ` · Interfaces weg: ${ifaces.removed.join(', ')}` : ''}`);
     if (failure) fail(T('{0} übertragen, dann abgelehnt: {1}', done.length, raw(failure.message)));
-    return { applied: done.length, open: after.ops.length };
+    return { applied: done.length, open: after.ops.length, ifaces };
   }
 
   // Vom Server in den Plan übernehmen: nur-auf-dem-Server-Scopes (Netz wird bei Bedarf angelegt) und -Reservierungen

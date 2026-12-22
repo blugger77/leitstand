@@ -144,22 +144,84 @@ export function createDriver(cfg, { requestJson }) {
     reservation: { subnet: subnetUuid, ip_address: r.ip, hw_address: r.mac, hostname: r.hostname || '', description: r.description || '' }
   });
 
+  // IPv4-Netz als Zahlen: „192.168.5.0/24“ → { n, mask }
+  const ip2n = ip => String(ip).split('.').reduce((a, x) => a * 256 + (Number(x) & 255), 0);
+  const cidr = c => {
+    const [ip, bits] = String(c || '').split('/');
+    const b = Number(bits);
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip || '') || !(b >= 0 && b <= 32)) return null;
+    const mask = b === 0 ? 0 : (0xffffffff << (32 - b)) >>> 0;
+    return { n: (ip2n(ip) & mask) >>> 0, mask, addr: ip2n(ip) };
+  };
+  // Interfaces der Firewall, deren IPv4-Adresse im Netz liegt (z. B. Scope 192.168.20.0/24 → opt3 mit 192.168.20.1/24)
+  async function firewallIfaces() {
+    const r = await get('/api/interfaces/overview/interfaces_info');
+    return (Array.isArray(r?.rows) ? r.rows : []).filter(x => x.identifier).map(x => ({
+      id: String(x.identifier), name: String(x.description || x.identifier),
+      nets: (Array.isArray(x.ipv4) ? x.ipv4 : []).map(a => cidr(a?.ipaddr)).filter(Boolean)
+    }));
+  }
+  const ifacesFor = (all, subnet) => {
+    const s = cidr(subnet);
+    if (!s) return [];
+    return all.filter(i => i.nets.some(a => ((a.addr & s.mask) >>> 0) === s.n && a.mask === s.mask));
+  };
+
+  // Kea hört nur auf den Interfaces in den allgemeinen Einstellungen: neuer Scope → dessen Interface dazu,
+  // gelöschter Scope → Interface weg, wenn dort kein anderer Scope mehr liegt. Andere Interfaces bleiben, wie sie sind.
+  async function syncIfaces(added, removed) {
+    const out = { added: [], removed: [], missing: [], keaOff: false, error: null };
+    if (!added.length && !removed.length) return out;
+    try {
+      const model = await get('/api/kea/dhcpv4/get');
+      const general = (model?.dhcpv4 || model)?.general || {};
+      out.keaOff = val(general.enabled) !== '1';
+      const cur = list(val(general.interfaces));
+      let all;
+      try { all = await firewallIfaces(); } catch { out.error = 'Interfaces der Firewall nicht lesbar (API-Recht „Status: Interfaces“ fehlt?)'; return out; }
+      const next = new Set(cur);
+      for (const sub of added) {
+        const hit = ifacesFor(all, sub);
+        if (!hit.length) out.missing.push(sub);
+        for (const i of hit) if (!next.has(i.id)) { next.add(i.id); out.added.push(`${i.name} (${sub})`); }
+      }
+      if (removed.length) {
+        const left = (await search('/api/kea/dhcpv4/search_subnet')).map(r => val(r.subnet));
+        const still = new Set(left.flatMap(sub => ifacesFor(all, sub).map(i => i.id)));
+        for (const sub of removed) {
+          for (const i of ifacesFor(all, sub)) if (next.has(i.id) && !still.has(i.id)) { next.delete(i.id); out.removed.push(`${i.name} (${sub})`); }
+        }
+      }
+      if (out.added.length || out.removed.length) check(await post('/api/kea/dhcpv4/set', { dhcpv4: { general: { interfaces: [...next].join(',') } } }), 'Kea-Interfaces');
+    } catch (err) {
+      out.error = err.message;
+    }
+    return out;
+  }
+
   // ops: [{ op, what, data, remote_id, scope_remote_id }] – Reihenfolge: Reservierungen löschen, Scopes, Reservierungen anlegen
   async function apply(ops) {
     const done = [];
+    const nets = { added: [], removed: [] };
     try {
-      await applyAll(ops, done);
+      await applyAll(ops, done, nets);
     } catch (err) {
       err.done = done;
       // Was schon gespeichert ist, trotzdem aktiv schalten
-      if (done.length) await post('/api/kea/service/reconfigure').catch(() => {});
+      if (done.length) {
+        err.ifaces = await syncIfaces(nets.added, nets.removed).catch(() => null);
+        await post('/api/kea/service/reconfigure').catch(() => {});
+      }
       throw err;
     }
-    if (done.length) await post('/api/kea/service/reconfigure');
+    if (done.length) {
+      done.ifaces = await syncIfaces(nets.added, nets.removed);
+      await post('/api/kea/service/reconfigure');
+    }
     return done;
   }
 
-  async function applyAll(ops, done) {
+  async function applyAll(ops, done, nets) {
     const uuidOf = new Map(); // Netz (CIDR) -> Kea-UUID für neu angelegte Scopes
     const order = { 'reservation:delete': 0, 'scope:delete': 1, 'scope:create': 2, 'scope:update': 3, 'reservation:create': 4, 'reservation:update': 5 };
     for (const o of [...ops].sort((a, b) => order[`${a.what}:${a.op}`] - order[`${b.what}:${b.op}`])) {
@@ -167,12 +229,16 @@ export function createDriver(cfg, { requestJson }) {
         if (o.op === 'create') {
           const r = check(await post('/api/kea/dhcpv4/add_subnet', subnetBody(o.data)), `Scope ${o.data.subnet}`);
           uuidOf.set(o.data.subnet, r.uuid);
+          nets.added.push(o.data.subnet);
           done.push({ ...o, remote_id: r.uuid });
         } else if (o.op === 'update') {
           check(await post(`/api/kea/dhcpv4/set_subnet/${o.remote_id}`, subnetBody(o.data)), `Scope ${o.data.subnet}`);
           done.push(o);
         } else {
+          // Netz vorher merken – danach gibt es den Scope nicht mehr
+          const sub = val((await get(`/api/kea/dhcpv4/get_subnet/${o.remote_id}`).catch(() => null))?.subnet4?.subnet) || o.subnet || '';
           check(await post(`/api/kea/dhcpv4/del_subnet/${o.remote_id}`), `Scope ${o.label || o.remote_id}`);
+          if (sub) nets.removed.push(sub);
           done.push(o);
         }
       } else {
