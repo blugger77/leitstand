@@ -2126,3 +2126,8 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-pop-item { text-align: left; padding: 6px 10px; border-radius: 6px; background: none; border: 0; color: var(--text); cursor: pointer; font: inherit; }
 .probe-pop-item:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .probe-pop-note { padding: 4px 10px 6px; }
+
+/* Ping: Max und Min als dünnere, hellere Linien in der Farbe der Schicht */
+.dhcp-days-svg path.probe-line.ext-max { stroke-width: 1; opacity: .75; stroke-dasharray: 4 2; }
+.dhcp-days-svg path.probe-line.ext-min { stroke-width: 1; opacity: .55; }
+.probe-sw.ext-max { opacity: .75; } .probe-sw.ext-min { opacity: .55; }

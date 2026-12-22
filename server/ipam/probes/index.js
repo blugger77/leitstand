@@ -2077,7 +2077,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       bucketMs = h <= 6 ? 60000 : h <= 24 ? 5 * 60000 : 15 * 60000;
       const withPh = PHASE_KINDS.has(t.kind);
       const withHops = t.kind === 'trace';
-      const rows = db.prepare(`SELECT at, ok, value, a1, a2, g_ms, l3_ms, l4_ms, g_ok, l3_ok, l4_ok${withPh || withHops ? ', data' : ''} FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at`).all(p.id, t.id, since.toISOString(), until);
+      const withMinMax = t.kind === 'ping' || t.kind === 'p2p';
+      const rows = db.prepare(`SELECT at, ok, value, a1, a2, g_ms, l3_ms, l4_ms, g_ok, l3_ok, l4_ok${withPh || withHops || withMinMax ? ', data' : ''} FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at`).all(p.id, t.id, since.toISOString(), until);
       const m = new Map();
       for (const r of rows) {
         const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
@@ -2088,6 +2089,12 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         if (withPh && r.ok) {
           const ph = phasesOf(t.kind, json(r.data, {}), r.value);
           if (ph) { e.phn = (e.phn || 0) + 1; e.ph = e.ph || {}; for (const [k, v] of Object.entries(ph)) e.ph[k] = (e.ph[k] || 0) + v; }
+        }
+        // Ping: kleinste und größte Antwortzeit der einzelnen Pakete (nicht nur der Durchschnitt je Messung)
+        if (withMinMax && r.ok) {
+          const d = json(r.data, {});
+          if (typeof d.min === 'number') e.pmin = e.pmin === undefined ? d.min : Math.min(e.pmin, d.min);
+          if (typeof d.max === 'number') e.pmax = e.pmax === undefined ? d.max : Math.max(e.pmax, d.max);
         }
         // Traceroute: je Hop (nach Position) Laufzeit und Verlust mitteln, IP aus der letzten Messung im Abschnitt
         if (withHops) {
@@ -2112,6 +2119,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const avg = l => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null);
       points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: avg(e.vs), min: e.vs.length ? Math.min(...e.vs) : null, max: e.vs.length ? Math.max(...e.vs) : null, a1: avg(e.a1), a2: avg(e.a2), ...layerPoint(e.L.map(([n, k]) => [n, k]), e.M.map(l => [l.length, l.reduce((a, b) => a + b, 0)])),
         ...(e.phn ? { ph: Object.fromEntries(Object.entries(e.ph).map(([k, v]) => [k, v / e.phn])) } : {}),
+        ...(e.pmin !== undefined ? { pmin: e.pmin } : {}), ...(e.pmax !== undefined ? { pmax: e.pmax } : {}),
         ...(e.hn ? { hp: e.H.slice(0, e.hlen).map(x => ({ ip: x.ip, rtt: x.rn ? Math.round((x.rs / x.rn) * 100) / 100 : null, loss: x.ln ? Math.round((x.ls / x.ln) * 10) / 10 : null })) } : {}) }));
     } else {
       bucketMs = h <= 24 * 14 ? 3600000 : 6 * 3600000;

@@ -731,8 +731,8 @@ export function createProbesUI(ctx) {
         kids.push(h('div', { class: 'dhcp-kpis probe-series-kpis' },
           kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', n), null, okRate !== null && okRate < 99 ? ' warn' : ''),
           kpi(t('Durchschnitt'), msText(avg), unit),
-          kpi(t('Bester Wert'), msText(vals.length ? Math.min(...s.points.map(q => q.min ?? q.avg).filter(v => v !== null)) : null), ''),
-          kpi(t('Schlechtester Wert'), msText(vals.length ? Math.max(...s.points.map(q => q.max ?? q.avg).filter(v => v !== null)) : null), '')),
+          kpi(t('Bester Wert'), msText(vals.length ? Math.min(...s.points.map(q => q.pmin ?? q.min ?? q.avg).filter(v => v !== null && v !== undefined)) : null), x.kind === 'ping' || x.kind === 'p2p' ? t('schnellstes Paket') : ''),
+          kpi(t('Schlechtester Wert'), msText(vals.length ? Math.max(...s.points.map(q => q.pmax ?? q.max ?? q.avg).filter(v => v !== null && v !== undefined)) : null), x.kind === 'ping' || x.kind === 'p2p' ? t('langsamstes Paket') : '')),
         ...(hasLayers(s) ? [hasPhases(s) && phaseMode ? phaseChart(s, x) : layerChart(s, x, overlay), layerStrip(s, x)]
           : x.kind === 'dhcp' ? [(() => { const o = thOpts(x); return ioChart(s, { up: { key: 'avg', cls: 'io-l7', label: t('Zeit bis zum Angebot') }, fmt: msText, bars: true, intervalMs: (x.interval || 0) * 1000, upTh: { warn: o.warnLine ? o.warn : undefined, crit: o.critLine ? o.crit : undefined } }); })()]
             : [lineChart(s, x, overlay), x.kind === 'trace' ? traceChart(s, x, hopShades(s)) : null]),
@@ -1704,7 +1704,15 @@ export function createProbesUI(ctx) {
     const m = e.lines || 'auto';
     return { warn: e.warn ?? x.thresholds?.warn, crit: e.crit, below: e.dir === 'below', warnLine: m === 'auto' || m === 'warn' || m === 'both', critLine: m === 'crit' || m === 'both', thForce: m !== 'auto' };
   }
-  const lineChart = (s, x, overlay = null) => seriesChart(s, { lines: [{ key: 'avg', cls: layCls(x.kind), label: t('Durchschnitt') }], band: true, ...thOpts(x), overlay, forecast: true });
+  const lineChart = (s, x, overlay = null) => {
+    // Ping und Probe zu Probe: Min, Ø und Max je Abschnitt – Min/Max der einzelnen Pakete (bis 48 h), darüber der Stundenwerte
+    if ((x.kind === 'ping' || x.kind === 'p2p') && s.points.some(q => q.avg !== null && q.avg !== undefined)) {
+      for (const q of s.points) { if (q.pmin === undefined) q.pmin = q.min ?? null; if (q.pmax === undefined) q.pmax = q.max ?? null; }
+      return seriesChart(s, { lines: [{ key: 'avg', cls: layCls(x.kind), label: t('Durchschnitt') }, { key: 'pmax', cls: `${layCls(x.kind)} ext-max`, label: t('Maximum') }, { key: 'pmin', cls: `${layCls(x.kind)} ext-min`, label: t('Minimum') }],
+        ...thOpts(x), overlay, forecast: true });
+    }
+    return seriesChart(s, { lines: [{ key: 'avg', cls: layCls(x.kind), label: t('Durchschnitt') }], band: true, ...thOpts(x), overlay, forecast: true });
+  };
 
   // ---------- Schichten (DNS, HTTP): Gateway · L3 Ping · L4 TCP · L7 Dienst ----------
   const hasLayers = s => s.points.some(q => q.l3 !== undefined || q.l4 !== undefined || q.gw !== undefined);

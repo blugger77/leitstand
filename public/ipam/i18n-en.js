@@ -4604,5 +4604,7 @@ export default {
   'wieder einblenden': 'show again',
   'Nichts ausgeblendet im Zeitraum.': 'Nothing hidden in the range.',
   'Alle wieder einblenden': 'Show all again',
-  'Zeitraum oder Messungen angeben': 'Specify a range or measurements'
+  'Zeitraum oder Messungen angeben': 'Specify a range or measurements',
+  'schnellstes Paket': 'fastest packet',
+  'langsamstes Paket': 'slowest packet'
 };
