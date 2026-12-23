@@ -933,6 +933,8 @@ export function createProbesUI(ctx) {
       x ? h('div', { class: 'seg' }, [['series', t('Verlauf')], ['kpi', t('Kennzahlen')]].map(([v, l]) => h('button', { class: mode === v ? 'on' : '', onclick: () => { boxMode[x.id] = v; paint(); } }, l))) : null,
       mode === 'series' && x && STAT_KINDS.has(x.kind) ? h('div', { class: 'seg', title: t('Linie je Abschnitt: Durchschnitt, Höchstwert oder 95-%-Wert – das Band dahinter reicht von Min bis Max') },
         [['avg', 'Ø'], ['max', 'Max'], ['p95', 'P95']].map(([v, l]) => h('button', { class: lineStat === v ? 'on' : '', onclick: () => { lineStat = v; try { localStorage.setItem(STAT_KEY, v); } catch { /* egal */ } paint(); } }, l))) : null,
+      mode === 'series' ? h('button', { class: `chip probe-smooth${smoothOn ? ' on' : ''}`, title: smoothOn ? t('Linien rund – Klick: eckig') : t('Linien eckig – Klick: rund'), onclick: () => { smoothOn = !smoothOn; try { localStorage.setItem(SMOOTH_KEY, smoothOn ? '1' : ''); } catch { /* egal */ } paint(); } },
+        icon(smoothOn ? 'mdi-chart-bell-curve-cumulative' : 'mdi-chart-line-variant', '', 'xs')) : null,
       mode === 'series' ? rangePicker() : null,
       mode === 'series' && typeof range === 'number' ? h('button', { class: `chip probe-fc-toggle${forecastOn ? ' on' : ''}`, title: t('Trendlinie aus den Werten im Zeitraum, in die Zukunft verlängert'), onclick: () => { forecastOn = !forecastOn; try { localStorage.setItem(FORECAST_KEY, forecastOn ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Prognose')) : null);
   }
@@ -1221,8 +1223,8 @@ export function createProbesUI(ctx) {
     const box = h('div', { class: 'dhcp-days-box probe-chart kpi' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, box, tip);
-    const H = 180;
-    const pad = { l: 64, r: 14, t: 10, b: 26 };
+    const H = (180) + TOP_LBL;
+    const pad = { l: 64, r: 14, t: 10 + TOP_LBL, b: 26 };
     const len = k.period === 'hour' ? 3600000 : k.period === 'day' ? 86400000 : 7 * 86400000;
     const fcp = k.forecast?.points || [];
     // mindestens 24 Stunden / 14 Tage / 12 Wochen zeigen – sonst füllt eine einzige Periode die ganze Breite
@@ -1259,9 +1261,9 @@ export function createProbesUI(ctx) {
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
         const f = fcp.find(q => tt >= Date.parse(q.t) && tt < Date.parse(q.t) + len);
-        if (f) return { at: Date.parse(f.t) + len / 2, title: periodLabel(f.t, k.period), sub: t('Prognose'), rows: [{ sw: 'fc', shape: 'line', label: t('erwartet'), value: fmtV(f.v), note: `(${fmtV(f.lo)}–${fmtV(f.hi)})` }] };
+        if (f) return { at: Date.parse(f.t) + len / 2, span: [Date.parse(f.t), Date.parse(f.t) + len], title: periodLabel(f.t, k.period), sub: t('Prognose'), rows: [{ sw: 'fc', shape: 'line', label: t('erwartet'), value: fmtV(f.v), note: `(${fmtV(f.lo)}–${fmtV(f.hi)})` }] };
         const b = k.buckets.find(q => tt >= Date.parse(q.t) && tt < Date.parse(q.t) + len);
-        return b ? { at: Date.parse(b.t) + len / 2, title: periodLabel(b.t, k.period), rows: [{ sw: 'bar', label: t('Wert'), value: fmtV(b.v) }], foot: t('{0} Messungen', b.n) } : '';
+        return b ? { at: Date.parse(b.t) + len / 2, span: [Date.parse(b.t), Date.parse(b.t) + len], title: periodLabel(b.t, k.period), rows: [{ sw: 'bar', label: t('Wert'), value: fmtV(b.v) }], foot: t('{0} Messungen', b.n) } : '';
       } });
     };
     requestAnimationFrame(draw);
@@ -1387,9 +1389,15 @@ export function createProbesUI(ctx) {
           // Bandbreiten-Linien nur, wenn „Linien im Diagramm“ nicht aus ist
           ...(s.iface?.bw && (x.effective?.lines || 'none') !== 'none' ? { upCap: s.iface.bw.in * 1e6, downCap: s.iface.bw.out * 1e6 } : {}) }),
         // Auslastung je Richtung: eingehend gegen die Bandbreite ein, ausgehend gegen die Bandbreite aus (ohne Eintrag: gegen die Port-Geschwindigkeit)
-        s.points.some(q => q.util_in !== null && q.util_in !== undefined) ? ioChart(s, { up: { key: 'util_in', cls: 'io-in', short: t('Eingehend'), label: s.iface?.bw ? t('Eingehend (von {0})', mbpsText(s.iface.bw.in)) : t('Eingehend') }, down: { key: 'util_out', cls: 'io-out', short: t('Ausgehend'), label: s.iface?.bw ? t('Ausgehend (von {0})', mbpsText(s.iface.bw.out)) : t('Ausgehend') },
-          fmt: pctText, fails: false, stats: true, mirrorKey: 'util', title: s.iface?.bw ? t('{0} – Auslastung gegen {1}/{2} Mbit/s', ifName(cur), fmt(s.iface.bw.in), fmt(s.iface.bw.out)) : t('{0} – Auslastung gegen die Port-Geschwindigkeit', ifName(cur)), onToggle: redraw,
-          upTh: ioTh(x, 100, !!s.iface?.bw), downTh: ioTh(x, 100, !!s.iface?.bw) })
+        s.points.some(q => q.util_in !== null && q.util_in !== undefined) ? (() => {
+          const o = thOpts(x);
+          const ln = Object.keys(ioTh(x, 100, !!s.iface?.bw)).length > 0;
+          const bw = s.iface?.bw;
+          const opt = { warn: o.warn ?? 80, crit: o.crit ?? 95, lines: ln };
+          return h('div', { class: 'probe-util-pair' },
+            utilChart(s, { key: 'util_in', cls: 'io-in', title: bw ? t('{0} – Auslastung eingehend (von {1})', ifName(cur), mbpsText(bw.in)) : t('{0} – Auslastung eingehend (Port)', ifName(cur)), ...opt }),
+            utilChart(s, { key: 'util_out', cls: 'io-out', title: bw ? t('{0} – Auslastung ausgehend (von {1})', ifName(cur), mbpsText(bw.out)) : t('{0} – Auslastung ausgehend (Port)', ifName(cur)), ...opt }));
+        })()
           : s.points.some(q => q.util !== null) ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: q.util })) }, 'a1', t('Auslastung (höherer Wert von ein/aus)'), v => pctText(v)) : null,
         // Fehler und verworfene Pakete je Abschnitt (ein + aus), klein darunter
         s.points.some(q => q.err !== null && q.err !== undefined) ? (s.points.some(q => q.err || q.disc)
@@ -1403,6 +1411,8 @@ export function createProbesUI(ctx) {
   // Zeitachse: Beschriftung passend zum Zeitraum
   // Zeitachse: Abstand der Beschriftung passend zur Breite (mind. ~52 px), dazu feine Hilfslinien dazwischen
   const MIN = 60000;
+  // Platz über der obersten Linie für Tage/Monate – so laufen Linien und Balken nie über die Beschriftung
+  const TOP_LBL = 12;
   const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map(m => m * MIN);
   function timeTicks(t0, t1, iw, padL) {
     const span = t1 - t0;
@@ -1473,7 +1483,8 @@ export function createProbesUI(ctx) {
     for (const x of ticks.minor || []) kids.push(S('line', { x1: x, x2: x, y1: top, y2: bottom, class: 'grid v fine' }));
     for (const tk of ticks) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: top, y2: bottom, class: `grid v${tk.day ? ' day' : ''}` }));
     for (const x of ticks.days || []) kids.push(S('line', { x1: x, x2: x, y1: top, y2: bottom, class: 'probe-daysep' }));
-    for (const dl of ticks.dayLabels || []) kids.push(S('text', { x: dl.x, y: top + 11, class: 'probe-daylbl', 'text-anchor': 'middle' }, dl.label));
+    // über der obersten Linie (nur wo oben Platz ist – nicht in den schmalen Streifen)
+    if (top >= TOP_LBL + 6) for (const dl of ticks.dayLabels || []) kids.push(S('text', { x: dl.x, y: top - 5, class: 'probe-daylbl', 'text-anchor': 'middle' }, dl.label));
     if (!axis) return;
     // Achsenstriche unter dem Diagramm: lang = Beschriftung, mittel = z. B. halbe Stunde, kurz = z. B. 5 Minuten
     for (const m of ticks.marks || []) kids.push(S('line', { x1: m.x, x2: m.x, y1: bottom, y2: bottom + (m.size === 'm' ? 4 : 2), class: `axis-tick ${m.size}` }));
@@ -1549,7 +1560,14 @@ export function createProbesUI(ctx) {
     const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
     const line = S('line', { x1: 0, x2: 0, y1: pad.t, y2: H - pad.b, class: `probe-cursor${cursor.pinned ? ' pinned' : ''}`, visibility: 'hidden' });
     const dotsG = S('g', { class: 'probe-cursor-dots' });
-    svg.append(line, dotsG);
+    // festgehalten: das „Tor“ – die Linie öffnet sich nach links und rechts bis an die Grenzen des Abschnitts,
+    // aus dem die Werte stammen; in der Mitte bleibt eine feine Linie
+    const gate = S('g', { class: 'probe-gate', visibility: 'hidden' });
+    const gRect = S('rect', { y: pad.t, height: H - pad.t - pad.b, class: 'probe-gate-band' });
+    const gA = S('line', { y1: pad.t, y2: H - pad.b, class: 'probe-gate-line' });
+    const gB = S('line', { y1: pad.t, y2: H - pad.b, class: 'probe-gate-line' });
+    gate.append(gRect, gA, gB);
+    svg.append(gate, line, dotsG);
     // Die Linie rastet auf der nächsten echten Messung ein (spec.at), nicht auf der Mausposition – so steht dort, wann gemessen wurde
     const show = tt => {
       dotsG.replaceChildren();
@@ -1559,9 +1577,28 @@ export function createProbesUI(ctx) {
       line.setAttribute('x1', x); line.setAttribute('x2', x);
       line.setAttribute('class', `probe-cursor${cursor.pinned ? ' pinned' : ''}`);
       line.setAttribute('visibility', 'visible');
+      gate.setAttribute('visibility', 'hidden');
       if (!spec) { tip.hidden = true; return; }
-      for (const mk of spec.marks || []) if (Number.isFinite(mk.y)) dotsG.append(S('circle', { cx: x, cy: mk.y, r: 3.5, class: `probe-cursor-dot ${mk.cls || ''}` }));
-      showTip(h, tip, spec, { x, top: tipTop, width: W });
+      let xa = null; let xb = null;
+      if (cursor.pinned && spec.span) {
+        xa = xs(Math.max(t0, Math.min(t1, spec.span[0]))); xb = xs(Math.max(t0, Math.min(t1, spec.span[1])));
+        if (xb - xa >= 4) {
+          gRect.setAttribute('x', xa); gRect.setAttribute('width', xb - xa);
+          gA.setAttribute('x1', xa); gA.setAttribute('x2', xa); gB.setAttribute('x1', xb); gB.setAttribute('x2', xb);
+          gate.setAttribute('visibility', 'visible');
+          // nur direkt nach dem Festhalten aufgehen lassen, nicht bei jedem Neuzeichnen
+          if (Date.now() - (cursor.anim || 0) < 600 && gA.animate) {
+            const ease = { duration: 340, easing: 'cubic-bezier(.2,.8,.2,1)' };
+            gA.animate([{ transform: `translateX(${x - xa}px)` }, { transform: 'translateX(0)' }], ease);
+            gB.animate([{ transform: `translateX(${x - xb}px)` }, { transform: 'translateX(0)' }], ease);
+            gRect.style.transformOrigin = `${x}px 0px`;
+            gRect.animate([{ transform: 'scaleX(0)', opacity: 0 }, { transform: 'scaleX(1)', opacity: 1 }], ease);
+          }
+        } else { xa = null; xb = null; }
+      }
+      // festgehalten ohne Punkte auf den Linien – das Tor zeigt den Abschnitt
+      if (!cursor.pinned) for (const mk of spec.marks || []) if (Number.isFinite(mk.y)) dotsG.append(S('circle', { cx: x, cy: mk.y, r: 3.5, class: `probe-cursor-dot ${mk.cls || ''}` }));
+      showTip(h, tip, spec, { x, top: tipTop, width: W, xa, xb });
     };
     const chart = { box, show };
     for (const c of cursorCharts) if (c.box === box) cursorCharts.delete(c);
@@ -1591,11 +1628,53 @@ export function createProbesUI(ctx) {
     };
     svg.addEventListener('mouseup', endDrag);
     svg.addEventListener('mouseleave', () => { endDrag(null); if (!cursor.pinned) broadcast(null); });
-    svg.addEventListener('click', e => { e.stopPropagation(); if (dragged) { dragged = false; return; } cursor.pinned = !cursor.pinned; broadcast(timeAt(e)); });
+    svg.addEventListener('click', e => { e.stopPropagation(); if (dragged) { dragged = false; return; } cursor.pinned = !cursor.pinned; if (cursor.pinned) cursor.anim = Date.now(); broadcast(timeAt(e)); });
     // Rechtsklick: Messungen an dieser Stelle als Messfehler/Ausreißer ausblenden
     if (onExclude) svg.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); onExclude(timeAt(e), e); });
     if (cursor.t !== null) show(cursor.t);
     return show;
+  }
+  // Legende: Klick blendet eine Linie aus/ein (bleibt beim Neuzeichnen), Maus auf dem Eintrag hebt sie hervor
+  const legendHidden = new Set();
+  const isHid = (sc, k) => legendHidden.has(`${sc}|${k}`);
+  const legHl = (w, k, on) => {
+    if (!w) return;
+    w.classList.toggle('leg-focus', on);
+    for (const e of w.querySelectorAll('[data-ser]')) e.classList.toggle('hl', on && e.getAttribute('data-ser') === String(k));
+  };
+  function legItem({ sc, k, sw, label, wrap, redraw, canHide, title = '' }) {
+    const el = h('span', { class: `dns-leg probe-leg-i${isHid(sc, k) ? ' off' : ''}`, title: title || t('Klick: Linie aus- oder einblenden'),
+      onclick: e => {
+        e.stopPropagation();
+        const id = `${sc}|${k}`;
+        if (!legendHidden.has(id) && !canHide()) return; // die letzte sichtbare Linie bleibt
+        if (legendHidden.has(id)) legendHidden.delete(id); else legendHidden.add(id);
+        el.classList.toggle('off', legendHidden.has(id));
+        redraw();
+        legHl(wrap(), k, !legendHidden.has(id));
+      },
+      onmouseenter: () => { if (!isHid(sc, k)) legHl(wrap(), k, true); }, onmouseleave: () => legHl(wrap(), k, false) }, sw, label);
+    return el;
+  }
+  // Linien eckig oder rund (gemerkt). Rund: monotone Kurve – geht nie über Höchst- oder Tiefstwerte hinaus
+  const SMOOTH_KEY = 'leitstand.ipam.probes.smooth';
+  let smoothOn = (() => { try { return localStorage.getItem(SMOOTH_KEY) === '1'; } catch { return false; } })();
+  function linePath(pts) {
+    const n = pts.length;
+    const P = v => v.toFixed(1);
+    if (!n) return '';
+    if (!smoothOn || n < 3) return pts.map((p, i) => `${i ? 'L' : 'M'}${P(p.x)},${P(p.y)}`).join('');
+    const dx = []; const sl = [];
+    for (let i = 0; i < n - 1; i++) { dx[i] = pts[i + 1].x - pts[i].x; sl[i] = dx[i] > 0 ? (pts[i + 1].y - pts[i].y) / dx[i] : 0; }
+    const tg = [sl[0]];
+    for (let i = 1; i < n - 1; i++) tg[i] = sl[i - 1] * sl[i] <= 0 ? 0 : (3 * (dx[i - 1] + dx[i])) / ((2 * dx[i] + dx[i - 1]) / sl[i - 1] + (dx[i] + 2 * dx[i - 1]) / sl[i]);
+    tg[n - 1] = sl[n - 2];
+    let d = `M${P(pts[0].x)},${P(pts[0].y)}`;
+    for (let i = 0; i < n - 1; i++) {
+      const h3 = dx[i] / 3;
+      d += `C${P(pts[i].x + h3)},${P(pts[i].y + tg[i] * h3)},${P(pts[i + 1].x - h3)},${P(pts[i + 1].y - tg[i + 1] * h3)},${P(pts[i + 1].x)},${P(pts[i + 1].y)}`;
+    }
+    return d;
   }
   // Lage eines Punkts auf der Zeitachse: der (mittlere) Messzeitpunkt im Abschnitt – sonst die Mitte des Abschnitts
   const qAt = (q, bucketMs) => (q.tm ? Date.parse(q.tm) : Date.parse(q.t) + bucketMs / 2);
@@ -1617,6 +1696,8 @@ export function createProbesUI(ctx) {
     return bucketMs > 60000 || (q.n || 1) > 1 ? `${fine ? tipTimeS(a) : tipTime(a)}–${fine ? hhmmss(a + bucketMs) : hhmm(a + bucketMs)}` : fine ? tipTimeS(a) : tipTime(a);
   };
   const ptAt = (q, bucketMs) => qAt(q, bucketMs);
+  // Abschnitt eines Punkts (für das „Tor“ der festgehaltenen Zeitlinie)
+  const qSpan = (q, bucketMs) => [Date.parse(q.t), Date.parse(q.t) + bucketMs];
   // Punkte an jeder Messung, wenn sie weit genug auseinanderliegen (sonst bleibt es eine ruhige Linie)
   const sparse = (points, iw, t0, t1) => { if (points.length < 2) return points.length === 1; const dt = (Date.parse(points[points.length - 1].t) - Date.parse(points[0].t)) / (points.length - 1); return (dt / (t1 - t0)) * iw >= 9; };
 
@@ -1626,14 +1707,17 @@ export function createProbesUI(ctx) {
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const anyFail = fails && s.points.some(q => q.ok !== null && q.ok !== undefined && q.ok < 1);
-    const legend = lines.length > 1 || overlay || anyFail || mmOn ? h('div', { class: 'dns-types-leg small probe-legend' }, lines.map(l => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label)),
+    const sc = `s:${title || ''}:${lines.map(l => l.key).join(',')}`;
+    const legend = lines.length > 1 || overlay || anyFail || mmOn ? h('div', { class: 'dns-types-leg small probe-legend' }, lines.map(l => (lines.length > 1
+      ? legItem({ sc, k: l.key, sw: h('span', { class: `sw probe-sw ${l.cls}` }), label: l.label, wrap: () => wrap, redraw: () => draw(), canHide: () => lines.filter(z => !isHid(sc, z.key)).length > 1 })
+      : h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label))),
       mmOn ? h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw mm ${lines[0]?.cls || ''}` }), t('Min bis Max')) : null,
       anyFail ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw fail' }), t('fehlgeschlagen')) : null,
       overlay?.mode === 'bps' ? [h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw ov-in' }), t('{0} ein', overlay.label)), h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw ov-out' }), t('{0} aus', overlay.label))]
         : overlay ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw util' }), overlay.label) : null) : null;
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, title ? h('div', { class: 'section-title dash-chart-title' }, title) : null, legend, box, tip);
-    const H = 170;
-    const pad = { l: 64, r: overlay ? (overlay.mode === 'bps' ? 58 : 46) : 14, t: 10, b: 26 };
+    const H = (170) + TOP_LBL;
+    const pad = { l: 64, r: overlay ? (overlay.mode === 'bps' ? 58 : 46) : 14, t: 10 + TOP_LBL, b: 26 };
     const now = Date.now();
     const [t0, tEnd] = spanOf(s);
     // Prognose: Trend der ersten Linie, 30 % des Zeitraums in die Zukunft – nur, wenn der Zeitraum bis jetzt reicht
@@ -1649,7 +1733,9 @@ export function createProbesUI(ctx) {
       put(box, h('div', { class: 'muted probe-empty' }, s.points.length ? t('Keine Werte im Zeitraum.') : t('Keine Messungen im Zeitraum: {0}.', rangeLabel())));
       return wrap;
     }
+    const linesAll = lines;
     const draw = () => {
+      const lines = linesAll.filter(l => !isHid(sc, l.key));
       const W = Math.max(320, box.clientWidth || 800);
       const iw = W - pad.l - pad.r;
       const ih = H - pad.t - pad.b;
@@ -1691,7 +1777,7 @@ export function createProbesUI(ctx) {
         const topR = Math.max(1000, ...pts.map(q => Math.max(q.in ?? 0, q.out ?? 0))) * 1.15;
         const yb = v => pad.t + ih - (Math.min(topR, Math.max(0, v)) / topR) * ih;
         for (const [k, cls] of [['in', 'in'], ['out', 'out']]) {
-          const d = pts.filter(q => q[k] !== null && q[k] !== undefined).map((q, i) => `${i ? 'L' : 'M'}${xs(qAt(q, overlay.bucketMs)).toFixed(1)},${yb(q[k]).toFixed(1)}`).join('');
+          const d = linePath(pts.filter(q => q[k] !== null && q[k] !== undefined).map(q => ({ x: xs(qAt(q, overlay.bucketMs)), y: yb(q[k]) })));
           if (d) kids.push(S('path', { d, class: `probe-ov-line ${cls}` }));
         }
         for (const v of [0, topR / 2.3, topR / 1.15]) kids.push(S('text', { x: W - pad.r + 4, y: yb(v) + 4, class: 'lbl', 'text-anchor': 'start' }, bpsText(v).replace(/ ?bit\/s/, '')));
@@ -1729,7 +1815,7 @@ export function createProbesUI(ctx) {
         let seg = [];
         let prevT = null;
         const flushB = () => {
-          if (seg.length > 1) kids.push(S('path', { d: `${seg.map((q, i) => `${i ? 'L' : 'M'}${q.x.toFixed(1)},${y(q.max).toFixed(1)}`).join('')}${seg.slice().reverse().map(q => `L${q.x.toFixed(1)},${y(q.min).toFixed(1)}`).join('')}Z`, class: `probe-mm-band ${lines[0]?.cls || ''}` }));
+          if (seg.length > 1) kids.push(S('path', { d: `${linePath(seg.map(q => ({ x: q.x, y: y(q.max) })))}${linePath(seg.slice().reverse().map(q => ({ x: q.x, y: y(q.min) }))).replace(/^M/, 'L')}Z`, class: `probe-mm-band ${lines[0]?.cls || ''}` }));
           else if (seg.length === 1) kids.push(S('line', { x1: seg[0].x, x2: seg[0].x, y1: y(seg[0].max), y2: y(seg[0].min), class: `probe-mm-tick ${lines[0]?.cls || ''}` }));
           seg = [];
         };
@@ -1749,10 +1835,10 @@ export function createProbesUI(ctx) {
         let seg = [];
         const flush = () => {
           if (!seg.length) return;
-          const part = seg.map((pt, i) => `${i ? 'L' : 'M'}${pt.x.toFixed(1)},${y(pt.v).toFixed(1)}`).join('');
-          if (areas && seg.length > 1) areaKids.push(S('path', { d: `${part}L${seg[seg.length - 1].x.toFixed(1)},${y(0).toFixed(1)}L${seg[0].x.toFixed(1)},${y(0).toFixed(1)}Z`, class: `probe-area ${l.cls}` }));
+          const part = linePath(seg.map(pt => ({ x: pt.x, y: y(pt.v) })));
+          if (areas && seg.length > 1) areaKids.push(S('path', { d: `${part}L${seg[seg.length - 1].x.toFixed(1)},${y(0).toFixed(1)}L${seg[0].x.toFixed(1)},${y(0).toFixed(1)}Z`, class: `probe-area ${l.cls}`, 'data-ser': l.key }));
           d += part;
-          if (seg.length === 1) kids.push(S('circle', { cx: seg[0].x, cy: y(seg[0].v), r: 2, class: `probe-pt ${l.cls}` }));
+          if (seg.length === 1) kids.push(S('circle', { cx: seg[0].x, cy: y(seg[0].v), r: 2, class: `probe-pt ${l.cls}`, 'data-ser': l.key }));
           seg = [];
         };
         let prevT = null;
@@ -1767,9 +1853,9 @@ export function createProbesUI(ctx) {
         }
         flush();
 
-        if (d) kids.push(S('path', { d, class: `probe-line${areas ? ' thin' : ''} ${l.cls}` }));
+        if (d) kids.push(S('path', { d, class: `probe-line${areas ? ' thin' : ''} ${l.cls}`, 'data-ser': l.key }));
         // Punkte an jeder Messung (z. B. Speedtest), mit Linien verbunden
-        if (dots || sparse(s.points, iw, t0, t1)) for (const q of s.points) { const v = q[l.key]; if (v !== null && v !== undefined) kids.push(S('circle', { cx: xs(qAt(q, s.bucketMs)), cy: y(v), r: 2.6, class: `probe-pt ${l.cls}` })); }
+        if (dots || sparse(s.points, iw, t0, t1)) for (const q of s.points) { const v = q[l.key]; if (v !== null && v !== undefined) kids.push(S('circle', { cx: xs(qAt(q, s.bucketMs)), cy: y(v), r: 2.6, class: `probe-pt ${l.cls}`, 'data-ser': l.key })); }
       }
       // Flächen unter alle Linien legen (Reihenfolge der Linien: größte Schicht zuerst, also hinten)
       if (areaKids.length) { const first = kids.findIndex(k => k.getAttribute?.('class')?.startsWith('probe-line')); kids.splice(first < 0 ? kids.length : first, 0, ...areaKids); }
@@ -1793,7 +1879,7 @@ export function createProbesUI(ctx) {
           for (const [k, l] of [['max', t('Höchstwert')], ['p95', t('95 %')], ['avg', t('Durchschnitt')], ['min', t('Tiefstwert')]]) if (!shown.has(k) && q[k] !== null && q[k] !== undefined) rows.push({ sw: 'mm', label: l, value: fmt(q[k]), muted: true });
         }
         if (q && blRow(q, fmt)) rows.push(blRow(q, fmt));
-        return { at: q ? ptAt(q, s.bucketMs) : undefined, marks: q ? lines.map(l => ({ y: q[l.key] === null || q[l.key] === undefined ? NaN : y(q[l.key]), cls: l.cls })) : [],
+        return { at: q ? ptAt(q, s.bucketMs) : undefined, span: q ? qSpan(q, s.bucketMs) : null, marks: q ? lines.map(l => ({ y: q[l.key] === null || q[l.key] === undefined ? NaN : y(q[l.key]), cls: l.cls })) : [],
           title: title ? `${title} – ${q ? ptTitle(q, s.bucketMs) : tipTime(tt)}` : q ? ptTitle(q, s.bucketMs) : tipTime(tt), rows: q ? rows : [{ label: t('kein Wert'), value: '', muted: true }],
           foot: q && q.ok !== undefined && q.ok !== null && fails ? ((q.n || 1) > 1 ? t('{0} Messungen zusammengefasst · {1} erfolgreich', q.n, Math.round(q.ok * q.n)) : t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n)) : q && (q.n || 1) > 1 ? t('{0} Messungen zusammengefasst', q.n) : '' };
       } });
@@ -1820,8 +1906,8 @@ export function createProbesUI(ctx) {
     if (!pts.length && !s.points.some(q => q.ok === 0)) { put(box, h('div', { class: 'muted probe-empty' }, t('Keine Messungen im Zeitraum: {0}.', rangeLabel()))); return wrap; }
     // ohne Einzelwerte (älter als die Aufbewahrung): Min/Ø/Max der Stundenwerte als einfacher Rauch
     const qOf = q => (Array.isArray(q.q) ? q.q : [q.min, null, null, q.avg, null, null, q.max]);
-    const H = 200;
-    const pad = { l: 64, r: 14, t: 10, b: 26 };
+    const H = (200) + TOP_LBL;
+    const pad = { l: 64, r: 14, t: 10 + TOP_LBL, b: 26 };
     const [t0, t1] = spanOf(s);
     const p90 = pts.map(q => qOf(q)[5] ?? qOf(q)[6]).filter(v => v !== null && v !== undefined);
     const meds = pts.map(q => qOf(q)[3]).filter(v => v !== null && v !== undefined);
@@ -1867,9 +1953,9 @@ export function createProbesUI(ctx) {
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, describe: tt => {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
-        if (q.ok === 0) return { at: ptAt(q, q.w || s.bucketMs), title: ptTitle(q, q.w || s.bucketMs), rows: [{ sw: 'fail', label: t('keine Antwort'), value: pctText(q.a1 ?? 100) }] };
+        if (q.ok === 0) return { at: ptAt(q, q.w || s.bucketMs), span: qSpan(q, q.w || s.bucketMs), title: ptTitle(q, q.w || s.bucketMs), rows: [{ sw: 'fail', label: t('keine Antwort'), value: pctText(q.a1 ?? 100) }] };
         const v = qOf(q);
-        return { at: ptAt(q, q.w || s.bucketMs), marks: [{ y: v[3] === null || v[3] === undefined ? NaN : y(v[3]), cls: `smoke-med ${smokeCls(q.a1)}` }], title: ptTitle(q, q.w || s.bucketMs), rows: [
+        return { at: ptAt(q, q.w || s.bucketMs), span: qSpan(q, q.w || s.bucketMs), marks: [{ y: v[3] === null || v[3] === undefined ? NaN : y(v[3]), cls: `smoke-med ${smokeCls(q.a1)}` }], title: ptTitle(q, q.w || s.bucketMs), rows: [
           { sw: `smoke-med ${smokeCls(q.a1)}`, shape: 'line', label: t('Median'), value: msText(v[3]) },
           v[1] !== null && v[1] !== undefined ? { sw: 'smoke-sw', label: t('10–90 %'), value: `${msText(v[1])} – ${msText(v[5])}` } : null,
           { sw: 'smoke-sw', label: t('Min – Max'), value: `${msText(v[0])} – ${msText(v[6])}` },
@@ -1893,8 +1979,10 @@ export function createProbesUI(ctx) {
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const anyFail = fails && s.points.some(q => q.ok !== null && q.ok !== undefined && q.ok < 1);
+    const ioSc = `io:${title || ''}:${up.key}:${down?.key || ''}`;
     const legend = h('div', { class: 'dns-types-leg small probe-legend' },
-      [up, down].filter(Boolean).map(l => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label)),
+      [up, down].filter(Boolean).map(l => (down ? legItem({ sc: ioSc, k: l.key, sw: h('span', { class: `sw probe-sw ${l.cls}` }), label: l.label, wrap: () => wrap, redraw: () => draw(), canHide: () => [up, down].filter(z => !isHid(ioSc, z.key)).length > 1 })
+        : h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label))),
       anyFail ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw fail' }), t('fehlgeschlagen')) : null,
       hasCap ? h('span', { class: 'dns-leg', title: t('eingetragene Bandbreite – die Auslastung rechnet damit') }, h('span', { class: 'sw probe-sw cap' }), t('Bandbreite {0}', [upCap, downCap].filter(v => v > 0).map(v => fmt(v)).join(' / '))) : null);
     const toggle = mirrorable && down ? h('button', { class: `chip tiny${mirror ? ' on' : ''}`, title: t('Eingehend/Download über der Achse, ausgehend/Upload darunter'), onclick: e => {
@@ -1913,15 +2001,15 @@ export function createProbesUI(ctx) {
       h('span', { class: 'muted' }, t('Ø')), h('span', { class: 'mono' }, fmt(st.avg)),
       h('span', { class: 'muted' }, t('max.')), h('span', { class: 'mono' }, fmt(st.max))))) : null;
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, title ? h('span', { class: 'section-title dash-chart-title' }, title) : null, legend, h('span', { class: 'tb-space' }), toggle), box, tip, statTable);
-    const H = mirror ? 230 : small ? 110 : 170;
+    const H = (mirror ? 230 : small ? 110 : 170) + TOP_LBL;
     if (mirror || small) box.style.height = `${H}px`;
-    const pad = { l: 64, r: 14, t: 10, b: 26 };
+    const pad = { l: 64, r: 14, t: 10 + TOP_LBL, b: 26 };
     const [t0, t1] = spanOf(s);
     // Breite je Messung: Abstand laut Test, aber nie breiter als der tatsächliche Abstand der Werte (ältere Messungen dichter)
     const gaps = s.points.slice(1).map((q, i) => Date.parse(q.t) - Date.parse(s.points[i].t)).filter(d => d > 0).sort((a, b) => a - b);
     const typical = gaps.length ? gaps[Math.floor(gaps.length / 2)] : Infinity;
     const slot = Math.max(s.bucketMs, Math.min(intervalMs || s.bucketMs, typical));
-    const val = (q, l) => (l && q[l.key] !== null && q[l.key] !== undefined ? q[l.key] : null);
+    const val = (q, l) => (l && !isHid(ioSc, l.key) && q[l.key] !== null && q[l.key] !== undefined ? q[l.key] : null);
     const thv = th => [th.warn, th.crit].filter(v => v !== undefined && v !== null && v > 0);
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
@@ -1973,7 +2061,7 @@ export function createProbesUI(ctx) {
         kids.push(S('defs', {}, ...[up, down].filter(Boolean).flatMap(l => [false, true].map(rev => S('linearGradient', { id: `${gid}-${l.cls}${rev ? '-r' : ''}`, x1: 0, y1: rev ? 1 : 0, x2: 0, y2: rev ? 0 : 1 },
           S('stop', { offset: '0%', class: `io-stop-top ${l.cls}` }), S('stop', { offset: '100%', class: `io-stop-base ${l.cls}` }))))));
         const rx = 0; // eckig
-        const bar = (l, x0, yTop, hgt, rev) => S('rect', { x: x0, width: bw, y: yTop, height: hgt, rx, class: `probe-io-bar ${l.cls}`, fill: `url(#${gid}-${l.cls}${rev ? '-r' : ''})` });
+        const bar = (l, x0, yTop, hgt, rev) => S('rect', { x: x0, width: bw, y: yTop, height: hgt, rx, class: `probe-io-bar ${l.cls}`, 'data-ser': l.key, fill: `url(#${gid}-${l.cls}${rev ? '-r' : ''})` });
         for (const q of s.points) {
           const cx = xs(barTime(q, slot, s.bucketMs));
           const vu = val(q, up);
@@ -1995,9 +2083,9 @@ export function createProbesUI(ctx) {
           let prevT = null;
           const flush = () => {
             if (seg.length) {
-              const d = seg.map((p0, i) => `${i ? 'L' : 'M'}${p0.x.toFixed(1)},${p0.y.toFixed(1)}`).join('');
+              const d = linePath(seg);
               if (mirror) kids.push(S('path', { d: `${d}L${seg[seg.length - 1].x.toFixed(1)},${zero}L${seg[0].x.toFixed(1)},${zero}Z`, class: `probe-io-area ${l.cls}` }));
-              kids.push(S('path', { d, class: `probe-line ${l.cls}` }));
+              kids.push(S('path', { d, class: `probe-line ${l.cls}`, 'data-ser': l.key }));
             }
             seg = [];
           };
@@ -2029,8 +2117,8 @@ export function createProbesUI(ctx) {
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, describe: tt => {
         const q = nearest(s.points, tt, slot);
         if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
-        const rows = [up, down].filter(Boolean).map(l => ({ sw: l.cls, shape: bars ? 'box' : 'line', label: l.label, value: val(q, l) === null ? '–' : fmt(val(q, l)), note: l.note ? l.note(q) : '' }));
-        return { at: bars ? barTime(q, slot, s.bucketMs) : ptAt(q, s.bucketMs), marks: bars ? [] : [[up, yU], [down, yD]].filter(([l]) => l).map(([l, yf]) => ({ y: val(q, l) === null ? NaN : yf(val(q, l)), cls: l.cls })),
+        const rows = [up, down].filter(l => l && !isHid(ioSc, l.key)).map(l => ({ sw: l.cls, shape: bars ? 'box' : 'line', label: l.label, value: val(q, l) === null ? '–' : fmt(val(q, l)), note: l.note ? l.note(q) : '' }));
+        return { at: bars ? barTime(q, slot, s.bucketMs) : ptAt(q, s.bucketMs), span: qSpan(q, s.bucketMs), marks: bars ? [] : [[up, yU], [down, yD]].filter(([l]) => l).map(([l, yf]) => ({ y: val(q, l) === null ? NaN : yf(val(q, l)), cls: l.cls })),
           title: ptTitle(q, s.bucketMs), rows, foot: q.ok !== undefined && q.ok !== null && q.ok < 1 ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : q.n > 1 ? t('{0} Messungen', q.n) : '' };
       } });
     };
@@ -2083,8 +2171,8 @@ export function createProbesUI(ctx) {
       h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(null) } }), t('antwortet nicht')));
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Hops je Messung')), legend), box, tip,
       h('div', { class: 'muted small' }, t('Unten der erste Hop. Höhe = Laufzeit bis zum letzten Hop, jedes Segment = was an diesem Hop dazukommt. Verlust an einem Zwischen-Hop ist oft nur gedrosselte Antwort des Routers – echt ist er, wenn er bis zum Ziel bleibt.')));
-    const H = 220;
-    const pad = { l: 64, r: 14, t: 10, b: 26 };
+    const H = (220) + TOP_LBL;
+    const pad = { l: 64, r: 14, t: 10 + TOP_LBL, b: 26 };
     const [t0, t1] = spanOf(s);
     const gaps = pts.slice(1).map((q, i) => Date.parse(q.t) - Date.parse(pts[i].t)).filter(d => d > 0).sort((a, b) => a - b);
     const slot = Math.max(s.bucketMs, Math.min((x.interval || 0) * 1000 || s.bucketMs, gaps.length ? gaps[Math.floor(gaps.length / 2)] : Infinity));
@@ -2281,7 +2369,7 @@ export function createProbesUI(ctx) {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
         // wie die Streifen: oben L7, unten Gateway
-        return { at: ptAt(q, s.bucketMs), title: ptTitle(q, s.bucketMs), sub: t('erreicht im Abschnitt'), rows: rows.map(r => {
+        return { at: ptAt(q, s.bucketMs), span: qSpan(q, s.bucketMs), title: ptTitle(q, s.bucketMs), sub: t('erreicht im Abschnitt'), rows: rows.map(r => {
           const v = q[r.k];
           const ms = q[layerMs[r.k]];
           return { sw: v === null || v === undefined ? null : `lv-${rateCls(v)}`, label: `${r.label} · ${r.sub}`, value: v === null || v === undefined ? '–' : pctText(v * 100), note: ms !== null && ms !== undefined ? `· ${msText(ms)}` : '' };
@@ -2315,8 +2403,8 @@ export function createProbesUI(ctx) {
     const legend = h('div', { class: 'dns-types-leg small probe-legend' }, parts.map(([k, label, cls]) => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${cls}` }), label)));
     const toggle = h('button', { class: 'link-btn small', onclick: e => { e.stopPropagation(); phaseMode = false; wrap.replaceWith(layerChart(s, x)); } }, t('als Linien je Schicht'));
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Zeitanteile')), legend, h('span', { class: 'tb-space' }), toggle), box, tip);
-    const H = 170;
-    const pad = { l: 64, r: 14, t: 10, b: 26 };
+    const H = (170) + TOP_LBL;
+    const pad = { l: 64, r: 14, t: 10 + TOP_LBL, b: 26 };
     const [t0, t1] = spanOf(s);
     const tho = thOpts(x);
     const warn = tho.warnLine ? tho.warn : undefined;
@@ -2404,7 +2492,7 @@ export function createProbesUI(ctx) {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q?.ph) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
         // wie gestapelt: oberster Anteil zuerst
-        return { at: ptAt(q, s.bucketMs), marks: [{ y: y(tot(q)), cls: 'total' }], title: ptTitle(q, s.bucketMs), rows: parts.filter(([k]) => !((k === 'tls' || k === 'whole' || ((k === 'net' || k === 'server') && q.ph.whole && !q.ph.net)) && !q.ph[k])).map(([k, label, cls]) => ({ sw: cls, label, value: msText(q.ph[k]) })).reverse(),
+        return { at: ptAt(q, s.bucketMs), span: qSpan(q, s.bucketMs), marks: [{ y: y(tot(q)), cls: 'total' }], title: ptTitle(q, s.bucketMs), rows: parts.filter(([k]) => !((k === 'tls' || k === 'whole' || ((k === 'net' || k === 'server') && q.ph.whole && !q.ph.net)) && !q.ph[k])).map(([k, label, cls]) => ({ sw: cls, label, value: msText(q.ph[k]) })).reverse(),
           total: { label: t('zusammen'), value: msText(tot(q)) }, foot: q.bl !== undefined && q.bl !== null ? t('Baseline (normal) {0} · 95 % {1}', msText(q.bl), msText(q.bl95)) : '' };
       } });
     };
@@ -2476,7 +2564,60 @@ export function createProbesUI(ctx) {
       kids.unshift(S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, fill: 'transparent' }));
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return { at: q ? ptAt(q, s.bucketMs) : undefined, title: q ? ptTitle(q, s.bucketMs) : tipTime(tt), rows: [{ sw: key === 'a1' && fmtV === pctText ? 'bar-warn' : 'bar', label: title, value: q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–' }] }; } });
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return { at: q ? ptAt(q, s.bucketMs) : undefined, span: q ? qSpan(q, s.bucketMs) : null, title: q ? ptTitle(q, s.bucketMs) : tipTime(tt), rows: [{ sw: key === 'a1' && fmtV === pctText ? 'bar-warn' : 'bar', label: title, value: q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–' }] }; } });
+    };
+    requestAnimationFrame(draw);
+    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
+    return wrap;
+  }
+
+  // Auslastung einer Richtung: flaches Diagramm, immer 0–100 %, je Abschnitt ein Balken – ab Warnung gelb, ab Fehler rot
+  function utilChart(s, { key, cls, title, warn = 80, crit = 95, lines = false }) {
+    const pts = s.points.filter(q => q[key] !== null && q[key] !== undefined);
+    if (!pts.length) return null;
+    const box = h('div', { class: 'dhcp-days-box probe-chart small' });
+    const tip = h('div', { class: 'dhcp-tip', hidden: true });
+    const n = pts.reduce((a, q) => a + (q.n || 1), 0);
+    const avg = pts.reduce((a, q) => a + q[key] * (q.n || 1), 0) / Math.max(1, n);
+    const max = Math.max(...pts.map(q => q[key]));
+    const cur = pts[pts.length - 1][key];
+    const lv = v => (v >= crit ? 'crit' : v >= warn ? 'warn' : cls);
+    const stat = (l, v) => h('span', { class: 'probe-util-stat' }, h('span', { class: 'muted' }, l), ' ', h('b', { class: `mono ${lv(v) === cls ? '' : `${lv(v)}-text`}` }, pctText(v)));
+    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days probe-util' },
+      h('div', { class: 'probe-util-head' }, h('span', { class: `sw probe-sw ${cls}` }), h('span', { class: 'section-title dash-chart-title' }, title), h('span', { class: 'tb-space' }),
+        stat(t('aktuell'), cur), stat('Ø', avg), stat(t('max.'), max)), box, tip);
+    const H = 66 + TOP_LBL;
+    box.style.height = `${H}px`;
+    const pad = { l: 64, r: 14, t: 6 + TOP_LBL, b: 4 };
+    const [t0, t1] = spanOf(s);
+    const draw = () => {
+      const W = Math.max(320, box.clientWidth || 800);
+      const iw = W - pad.l - pad.r;
+      const ih = H - pad.t - pad.b;
+      const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
+      const y = v => pad.t + ih - (Math.min(100, Math.max(0, v)) / 100) * ih;
+      // Hintergrund bis 100 % – man sieht immer, wie viel Luft noch ist
+      const kids = [S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, class: 'probe-util-track' })];
+      for (const v of [0, 50, 100]) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v ? 'grid' : 'grid base' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, `${v} %`));
+      for (const v of [25, 75]) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid h-fine' }));
+      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false);
+      if (lines) for (const [v, c] of [[warn, 'warn-line'], [crit, 'warn-line crit']]) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: c }));
+      for (const q of pts) {
+        const tt = Date.parse(q.t);
+        const x0 = xs(tt);
+        const bw = Math.max(1.5, xs(tt + s.bucketMs) - x0 - 1);
+        const v = q[key];
+        if (v <= 0) continue;
+        kids.push(S('rect', { x: x0, width: bw, y: y(v), height: Math.max(1, y(0) - y(v)), rx: Math.min(1.5, bw / 3), class: `probe-util-bar ${lv(v)}` }));
+      }
+      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
+      box.replaceChildren(svg);
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, tipTop: 4, describe: tt => {
+        const q = nearest(pts, tt, s.bucketMs);
+        if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
+        return { at: ptAt(q, s.bucketMs), span: qSpan(q, s.bucketMs), title: ptTitle(q, s.bucketMs), rows: [{ sw: lv(q[key]) === cls ? cls : `util-${lv(q[key])}`, label: title, value: pctText(q[key]) }],
+          foot: (q.n || 1) > 1 ? t('{0} Messungen zusammengefasst', q.n) : '' };
+      } });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
@@ -3701,21 +3842,22 @@ export function createProbesUI(ctx) {
     const right = units[1];
     const box = h('div', { class: 'dhcp-days-box probe-chart tall' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
-    const legend = h('div', { class: 'dns-types-leg small probe-legend' }, series.map((x, i) => h('span', { class: 'dns-leg', title: x.members ? x.members.join(' + ') : '' }, h('span', { class: `sw probe-sw c${i % 8}${x.sum ? ' sum' : ''}` }), x.label, units.length > 1 ? h('span', { class: 'muted' }, ` (${x.unit === left ? t('links') : x.unit === right ? t('rechts') : x.unit})`) : null)));
+    const mSc = `m:${cd.name || ''}:${series.map(x => x.label).join('|')}`;
+    const legend = h('div', { class: 'dns-types-leg small probe-legend' }, series.map((x, i) => legItem({ sc: mSc, k: i, wrap: () => wrap, redraw: () => draw(), canHide: () => series.filter((z, j) => !isHid(mSc, j)).length > 1, title: x.members ? x.members.join(' + ') : '', sw: h('span', { class: `sw probe-sw c${i % 8}${x.sum ? ' sum' : ''}` }), label: [x.label, units.length > 1 ? h('span', { class: 'muted' }, ` (${x.unit === left ? t('links') : x.unit === right ? t('rechts') : x.unit})`) : null] })));
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, legend, box, tip,
       units.length > 2 ? h('div', { class: 'muted small' }, t('Mehr als zwei Einheiten – weitere Reihen teilen sich die linke Achse.')) : null,
       ...errs.map(x => h('div', { class: 'kv-error small' }, `${x.label}: ${x.error}`)),
       series.some(x => x.limited) ? h('div', { class: 'muted small' }, t('Interface- und Einzelwerte gibt es nur für die Aufbewahrung der Einzelwerte.')) : null);
     if (!series.length) { put(box, h('div', { class: 'muted' }, t('Noch keine Werte.'))); return wrap; }
-    const H = 220;
-    const pad = { l: 70, r: right ? 70 : 14, t: 10, b: 26 };
+    const H = (220) + TOP_LBL;
+    const pad = { l: 70, r: right ? 70 : 14, t: 10 + TOP_LBL, b: 26 };
     const [t0, t1] = spanOf(cd);
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
       const iw = W - pad.l - pad.r;
       const ih = H - pad.t - pad.b;
       const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
-      const topOf = u => Math.max(1e-6, ...series.filter(x => (u === right ? x.unit === right : x.unit !== right)).flatMap(x => x.points.map(q => q.v))) * 1.15;
+      const topOf = u => Math.max(1e-6, ...series.filter((x, j) => !isHid(mSc, j) && (u === right ? x.unit === right : x.unit !== right)).flatMap(x => x.points.map(q => q.v))) * 1.15;
       const topL = topOf(left);
       const topR = right ? topOf(right) : 1;
       const yOf = top => v => pad.t + ih - (Math.min(top, Math.max(0, v)) / top) * ih;
@@ -3730,24 +3872,27 @@ export function createProbesUI(ctx) {
       { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       const gap = cd.bucketMs * 2.5;
       series.forEach((x, i) => {
+        if (isHid(mSc, i)) return;
         const y = x.unit === right ? yr : yl;
-        let d = ''; let prev = null;
+        let d = ''; let prev = null; let seg = [];
         for (const q of x.points) {
           const tt = Date.parse(q.t) + cd.bucketMs / 2;
-          d += `${prev === null || tt - prev > gap ? 'M' : 'L'}${xs(tt).toFixed(1)},${y(q.v).toFixed(1)}`;
+          if (prev !== null && tt - prev > gap) { d += linePath(seg); seg = []; }
+          seg.push({ x: xs(tt), y: y(q.v) });
           prev = tt;
         }
-        if (d) kids.push(S('path', { d, class: `probe-mline c${i % 8}${x.sum ? ' sum' : ''}` }));
+        d += linePath(seg);
+        if (d) kids.push(S('path', { d, class: `probe-mline c${i % 8}${x.sum ? ' sum' : ''}`, 'data-ser': i }));
         if (sparse(x.points, iw, t0, t1)) for (const q of x.points) kids.push(S('circle', { cx: xs(ptAt(q, cd.bucketMs)), cy: y(q.v), r: 2.2, class: `probe-mpt c${i % 8}` }));
       });
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
         // je Reihe die nächste Messung; die Linie rastet auf der insgesamt nächsten ein
-        const hits = series.map((x, i) => ({ x, i, q: nearest(x.points, tt, cd.bucketMs) }));
+        const hits = series.map((x, i) => ({ x, i, q: nearest(x.points, tt, cd.bucketMs) })).filter(r => !isHid(mSc, r.i));
         const best = hits.filter(r => r.q).sort((a, b) => Math.abs(ptAt(a.q, cd.bucketMs) - tt) - Math.abs(ptAt(b.q, cd.bucketMs) - tt))[0];
         const at = best ? ptAt(best.q, cd.bucketMs) : undefined;
-        return { at, title: best ? ptTitle(best.q, cd.bucketMs) : tipTime(tt),
+        return { at, span: best ? qSpan(best.q, cd.bucketMs) : null, title: best ? ptTitle(best.q, cd.bucketMs) : tipTime(tt),
           marks: hits.filter(r => r.q && ptAt(r.q, cd.bucketMs) === at).map(r => ({ y: (r.x.unit === right ? yr : yl)(r.q.v), cls: `c${r.i % 8}` })),
           rows: hits.map(({ x, i, q }) => ({ sw: `c${i % 8}`, shape: 'line', label: x.label, value: q ? unitFmt(x.unit)(q.v) : '–', v: q ? q.v : -Infinity, strong: !!x.sum })).sort((a, b) => b.v - a.v) };
       } });

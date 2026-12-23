@@ -4915,10 +4915,6 @@ export default {
   'rückgängig': 'undo',
   'Bandbreite {0}': 'Bandwidth {0}',
   'eingetragene Bandbreite – die Auslastung rechnet damit': 'entered bandwidth – utilisation is calculated against it',
-  'Eingehend (von {0})': 'Incoming (of {0})',
-  'Ausgehend (von {0})': 'Outgoing (of {0})',
-  '{0} – Auslastung gegen {1}/{2} Mbit/s': '{0} – utilisation against {1}/{2} Mbit/s',
-  '{0} – Auslastung gegen die Port-Geschwindigkeit': '{0} – utilisation against the port speed',
   'Interface = eingehend/ausgehend in Mbit/s, mehrere mit Komma. Beispiel: vtnet5 = 300/50 heißt 300 Mbit/s eingehend und 50 Mbit/s ausgehend – beim Internet-Interface also Download/Upload laut Vertrag. Eine Zahl allein (vtnet5 = 1000) gilt für beide Richtungen. Die Auslastung rechnet dann je Richtung gegen diese Werte statt gegen die Port-Geschwindigkeit.': 'Interface = incoming/outgoing in Mbit/s, several separated by commas. Example: vtnet5 = 300/50 means 300 Mbit/s incoming and 50 Mbit/s outgoing – for the internet interface that is download/upload as per contract. A single number (vtnet5 = 1000) applies to both directions. Utilisation is then calculated per direction against these values instead of the port speed.',
   'z. B. vtnet5 = 300/50': 'e.g. vtnet5 = 300/50',
   'erkannt: {0}': 'detected: {0}',
@@ -5083,5 +5079,12 @@ export default {
   '{0} Messungen zusammengefasst · {1} erfolgreich': '{0} measurements combined · {1} successful',
   '{0} Messungen zusammengefasst': '{0} measurements combined',
   'Ping/DNS/HTTP/API/NTP/Port-Check/Probe zu Probe ab 15 s (ab Agent 1.5.9, ältere Agents messen höchstens alle 30 s), LDAP/RADIUS ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)': 'Ping/DNS/HTTP/API/NTP/port check/probe to probe from 15 s (from agent 1.5.9, older agents measure at most every 30 s), LDAP/RADIUS from 30 s, SNMP/DHCP/SMTP/SSH from 60 s, traceroute from 300 s, speed test from 600 s (10 min)',
-  'Ziehen: Breite ändern · Doppelklick: Breite neu am Inhalt messen': 'Drag: change width · double-click: measure width from content again'
+  'Ziehen: Breite ändern · Doppelklick: Breite neu am Inhalt messen': 'Drag: change width · double-click: measure width from content again',
+  'Linien rund – Klick: eckig': 'Curved lines – click: angular',
+  'Linien eckig – Klick: rund': 'Angular lines – click: curved',
+  '{0} – Auslastung eingehend (von {1})': '{0} – utilisation inbound (of {1})',
+  '{0} – Auslastung eingehend (Port)': '{0} – utilisation inbound (port)',
+  '{0} – Auslastung ausgehend (von {1})': '{0} – utilisation outbound (of {1})',
+  '{0} – Auslastung ausgehend (Port)': '{0} – utilisation outbound (port)',
+  'Klick: Linie aus- oder einblenden': 'Click: hide or show line'
 };

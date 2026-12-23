@@ -28,7 +28,8 @@ export function tipNodes(h, spec) {
 }
 
 // Tooltip füllen (Text oder Aufbau) und neben der Maus halten, ohne aus dem Rahmen zu laufen
-export function showTip(h, tip, spec, { x, top, width }) {
+// Mit xa/xb (festgehaltene Zeitlinie mit markiertem Abschnitt): Abstand zum Abschnitt statt zur Linie, nie darüber.
+export function showTip(h, tip, spec, { x, top, width, xa = null, xb = null }) {
   tip.hidden = false;
   tip.classList.add('chart-tip');
   if (typeof spec === 'string') tip.replaceChildren(h('div', { class: 'ct-title' }, spec));
@@ -39,13 +40,15 @@ export function showTip(h, tip, spec, { x, top, width }) {
   tip.style.maxWidth = '';
   const w = tip.offsetWidth || 220;
   // rechts der Linie etwas mehr Abstand (dort sitzen Mauszeiger und Messpunkt), links genügt weniger
-  const GAP_R = 26; const GAP_L = 16;
-  let left = x + GAP_R + w > width ? x - w - GAP_L : x + GAP_R;
+  const gate = xa !== null && xb !== null;
+  const GAP_R = gate ? 22 : 26; const GAP_L = gate ? 22 : 16;
+  const ra = gate ? xb : x; const la = gate ? xa : x;
+  let left = ra + GAP_R + w > width ? la - w - GAP_L : ra + GAP_R;
   // zusätzlich im sichtbaren Fenster halten (Diagramme, die breiter sind als der Bildschirm)
   const pr = tip.offsetParent?.getBoundingClientRect?.();
   if (pr) {
     const maxLeft = window.innerWidth - 8 - w - pr.left;
-    if (left > maxLeft) left = Math.min(maxLeft, x - w - GAP_L);
+    if (left > maxLeft) left = Math.min(maxLeft, la - w - GAP_L);
     if (pr.left + left < 8) left = 8 - pr.left;
   }
   tip.style.left = `${Math.max(0, left)}px`;

@@ -2529,3 +2529,30 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 .probe-chart .dhcp-days-svg .probe-daylbl { fill: var(--muted); font-size: 10px; letter-spacing: .04em; opacity: .8; pointer-events: none; }
 .dhcp-days-svg .probe-daysep { stroke: var(--muted); opacity: .5; pointer-events: none; }
 .dhcp-days-svg .probe-daylbl { fill: var(--muted); font-size: 10px; opacity: .8; pointer-events: none; }
+/* festgehaltene Zeitlinie: Tor über den Abschnitt, feine Linie in der Mitte */
+.probe-cursor.pinned { stroke-dasharray: none; stroke-width: 1; opacity: 0.55; stroke: var(--text); }
+.probe-gate { pointer-events: none; }
+.probe-gate-band { fill: color-mix(in srgb, var(--accent) 10%, transparent); }
+.probe-gate-line { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; opacity: 0.9; }
+.probe-smooth { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; padding: 0 8px; }
+/* Auslastung je Richtung: flach, 0–100 %, Balken */
+.probe-util-pair { display: grid; gap: 10px; }
+.probe-util-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.probe-util-head .sw { width: 10px; height: 10px; border-radius: 2px; }
+.probe-util-stat { font-size: .85em; margin-left: 14px; }
+.probe-util-stat b { font-weight: 600; }
+.probe-util-track { fill: rgba(255, 255, 255, .025); }
+.probe-util-bar.io-in { fill: color-mix(in srgb, #8fb3c9 75%, transparent); }
+.probe-util-bar.io-out { fill: color-mix(in srgb, #c9b07e 75%, transparent); }
+.probe-util-bar.warn { fill: color-mix(in srgb, #d6b56d 85%, transparent); }
+.probe-util-bar.crit { fill: color-mix(in srgb, #c48f86 90%, transparent); }
+.probe-sw.util-warn { background: #d6b56d; } .probe-sw.util-crit { background: #c48f86; }
+.crit-text { color: #c48f86; }
+/* Legende: Klick blendet aus, Maus auf dem Eintrag hebt die Linie hervor */
+.probe-leg-i { cursor: pointer; user-select: none; border-radius: 6px; padding: 1px 4px; transition: opacity .15s, background .15s; }
+.probe-leg-i:hover { background: rgba(255, 255, 255, .06); }
+.probe-leg-i.off { opacity: .4; text-decoration: line-through; }
+.leg-focus [data-ser] { transition: opacity .15s; }
+.leg-focus [data-ser]:not(.hl) { opacity: .12; }
+.leg-focus .probe-line.hl, .leg-focus .probe-mline.hl { stroke-width: 2.4; }
+.probe-util .dhcp-days-box { min-height: 0; }
