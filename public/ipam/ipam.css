@@ -2230,7 +2230,6 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-tsec-check { padding-bottom: 10px; }
 .probe-tsec-origin { margin-top: 6px; }
 @media (max-width: 900px) { .probe-tgrid { grid-template-columns: 1fr 1fr; } }
-.probe-test-list .probe-tl-th { min-width: 140px; max-width: 220px; white-space: normal; }
 .probe-test-list .probe-tl-origin { max-width: 180px; }
 .probe-test-list .probe-tl-target { max-width: 240px; }
 .probe-test-list td:first-child + td { min-width: 150px; }
@@ -2312,16 +2311,18 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 /* Testpakete: gleiche Spalten in allen Paket-Tabellen */
 .probe-pkg-tbl { table-layout: fixed; width: 100%; }
 .probe-pkg-tbl col.c-pick { width: 40px; }
-.probe-pkg-tbl col.c-name { width: 26%; }
-.probe-pkg-tbl col.c-target { width: 18%; }
-.probe-pkg-tbl col.c-iv { width: 90px; }
-.probe-pkg-tbl col.c-on { width: 140px; }
-.probe-pkg-tbl col.c-act { width: 130px; }
+.probe-pkg-tbl col.c-name { width: 17%; }
+.probe-pkg-tbl col.c-kind { width: 136px; }
+.probe-pkg-tbl col.c-target { width: 16%; }
+.probe-pkg-tbl col.c-thv { width: 108px; }
+.probe-pkg-tbl col.c-thx { width: 110px; }
+.probe-pkg-tbl col.c-iv { width: 92px; }
+.probe-pkg-tbl col.c-on { width: 124px; }
+.probe-pkg-tbl col.c-act { width: 120px; }
 .probe-pkg-tbl td, .probe-pkg-tbl th { overflow: hidden; text-overflow: ellipsis; }
-.probe-pkg-tbl td.probe-tl-th { max-width: none; white-space: normal; }
 .probe-pkg-tbl .probe-tname > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ipam-detail .ipam-table-wrap:has(> .probe-pkg-tbl) { width: 100%; overflow-x: auto; }
-.probe-test-list .probe-tl-origin { max-width: 150px; } .probe-test-list .probe-tl-th { max-width: 200px; }
+.probe-test-list .probe-tl-origin { max-width: 150px; }
 
 /* Lösch-Dialog für Tests: Verwendung je Test */
 .probe-del-list { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; margin: 6px 0 10px; }
@@ -2388,11 +2389,8 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-yes, .probe-tools > span { display: inline-flex; align-items: center; gap: 4px; }
 .probe-top-slot:empty { display: none; }
 /* Grenzwerte in der Testliste: je Messgröße eine Zeile, ohne Umbruch */
-.probe-thcs { display: flex; flex-direction: column; gap: 3px; }
-.probe-thc { display: grid; grid-template-columns: 76px 84px 84px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .probe-thc-line { display: flex; gap: 6px; white-space: nowrap; }
 .probe-thc-v { display: inline-flex; align-items: center; gap: 5px; }
-.probe-test-list .probe-tl-th, .probe-pkg-tbl td.probe-tl-th { white-space: nowrap; max-width: none; min-width: 0; }
 /* Maus-Linie rastet auf Messungen ein: Ring am Messpunkt */
 .probe-cursor-dots { pointer-events: none; }
 .probe-cursor-dot { fill: rgb(28, 32, 40); stroke: var(--text); stroke-width: 2; opacity: 0.95; }

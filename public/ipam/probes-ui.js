@@ -2718,7 +2718,10 @@ export function createProbesUI(ctx) {
   // ---------- Testpakete ----------
   // Tests eines Pakets: ankreuzen (oben alle) und gemeinsam ein-/ausschalten, herauslösen oder löschen
   const pkgPick = new Map();
+  const PKG_SORT_KEY = 'leitstand.ipam.probes.pkgSort';
+  let pkgSort = null;
   function pkgTestTable(pk, ts) {
+    pkgSort = pkgSort || lsGet(PKG_SORT_KEY, { key: 'name', dir: 1 });
     const set = pkgPick.get(pk.id) || new Set();
     pkgPick.set(pk.id, set);
     for (const id of [...set]) if (!ts.some(x => x.id === id)) set.delete(id);
@@ -2731,6 +2734,13 @@ export function createProbesUI(ctx) {
     const onoff = x => h('button', { class: `probe-onoff${x.enabled ? ' on' : ''}`, title: x.enabled ? t('eingeschaltet – klicken zum Ausschalten') : t('ausgeschaltet – klicken zum Einschalten'),
       onclick: e => { e.stopPropagation(); run(() => api('PUT', `${API}/probe-tests/${x.id}`, { enabled: !x.enabled }), x.enabled ? t('Ausgeschaltet') : t('Eingeschaltet'), refresh); } },
     h('span', { class: 'probe-onoff-knob' }), h('span', {}, x.enabled ? t('an') : t('aus')));
+    const PSORT = {
+      name: x => x.name.toLowerCase(), kind: x => `${KIND()[x.kind]} ${x.name.toLowerCase()}`, target: x => String(targetText(x)).toLowerCase(), interval: x => x.interval,
+      thw: x => thVals(x).wn ?? Infinity, thc: x => thVals(x).cn ?? Infinity, thlw: x => thVals(x).lwn ?? Infinity, thlc: x => thVals(x).lcn ?? Infinity, thx: x => thVals(x).extraKey || '~', enabled: x => (x.enabled ? 0 : 1)
+    };
+    const sorted = () => { const f = PSORT[pkgSort.key] || PSORT.name; return [...ts].sort((a, b) => { const p = f(a), q = f(b); return (p < q ? -1 : p > q ? 1 : 0) * pkgSort.dir || a.name.localeCompare(b.name, locale()); }); };
+    const pth = (key, label, cls = '', top = true) => h('th', { ...(top ? { rowspan: 2 } : {}), class: `${cls} sortable${pkgSort.key === key ? ' on' : ''}`, onclick: () => { pkgSort = pkgSort.key === key ? { key, dir: -pkgSort.dir } : { key, dir: 1 }; lsSet(PKG_SORT_KEY, pkgSort); paintP(); } },
+      label, pkgSort.key === key ? h('span', { class: 'sort-mark' }, pkgSort.dir > 0 ? ' ▴' : ' ▾') : null);
     const paintP = () => {
       const names = ts.filter(x => set.has(x.id)).map(x => x.name).join(', ');
       put(box,
@@ -2742,14 +2752,21 @@ export function createProbesUI(ctx) {
           h('button', { class: 'link-btn small', onclick: () => { set.clear(); paintP(); } }, t('Auswahl aufheben'))]
           : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie gemeinsam ein- oder auszuschalten, aus dem Paket zu nehmen oder zu löschen.'))),
         h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-pkg-tbl' },
-          // feste Spaltenbreiten: alle Paket-Tabellen stehen exakt untereinander
-          h('colgroup', {}, h('col', { class: 'c-pick' }), h('col', { class: 'c-name' }), h('col', { class: 'c-target' }), h('col', { class: 'c-iv' }), h('col', { class: 'c-th' }), h('col', { class: 'c-on' }), h('col', { class: 'c-act' })),
-          h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, h('input', { type: 'checkbox', title: t('alle wählen'), checked: ts.every(x => set.has(x.id)), onchange: e => { for (const x of ts) { if (e.target.checked) set.add(x.id); else set.delete(x.id); } paintP(); } })),
-            h('th', {}, t('Test')), h('th', {}, t('Ziel')), h('th', {}, t('Abstand')), h('th', {}, t('Grenzwerte')), h('th', {}, t('Eingeschaltet')), h('th', { class: 'num' }))),
-          h('tbody', {}, ts.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
+          // feste Spaltenbreiten: alle Paket-Tabellen stehen exakt untereinander; Spalten wie unter „Tests“
+          h('colgroup', {}, ['c-pick', 'c-name', 'c-kind', 'c-target', 'c-iv', 'c-thv', 'c-thv', 'c-thv', 'c-thv', 'c-thx', 'c-on', 'c-act'].map(c => h('col', { class: c }))),
+          h('thead', {},
+            h('tr', {}, h('th', { class: 'pick', rowspan: 2 }, h('input', { type: 'checkbox', title: t('alle wählen'), checked: ts.length > 0 && ts.every(x => set.has(x.id)), onchange: e => { for (const x of ts) { if (e.target.checked) set.add(x.id); else set.delete(x.id); } paintP(); } })),
+              pth('name', t('Test')), pth('kind', t('Art')), pth('target', t('Ziel')), pth('interval', t('Abstand')),
+              h('th', { colspan: 5, class: 'probe-thg' }, t('Grenzwerte')), pth('enabled', t('Eingeschaltet')), h('th', { class: 'num', rowspan: 2 })),
+            h('tr', { class: 'probe-thsub' }, pth('thw', h('span', {}, lvDot('warn'), ` ${t('Warnung')}`), 'num probe-thg-first', false), pth('thc', h('span', {}, lvDot('bad'), ` ${t('Fehler')}`), 'num', false),
+              pth('thlw', h('span', {}, lvDot('warn'), ` ${t('Verlust')}`), 'num', false), pth('thlc', h('span', {}, lvDot('bad'), ` ${t('Verlust')}`), 'num', false), pth('thx', t('Profil'), 'probe-thg-last', false))),
+          h('tbody', {}, sorted().map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
             h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: set.has(x.id), onclick: e => e.stopPropagation(), onchange: e => { if (e.target.checked) set.add(x.id); else set.delete(x.id); paintP(); } })),
-            h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name))),
-            h('td', { class: 'mono small probe-tl-target' }, targetText(x)), h('td', { class: 'nowrap small' }, everyText(x.interval)), h('td', { class: 'small probe-tl-th' }, thresholdCell(x)),
+            h('td', {}, h('span', { class: 'probe-tl-name' }, x.name)),
+            h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
+            h('td', { class: 'mono small probe-tl-target' }, targetText(x)), h('td', { class: 'nowrap' }, everyText(x.interval)),
+            ...(() => { const v = thVals(x); const cell = (val, cls = '') => h('td', { class: `num nowrap small probe-thv${cls}` }, val ?? h('span', { class: 'muted' }, '–'));
+              return [cell(v.w, ' probe-thg-first'), cell(v.c), cell(v.lw), cell(v.lc), h('td', { class: 'small nowrap probe-thg-last' }, v.extra.length ? h('span', { class: 'probe-thc-line' }, v.extra) : h('span', { class: 'muted' }, '–'))]; })(),
             h('td', {}, onoff(x)),
             h('td', { class: 'num nowrap' }, h('button', { class: 'link-btn small', title: t('nimmt nur den Verweis heraus – der Test läuft weiter, wo er selbst oder über andere Pakete zugewiesen ist'), onclick: e => { e.stopPropagation(); run(() => api('POST', `${API}/probe-tests/${x.id}/detach`, { package_id: pk.id }), t('Aus dem Paket genommen'), refresh); } }, t('herausnehmen')))))))));
     };
@@ -2937,29 +2954,7 @@ export function createProbesUI(ctx) {
       extraKey: `${prof?.name || ''}${th.bl?.on ? ' bl' : ''}${nv ? ` ${nv}` : ''}`
     };
   }
-  // Grenzwerte als kleine, umbruchfreie Zeilen: je Messgröße Warnung (gelb) und Fehler (rot)
-  function thresholdCell(x) {
-    const th = x.thresholds || {};
-    const pair = (label, w, c, f, below) => (w === undefined && c === undefined ? null : h('div', { class: 'probe-thc' },
-      h('span', { class: 'probe-thc-k muted' }, label),
-      w !== undefined ? h('span', { class: 'probe-thc-v', title: t('Warnung') }, lvDot('warn'), `${below ? '< ' : ''}${f(w)}`) : h('span', {}),
-      c !== undefined ? h('span', { class: 'probe-thc-v', title: t('Fehler') }, lvDot('bad'), `${below ? '< ' : ''}${f(c)}`) : h('span', {})));
-    const prof = th.profile_id ? (data.thresholdProfiles || []).find(q => q.id === Number(th.profile_id)) : null;
-    const extra = [prof ? h('span', { class: 'chip tiny', title: t('Grenzwert-Profil') }, prof.name) : null, th.bl?.on ? h('span', { class: 'chip tiny', title: t('Baseline prüfen') }, t('Baseline')) : null].filter(Boolean);
-    const nv = (x.params?.values || []).filter(v => v.warn !== undefined || v.crit !== undefined || v.ok).length + (kit.profilesNow().find(q => q.id === x.params?.profile_id)?.values || []).filter(v => v.warn !== undefined || v.crit !== undefined || v.ok).length;
-    const lines = [];
-    if (x.kind === 'speed') lines.push(pair(t('Download'), th.warn, th.crit, mbpsText, true));
-    else if (x.kind === 'api') { /* nur eigene Werte */ }
-    else if (x.kind === 'snmp') { if (!x.params?.no_interfaces) lines.push(pair(t('Auslastung'), th.warn ?? 80, th.crit ?? 95, pctText)); }
-    else {
-      lines.push(pair(t('Zeit'), th.warn, th.crit, msText, th.dir === 'below'));
-      if (LOSS_KINDS.has(x.kind)) lines.push(pair(t('Verlust'), th.loss_warn ?? 1, th.loss_crit ?? 20, pctText));
-    }
-    if ((x.kind === 'api' || x.kind === 'snmp') && nv) lines.push(h('div', { class: 'probe-thc-line muted' }, t('{0} Werte mit Grenzwerten', nv)));
-    const out = lines.filter(Boolean);
-    if (extra.length) out.push(h('div', { class: 'probe-thc-line' }, extra));
-    return out.length ? h('div', { class: 'probe-thcs' }, out) : h('span', { class: 'muted' }, '–');
-  }
+
 
   // Baseline-Einstellungen (Test und Grenzwert-Profil): Empfehlung = eigene Probe, mitlaufend 14 Tage, Streuung 3/5
   function baselineFields(bl, { inherit = false } = {}) {
