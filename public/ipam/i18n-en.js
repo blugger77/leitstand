@@ -5082,5 +5082,6 @@ export default {
   'Tiefstwert': 'Minimum',
   '{0} Messungen zusammengefasst · {1} erfolgreich': '{0} measurements combined · {1} successful',
   '{0} Messungen zusammengefasst': '{0} measurements combined',
-  'Ping/DNS/HTTP/API/NTP/Port-Check/Probe zu Probe ab 15 s (ab Agent 1.5.9, ältere Agents messen höchstens alle 30 s), LDAP/RADIUS ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)': 'Ping/DNS/HTTP/API/NTP/port check/probe to probe from 15 s (from agent 1.5.9, older agents measure at most every 30 s), LDAP/RADIUS from 30 s, SNMP/DHCP/SMTP/SSH from 60 s, traceroute from 300 s, speed test from 600 s (10 min)'
+  'Ping/DNS/HTTP/API/NTP/Port-Check/Probe zu Probe ab 15 s (ab Agent 1.5.9, ältere Agents messen höchstens alle 30 s), LDAP/RADIUS ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)': 'Ping/DNS/HTTP/API/NTP/port check/probe to probe from 15 s (from agent 1.5.9, older agents measure at most every 30 s), LDAP/RADIUS from 30 s, SNMP/DHCP/SMTP/SSH from 60 s, traceroute from 300 s, speed test from 600 s (10 min)',
+  'Ziehen: Breite ändern · Doppelklick: Breite neu am Inhalt messen': 'Drag: change width · double-click: measure width from content again'
 };

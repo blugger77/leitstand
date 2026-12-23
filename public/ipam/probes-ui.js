@@ -3740,9 +3740,11 @@ export function createProbesUI(ctx) {
   const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* egal */ } };
   // ---------- Spaltenbreiten der Probe-Tabellen (wie im IPAM) ----------
-  // Automatisch: jede Spalte so breit wie ihr Inhalt (höchstens COL_MAX), alle Tabellen derselben Art gleich breit,
-  // übriger Platz an die Spalte „flex“. Manuell: am rechten Rand des Spaltenkopfs ziehen (gemerkt), Doppelklick = wieder automatisch.
+  // Automatisch: jede Spalte einmal so breit gemessen wie ihr Inhalt (höchstens COL_MAX) und dann festgehalten – für alle
+  // Probes und Tests gleich, damit nichts springt, wenn sich Werte ändern oder ein Diagramm neu gezeichnet wird.
+  // Übriger Platz an die Spalte „flex“. Manuell: am rechten Rand des Spaltenkopfs ziehen (gemerkt), Doppelklick = neu messen.
   const COLW_KEY = 'leitstand.ipam.probes.colw';
+  const COLW_AUTO_KEY = 'leitstand.ipam.probes.colw.auto';
   const COL_MAX = 460;
   const colKeys = table => [...(table.querySelector('colgroup')?.children || [])].map((c, i) => `${i}:${[...c.classList].join('.')}`);
   // Spaltenanfang jedes Kopf-Felds (rowspan/colspan berücksichtigt)
@@ -3764,17 +3766,25 @@ export function createProbesUI(ctx) {
     if (!tables.length) return;
     const keys = colKeys(tables[0]);
     const manual = lsGet(COLW_KEY, {})[key] || {};
-    // natürliche Breite je Spalte messen: Tabelle kurz ohne feste Breiten auf Inhaltsbreite
-    const nat = keys.map(() => 0);
-    for (const tb of tables) {
-      const cols = [...tb.querySelector('colgroup').children];
-      cols.forEach(c => { c.style.width = ''; });
-      tb.style.tableLayout = 'auto'; tb.style.width = 'max-content'; tb.style.minWidth = '0';
-      const row = [...tb.tBodies[0]?.rows || []].find(r => r.cells.length === keys.length);
-      if (row) [...row.cells].forEach((td, i) => { nat[i] = Math.max(nat[i], td.offsetWidth); });
-      for (const { cell, ci, span } of headCols(tb)) if (span === 1) nat[ci] = Math.max(nat[ci], cell.offsetWidth);
+    const autoAll = lsGet(COLW_AUTO_KEY, {});
+    const auto = autoAll[key] || {};
+    // nur Spalten ohne gemerkte Breite messen (erstes Mal oder nach Doppelklick): über alle Zeilen aller Tabellen dieser Art
+    const todo = keys.map((k, i) => i).filter(i => !manual[keys[i]] && !auto[keys[i]]);
+    if (todo.length) {
+      const nat = keys.map(() => 0);
+      let rows = 0;
+      for (const tb of tables) {
+        const cols = [...tb.querySelector('colgroup').children];
+        cols.forEach(c => { c.style.width = ''; });
+        tb.style.tableLayout = 'auto'; tb.style.width = 'max-content'; tb.style.minWidth = '0';
+        for (const row of [...tb.tBodies[0]?.rows || []].filter(r => r.cells.length === keys.length)) { rows++; for (const i of todo) nat[i] = Math.max(nat[i], row.cells[i].offsetWidth); }
+        for (const { cell, ci, span } of headCols(tb)) if (span === 1) nat[ci] = Math.max(nat[ci], cell.offsetWidth);
+      }
+      for (const i of todo) auto[keys[i]] = Math.max(36, Math.min(COL_MAX, Math.ceil(nat[i])));
+      // ohne Zeilen (leere Tabelle) nicht festhalten – sonst wären die Spalten später zu schmal
+      if (rows) { autoAll[key] = auto; lsSet(COLW_AUTO_KEY, autoAll); }
     }
-    const w = keys.map((k, i) => manual[k] || Math.max(36, Math.min(COL_MAX, Math.ceil(nat[i]))));
+    const w = keys.map(k => manual[k] || auto[k] || 80);
     // übriger Platz an die Flex-Spalte (wenn sie nicht manuell gesetzt ist), sonst an die letzte Spalte
     const wrap = tables[0].closest('.ipam-table-wrap');
     const room = (wrap?.clientWidth || 0) - 2;
@@ -3800,8 +3810,8 @@ export function createProbesUI(ctx) {
       for (const { cell, ci, span } of headCols(tb)) {
         if (span !== 1 || cell.querySelector(':scope > .col-rs')) continue;
         cell.classList.toggle('manual-w', !!manual[keys[ci]]);
-        cell.append(h('span', { class: 'col-rs', title: t('Ziehen: Breite ändern · Doppelklick: automatische Breite'), onclick: e => e.stopPropagation(),
-          ondblclick: e => { e.stopPropagation(); const all = lsGet(COLW_KEY, {}); if (all[key]) delete all[key][keys[ci]]; lsSet(COLW_KEY, all); fitCols(root, key, flexCls); },
+        cell.append(h('span', { class: 'col-rs', title: t('Ziehen: Breite ändern · Doppelklick: Breite neu am Inhalt messen'), onclick: e => e.stopPropagation(),
+          ondblclick: e => { e.stopPropagation(); for (const lk of [COLW_KEY, COLW_AUTO_KEY]) { const all = lsGet(lk, {}); if (all[key]) delete all[key][keys[ci]]; lsSet(lk, all); } fitCols(root, key, flexCls); },
           onpointerdown: e => {
             if (e.button !== 0) return;
             e.preventDefault(); e.stopPropagation();
