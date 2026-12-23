@@ -76,7 +76,7 @@ const TEST_TEMPLATES = () => [
   { group: 'API', kind: 'api', name: 'Home Assistant', desc: t('API antwortet'), interval: 60, params: { url: 'http://homeassistant:8123', auth: 'bearer', profile_key: 'homeassistant' } },
   { group: 'API', kind: 'api', name: 'OPNsense API', desc: t('Speicher über die OPNsense-API'), interval: 60, params: { url: 'https://192.168.5.1', auth: 'basic', verify_tls: false, profile_key: 'opnsense-api' } }
 ];
-const LEVEL = () => ({ ok: t('in Ordnung'), warn: t('Warnung'), bad: t('Fehler'), none: t('noch kein Ergebnis') });
+const LEVEL = () => ({ ok: 'OK', warn: t('Warnung'), bad: t('Fehler'), none: t('noch kein Ergebnis') });
 
 export function createProbesUI(ctx) {
   ensureBarFade();
@@ -669,7 +669,7 @@ export function createProbesUI(ctx) {
           const as = x.alert;
           // Grund: bei Ausfall steht der Fehler schon unter „Details“; sonst die Grenzwert-, Verlust- oder Baseline-Verletzung, bei offenem Alarm dessen Meldung
           const why = lv === 'ok' || lv === 'none' || !x.last?.ok ? null : cur !== 'ok' ? x.reason : as?.alert?.message || '';
-          const label = lv === 'none' ? t('noch kein Wert') : lv === 'ok' ? t('in Ordnung') : !x.last?.ok ? t('Fehler') : cur === 'ok' ? t('Alarm offen') : lv === 'bad' ? t('Grenze überschritten') : t('Warnung');
+          const label = lv === 'none' ? t('noch kein Wert') : lv === 'ok' ? 'OK' : !x.last?.ok ? t('Fehler') : cur === 'ok' ? t('Alarm offen') : lv === 'bad' ? t('Grenze überschritten') : t('Warnung');
           return h('div', { class: 'probe-st' },
             h('span', { class: `probe-st-badge ${lv}` }, label),
             why ? h('div', { class: 'probe-st-why small', title: why }, why)
@@ -2460,7 +2460,7 @@ export function createProbesUI(ctx) {
       const cnt = { bad: 0, warn: 0, ok: 0, none: 0 };
       for (const r of d.rows) cnt[r.level] = (cnt[r.level] || 0) + 1;
       put(tableBox, d.rows.length ? [
-        h('div', { class: 'probe-res-sum small' }, [['ok', t('in Ordnung')], ['warn', t('Warnung')], ['bad', t('Fehler')], ['none', t('noch kein Wert')]].filter(([k]) => cnt[k]).map(([k, l]) => h('span', { class: 'probe-res-cnt' }, lvDot(k), ` ${cnt[k]} ${l}`))),
+        h('div', { class: 'probe-res-sum small' }, [['ok', 'OK'], ['warn', t('Warnung')], ['bad', t('Fehler')], ['none', t('noch kein Wert')]].filter(([k]) => cnt[k]).map(([k, l]) => h('span', { class: 'probe-res-cnt' }, lvDot(k), ` ${cnt[k]} ${l}`))),
         h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-res-tbl' },
           h('thead', {}, h('tr', {}, th('level', ''), th('probe', t('Probe')), one ? null : th('test', t('Test')), th('loc', t('Standort')), th('last', t('Letzter Wert'), 'num'),
             th('avg', t('Ø im Zeitraum'), 'num'), th('min', t('Min'), 'num'), th('max', t('Max'), 'num'), withLoss ? th('loss', t('Verlust'), 'num') : null, th('ok', t('Erfolgreich'), 'num'), th('at', t('Letzte Messung')))),
@@ -3545,7 +3545,7 @@ export function createProbesUI(ctx) {
       const lv = r.levels || {};
       const chip = (k, label) => h('span', { class: `probe-st-chip ${k}` }, h('strong', {}, String(lv[k] || 0)), ` ${label}`);
       return h('div', { class: 'probe-status-tile' },
-        h('div', { class: 'probe-st-chips' }, chip('ok', t('in Ordnung')), chip('warn', t('Warnung')), chip('bad', t('Fehler')), chip('none', t('ohne Wert'))),
+        h('div', { class: 'probe-st-chips' }, chip('ok', 'OK'), chip('warn', t('Warnung')), chip('bad', t('Fehler')), chip('none', t('ohne Wert'))),
         (r.problems || []).length ? h('div', { class: 'probe-st-probs' }, r.problems.map(q => h('div', { class: `probe-st-prob ${q.level}`, title: q.error || '', onclick: () => { section = `p:${q.probe_id}`; openTests.load(); openTests.add(q.test_id); try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
           h('span', { class: `dns-dot ${q.level === 'bad' ? 'err' : 'warn'}` }), h('span', {}, q.probe), h('span', { class: 'muted' }, '·'), h('span', {}, q.test), q.error ? h('span', { class: 'muted small probe-st-err' }, q.error) : null)))
           : h('div', { class: 'muted small' }, t('Keine Probleme im Bereich.')),

@@ -3286,7 +3286,6 @@ export default {
   'Cache: zwischen 32 MB und 16 GB': 'Cache: between 32 MB and 16 GB',
   'Hochgerechnet aus dem Verlauf der belegten Platte (mindestens ein Tag)': 'Extrapolated from the trend of used disk space (at least one day)',
   'Platte voll in ca. {0} Tagen': 'Disk full in approx. {0} days',
-  'in Ordnung': 'fine',
   'noch kein Ergebnis': 'no result yet',
   'ohne Standort': 'no site',
   'Bitte warten …': 'Please wait …',
