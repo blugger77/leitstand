@@ -233,6 +233,24 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT)`);
   addCols('probe_tests', { package_id: 'INTEGER' });
+  // Pakete sind Container mit Verweisen: ein Test kann in mehreren Paketen stecken und läuft dort, wo er selbst
+  // zugewiesen ist, und dort, wo eines seiner Pakete zugewiesen ist
+  db.exec('CREATE TABLE IF NOT EXISTS probe_package_tests (package_id INTEGER NOT NULL, test_id INTEGER NOT NULL, PRIMARY KEY (package_id, test_id))');
+  // Umstellung: früher gehörte ein Test (als Kopie) zu genau einem Paket und trug dessen Zuweisung. Jetzt wird daraus
+  // ein Verweis; die Zuweisung kommt weiter vom Paket, deshalb keine eigene – der Test läuft genau dort, wo er lief.
+  {
+    const old = db.prepare('SELECT id, package_id FROM probe_tests WHERE package_id IS NOT NULL').all();
+    if (old.length) {
+      db.exec('BEGIN');
+      try {
+        for (const r of old) {
+          db.prepare('INSERT OR IGNORE INTO probe_package_tests (package_id, test_id) VALUES (?, ?)').run(r.package_id, r.id);
+          db.prepare("UPDATE probe_tests SET package_id = NULL, target = '{}' WHERE id = ?").run(r.id);
+        }
+        db.exec('COMMIT');
+      } catch (err) { db.exec('ROLLBACK'); throw err; }
+    }
+  }
 
   const note = (action, detail, tid) => accounting?.note(action, detail, { scopes: [tKey(tid ?? null)] });
 
@@ -605,7 +623,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const pubTest = t => ({
     id: t.id, tenant_id: t.tenant_id ?? null, name: t.name, kind: t.kind, params: maskParams(t.kind, json(t.params, {})), interval: t.interval_s,
     target: json(t.target, {}), thresholds: json(t.thresholds, {}), effective: effTh(t), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at, store: t.store || 'all',
-    package_id: t.package_id ?? null, origin: json(t.origin, {})
+    packages: pkgsOf(t.id), origin: json(t.origin, {})
   });
   const tests = acc => db.prepare('SELECT * FROM probe_tests ORDER BY kind, lower(name)').all().filter(t => allowed(acc, 'view', t.tenant_id)).map(pubTest);
   // Platzhalter, die jede Probe selbst füllt: ihr Gateway und ihre DNS-Server (für Testpakete an vielen Standorten)
@@ -913,11 +931,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (params.profile_id) { const pr = db.prepare('SELECT tenant_id, name FROM probe_profiles WHERE id = ?').get(params.profile_id); if (pr?.tenant_id && pr.tenant_id !== tid) fail(T('Profil „{0}“ gehört zu einem anderen Mandanten', raw(pr.name))); }
     if (kind === 'p2p' && tid) { const peer = probeRow(params.peer_id); if (peer.tenant_id !== tid) fail(T('Probe „{0}“ gehört zu einem anderen Mandanten', raw(peer.name))); }
     const interval = Math.min(86400, Math.max(MIN_INTERVAL[kind], Math.round(Number(b.interval ?? cur?.interval_s) || 60)));
-    const pkgId = cur ? cur.package_id : b.package_id ? pkgRow(b.package_id).id : null;
-    const pkg = pkgId ? pkgRow(pkgId) : null;
-    if (pkg && (pkg.tenant_id ?? null) !== tid) fail(T('Das Paket gehört zu einem anderen Mandanten'));
-    // Tests eines Pakets laufen dort, wohin das Paket zugewiesen ist
-    const target = pkg ? json(pkg.target, {}) : cleanTarget(b.target ?? json(cur?.target, {}), tid);
+    // eigene Zuweisung – dazu kommt die Zuweisung der Pakete, in denen der Test steckt
+    const target = cleanTarget(b.target ?? json(cur?.target, {}), tid);
+    // Pakete: „packages“ ersetzt die Mitgliedschaft; „package_id“ (neuer Test im Paket) fügt eines hinzu
+    const pkgIds = Array.isArray(b.packages) ? [...new Set(b.packages.map(Number).filter(Boolean))] : !cur && b.package_id ? [Number(b.package_id)] : null;
+    if (pkgIds) for (const pid of pkgIds) { const pk = pkgRow(pid); if (pk.tenant_id && tid && pk.tenant_id !== tid) fail(T('Paket „{0}“ gehört zu einem anderen Mandanten', raw(pk.name))); }
     const thresholds = cleanThresholds(b.thresholds ?? json(cur?.thresholds, {}), tid);
     const store = ['all', 'hourly'].includes(b.store) ? b.store : cur?.store || 'all';
     const enabled = 'enabled' in b ? (b.enabled ? 1 : 0) : cur ? cur.enabled : 1;
@@ -929,26 +947,24 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ? WHERE id = ?')
         .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, cur.id);
     } else {
-      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, package_id, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, pkgId, JSON.stringify(origin)).lastInsertRowid);
+      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, JSON.stringify(origin)).lastInsertRowid);
+    }
+    if (pkgIds) {
+      const tId = cur ? cur.id : id;
+      db.prepare('DELETE FROM probe_package_tests WHERE test_id = ?').run(tId);
+      for (const pid of pkgIds) db.prepare('INSERT OR IGNORE INTO probe_package_tests (package_id, test_id) VALUES (?, ?)').run(pid, tId);
+      dirty = true;
     }
     note(cur ? 'Probe-Test geändert' : 'Probe-Test angelegt', name, tid);
     return pubTest(testRow(id));
   }
   // ---------- Testpakete ----------
   const pkgRow = id => db.prepare('SELECT * FROM probe_packages WHERE id = ?').get(Number(id)) || fail(T('Paket nicht gefunden'));
-  const pubPkg = r => ({ id: r.id, tenant_id: r.tenant_id ?? null, name: r.name, description: r.description, target: json(r.target, {}), updated_at: r.updated_at,
-    tests: db.prepare('SELECT id FROM probe_tests WHERE package_id = ? ORDER BY lower(name)').all(r.id).map(x => x.id) });
+  const pkgTestIds = pid => db.prepare('SELECT t.id FROM probe_package_tests l JOIN probe_tests t ON t.id = l.test_id WHERE l.package_id = ? ORDER BY lower(t.name)').all(pid).map(x => x.id);
+  const pkgsOf = testId => db.prepare('SELECT l.package_id AS id FROM probe_package_tests l JOIN probe_packages p ON p.id = l.package_id WHERE l.test_id = ? ORDER BY lower(p.name)').all(testId).map(x => x.id);
+  const pubPkg = r => ({ id: r.id, tenant_id: r.tenant_id ?? null, name: r.name, description: r.description, target: json(r.target, {}), updated_at: r.updated_at, tests: pkgTestIds(r.id) });
   const packages = acc => db.prepare('SELECT * FROM probe_packages ORDER BY lower(name)').all().filter(r => allowed(acc, 'view', r.tenant_id)).map(pubPkg);
-  // Kopie eines Tests ins Paket (mit Zugangsdaten, Grenzwerten, Abstand); das Original bleibt
-  function copyIntoPkg(pkg, src) {
-    if ((src.tenant_id ?? null) !== (pkg.tenant_id ?? null) && src.tenant_id) fail(T('Test „{0}“ gehört zu einem anderen Mandanten', raw(src.name)));
-    const taken = new Set(db.prepare('SELECT lower(name) AS n FROM probe_tests WHERE package_id = ?').all(pkg.id).map(x => x.n));
-    let name = src.name;
-    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${src.name} (${i})`;
-    db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, package_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(pkg.tenant_id ?? null, name, src.kind, src.params, src.interval_s, pkg.target, src.thresholds, src.enabled, src.description || '', nowIso(), src.store || 'all', pkg.id);
-  }
   function savePackage(acc, id, b) {
     b = b || {};
     const cur = id ? pkgRow(id) : null;
@@ -965,23 +981,15 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       if (cur) db.prepare('UPDATE probe_packages SET name = ?, description = ?, target = ?, updated_at = ? WHERE id = ?').run(name, desc, JSON.stringify(target), nowIso(), cur.id);
       else pid = Number(db.prepare('INSERT INTO probe_packages (tenant_id, name, description, target, updated_at) VALUES (?, ?, ?, ?, ?)').run(tid, name, desc, JSON.stringify(target), nowIso()).lastInsertRowid);
       const pkg = pkgRow(pid);
-      // Zuweisung an alle Tests des Pakets weitergeben
-      db.prepare('UPDATE probe_tests SET target = ?, updated_at = ? WHERE package_id = ?').run(pkg.target, nowIso(), pid);
-      for (const tId of (Array.isArray(b.copy_tests) ? b.copy_tests : []).slice(0, 200)) {
+      // Verweise: hinzufügen (add_tests) und herausnehmen (remove_tests) – die Tests selbst bleiben, wie sie sind
+      const listOf = v => (Array.isArray(v) ? v : []).slice(0, 500).map(Number).filter(Boolean);
+      for (const tId of listOf(b.add_tests)) {
         const src = testRow(tId);
         need(acc, 'tests', src.tenant_id);
-        copyIntoPkg(pkg, src);
-      }
-      // Verschieben: der Test selbst kommt ins Paket (keine Doppelung); seine bisherige Zuweisung weicht der des Pakets.
-      // Aus einem anderen Paket wird kopiert, damit jenes Paket vollständig bleibt.
-      for (const tId of (Array.isArray(b.move_tests) ? b.move_tests : []).slice(0, 200)) {
-        const src = testRow(tId);
-        need(acc, 'tests', src.tenant_id);
-        if (src.package_id === pkg.id) continue;
         if (pkg.tenant_id && src.tenant_id && src.tenant_id !== pkg.tenant_id) fail(T('Test „{0}“ gehört zu einem anderen Mandanten', raw(src.name)));
-        if (src.package_id) { copyIntoPkg(pkg, src); continue; }
-        db.prepare('UPDATE probe_tests SET package_id = ?, target = ?, tenant_id = COALESCE(tenant_id, ?), updated_at = ? WHERE id = ?').run(pkg.id, pkg.target, pkg.tenant_id, nowIso(), src.id);
+        db.prepare('INSERT OR IGNORE INTO probe_package_tests (package_id, test_id) VALUES (?, ?)').run(pkg.id, src.id);
       }
+      for (const tId of listOf(b.remove_tests)) db.prepare('DELETE FROM probe_package_tests WHERE package_id = ? AND test_id = ?').run(pkg.id, tId);
       db.exec('COMMIT');
       note(cur ? 'Testpaket geändert' : 'Testpaket angelegt', name, tid);
       dirty = true;
@@ -991,25 +999,31 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   function removePackage(acc, id, withTests) {
     const pkg = pkgRow(id);
     need(acc, 'tests', pkg.tenant_id);
-    const ids = db.prepare('SELECT id FROM probe_tests WHERE package_id = ?').all(pkg.id).map(x => x.id);
-    if (withTests) for (const tId of ids) removeTest(acc, tId);
-    // sonst: Tests bleiben als einzelne Tests mit der bisherigen Zuweisung
-    else db.prepare('UPDATE probe_tests SET package_id = NULL WHERE package_id = ?').run(pkg.id);
+    const ids = pkgTestIds(pkg.id);
+    // „mit Tests“: nur Tests, die allein über dieses Paket laufen – ohne eigene Zuweisung und in keinem anderen Paket;
+    // die anderen bleiben (ohne diesen Verweis)
+    const ownTarget = tId => { const tg = json(testRow(tId).target, {}); return !!(tg.all || (tg.probes || []).length || (tg.locations || []).length || (tg.groups || []).length); };
+    const only = ids.filter(tId => !ownTarget(tId) && !db.prepare('SELECT 1 FROM probe_package_tests WHERE test_id = ? AND package_id != ?').get(tId, pkg.id));
+    if (withTests) for (const tId of only) removeTest(acc, tId);
+    db.prepare('DELETE FROM probe_package_tests WHERE package_id = ?').run(pkg.id);
     db.prepare('DELETE FROM probe_packages WHERE id = ?').run(pkg.id);
-    note('Testpaket gelöscht', `${pkg.name}${withTests ? ` (${ids.length} Tests mit gelöscht)` : ''}`, pkg.tenant_id);
-    return { ok: true };
+    dirty = true;
+    note('Testpaket gelöscht', `${pkg.name}${withTests ? ` (${only.length} Tests mit gelöscht)` : ''}`, pkg.tenant_id);
+    return { ok: true, deleted: withTests ? only.length : 0, kept: withTests ? ids.length - only.length : ids.length };
   }
-  // Test aus dem Paket lösen (läuft als einzelner Test weiter, gleiche Zuweisung)
-  function detachTest(acc, id) {
+  // Test aus einem Paket nehmen (nur der Verweis; der Test läuft weiter, wo er selbst oder über andere Pakete zugewiesen ist)
+  function detachTest(acc, id, pkgId) {
     const t = testRow(id);
     need(acc, 'tests', t.tenant_id);
-    db.prepare('UPDATE probe_tests SET package_id = NULL WHERE id = ?').run(t.id);
+    if (pkgId) db.prepare('DELETE FROM probe_package_tests WHERE test_id = ? AND package_id = ?').run(t.id, Number(pkgId));
+    else db.prepare('DELETE FROM probe_package_tests WHERE test_id = ?').run(t.id);
+    dirty = true;
     return pubTest(testRow(t.id));
   }
   function removeTest(acc, id) {
     const t = testRow(id);
     need(acc, 'tests', t.tenant_id);
-    for (const tb of ['probe_results', 'probe_hourly', 'probe_last', 'probe_value_hourly', 'probe_alert_state', 'probe_alerts']) db.prepare(`DELETE FROM ${tb} WHERE test_id = ?`).run(t.id);
+    for (const tb of ['probe_results', 'probe_hourly', 'probe_last', 'probe_value_hourly', 'probe_alert_state', 'probe_alerts', 'probe_package_tests']) db.prepare(`DELETE FROM ${tb} WHERE test_id = ?`).run(t.id);
     db.prepare('DELETE FROM probe_tests WHERE id = ?').run(t.id);
     note('Probe-Test gelöscht', t.name, t.tenant_id);
     return { ok: true };
@@ -1017,12 +1031,16 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   // Welche Tests laufen auf dieser Probe? (direkt, über ihren Standort, über eine Gruppe mit ihrem Standort, oder „alle“)
   function testsFor(p) {
     const grpIds = new Set(db.prepare('SELECT id, location_ids FROM probe_groups').all().filter(g => p.location_id && json(g.location_ids, []).includes(p.location_id)).map(g => g.id));
+    const pkgTg = new Map(db.prepare('SELECT id, target FROM probe_packages').all().map(r => [r.id, json(r.target, {})]));
+    const links = new Map();
+    for (const l of db.prepare('SELECT package_id, test_id FROM probe_package_tests').all()) (links.get(l.test_id) || links.set(l.test_id, []).get(l.test_id)).push(l.package_id);
+    const hits = (tg, t) => (tg.all ? (!t.tenant_id ? true : p.tenant_id === t.tenant_id)
+      : (tg.probes || []).includes(p.id) || (p.location_id && (tg.locations || []).includes(p.location_id)) || (tg.groups || []).some(g => grpIds.has(g)));
     return db.prepare('SELECT * FROM probe_tests WHERE enabled = 1 ORDER BY id').all().filter(t => {
       // Mandanten-Test nur auf Probes dieses Mandanten; globale Tests auf globalen Probes (bzw. „alle“: allen)
       if (t.tenant_id && t.tenant_id !== p.tenant_id) return false;
-      const tg = json(t.target, {});
-      if (tg.all) return !t.tenant_id ? true : p.tenant_id === t.tenant_id;
-      return (tg.probes || []).includes(p.id) || (p.location_id && (tg.locations || []).includes(p.location_id)) || (tg.groups || []).some(g => grpIds.has(g));
+      // eigene Zuweisung oder die eines seiner Pakete – über mehrere Wege trotzdem nur einmal
+      return hits(json(t.target, {}), t) || (links.get(t.id) || []).some(pid => pkgTg.has(pid) && hits(pkgTg.get(pid), t));
     });
   }
   // Für die Probe: SNMP-Zugangsdaten entschlüsselt (nur über die verschlüsselte Verbindung), Gegenstelle als Adresse

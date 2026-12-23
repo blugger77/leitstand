@@ -861,7 +861,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/probes/:id/baseline/:test', read(req => probes.baselineInfo(accOf(req), req.params.id, req.params.test)));
   router.post('/probes/:id/baseline/:test', read(req => probes.setBaseline(accOf(req), req.params.id, req.params.test, body(req))));
   router.delete('/probes/:id/baseline/:test', read(req => probes.removeBaseline(accOf(req), req.params.id, req.params.test)));
-  router.post('/probe-tests/:id/detach', read(req => probes.detachTest(accOf(req), req.params.id)));
+  router.post('/probe-tests/:id/detach', read(req => probes.detachTest(accOf(req), req.params.id, body(req).package_id)));
   router.post('/probe-packages', read(req => probes.savePackage(accOf(req), null, body(req))));
   router.put('/probe-packages/:id', read(req => probes.savePackage(accOf(req), req.params.id, body(req))));
   router.delete('/probe-packages/:id', read(req => probes.removePackage(accOf(req), req.params.id, req.query.tests === '1')));

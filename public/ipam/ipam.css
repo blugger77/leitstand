@@ -2313,8 +2313,9 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-pkg-tbl col.c-target { width: 18%; }
 .probe-pkg-tbl col.c-iv { width: 90px; }
 .probe-pkg-tbl col.c-on { width: 140px; }
-.probe-pkg-tbl col.c-act { width: 110px; }
+.probe-pkg-tbl col.c-act { width: 130px; }
 .probe-pkg-tbl td, .probe-pkg-tbl th { overflow: hidden; text-overflow: ellipsis; }
 .probe-pkg-tbl td.probe-tl-th { max-width: none; white-space: normal; }
 .probe-pkg-tbl .probe-tname > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ipam-detail .ipam-table-wrap:has(> .probe-pkg-tbl) { width: 100%; overflow-x: auto; }
+.probe-test-list .probe-tl-origin { max-width: 150px; } .probe-test-list .probe-tl-th { max-width: 200px; }

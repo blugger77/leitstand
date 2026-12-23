@@ -2122,17 +2122,22 @@ export function createProbesUI(ctx) {
 
   // Tests: Auswahl (Kästchen) → als Testpaket speichern; Tests eines Pakets mit Kennzeichen
   const testPick = new Set();
-  const pkgName = id => (data.packages || []).find(q => q.id === id)?.name || '?';
   // Liste „Tests“: Suche, Art- und Zustands-Filter (gemerkt), sortierbare Spalten
   const TF_KEY = 'leitstand.ipam.probes.testFilter';
   const testFilter = (() => { try { const v = JSON.parse(localStorage.getItem(TF_KEY) || '{}'); return { q: '', kinds: Array.isArray(v.kinds) ? v.kinds : [], state: v.state || 'all', sort: v.sort || 'kind', dir: v.dir === -1 ? -1 : 1 }; } catch { return { q: '', kinds: [], state: 'all', sort: 'kind', dir: 1 }; } })();
   const saveTestFilter = () => { try { localStorage.setItem(TF_KEY, JSON.stringify({ kinds: testFilter.kinds, state: testFilter.state, sort: testFilter.sort, dir: testFilter.dir })); } catch { /* egal */ } };
   // Probes, auf denen ein Test wirklich läuft: direkt, über ihren Standort oder eine Standortgruppe, oder „alle“ (des Mandanten)
-  function runsOn(x) {
-    const tg = x.target || {};
+  const pkgsOfTest = x => (x.packages || []).map(id => (data.packages || []).find(q => q.id === id)).filter(Boolean);
+  function runsOnTarget(tg, tenantId) {
     const locs = new Set(tg.locations || []);
     for (const gid of tg.groups || []) for (const l of data.groups.find(g => g.id === gid)?.location_ids || []) locs.add(l);
-    return data.probes.filter(p => (tg.all && (!x.tenant_id || (p.tenant_id ?? null) === x.tenant_id)) || (tg.probes || []).includes(p.id) || (p.location_id && locs.has(p.location_id)));
+    return data.probes.filter(p => (tg.all && (!tenantId || (p.tenant_id ?? null) === tenantId)) || (tg.probes || []).includes(p.id) || (p.location_id && locs.has(p.location_id)));
+  }
+  // eigene Zuweisung plus die seiner Pakete – eine Probe zählt nur einmal
+  function runsOn(x) {
+    const ids = new Set();
+    for (const tg of [x.target || {}, ...pkgsOfTest(x).map(q => q.target || {})]) for (const p of runsOnTarget(tg, x.tenant_id)) ids.add(p.id);
+    return data.probes.filter(p => ids.has(p.id));
   }
   // Zuweisungen als Einträge: Probe, Standort, Standortgruppe
   function assignItems(x) {
@@ -2144,16 +2149,18 @@ export function createProbesUI(ctx) {
   }
   function assignDialog(x) {
     const tg = x.target || {};
-    const pkg = x.package_id ? (data.packages || []).find(q => q.id === x.package_id) : null;
+    const pkgs = pkgsOfTest(x);
     const runs = runsOn(x);
     const sec = (title, items) => (items.length ? h('div', {}, h('div', { class: 'section-title' }, title), h('div', { class: 'probe-assign-list' }, items)) : null);
     const item = (ic, label, extra) => h('div', { class: 'probe-assign-item' }, icon(ic, '', 'sm'), h('span', {}, label), extra || null);
     const body = h('div', { class: 'dns-form' },
-      pkg ? h('div', { class: 'dhcp-msg' }, t('Gehört zum Testpaket „{0}“ – die Zuweisung kommt vom Paket.', pkg.name)) : null,
+      h('div', { class: 'section-title' }, t('Direkt zugewiesen')),
+      !assignItems(x).length ? h('div', { class: 'muted small' }, t('keine eigene Zuweisung')) : null,
       tg.all ? h('div', {}, t('Allen Probes (des Mandanten) zugewiesen.')) : null,
       sec(t('Probes'), (tg.probes || []).map(id => item('mdi-access-point', data.probes.find(p => p.id === id)?.name || '?'))),
       sec(t('Standorte'), (tg.locations || []).map(id => item('mdi-map-marker-outline', locName(id), h('span', { class: 'muted small' }, t('{0} Probes', data.probes.filter(p => p.location_id === id).length))))),
       sec(t('Standortgruppen'), (tg.groups || []).map(id => { const g = data.groups.find(q => q.id === id); return item('mdi-folder-outline', g?.name || '?', h('span', { class: 'muted small' }, g ? g.location_ids.map(locName).join(', ') : '')); })),
+      pkgs.length ? h('div', {}, h('div', { class: 'section-title' }, t('Über Testpakete')), h('div', { class: 'probe-assign-list' }, pkgs.map(q => item('mdi-package-variant-closed', q.name, h('span', { class: 'muted small' }, assignText(q) || t('nicht zugewiesen')))))) : null,
       h('div', { class: 'section-title' }, t('Läuft damit auf {0} Probes', runs.length)),
       runs.length ? h('div', { class: 'probe-assign-list' }, runs.map(p => h('div', { class: 'probe-assign-item' }, dot(p), h('span', {}, p.name), locName(p.location_id) ? h('span', { class: 'muted small' }, locName(p.location_id)) : null))) : h('div', { class: 'muted small' }, t('auf keiner Probe')));
     modal(t('Läuft auf – {0}', x.name), body, t('Bearbeiten …'), mm => { mm.close(); testDialog(x); });
@@ -2164,7 +2171,7 @@ export function createProbesUI(ctx) {
     if (o.type === 'copy') { const src = tests().find(q => q.id === o.id); return h('span', { class: 'probe-origin', title: t('Kopie von „{0}“', src?.name || o.name) }, icon('mdi-content-copy', '', 'xs'), t('Kopie von {0}', src?.name || o.name)); }
     return h('span', { class: 'muted' }, '–');
   };
-  const copyTest = x => testDialog(null, null, { ...x, id: undefined, name: t('{0} (Kopie)', x.name), copy_from: x.id, origin: undefined });
+  const copyTest = x => testDialog(null, null, { ...x, id: undefined, name: t('{0} (Kopie)', x.name), copy_from: x.id, origin: undefined, packages: [] });
   function testsView() {
     const list = tests();
     for (const id of [...testPick]) if (!list.some(x => x.id === id)) testPick.delete(id);
@@ -2187,7 +2194,7 @@ export function createProbesUI(ctx) {
     const stateSeg = h('div', { class: 'seg small-seg' });
     const count = h('span', { class: 'muted small' });
     const holder = h('div', {});
-    const hay = x => [x.name, KIND()[x.kind], targetText(x), assignText(x), x.description, x.origin?.name, tenantNameOf(x.tenant_id), x.package_id ? pkgName(x.package_id) : '', runsOn(x).map(p => p.name).join(' ')].join(' ').toLowerCase();
+    const hay = x => [x.name, KIND()[x.kind], targetText(x), assignText(x), x.description, x.origin?.name, tenantNameOf(x.tenant_id), pkgsOfTest(x).map(q => q.name).join(' '), runsOn(x).map(p => p.name).join(' ')].join(' ').toLowerCase();
     const SORTS = {
       name: x => x.name.toLowerCase(), kind: x => `${KIND()[x.kind]} ${x.name.toLowerCase()}`, target: x => targetText(x).toLowerCase(), interval: x => x.interval,
       runs: x => runsOn(x).length, origin: x => `${x.origin?.type || 'z'} ${(x.origin?.name || '').toLowerCase()}`, enabled: x => (x.enabled ? 0 : 1)
@@ -2196,14 +2203,15 @@ export function createProbesUI(ctx) {
       label, testFilter.sort === key ? h('span', { class: 'sort-mark' }, testFilter.dir > 0 ? ' ▴' : ' ▾') : null);
     const runsCell = x => {
       const items = assignItems(x);
+      const pkgs = pkgsOfTest(x);
       const runs = runsOn(x).length;
-      if (!items.length) return h('span', { class: 'muted' }, t('keiner Probe zugewiesen'));
+      if (!items.length && !pkgs.length) return h('span', { class: 'muted' }, t('keiner Probe zugewiesen'));
       const shown = items.length > 3 ? items.slice(0, 3) : items;
-      return h('div', { class: `probe-runs${x.package_id ? ' muted' : ''}` },
-        x.package_id ? h('span', { class: 'chip tiny probe-pkg-chip', title: t('Testpaket') }, icon('mdi-package-variant-closed', '', 'xs'), pkgName(x.package_id)) : null,
+      return h('div', { class: 'probe-runs' },
         shown.map(it => h('span', { class: 'probe-run-item' }, icon(it.icon, '', 'xs'), it.label)),
-        // Link nur, wenn er etwas verrät: weitere Einträge oder Standort/Gruppe/alle (dann die Zahl der Probes)
-        items.length > 3 || items.some(it => it.icon !== 'mdi-access-point') ? h('button', { class: 'link-btn small', title: t('Zuweisung und Probes anzeigen'), onclick: e => { e.stopPropagation(); assignDialog(x); } },
+        pkgs.map(q => h('span', { class: 'chip tiny probe-pkg-chip', title: t('über das Testpaket „{0}“: {1}', q.name, assignText(q) || t('nicht zugewiesen')) }, icon('mdi-package-variant-closed', '', 'xs'), q.name)),
+        // Link nur, wenn er etwas verrät: weitere Einträge, Standort/Gruppe/alle oder Pakete (dann die Zahl der Probes)
+        items.length > 3 || pkgs.length || items.some(it => it.icon !== 'mdi-access-point') ? h('button', { class: 'link-btn small', title: t('Zuweisung und Probes anzeigen'), onclick: e => { e.stopPropagation(); assignDialog(x); } },
           items.length > 3 ? t('+{0} weitere', items.length - 3) : runs === 1 ? t('1 Probe') : t('{0} Probes', runs)) : null);
     };
     const toggle = x => h('button', { class: `probe-onoff${x.enabled ? ' on' : ''}`, title: x.enabled ? t('eingeschaltet – klicken zum Ausschalten') : t('ausgeschaltet – klicken zum Einschalten'),
@@ -2211,7 +2219,7 @@ export function createProbesUI(ctx) {
     h('span', { class: 'probe-onoff-knob' }), h('span', {}, x.enabled ? t('an') : t('aus')));
     const renderTable = () => {
       const q = testFilter.q.trim().toLowerCase();
-      const unassigned = x => !x.package_id && !assignItems(x).length;
+      const unassigned = x => !(x.packages || []).length && !assignItems(x).length;
       const stateOk = x => testFilter.state === 'all' || (testFilter.state === 'none' ? unassigned(x) : (testFilter.state === 'on') === !!x.enabled);
       const byKind = list.filter(x => stateOk(x) && (!q || hay(x).includes(q)));
       const rows = byKind.filter(x => !testFilter.kinds.length || testFilter.kinds.includes(x.kind));
@@ -2393,10 +2401,10 @@ export function createProbesUI(ctx) {
         h('div', { class: 'probe-pick-bar' }, set.size ? [h('span', { class: 'small' }, t('{0} ausgewählt', set.size)),
           h('button', { class: 'btn small-btn', onclick: () => bulk(id => api('PUT', `${API}/probe-tests/${id}`, { enabled: true })) }, t('Einschalten')),
           h('button', { class: 'btn small-btn', onclick: () => bulk(id => api('PUT', `${API}/probe-tests/${id}`, { enabled: false })) }, t('Ausschalten')),
-          h('button', { class: 'btn small-btn', title: t('läuft als einzelner Test weiter (gleiche Zuweisung)'), onclick: () => bulk(id => api('POST', `${API}/probe-tests/${id}/detach`), t('Aus dem Paket lösen'), t('{0} Tests aus „{1}“ lösen? Sie laufen als einzelne Tests mit derselben Zuweisung weiter: {2}', set.size, pk.name, names)) }, t('Herauslösen …')),
-          h('button', { class: 'btn small-btn danger', onclick: () => bulk(id => api('DELETE', `${API}/probe-tests/${id}`), t('Tests löschen'), t('{0} Tests mit allen Messwerten löschen: {1}?', set.size, names)) }, t('Löschen …')),
+          h('button', { class: 'btn small-btn', title: t('nimmt nur den Verweis heraus – der Test läuft weiter, wo er selbst oder über andere Pakete zugewiesen ist'), onclick: () => bulk(id => api('POST', `${API}/probe-tests/${id}/detach`, { package_id: pk.id }), t('Aus dem Paket nehmen'), t('{0} Tests aus „{1}“ nehmen? Sie bleiben erhalten und laufen weiter, wo sie selbst oder über andere Pakete zugewiesen sind: {2}', set.size, pk.name, names)) }, t('Herausnehmen …')),
+          h('button', { class: 'btn small-btn danger', onclick: () => bulk(id => api('DELETE', `${API}/probe-tests/${id}`), t('Tests löschen'), t('{0} Tests ganz löschen – mit allen Messwerten und auch aus anderen Paketen: {1}?', set.size, names)) }, t('Löschen …')),
           h('button', { class: 'link-btn small', onclick: () => { set.clear(); paintP(); } }, t('Auswahl aufheben'))]
-          : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie gemeinsam ein- oder auszuschalten, aus dem Paket zu lösen oder zu löschen.'))),
+          : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie gemeinsam ein- oder auszuschalten, aus dem Paket zu nehmen oder zu löschen.'))),
         h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-pkg-tbl' },
           // feste Spaltenbreiten: alle Paket-Tabellen stehen exakt untereinander
           h('colgroup', {}, h('col', { class: 'c-pick' }), h('col', { class: 'c-name' }), h('col', { class: 'c-target' }), h('col', { class: 'c-iv' }), h('col', { class: 'c-th' }), h('col', { class: 'c-on' }), h('col', { class: 'c-act' })),
@@ -2407,7 +2415,7 @@ export function createProbesUI(ctx) {
             h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name))),
             h('td', { class: 'mono small probe-tl-target' }, targetText(x)), h('td', { class: 'nowrap small' }, everyText(x.interval)), h('td', { class: 'small muted probe-tl-th' }, thresholdText(x)),
             h('td', {}, onoff(x)),
-            h('td', { class: 'num nowrap' }, h('button', { class: 'link-btn small', title: t('läuft als einzelner Test weiter (gleiche Zuweisung)'), onclick: e => { e.stopPropagation(); run(() => api('POST', `${API}/probe-tests/${x.id}/detach`), t('Aus dem Paket gelöst'), refresh); } }, t('herauslösen')))))))));
+            h('td', { class: 'num nowrap' }, h('button', { class: 'link-btn small', title: t('nimmt nur den Verweis heraus – der Test läuft weiter, wo er selbst oder über andere Pakete zugewiesen ist'), onclick: e => { e.stopPropagation(); run(() => api('POST', `${API}/probe-tests/${x.id}/detach`, { package_id: pk.id }), t('Aus dem Paket genommen'), refresh); } }, t('herausnehmen')))))))));
     };
     paintP();
     return box;
@@ -2419,7 +2427,7 @@ export function createProbesUI(ctx) {
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-package-variant-closed', '', 'sm'), h('span', { class: 'dt-net' }, t('Testpakete')), h('span', { class: 'dt-name' }, t('mehrere Tests gemeinsam zuweisen'))),
         h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => packageDialog(null, []) }, t('Paket anlegen …')))),
-      helpBox(h('p', {}, t('Ein Testpaket fasst mehrere Tests zusammen, z. B. „Standard-Standort“ mit Ping zum Gateway, DNS ns1/ns2, NTP und DHCP. Weist du das Paket Probes, Standorten oder Standortgruppen zu, laufen alle seine Tests dort. Tests wandern ins Paket (wahlweise als Kopie) – unter „Tests“ ankreuzen und „Als Testpaket speichern“, oder hier „Tests hinzufügen“.')),
+      helpBox(h('p', {}, t('Ein Testpaket fasst mehrere Tests zusammen, z. B. „Standard-Standort“ mit Ping zum Gateway, DNS ns1/ns2, NTP und DHCP. Weist du das Paket Probes, Standorten oder Standortgruppen zu, laufen alle seine Tests dort. Das Paket verweist auf die Tests: Sie bleiben, wie sie sind, mit ihrer eigenen Zuweisung, und laufen zusätzlich dort, wohin das Paket zugewiesen ist. Ein Test kann in mehreren Paketen stecken – unter „Tests“ ankreuzen und „Als Testpaket speichern“, oder hier „Tests hinzufügen“.')),
         h('p', {}, t('Platzhalter für Tests, die an jedem Standort anders sind: {gateway} (Gateway der Probe), {dns1} und {dns2} (DNS-Server der Probe) – z. B. Ping auf {gateway}. Jede Probe setzt ihre eigenen Werte ein.'))),
       list.length ? h('div', { class: 'probe-pkgs' }, list.map(pk => {
         const ts = pk.tests.map(id => byId.get(id)).filter(Boolean);
@@ -2441,12 +2449,11 @@ export function createProbesUI(ctx) {
     if (pk) tenant.disabled = true;
     const tp = targetPicker(pk?.target || {}, tenant);
     const copies = copyIds.map(id => tests().find(x => x.id === id)).filter(Boolean);
-    const mcNew = moveOrCopy();
     const body = h('div', { class: 'dns-form' },
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)),
       field(t('Beschreibung'), desc),
       copies.length ? h('div', { class: 'small' }, h('span', { class: 'muted' }, t('Tests für das Paket: ')), copies.map(x => x.name).join(', ')) : null,
-      copies.length ? mcNew.el : null,
+      copies.length ? h('div', { class: 'muted small' }, t('Die Tests bleiben, wie sie sind, und laufen zusätzlich dort, wohin das Paket zugewiesen ist.')) : null,
       h('div', { class: 'section-title' }, t('Paket zuweisen – alle Tests des Pakets laufen auf')), tp.el,
       pk ? h('div', { class: 'muted small' }, t('Gilt sofort für alle {0} Tests des Pakets.', pk.tests.length)) : null,
       pk ? h('div', { class: 'section-title' }, t('Tests im Paket ({0})', pk.tests.length)) : null,
@@ -2456,17 +2463,20 @@ export function createProbesUI(ctx) {
           : h('div', { class: 'muted small' }, t('Noch keine Tests im Paket.'));
       })() : null);
     const extra = pk ? [h('button', { class: 'btn danger', onclick: async () => {
-      const choice = await confirmDialog({ title: t('Testpaket löschen'), message: t('„{0}“ löschen? Die Tests des Pakets bleiben als einzelne Tests mit ihrer Zuweisung erhalten.', pk.name) });
+      // Tests, die nur über dieses Paket laufen, laufen danach nirgends mehr – das sagen wir dazu
+      const lone = pk.tests.map(id => tests().find(q => q.id === id)).filter(q => q && !assignItems(q).length && (q.packages || []).length === 1);
+      const choice = await confirmDialog({ title: t('Testpaket löschen'), message: [t('„{0}“ löschen? Die Tests bleiben erhalten.', pk.name), lone.length ? t('{0} davon laufen nur über dieses Paket und messen danach nirgends mehr: {1}', lone.length, lone.map(q => q.name).join(', ')) : ''].filter(Boolean).join(' ') });
       if (!choice) return;
       m.close();
       run(() => api('DELETE', `${API}/probe-packages/${pk.id}`), t('Gelöscht'), refresh);
     } }, t('Löschen …')), h('button', { class: 'btn danger', onclick: async () => {
-      if (!(await confirmDialog({ title: t('Testpaket mit Tests löschen'), message: t('„{0}“ und alle {1} Tests des Pakets mit allen Messwerten löschen?', pk.name, pk.tests.length) }))) return;
+      const lone = pk.tests.map(id => tests().find(q => q.id === id)).filter(q => q && !assignItems(q).length && (q.packages || []).length === 1);
+      if (!(await confirmDialog({ title: t('Testpaket mit Tests löschen'), message: t('„{0}“ löschen und dazu die {1} Tests, die nur über dieses Paket laufen, mit allen Messwerten: {2}? Tests mit eigener Zuweisung oder in anderen Paketen bleiben.', pk.name, lone.length, lone.map(q => q.name).join(', ') || '–') }))) return;
       m.close();
       run(() => api('DELETE', `${API}/probe-packages/${pk.id}?tests=1`), t('Gelöscht'), refresh);
     } }, t('Mit Tests löschen …'))] : [];
     const m = modal(pk ? t('Testpaket bearbeiten') : t('Testpaket anlegen'), body, t('Speichern'), mm => run(
-      () => api(pk ? 'PUT' : 'POST', pk ? `${API}/probe-packages/${pk.id}` : `${API}/probe-packages`, { name: name.value, description: desc.value, tenant_id: tenant.value || null, target: tp.get(), ...mcNew.body(copyIds) }),
+      () => api(pk ? 'PUT' : 'POST', pk ? `${API}/probe-packages/${pk.id}` : `${API}/probe-packages`, { name: name.value, description: desc.value, tenant_id: tenant.value || null, target: tp.get(), add_tests: copyIds }),
       t('Gespeichert'), async () => { mm.close(); testPick.clear(); await refresh(); if (!pk) setSection('packages'); }), { extra, wide: true });
   }
   // Tests ins Paket kopieren (Auswahl aus allen Tests, die nicht schon im Paket sind) – Suche und Art-Filter werden gemerkt
@@ -2474,7 +2484,7 @@ export function createProbesUI(ctx) {
   const addFilter = (() => { try { const v = JSON.parse(localStorage.getItem(AF_KEY) || '{}'); return { q: String(v.q || ''), kinds: Array.isArray(v.kinds) ? v.kinds : [] }; } catch { return { q: '', kinds: [] }; } })();
   const saveAddFilter = () => { try { localStorage.setItem(AF_KEY, JSON.stringify(addFilter)); } catch { /* egal */ } };
   function addTestsDialog(pk) {
-    const cands = tests().filter(x => x.package_id !== pk.id && (!pk.tenant_id || x.tenant_id === pk.tenant_id || !x.tenant_id));
+    const cands = tests().filter(x => !(x.packages || []).includes(pk.id) && (!pk.tenant_id || x.tenant_id === pk.tenant_id || !x.tenant_id));
     const set = new Set();
     const search = input(addFilter.q, { type: 'search', class: 'dhcp-search', placeholder: t('Suchen: Name, Ziel, Art …') });
     const chips = h('div', { class: 'filter-chips probe-kind-chips' });
@@ -2496,30 +2506,22 @@ export function createProbesUI(ctx) {
           h('th', {}, t('Test')), h('th', {}, t('Art')), h('th', {}, t('Ziel')), h('th', {}, t('Abstand')))),
         h('tbody', {}, vis.map(x => h('tr', { class: 'row', onclick: () => toggleId(x.id, !set.has(x.id)) },
           h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: set.has(x.id), onclick: e => e.stopPropagation(), onchange: e => toggleId(x.id, e.target.checked) })),
-          h('td', {}, x.name, x.package_id ? h('span', { class: 'chip tiny probe-pkg-chip' }, icon('mdi-package-variant-closed', '', 'xs'), pkgName(x.package_id)) : null),
+          h('td', {}, x.name, pkgsOfTest(x).map(q => h('span', { class: 'chip tiny probe-pkg-chip', title: t('steckt schon in „{0}“', q.name) }, icon('mdi-package-variant-closed', '', 'xs'), q.name))),
           h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
           h('td', { class: 'mono small' }, targetText(x)), h('td', { class: 'nowrap small' }, everyText(x.interval)))))))
         : h('div', { class: 'ipam-empty muted' }, cands.length ? t('Kein Test passt zum Filter.') : t('Keine weiteren Tests.')));
     };
     search.addEventListener('input', () => { addFilter.q = search.value; saveAddFilter(); paintA(); });
     paintA();
-    const mc = moveOrCopy();
     const body = h('div', { class: 'dns-form' },
-      h('div', { class: 'probe-tl-tools' }, search, h('span', { class: 'tb-space' }), info), chips, listBox, mc.el);
-    modal(t('Tests zu „{0}“ hinzufügen', pk.name), body, t('Hinzufügen'), mm => run(() => api('PUT', `${API}/probe-packages/${pk.id}`, mc.body([...set])), t('Hinzugefügt'), () => { mm.close(); refresh(); }), { wide: true });
-  }
-  // Tests ins Paket: Standard verschieben (der Test steht danach nur einmal da), wahlweise als Kopie
-  function moveOrCopy() {
-    const copy = h('input', { type: 'checkbox' });
-    const el = h('label', { class: 'check-row' }, copy, h('span', {}, t('Als Kopie hinzufügen'),
-      h('div', { class: 'muted small' }, t('ohne Häkchen wandern die Tests ins Paket und laufen dort, wohin das Paket zugewiesen ist – ihre bisherige Zuweisung entfällt. Mit Häkchen bleiben die Originale als einzelne Tests. Tests aus einem anderen Paket kommen immer als Kopie.'))));
-    return { el, body: ids => (copy.checked ? { copy_tests: ids } : { move_tests: ids }) };
+      h('div', { class: 'muted small' }, t('Die Tests kommen als Verweis ins Paket: Sie bleiben, wie sie sind, mit ihrer eigenen Zuweisung, und laufen zusätzlich dort, wohin das Paket zugewiesen ist. Ein Test kann in mehreren Paketen stecken.')),
+      h('div', { class: 'probe-tl-tools' }, search, h('span', { class: 'tb-space' }), info), chips, listBox);
+    modal(t('Tests zu „{0}“ hinzufügen', pk.name), body, t('Hinzufügen'), mm => run(() => api('PUT', `${API}/probe-packages/${pk.id}`, { add_tests: [...set] }), t('Hinzugefügt'), () => { mm.close(); refresh(); }), { wide: true });
   }
   function addToPackageDialog(ids) {
     const sel = selectEl((data.packages || []).map(q => [String(q.id), q.name]), '');
-    const mc = moveOrCopy();
-    modal(t('Zu Testpaket hinzufügen'), h('div', { class: 'dns-form' }, field(t('Paket'), sel), h('div', { class: 'small' }, t('{0} Tests', ids.length)), mc.el), t('Hinzufügen'),
-      mm => run(() => api('PUT', `${API}/probe-packages/${sel.value}`, mc.body(ids)), t('Hinzugefügt'), () => { mm.close(); testPick.clear(); refresh(); }));
+    modal(t('Zu Testpaket hinzufügen'), h('div', { class: 'dns-form' }, field(t('Paket'), sel), h('div', { class: 'muted small' }, t('{0} Tests kommen als Verweis ins Paket – sie bleiben, wie sie sind, und laufen zusätzlich dort, wohin das Paket zugewiesen ist.', ids.length))), t('Hinzufügen'),
+      mm => run(() => api('PUT', `${API}/probe-packages/${sel.value}`, { add_tests: ids }), t('Hinzugefügt'), () => { mm.close(); testPick.clear(); refresh(); }));
   }
 
   // Vorlagen: nach Gruppen, Klick öffnet den Test-Dialog vorbefüllt (Adressen und Zugangsdaten anpassen)
@@ -2961,9 +2963,11 @@ export function createProbesUI(ctx) {
     for (const el of [f.ltls, f.mtls, f.tproto, f.sauth]) el.addEventListener('change', paintKind);
     paintKind();
     // Zuweisung
-    const pkgId = x?.package_id ?? src?.package_id ?? null;
-    const pkg = pkgId ? (data.packages || []).find(q => q.id === pkgId) : null;
     const tp = targetPicker(src?.target || preset || {}, tenant);
+    // Testpakete, in denen der Test steckt (neuer Test im Paket: dieses vorgewählt; Kopie: keine)
+    const pkgPick = pickList((data.packages || []).map(q => [q.id, q.name, q.tenant_id]), x ? x.packages || [] : src?.package_id ? [src.package_id] : []);
+    tenant.addEventListener('change', () => pkgPick.setTenant(tenant.value || null));
+    pkgPick.setTenant(tenant.value || null);
     // Bereiche mit Sprungleiste oben: Allgemein · Messung · Grenzwerte · Baseline/Aufbewahrung · Läuft auf
     const org = x?.origin || (tpl?.group ? { type: 'tpl', name: tpl.name } : src?.copy_from ? { type: 'copy', name: tests().find(q => q.id === src.copy_from)?.name } : null);
     const secs = [];
@@ -2987,7 +2991,8 @@ export function createProbesUI(ctx) {
       sec('thresholds', 'mdi-alert-outline', t('Grenzwerte und Alarm'), thBox),
       sec('baseline', 'mdi-chart-bell-curve', blTitle, blBox),
       sec('runs', 'mdi-access-point-network', t('Läuft auf'),
-        pkg ? h('div', { class: 'dhcp-msg' }, t('Gehört zum Testpaket „{0}“ – läuft dort, wohin das Paket zugewiesen ist: {1}', pkg.name, assignText(pkg))) : tp.el)];
+        tp.el,
+        (data.packages || []).length ? h('div', { class: 'probe-target-grid' }, field(t('Testpakete'), pkgPick.el, t('läuft zusätzlich überall, wohin diese Pakete zugewiesen sind'))) : null)];
     const SEC_LABEL = { general: t('Allgemein'), measure: t('Messung'), thresholds: t('Grenzwerte'), baseline: t('Baseline'), runs: t('Läuft auf') };
     const nav = h('div', { class: 'probe-tsec-nav' }, secs.map(([id, ic, el]) => h('button', { type: 'button', class: 'chip', onclick: () => {
       const bodyEl = el.closest('.modal-body');
@@ -3013,7 +3018,7 @@ export function createProbesUI(ctx) {
                   : { target: f.target.value, max_hops: f.hops.value, count: f.tcount.value };
       return {
         kind: k, name: name.value, tenant_id: tenant.value || null, copy_from: isNew && src?.copy_from && src.kind === k ? src.copy_from : undefined, interval: Number(interval.value), params, enabled: enabled.checked, description: desc.value,
-        target: pkg ? undefined : tp.get(), package_id: isNew && pkg ? pkg.id : undefined,
+        target: tp.get(), packages: (data.packages || []).length ? [...pkgPick.set] : undefined,
         thresholds: { warn: warn.value, crit: crit.value, loss_warn: lossW.value, loss_crit: lossC.value, profile_id: thProf.value || null, dir: dir.value || undefined, lines: thLinesSel.value || undefined,
           breach_s: breach.value === '' ? undefined : Math.round(Number(breach.value) * 60), clear_s: clear.value === '' ? undefined : Math.round(Number(clear.value) * 60), bl: k === 'api' || k === 'snmp' ? undefined : blf.get() },
         store: hourlyOnly.checked ? 'hourly' : 'all',
