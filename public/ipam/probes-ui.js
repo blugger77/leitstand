@@ -139,6 +139,45 @@ export function createProbesUI(ctx) {
   // gewählter fester Zeitraum nach Tageswechsel neu berechnen (heute bleibt heute)
   const refreshRange = () => { if (typeof range === 'object') { const r = fixedRanges().find(x => x.key === range.key); if (r) range = r; } };
   let container = null;
+  // Trennleiste zwischen Seitenleiste und Ansicht – wie im IPAM-Baum: ziehen ändert die Breite (gemerkt),
+  // Doppelklick passt sie an die Einträge an
+  const SIDE_W_KEY = 'leitstand.ipam.probes.sidew';
+  const splitter = h('div', { class: 'ipam-splitter probe-split', title: t('Ziehen: Breite ändern · Doppelklick: an den Inhalt anpassen'), role: 'separator', 'aria-orientation': 'vertical' });
+  const gridEl = () => splitter.closest('.ipam-main');
+  const setSideW = w => {
+    const g = gridEl();
+    if (!g) return 0;
+    const v = Math.round(Math.min(Math.max(360, g.clientWidth * 0.6), Math.max(220, w)));
+    g.style.setProperty('--probe-side-w', `${v}px`);
+    return v;
+  };
+  const restoreSideW = () => { const w = Number(localStorage.getItem(SIDE_W_KEY) || 0); if (w) setSideW(w); };
+  splitter.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const side = splitter.previousElementSibling;
+    const startX = e.clientX;
+    const startW = side.getBoundingClientRect().width;
+    splitter.setPointerCapture(e.pointerId);
+    splitter.classList.add('drag');
+    const mv = ev => setSideW(startW + ev.clientX - startX);
+    const up = () => {
+      splitter.removeEventListener('pointermove', mv);
+      splitter.classList.remove('drag');
+      try { localStorage.setItem(SIDE_W_KEY, String(Math.round(side.getBoundingClientRect().width))); } catch { /* egal */ }
+    };
+    splitter.addEventListener('pointermove', mv);
+    splitter.addEventListener('pointerup', up, { once: true });
+  });
+  splitter.addEventListener('dblclick', () => {
+    const side = splitter.previousElementSibling;
+    if (!side) return;
+    side.classList.add('measure');
+    const need = Math.max(...[...side.querySelectorAll('.ipam-row')].map(r => r.scrollWidth), 0);
+    side.classList.remove('measure');
+    const w = setSideW(need + 28);
+    try { localStorage.setItem(SIDE_W_KEY, String(w)); } catch { /* egal */ }
+  });
   let timer = null;
   const setSection = s => { section = s; openTests.load(); testQuery = ''; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
 
@@ -3778,7 +3817,8 @@ export function createProbesUI(ctx) {
     const old = container.querySelector('.ipam-detail');
     const sc = old?.scrollTop || 0;
     const oh = old?.scrollHeight || 0;
-    container.replaceChildren(side, main);
+    container.replaceChildren(side, splitter, main);
+    if (!gridEl()?.style.getPropertyValue('--probe-side-w')) restoreSideW();
     const d = container.querySelector('.ipam-detail');
     if (d && sc) {
       const gap = oh - d.scrollHeight;

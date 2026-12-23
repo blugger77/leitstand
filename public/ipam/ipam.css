@@ -2301,3 +2301,8 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-tile-btns { display: flex; gap: 2px; padding-bottom: 10px; }
 .probe-tile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 10px; }
 .probe-board-bar select { width: auto; flex: 0 0 auto; }
+/* Probes: Seitenleiste mit verschiebbarer Trennleiste */
+.ipam-main.other:has(> .ipam-mode-root > .probe-split) { grid-template-columns: var(--probe-side-w, 340px) 7px minmax(0, 1fr); }
+.ipam-main.other:has(> .ipam-mode-root > .probe-split) > .ipam-mode-root > .ipam-side { border-right: 0; min-width: 0; }
+.ipam-side.measure .ipam-row { width: max-content; overflow: visible; }
+@media (max-width: 900px) { .ipam-main.other:has(> .ipam-mode-root > .probe-split) { grid-template-columns: 1fr; } .probe-split { display: none; } }
