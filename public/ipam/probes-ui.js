@@ -1105,8 +1105,8 @@ export function createProbesUI(ctx) {
             : [lineChart(s, x, overlay), x.kind === 'trace' ? traceChart(s, x, hopShades(s)) : null]),
         x.kind === 'ntp' ? barChart(s, 'off', t('Zeitabweichung (Betrag)'), v => msText(v)) : null,
         x.kind === 'dhcp' ? dhcpOffers(s.last?.data) : null,
-        x.kind === 'ping' || x.kind === 'smoke' || x.kind === 'p2p' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v)) : null,
-        x.kind === 'tcp' ? barChart(s, 'a1', t('Fehlgeschlagene Verbindungen je Abschnitt'), v => pctText(v)) : null,
+        x.kind === 'ping' || x.kind === 'smoke' || x.kind === 'p2p' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v), 'bad') : null,
+        x.kind === 'tcp' ? barChart(s, 'a1', t('Fehlgeschlagene Verbindungen je Abschnitt'), v => pctText(v), 'bad') : null,
         x.kind === 'http' ? barChart(s, 'a1', t('Zeit bis zum ersten Byte'), v => msText(v)) : null);
       }
       if (x.kind === 'trace' && s.last?.data?.hops) {
@@ -1360,7 +1360,7 @@ export function createProbesUI(ctx) {
         const unit = s.value?.unit || '';
         const isText = s.value?.kind === 'text';
         holder.style.minHeight = '';
-        put(holder, isText ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: (1 - (q.ok ?? 1)) * 100 })) }, 'a1', t('{0} – Abweichungen je Abschnitt', s.value?.label || ''), v => pctText(v))
+        put(holder, isText ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: (1 - (q.ok ?? 1)) * 100 })) }, 'a1', t('{0} – Abweichungen je Abschnitt', s.value?.label || ''), v => pctText(v), 'bad')
           : seriesChart(s, { lines: [{ key: 'avg', cls: '', label: s.value?.label || t('Wert') }], band: true, fmt: v => valText(v, unit), warn: s.value?.warn, crit: s.value?.crit, below: s.value?.dir === 'below', title: s.value?.label, forecast: true }),
         s.limited ? h('div', { class: 'muted small' }, t('Je Wert gibt es einen Verlauf nur für die Aufbewahrung der Einzelwerte ({0} Tage).', Math.round(s.hours / 24))) : null);
       }, err => { holder.style.minHeight = ''; put(holder, h('div', { class: 'kv-error' }, err.message)); });
@@ -2643,7 +2643,8 @@ export function createProbesUI(ctx) {
     return el;
   };
 
-  function barChart(s, key, title, fmtV) {
+  // tone 'bad': Verlust/Fehler – gedämpftes Rot statt der normalen Balkenfarbe
+  function barChart(s, key, title, fmtV, tone = '') {
     if (!s.points.some(q => q[key] !== null && q[key] !== undefined)) return null;
     // alles 0 (z. B. kein Paketverlust): nur eine Zeile statt einer leeren Achse
     if (!s.points.some(q => q[key])) return h('div', { class: 'dhcp-chart-wrap dhcp-days probe-zero' }, h('span', { class: 'section-title dash-chart-title' }, title), h('span', { class: 'muted small' }, ` ${t('– im ganzen Zeitraum 0')}`));
@@ -2677,13 +2678,13 @@ export function createProbesUI(ctx) {
         const tt = Date.parse(q.t);
         const x0 = xs(tt);
         const bw = Math.max(1.5, xs(tt + s.bucketMs) - x0 - 1);
-        kids.push(S('rect', { x: x0, width: bw, y: y(v), height: Math.max(1, y(0) - y(v)), class: `b ${key === 'a1' && fmtV === pctText ? 'warn' : 'ok'}` }));
+        kids.push(S('rect', { x: x0, width: bw, y: y(v), height: Math.max(1, y(0) - y(v)), class: `b ${tone === 'bad' ? 'loss' : key === 'a1' && fmtV === pctText ? 'warn' : 'ok'}` }));
       }
       // ganze Fläche nimmt die Maus an (auch zwischen den Balken)
       kids.unshift(S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, fill: 'transparent' }));
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return { at: q ? ptAt(q, s.bucketMs) : undefined, span: q ? qSpan(q, s.bucketMs) : null, title: q ? ptTitle(q, s.bucketMs) : tipTime(tt), rows: [{ sw: key === 'a1' && fmtV === pctText ? 'bar-warn' : 'bar', label: title, value: q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–' }] }; } });
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return { at: q ? ptAt(q, s.bucketMs) : undefined, span: q ? qSpan(q, s.bucketMs) : null, title: q ? ptTitle(q, s.bucketMs) : tipTime(tt), rows: [{ sw: tone === 'bad' ? 'bar-loss' : key === 'a1' && fmtV === pctText ? 'bar-warn' : 'bar', label: title, value: q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–' }] }; } });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
