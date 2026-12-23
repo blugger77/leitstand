@@ -189,7 +189,7 @@ const MIN_INTERVAL = { ping: 15, smoke: 60, dns: 15, http: 15, trace: 300, snmp:
 const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
 const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
-const DEFAULTS = { public_url: '', position_url: 'https://ipinfo.io/json', sync_s: 60, retention_days: 30, raw_days: 14, daily_years: 10, p2p_port: 8862, auto_update: true };
+const DEFAULTS = { public_url: '', position_url: 'https://ipinfo.io/json', sync_s: 60, retention_days: 30, raw_days: 14, daily_years: 10, timezone: '', p2p_port: 8862, auto_update: true };
 const ENROLL_TTL = 24 * 3600 * 1000;
 const HEALTH_EVERY = 5 * 60 * 1000;
 const DEPLOY_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../deploy/probe');
@@ -307,6 +307,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if ('retention_days' in b) cur.retention_days = Math.min(90, Math.max(1, Math.round(Number(b.retention_days) || 30)));
     if ('raw_days' in b) cur.raw_days = Math.min(60, Math.max(2, Math.round(Number(b.raw_days) || 14)));
     if ('daily_years' in b) cur.daily_years = Math.min(30, Math.max(1, Math.round(Number(b.daily_years) || 10)));
+    if ('timezone' in b) {
+      const z = String(b.timezone || '').trim();
+      if (z) { try { new Intl.DateTimeFormat('en', { timeZone: z }); } catch { fail(T('Zeitzone „{0}“ unbekannt – z. B. Europe/Vienna oder America/New_York', z)); } }
+      cur.timezone = z;
+    }
     if ('p2p_port' in b) {
       const v = Math.round(Number(b.p2p_port) || 0);
       if (v && (v < 1024 || v > 65535)) fail(T('Port zwischen 1024 und 65535 (0 = aus)'));
@@ -335,10 +340,13 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     return { updating: true, update_at: at, update_stuck: since > 10 * 60000 && online(p), update_auto: !p.update_req };
   }
   const autoOffered = new Map(); // Probe → letzter automatischer Update-Versuch
+  // Zeitzone des Leitstands (Einstellung, sonst die des Containers) und je Probe die ihres Standorts
+  const leitstandTz = () => settings().timezone || process.env.TZ || 'Europe/Vienna';
+  const probeTz = p => (p?.location_id ? db.prepare('SELECT timezone FROM locations WHERE id = ?').get(p.location_id)?.timezone : '') || leitstandTz();
   function publicProbe(p) {
     const h = json(p.health, {});
     return {
-      id: p.id, name: p.name, description: p.description, tenant_id: p.tenant_id ?? null, location_id: p.location_id ?? null, area: p.area || '', platform: p.platform || '',
+      id: p.id, name: p.name, description: p.description, tenant_id: p.tenant_id ?? null, location_id: p.location_id ?? null, area: p.area || '', platform: p.platform || '', tz: probeTz(p),
       enrolled: !!p.token_sha256, enrolled_at: p.enrolled_at, enroll_pending: !!(p.enroll_sha256 && p.enroll_exp && Date.parse(p.enroll_exp) > Date.now()),
       enroll_exp: p.enroll_exp, last_seen: p.last_seen, online: online(p), last_ip: p.last_ip, agent: p.agent, hostname: p.hostname,
       health: h, position: json(p.position, {}), position_at: p.position_at, update_req: !!p.update_req, disabled: !!p.disabled,
@@ -2816,7 +2824,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setTimeout(() => { try { if (!db.prepare('SELECT 1 FROM probe_daily LIMIT 1').get()) rollupDaily(0); } catch (err) { logger.warn?.('Probes Tageswerte:', err.message); } }, 5000).unref?.();
 
   return {
-    settings, putSettings, list, dataFrom, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
+    settings, putSettings, list, dataFrom, leitstandTz, probeTz, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll

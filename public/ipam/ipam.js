@@ -2233,7 +2233,7 @@ function createView(host, opts) {
     vlans: { name: 'name', desc: 'description', vstatus: 'status' },
     asns: { name: 'name', desc: 'description', vstatus: 'status', stages: 'stages', tenant: 'tenant_id' },
     sites: { desc: 'description', sloc: 'location', vstatus: 'status', tenant: 'tenant_id' },
-    locations: { code: 'code', laddr: 'address', contact: 'contact', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vstatus: 'status', tenant: 'tenant_id' },
+    locations: { code: 'code', laddr: 'address', contact: 'contact', ltz: 'timezone', vgrp: 'vlan_group_id', asn: 'asn_id', site: 'ad_site_id', vstatus: 'status', tenant: 'tenant_id' },
     vrfs: { rti: 'rt_import', rte: 'rt_export', desc: 'description', vstatus: 'status', tenant: 'tenant_id' }
   };
   const bulkFieldOf = (kind, colId) => (colId.startsWith('cf-') ? `cf:${colId.slice(3)}` : BULK_COLS[kind]?.[colId]);
@@ -3391,7 +3391,7 @@ function createView(host, opts) {
     asns: [['asn', 'ASN'], ['name', t('Name')], ['desc', t('Beschreibung')], ['atype', t('Typ')], ['stages', t('Stages')], ['vstatus', t('Status')], ['ups', t('Upstreams')], ['peers', t('Peers')],
       ['behind', t('Dahinter')], ['anets', t('Netze')], ['tenant', t('Mandant')]],
     sites: [['name', t('Name')], ['desc', t('Beschreibung')], ['sloc', t('Standort')], ['vstatus', t('Status')], ['snets', t('Netze')], ['stotal', t('Gilt für')], ['tenant', t('Mandant')]],
-    locations: [['name', t('Name')], ['code', t('Kürzel')], ['laddr', t('Adresse')], ['contact', t('Kontakt')], ['vgrp', t('VLAN-Gruppe')], ['asn', 'ASN'], ['site', t('AD-Site')],
+    locations: [['name', t('Name')], ['code', t('Kürzel')], ['laddr', t('Adresse')], ['contact', t('Kontakt')], ['ltz', t('Zeitzone')], ['vgrp', t('VLAN-Gruppe')], ['asn', 'ASN'], ['site', t('AD-Site')],
       ['vstatus', t('Status')], ['lnets', t('Netze')], ['ltotal', t('Gilt für')], ['tenant', t('Mandant')]],
     zones: [['name', t('Name')], ['zcolor', t('Farbe')], ['level', t('Stufe')], ['desc', t('Beschreibung')], ['znets', t('Netze')], ['tenant', t('Mandant')]],
     vrfs: [['name', t('Name')], ['rd', 'RD'], ['rti', t('RT Import')], ['rte', t('RT Export')], ['desc', t('Beschreibung')], ['vstatus', t('Status')], ['vnets', t('Netze')], ['conf', t('Überschneidungen')], ['tenant', t('Mandant')]],

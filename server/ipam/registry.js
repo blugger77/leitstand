@@ -429,6 +429,12 @@ export function createRegistry(db, store) {
     return id;
   };
 
+  const tzIn = v => {
+    const z = String(v || '').trim();
+    if (!z) return '';
+    try { new Intl.DateTimeFormat('en', { timeZone: z }); } catch { fail(T('Zeitzone „{0}“ unbekannt – z. B. Europe/Vienna oder America/New_York', z)); }
+    return z;
+  };
   function locationAttrs(body, cur = {}) {
     const pick = (k, max = 200) => (k in body ? str(body[k], max) : cur[k] ?? '');
     const a = {
@@ -438,6 +444,8 @@ export function createRegistry(db, store) {
       vlan_group_id: 'vlan_group_id' in body ? refId(body.vlan_group_id, 'vlan_groups', 'VLAN-Gruppe') : cur.vlan_group_id ?? null,
       asn_id: 'asn_id' in body ? refId(body.asn_id, 'asns', 'ASN') : cur.asn_id ?? null,
       ad_site_id: 'ad_site_id' in body ? refId(body.ad_site_id, 'ad_sites', 'AD-Site') : cur.ad_site_id ?? null,
+      // Zeitzone (IANA, z. B. Europe/Vienna) – leer = Zeitzone des Leitstands
+      timezone: 'timezone' in body ? tzIn(body.timezone) : cur.timezone ?? '',
       tenant_id: tenantIn(body, cur)
     };
     if (!a.name) fail(T('Name fehlt'));
@@ -446,7 +454,7 @@ export function createRegistry(db, store) {
     tenancy.checkRefs(a.tenant_id, { vlan_group_id: a.vlan_group_id, asn_id: a.asn_id, ad_site_id: a.ad_site_id });
     return a;
   }
-  const LOC_COLS = ['name', 'code', 'address', 'contact', 'description', 'status', 'vlan_group_id', 'asn_id', 'ad_site_id'];
+  const LOC_COLS = ['name', 'code', 'address', 'contact', 'description', 'status', 'vlan_group_id', 'asn_id', 'ad_site_id', 'timezone'];
   // Mandant erst nach der Prüfung der Verwendung umstellen
 
   function writeLocation(cur, body) {

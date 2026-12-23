@@ -5137,5 +5137,12 @@ export default {
   'mehr …': 'more …',
   'Was der Befehl prüft': 'What the command checks',
   'Festgehaltene Zeitlinie öffnet sich zum Tor über den Abschnitt – Klick: aus': 'Pinned time line opens into a gate over the section – click: off',
-  'Festgehaltene Zeitlinie ohne Tor – Klick: ein': 'Pinned time line without gate – click: on'
+  'Festgehaltene Zeitlinie ohne Tor – Klick: ein': 'Pinned time line without gate – click: on',
+  'Zeitzone des Leitstands': 'Leitstand time zone',
+  'für Standorte ohne eigene Zeitzone; leer = die des Containers ({0})': 'for locations without their own time zone; empty = that of the container ({0})',
+  'leer = Zeitzone des Leitstands': 'empty = Leitstand time zone',
+  'z. B. Europe/Vienna oder America/New_York – Probes an diesem Standort zeigen ihre Verläufe in dieser Ortszeit': 'e.g. Europe/Vienna or America/New_York – probes at this location show their histories in this local time',
+  'Leitstand': 'Leitstand',
+  'Zeitzone „{0}“ unbekannt – z. B. Europe/Vienna oder America/New_York': 'Time zone “{0}” unknown – e.g. Europe/Vienna or America/New_York',
+  'Zeitzone': 'Time zone'
 };

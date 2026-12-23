@@ -1097,7 +1097,10 @@ export function createRegistryUI(ctx) {
     const addr = input(loc?.address || '', { placeholder: t('Straße, Ort') });
     const contact = input(loc?.contact || '', { placeholder: t('Name, Telefon, E-Mail') });
     const desc = h('textarea', { rows: 2 }, loc?.description || '');
-    // VLAN-Gruppe, ASN, AD-Site: nur gemeinsame und die des gewählten Mandanten
+    // Zeitzone (IANA) mit Vorschlagsliste – leer = Zeitzone des Leitstands
+    const zones = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return ['UTC', 'Europe/Vienna', 'Europe/Berlin', 'America/New_York']; } })();
+    const tzList = h('datalist', { id: `tzlist-${Math.random().toString(36).slice(2, 8)}` }, ['UTC', ...zones].map(z => h('option', { value: z })));
+    const tz = input(loc?.timezone || '', { class: 'mono', placeholder: t('leer = Zeitzone des Leitstands'), list: tzList.id, autocomplete: 'off' });
     const refs = {};
     const fill = () => {
       for (const [key, s] of Object.entries(refs)) {
@@ -1115,11 +1118,13 @@ export function createRegistryUI(ctx) {
     const status = selectEl(Object.entries(REG_STATUS), loc?.status || 'active');
     const values = () => withTenant({
       name: name.value, code: code.value, address: addr.value, contact: contact.value, description: desc.value, status: status.value,
-      vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null
+      vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null, timezone: tz.value.trim()
     }, tf);
     modal(loc ? t('Standort bearbeiten') : t('Standort anlegen'), h('div', {},
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Kürzel'), code, t('Erscheint im Baum'))),
-      field(t('Adresse'), addr), field(t('Kontakt'), contact), tf.el, field(t('Beschreibung'), desc),
+      field(t('Adresse'), addr), field(t('Kontakt'), contact),
+      field(t('Zeitzone'), tz, t('z. B. Europe/Vienna oder America/New_York – Probes an diesem Standort zeigen ihre Verläufe in dieser Ortszeit')), tzList,
+      tf.el, field(t('Beschreibung'), desc),
       h('div', { class: 'section-title' }, t('Gilt für alle Netze dieses Standorts')),
       h('div', { class: 'ipam-two' }, field(t('VLAN-Gruppe'), group), field('ASN', asn)),
       h('div', { class: 'ipam-two' }, field(t('AD-Site'), site), field(t('Status'), status)),
@@ -1144,6 +1149,7 @@ export function createRegistryUI(ctx) {
         { head: t('Kürzel'), col: 'code', cell: x => editCell(x, 'code', 'locations') },
         { head: t('Adresse'), col: 'laddr', cell: x => editCell(x, 'address', 'locations') },
         { head: t('Kontakt'), col: 'contact', cell: x => editCell(x, 'contact', 'locations') },
+        { head: t('Zeitzone'), col: 'ltz', cell: x => h('td', { class: x.timezone ? 'mono small' : 'muted small' }, x.timezone || t('Leitstand')) },
         { head: t('VLAN-Gruppe'), col: 'vgrp', cell: x => refSelectCell(x, 'vlan_group_id', 'locations') },
         { head: 'ASN', col: 'asn', cell: x => refSelectCell(x, 'asn_id', 'locations') },
         { head: t('AD-Site'), col: 'site', cell: x => refSelectCell(x, 'ad_site_id', 'locations') },

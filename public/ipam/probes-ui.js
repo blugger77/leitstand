@@ -1517,7 +1517,7 @@ export function createProbesUI(ctx) {
       const wd = d.toLocaleDateString(locale(), { weekday: 'short' }).replace(/\.$/, '');
       const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
       const label = day || midnight ? (long ? `${wd} ${dateTxt}` : dateTxt) : long ? `${dateTxt} ${hm}` : hm;
-      out.push({ x: xOf(tt), label, day: day || midnight });
+      out.push({ x: xOf(tt), label, day: day || midnight, hm });
     }
     out.minor = [];
     // Striche unten an der Achse: kurz (z. B. 5 min), mittel (z. B. halbe Stunde), lang an jeder Beschriftung
@@ -1554,6 +1554,8 @@ export function createProbesUI(ctx) {
         }
       }
     }
+    // stehen die Tage oben, unten nur noch die Uhrzeit (bei Strichen je Tag gar nichts – sonst doppelt)
+    if (out.dayLabels.length) for (const tk of out) tk.label = day ? '' : tk.hm;
     return out;
   }
   // senkrechte Hilfslinien (fein und je Beschriftung) unter die Kurven
@@ -4935,6 +4937,9 @@ export function createProbesUI(ctx) {
       const keep = input(String(st.retention_days), { type: 'number', min: 1, max: 90, class: 'dns-num' });
       const raw = input(String(st.raw_days), { type: 'number', min: 2, max: 60, class: 'dns-num' });
       const daily = input(String(st.daily_years ?? 10), { type: 'number', min: 1, max: 30, class: 'dns-num' });
+      const zones = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return ['UTC', 'Europe/Vienna']; } })();
+      const tzList = h('datalist', { id: 'probe-tz-list' }, ['UTC', ...zones].map(z => h('option', { value: z })));
+      const lstz = input(st.timezone || '', { class: 'mono', list: 'probe-tz-list', autocomplete: 'off', placeholder: data.tz || 'Europe/Vienna' });
       const p2p = input(String(st.p2p_port ?? 8862), { type: 'number', min: 0, max: 65535, class: 'dns-num' });
       const auto = h('input', { type: 'checkbox', checked: st.auto_update !== false });
       const pending = data.probes.filter(p => !p.enrolled);
@@ -4950,11 +4955,12 @@ export function createProbesUI(ctx) {
         h('div', { class: 'section-title' }, t('Messung und Aufbewahrung')),
         h('div', { class: 'dns-form' },
           h('div', { class: 'dns-three' }, field(t('Meldung alle (Sekunden)'), sync, t('15 bis 900 – wie oft die Probes Ergebnisse schicken')), field(t('Puffer auf der Probe (Tage)'), keep, t('so lange hält die Probe Messungen, die der Leitstand noch nicht hat')), field(t('Einzelwerte im Leitstand (Tage)'), raw, t('danach bleiben Stundenwerte (gut ein Jahr)'))),
-          h('div', { class: 'dns-three' }, field(t('Tageswerte im Leitstand (Jahre)'), daily, t('für Monats- und Jahresansichten – je Test und Probe nur eine Zeile am Tag'))),
+          h('div', { class: 'dns-three' }, field(t('Tageswerte im Leitstand (Jahre)'), daily, t('für Monats- und Jahresansichten – je Test und Probe nur eine Zeile am Tag')),
+            field(t('Zeitzone des Leitstands'), lstz, t('für Standorte ohne eigene Zeitzone; leer = die des Containers ({0})', data.tz || 'Europe/Vienna')), tzList),
           field(t('Dienst für öffentliche Adresse und Ort'), posUrl, t('Die Probe fragt ihn alle 30 Minuten (JSON wie ipinfo.io). Leer = nicht abfragen.')),
           field(t('UDP-Port für Probe zu Probe'), p2p, t('Darauf beantworten die Probes signierte Pakete anderer Probes (höchstens 200 je Sekunde). 0 = aus.')),
           h('label', { class: 'check-row' }, auto, h('span', {}, t('Agents automatisch aktualisieren'), h('div', { class: 'muted small' }, t('Nach einem Leitstand-Update holen sich die Probes die neue Version selbst. Läuft sie nicht an, kehrt die Probe von selbst zur vorherigen zurück.')))),
-          h('div', { class: 'dns-row' }, busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/probes/settings`, { public_url: pub.value, position_url: posUrl.value, sync_s: sync.value, retention_days: keep.value, raw_days: raw.value, daily_years: daily.value, p2p_port: p2p.value, auto_update: auto.checked }), t('Gespeichert'), refresh), 'btn primary'))),
+          h('div', { class: 'dns-row' }, busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/probes/settings`, { public_url: pub.value, position_url: posUrl.value, sync_s: sync.value, retention_days: keep.value, raw_days: raw.value, daily_years: daily.value, timezone: lstz.value.trim(), p2p_port: p2p.value, auto_update: auto.checked }), t('Gespeichert'), refresh), 'btn primary'))),
         pending.length ? h('div', { class: 'section-title' }, t('Noch nicht eingerichtet')) : null,
         pending.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' }, h('tbody', {}, pending.map(p => h('tr', {},
           h('td', {}, p.name), h('td', { class: 'small muted' }, p.enroll_pending ? t('Code gültig bis {0}', new Date(p.enroll_exp).toLocaleString(locale())) : t('kein gültiger Code')),

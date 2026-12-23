@@ -99,7 +99,7 @@ const SCHEMA = `
 const COLUMNS = {
   spaces: { split_private: 'INTEGER NOT NULL DEFAULT 0', is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER', tenant_id: 'INTEGER' },
   tenants: { autark: 'INTEGER NOT NULL DEFAULT 0' },
-  vlan_groups: { tenant_id: 'INTEGER' }, vlans: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER' }, vrfs: { tenant_id: 'INTEGER' },
+  vlan_groups: { tenant_id: 'INTEGER' }, vlans: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER', timezone: "TEXT NOT NULL DEFAULT ''" }, vrfs: { tenant_id: 'INTEGER' },
   zones: { tenant_id: 'INTEGER' }, custom_fields: { tenant_id: 'INTEGER', visible: 'INTEGER NOT NULL DEFAULT 1' },
   nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
     location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", vrf_id: 'INTEGER', custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER',
@@ -816,7 +816,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const acc = accOf(req);
     const admin = probes.allowed(acc, 'admin', null) || Object.values(acc.tenants || {}).includes('admin');
     const canTests = admin || probes.allowed(acc, 'tests', null) || Object.values(acc.tenants || {}).some(v => v === 'tests' || v === 'rw' || v === 'admin');
-    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), boards: probes.boards(acc), areas: probes.areas(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, dataFrom: probes.dataFrom(), canAdmin: admin, canTests, publicUrl: admin ? probes.settings().public_url : '', probeImage: admin ? PROBE_IMAGE : '' };
+    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), boards: probes.boards(acc), areas: probes.areas(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, dataFrom: probes.dataFrom(), tz: probes.leitstandTz(), canAdmin: admin, canTests, publicUrl: admin ? probes.settings().public_url : '', probeImage: admin ? PROBE_IMAGE : '' };
   }));
   router.get('/probes/guide', (req, res) => {
     const f = path.join(path.dirname(new URL(import.meta.url).pathname), '../../deploy/probe', req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md');
