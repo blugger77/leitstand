@@ -225,7 +225,8 @@ export function createProbesUI(ctx) {
     return h('div', { class: 'dns-code-wrap' }, pre, copy);
   };
   const modal = (title, body, okLabel, onOk, opts = {}) => {
-    const m = openModal({ title, body, wide: opts.wide });
+    // Eingabefenster: vor dem Verwerfen ungespeicherter Änderungen nachfragen
+    const m = openModal({ title, body, wide: opts.wide, guard: opts.guard !== false, guardText: { title: t('Änderungen verwerfen?'), message: t('Die Eingaben in diesem Fenster sind noch nicht gespeichert.'), confirmText: t('Verwerfen'), cancelText: t('Weiter bearbeiten') } });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, okLabel, () => onOk(m), opts.extra || [])));
     return m;
   };
@@ -3676,7 +3677,7 @@ export function createProbesUI(ctx) {
           if (last && !sample.value) { sample.value = last; local(); }
         } catch (err) { put(status, h('div', { class: 'kv-error' }, err.message)); } finally { btn.disabled = false; }
       });
-      return h('div', { class: 'probe-ssh-check' },
+      return h('div', { class: 'probe-ssh-check', 'data-noguard': '' },
         h('div', { class: 'section-title' }, t('Eingabeaufforderung prüfen')),
         field(t('Beispielzeile'), sample, t('prüft das Muster sofort, ohne Verbindung')), verdict,
         h('div', { class: 'pv-fetch' }, h('label', { class: 'small muted' }, t('echte Anmeldung über Probe')), probeSel, btn),
@@ -3948,7 +3949,10 @@ export function createProbesUI(ctx) {
       };
     };
     // aus „Aus Vorlage …“ gekommen: zurück zur Auswahl
-    const extra = isNew ? (tpl?.group ? [h('button', { class: 'btn', onclick: () => { m.close(); templatePicker(); } }, `← ${t('Zurück zu den Vorlagen')}`)] : []) : [h('button', { class: 'btn', onclick: () => { m.close(); testDialog(null, null, { ...x, id: undefined, name: t('{0} (Kopie)', x.name), copy_from: x.id }); } }, t('Kopieren …')), h('button', { class: 'btn danger', onclick: async () => {
+    const extra = isNew ? (tpl?.group ? [h('button', { class: 'btn', onclick: async () => {
+      if (m.isDirty?.() && !(await confirmDialog({ title: t('Änderungen verwerfen?'), message: t('Die Eingaben in diesem Fenster sind noch nicht gespeichert.'), confirmText: t('Verwerfen'), cancelText: t('Weiter bearbeiten') }))) return;
+      m.close(); templatePicker();
+    } }, `← ${t('Zurück zu den Vorlagen')}`)] : []) : [h('button', { class: 'btn', onclick: () => { m.close(); testDialog(null, null, { ...x, id: undefined, name: t('{0} (Kopie)', x.name), copy_from: x.id }); } }, t('Kopieren …')), h('button', { class: 'btn danger', onclick: async () => {
       await deleteTestsDialog([x], () => m.close());
     } }, t('Löschen …'))];
     const m = modal(isNew ? (src?.copy_from ? t('Test kopieren') : tpl ? t('Test aus Vorlage') : t('Test anlegen')) : t('Test bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-tests` : `${API}/probe-tests/${x.id}`, collect()), t('Gespeichert – die Probes übernehmen ihn mit der nächsten Meldung'), async () => { mm.close(); await refresh(); }), { wide: 'xl', extra });

@@ -5110,5 +5110,9 @@ export default {
   '3. Optional: für diesen Benutzer Weiterleitungen und Tunnel sperren (am Ende der sshd_config, mit Prüfung vor dem Neuladen):': '3. Optional: block forwarding and tunnels for this user (at the end of sshd_config, checked before reloading):',
   'Prüfen – darf kein sudo:': 'Check – must not have sudo:',
   'Wieder entfernen – Sperre aus der sshd_config nehmen, offene Sitzungen beenden, Benutzer samt Home löschen:': 'Remove again – take the block out of sshd_config, end open sessions, delete the user including home:',
-  'Benutzer für die Probe anlegen und entfernen (Debian, Ubuntu, Fedora)': 'Create and remove the user for the probe (Debian, Ubuntu, Fedora)'
+  'Benutzer für die Probe anlegen und entfernen (Debian, Ubuntu, Fedora)': 'Create and remove the user for the probe (Debian, Ubuntu, Fedora)',
+  'Änderungen verwerfen?': 'Discard changes?',
+  'Die Eingaben in diesem Fenster sind noch nicht gespeichert.': 'The entries in this window have not been saved yet.',
+  'Verwerfen': 'Discard',
+  'Weiter bearbeiten': 'Keep editing'
 };

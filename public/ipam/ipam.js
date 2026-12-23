@@ -4455,7 +4455,7 @@ function createView(host, opts) {
   const footer = (modal, okLabel, onOk, extra = []) => [
     ...extra,
     h('span', { class: 'tb-space' }),
-    h('button', { class: 'btn', onclick: () => modal.close() }, t('Abbrechen')),
+    h('button', { class: 'btn', onclick: () => (modal.requestClose ? modal.requestClose() : modal.close()) }, t('Abbrechen')),
     h('button', { class: 'btn primary', onclick: onOk }, okLabel)
   ];
 

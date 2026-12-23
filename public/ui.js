@@ -69,9 +69,14 @@ export async function copyText(text) {
 // ---------- Fenster ----------
 
 // wide: true = breit, 'xl' = sehr breit (Netzwerk-Tools)
-export function openModal({ title, body, footer, wide = false, onClose, seeThrough = false }) {
+// guard: Fenster mit Eingaben – wurde etwas geändert, fragen Klick daneben, Esc, Schließen und Abbrechen erst nach
+// (gemeinsames Bestätigungsfenster). close() schließt immer (z. B. nach dem Speichern).
+// guardText: { title, message, confirmText, cancelText } – übersetzte Texte für die Rückfrage
+export function openModal({ title, body, footer, wide = false, onClose, seeThrough = false, guard = false, guardText = null }) {
   const root = document.getElementById('modals');
   let closed = false;
+  let dirty = false;
+  let asking = false;
   const close = () => {
     if (closed) return;
     closed = true;
@@ -80,18 +85,29 @@ export function openModal({ title, body, footer, wide = false, onClose, seeThrou
     setTimeout(() => overlay.remove(), 200);
     onClose?.();
   };
-  const onKey = e => { if (e.key === 'Escape' && root.lastElementChild === overlay) close(); };
-  const overlay = h('div', { class: `overlay${seeThrough ? ' see-through' : ''}`, onmousedown: e => { if (e.target === overlay) close(); } },
+  const requestClose = async () => {
+    if (closed || asking) return;
+    if (!guard || !dirty) { close(); return; }
+    asking = true;
+    const g = guardText || {};
+    const ok = await confirmDialog({ title: g.title || 'Änderungen verwerfen?', message: g.message || 'Die Eingaben in diesem Fenster sind noch nicht gespeichert.', confirmText: g.confirmText || 'Verwerfen', cancelText: g.cancelText || 'Weiter bearbeiten', danger: true });
+    asking = false;
+    if (ok) close();
+  };
+  const onKey = e => { if (e.key === 'Escape' && root.lastElementChild === overlay) requestClose(); };
+  const overlay = h('div', { class: `overlay${seeThrough ? ' see-through' : ''}`, onmousedown: e => { if (e.target === overlay) requestClose(); } },
     h('div', { class: `modal glass${wide ? ' wide' : ''}${wide === 'xl' ? ' xl' : ''}`, role: 'dialog' },
       h('div', { class: 'modal-head' },
         h('h3', {}, title),
-        h('button', { class: 'icon-btn', title: 'Schließen', onclick: close }, svgIcon('close'))),
+        h('button', { class: 'icon-btn', title: 'Schließen', onclick: requestClose }, svgIcon('close'))),
       h('div', { class: 'modal-body' }, body),
       footer ? h('div', { class: 'modal-foot' }, footer) : null));
+  // geändert = jemand hat in ein Feld getippt oder etwas umgestellt (Programm-Änderungen zählen nicht)
+  if (guard) for (const ev of ['input', 'change']) overlay.addEventListener(ev, e => { if (e.isTrusted && e.target.closest?.('.modal-body') && !e.target.closest('[data-noguard]')) dirty = true; }, true);
   root.append(overlay);
   document.addEventListener('keydown', onKey);
   requestAnimationFrame(() => overlay.classList.add('show'));
-  return { close, overlay };
+  return { close, requestClose, overlay, isDirty: () => dirty };
 }
 
 // Das eine gemeinsame Bestätigungsfenster für alle Rückfragen
