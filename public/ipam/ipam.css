@@ -2532,8 +2532,8 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 /* festgehaltene Zeitlinie: Tor über den Abschnitt, feine Linie in der Mitte */
 .probe-cursor.pinned { stroke-dasharray: none; stroke-width: 1; opacity: 0.55; stroke: var(--text); }
 .probe-gate { pointer-events: none; }
-.probe-gate-band { fill: color-mix(in srgb, var(--accent) 10%, transparent); }
-.probe-gate-line { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; opacity: 0.9; }
+.probe-gate-band { fill: rgba(214, 181, 109, 0.09); }
+.probe-gate-line { stroke: #d6b56d; stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.95; }
 .probe-smooth { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; padding: 0 8px; }
 /* Auslastung je Richtung: flach, 0–100 %, Balken */
 .probe-util-pair { display: grid; gap: 10px; }

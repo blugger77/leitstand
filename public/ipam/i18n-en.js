@@ -5135,5 +5135,7 @@ export default {
   'dasselbe, ist seit dem Start mindestens einmal passiert – z. B. 0x50000 = Unterspannung und Drosselung.': 'the same, happened at least once since boot – e.g. 0x50000 = under-voltage and throttling.',
   'der Benutzer ist nicht in der Gruppe video.': 'the user is not in the group video.',
   'mehr …': 'more …',
-  'Was der Befehl prüft': 'What the command checks'
+  'Was der Befehl prüft': 'What the command checks',
+  'Festgehaltene Zeitlinie öffnet sich zum Tor über den Abschnitt – Klick: aus': 'Pinned time line opens into a gate over the section – click: off',
+  'Festgehaltene Zeitlinie ohne Tor – Klick: ein': 'Pinned time line without gate – click: on'
 };

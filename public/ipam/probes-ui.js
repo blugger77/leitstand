@@ -983,6 +983,8 @@ export function createProbesUI(ctx) {
         return h('button', { class: `chip probe-smooth${lineShape !== 'linear' ? ' on' : ''}`, title: t('Linienform: {0} – Klick: {1}', SHAPE_INFO()[lineShape][0], SHAPE_INFO()[nx][0]),
           onclick: () => { lineShape = nx; try { localStorage.setItem(SHAPE_KEY, nx); } catch { /* egal */ } paint(); } }, icon(SHAPE_INFO()[lineShape][1], '', 'xs'));
       })() : null,
+      mode === 'series' ? h('button', { class: `chip probe-smooth${gateOn ? ' on' : ''}`, title: gateOn ? t('Festgehaltene Zeitlinie öffnet sich zum Tor über den Abschnitt – Klick: aus') : t('Festgehaltene Zeitlinie ohne Tor – Klick: ein'),
+        onclick: () => { gateOn = !gateOn; try { localStorage.setItem(GATE_KEY, gateOn ? '1' : '0'); } catch { /* egal */ } paint(); } }, icon('mdi-arrow-expand-horizontal', '', 'xs')) : null,
       mode === 'series' ? rangePicker() : null,
       mode === 'series' && typeof range === 'number' ? h('button', { class: `chip probe-fc-toggle${forecastOn ? ' on' : ''}`, title: t('Trendlinie aus den Werten im Zeitraum, in die Zukunft verlängert'), onclick: () => { forecastOn = !forecastOn; try { localStorage.setItem(FORECAST_KEY, forecastOn ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Prognose')) : null);
   }
@@ -1573,6 +1575,9 @@ export function createProbesUI(ctx) {
   // Gemeinsame Zeitlinie über alle Diagramme: Maus zeigt eine gestrichelte Linie zur selben Zeit in allen offenen
   // Diagrammen (mit Werten), Klick hält sie fest, erneuter Klick löst sie.
   const cursor = { t: null, pinned: false };
+  // „Tor“ der festgehaltenen Zeitlinie ein/aus (gemerkt)
+  const GATE_KEY = 'leitstand.ipam.probes.gate';
+  let gateOn = (() => { try { return localStorage.getItem(GATE_KEY) !== '0'; } catch { return true; } })();
   const cursorCharts = new Set();
   function broadcast(tt) {
     cursor.t = tt;
@@ -1656,8 +1661,10 @@ export function createProbesUI(ctx) {
       gate.setAttribute('visibility', 'hidden');
       if (!spec) { tip.hidden = true; return; }
       let xa = null; let xb = null;
-      if (cursor.pinned && spec.span) {
-        xa = xs(Math.max(t0, Math.min(t1, spec.span[0]))); xb = xs(Math.max(t0, Math.min(t1, spec.span[1])));
+      if (cursor.pinned && gateOn && spec.span) {
+        // gleich weit nach links und rechts um die Mittellinie: so breit wie der Abschnitt, mindestens etwas Luft
+        const half = Math.max(((spec.span[1] - spec.span[0]) / (t1 - t0)) * iw / 2, 6) + 8;
+        xa = Math.max(pad.l, x - half); xb = Math.min(pad.l + iw, x + half);
         if (xb - xa >= 4) {
           gRect.setAttribute('x', xa); gRect.setAttribute('width', xb - xa);
           gA.setAttribute('x1', xa); gA.setAttribute('x2', xa); gB.setAttribute('x1', xb); gB.setAttribute('x2', xb);
@@ -1672,8 +1679,8 @@ export function createProbesUI(ctx) {
           }
         } else { xa = null; xb = null; }
       }
-      // festgehalten ohne Punkte auf den Linien – das Tor zeigt den Abschnitt
-      if (!cursor.pinned) for (const mk of spec.marks || []) if (Number.isFinite(mk.y)) dotsG.append(S('circle', { cx: x, cy: mk.y, r: 3.5, class: `probe-cursor-dot ${mk.cls || ''}` }));
+      // festgehalten ohne Punkte auf den Linien – das Tor zeigt den Abschnitt (ohne Tor wie bisher mit Punkten)
+      if (!cursor.pinned || !gateOn) for (const mk of spec.marks || []) if (Number.isFinite(mk.y)) dotsG.append(S('circle', { cx: x, cy: mk.y, r: 3.5, class: `probe-cursor-dot ${mk.cls || ''}` }));
       showTip(h, tip, spec, { x, top: tipTop, width: W, xa, xb });
     };
     const chart = { box, show };
