@@ -100,7 +100,7 @@ export function confirmDialog({ title = 'Bitte bestätigen', message, confirmTex
     let result = false;
     const modal = openModal({
       title,
-      body: h('p', { class: 'confirm-text' }, message),
+      body: typeof message === 'string' ? h('p', { class: 'confirm-text' }, message) : h('div', { class: 'confirm-text' }, message),
       footer: [
         h('button', { class: 'btn', onclick: () => modal.close() }, cancelText),
         h('button', { class: `btn ${danger ? 'danger' : 'primary'}`, onclick: () => { result = true; modal.close(); } }, confirmText)

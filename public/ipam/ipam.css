@@ -2319,3 +2319,10 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-pkg-tbl .probe-tname > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ipam-detail .ipam-table-wrap:has(> .probe-pkg-tbl) { width: 100%; overflow-x: auto; }
 .probe-test-list .probe-tl-origin { max-width: 150px; } .probe-test-list .probe-tl-th { max-width: 200px; }
+
+/* Lösch-Dialog für Tests: Verwendung je Test */
+.probe-del-list { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; margin: 6px 0 10px; }
+.probe-del-row { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.06)); border-left: 3px solid transparent; }
+.probe-del-row.used { border-left-color: #d9c08f; }
+.probe-del-row .probe-del-name .mdi-alert-outline { color: #d9c08f; }
+.probe-del-row .probe-del-name .mdi-check { color: var(--muted, #888); }

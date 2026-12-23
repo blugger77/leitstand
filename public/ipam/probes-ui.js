@@ -2139,6 +2139,39 @@ export function createProbesUI(ctx) {
     for (const tg of [x.target || {}, ...pkgsOfTest(x).map(q => q.target || {})]) for (const p of runsOnTarget(tg, x.tenant_id)) ids.add(p.id);
     return data.probes.filter(p => ids.has(p.id));
   }
+  // Wo wird der Test noch verwendet? Probes (direkt oder über Pakete), Pakete, Diagramme, Dashboards
+  function usageOf(x) {
+    return {
+      probes: runsOn(x),
+      packages: pkgsOfTest(x),
+      charts: (data.charts || []).filter(c => (c.series || []).some(sv => sv.test_id === x.id)),
+      boards: (data.boards || []).filter(b => (b.tiles || []).some(q => q.test_id === x.id))
+    };
+  }
+  const inUse = u => u.probes.length || u.packages.length || u.charts.length || u.boards.length;
+  // gemeinsamer Lösch-Dialog für einen oder mehrere Tests – mit Warnung, wenn sie noch verwendet werden
+  async function deleteTestsDialog(list, done) {
+    const rows = list.map(x => ({ x, u: usageOf(x) }));
+    const used = rows.filter(r => inUse(r.u));
+    const names = (arr, max = 4) => arr.length <= max ? arr.map(q => q.name).join(', ') : `${arr.slice(0, max).map(q => q.name).join(', ')} ${t('+{0} weitere', arr.length - max)}`;
+    const useText = u => [
+      u.probes.length ? t('läuft auf {0} Probes: {1}', u.probes.length, names(u.probes)) : t('läuft auf keiner Probe'),
+      u.packages.length ? t('in Testpaketen: {0}', names(u.packages)) : '',
+      u.charts.length ? t('in Diagrammen: {0}', names(u.charts)) : '',
+      u.boards.length ? t('in Dashboards: {0}', names(u.boards)) : ''
+    ].filter(Boolean).join(' · ');
+    const msg = [
+      h('p', {}, list.length === 1 ? t('„{0}“ mit allen Messwerten löschen?', list[0].name) : t('{0} Tests mit allen Messwerten löschen?', list.length)),
+      used.length ? h('p', { class: 'warn-text' }, list.length === 1 ? t('Der Test wird noch verwendet:') : t('{0} davon werden noch verwendet:', used.length)) : h('p', { class: 'muted small' }, list.length === 1 ? t('Der Test läuft nirgends und steckt in keinem Paket, Diagramm oder Dashboard.') : t('Keiner davon läuft noch oder steckt in einem Paket, Diagramm oder Dashboard.')),
+      h('div', { class: 'probe-del-list' }, rows.map(r => h('div', { class: `probe-del-row${inUse(r.u) ? ' used' : ''}` },
+        h('span', { class: 'probe-del-name' }, h('i', { class: `mdi ${inUse(r.u) ? 'mdi-alert-outline' : 'mdi-check'}` }), ` ${r.x.name}`, h('span', { class: 'muted small' }, ` · ${KIND()[r.x.kind] || r.x.kind}`)),
+        h('span', { class: 'muted small' }, useText(r.u))))),
+      used.length ? h('p', { class: 'small' }, t('Die Probes hören damit auf zu messen; aus Paketen verschwindet der Test, in Diagrammen und Dashboards bleibt die Kachel bzw. Linie leer, bis du sie anpasst.')) : null
+    ];
+    const ok = await confirmDialog({ title: list.length === 1 ? t('Test löschen') : t('Tests löschen'), message: msg, confirmText: used.length ? t('Trotzdem löschen') : t('Löschen') });
+    if (!ok) return;
+    await run(async () => { for (const r of rows) await api('DELETE', `${API}/probe-tests/${r.x.id}`); }, list.length === 1 ? t('Gelöscht') : t('{0} Tests gelöscht', list.length), async () => { if (done) done(); await refresh(); });
+  }
   // Zuweisungen als Einträge: Probe, Standort, Standortgruppe
   function assignItems(x) {
     const tg = x.target || {};
@@ -2184,8 +2217,9 @@ export function createProbesUI(ctx) {
         h('button', { class: 'btn small-btn', disabled: !sameKind, title: sameKind ? t('Einstellungen nebeneinander, Unterschiede hervorgehoben – angleichen ohne Ziel und Zugangsdaten') : t('mindestens zwei Tests derselben Art ankreuzen'), onclick: () => compareDialog(ps) }, t('Vergleichen …')),
         h('button', { class: 'btn small-btn', onclick: () => packageDialog(null, [...testPick]) }, t('Als Testpaket speichern …')),
         (data.packages || []).length ? h('button', { class: 'btn small-btn', onclick: () => addToPackageDialog([...testPick]) }, t('Zu Paket hinzufügen …')) : null,
+        h('button', { class: 'btn small-btn danger', onclick: () => deleteTestsDialog(picked(), () => testPick.clear()) }, t('Löschen …')),
         h('button', { class: 'link-btn small', onclick: () => { testPick.clear(); paint(); } }, t('Auswahl aufheben'))]
-        : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie zu vergleichen und anzugleichen oder als Testpaket zu speichern.')));
+        : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie zu vergleichen und anzugleichen, als Testpaket zu speichern oder zu löschen.')));
     };
     paintBar();
     const cb = x => h('input', { type: 'checkbox', checked: testPick.has(x.id), onclick: e => e.stopPropagation(), onchange: e => { if (e.target.checked) testPick.add(x.id); else testPick.delete(x.id); paintBar(); } });
@@ -2236,7 +2270,7 @@ export function createProbesUI(ctx) {
       put(stateSeg, [['all', t('alle')], ['on', t('eingeschaltet')], ['off', t('ausgeschaltet')], ['none', t('ohne Zuweisung')]].map(([v, l]) => h('button', { class: testFilter.state === v ? 'on' : '', onclick: () => { testFilter.state = v; saveTestFilter(); renderTable(); } }, l)));
       count.textContent = rows.length === list.length ? t('{0} Tests', list.length) : t('{0} von {1} Tests', rows.length, list.length);
       put(holder, rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list' },
-        h('thead', {}, h('tr', {}, h('th', { class: 'pick' }), th('name', t('Test')), th('kind', t('Art')), th('target', t('Ziel')), th('interval', t('Abstand')), th('runs', t('Läuft auf')), h('th', {}, t('Grenzwerte')), th('origin', t('Herkunft')), th('enabled', t('Eingeschaltet')), h('th', { class: 'num' }))),
+        h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, h('input', { type: 'checkbox', title: t('alle angezeigten auswählen'), checked: rows.length > 0 && rows.every(x => testPick.has(x.id)), onchange: e => { for (const x of rows) { if (e.target.checked) testPick.add(x.id); else testPick.delete(x.id); } renderTable(); paintBar(); } })), th('name', t('Test')), th('kind', t('Art')), th('target', t('Ziel')), th('interval', t('Abstand')), th('runs', t('Läuft auf')), h('th', {}, t('Grenzwerte')), th('origin', t('Herkunft')), th('enabled', t('Eingeschaltet')), h('th', { class: 'num' }))),
         h('tbody', {}, rows.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
           h('td', { class: 'pick' }, cb(x)),
           h('td', {}, h('span', { class: 'probe-tl-name' }, x.name), tenantChip(x.tenant_id)),
@@ -2402,7 +2436,7 @@ export function createProbesUI(ctx) {
           h('button', { class: 'btn small-btn', onclick: () => bulk(id => api('PUT', `${API}/probe-tests/${id}`, { enabled: true })) }, t('Einschalten')),
           h('button', { class: 'btn small-btn', onclick: () => bulk(id => api('PUT', `${API}/probe-tests/${id}`, { enabled: false })) }, t('Ausschalten')),
           h('button', { class: 'btn small-btn', title: t('nimmt nur den Verweis heraus – der Test läuft weiter, wo er selbst oder über andere Pakete zugewiesen ist'), onclick: () => bulk(id => api('POST', `${API}/probe-tests/${id}/detach`, { package_id: pk.id }), t('Aus dem Paket nehmen'), t('{0} Tests aus „{1}“ nehmen? Sie bleiben erhalten und laufen weiter, wo sie selbst oder über andere Pakete zugewiesen sind: {2}', set.size, pk.name, names)) }, t('Herausnehmen …')),
-          h('button', { class: 'btn small-btn danger', onclick: () => bulk(id => api('DELETE', `${API}/probe-tests/${id}`), t('Tests löschen'), t('{0} Tests ganz löschen – mit allen Messwerten und auch aus anderen Paketen: {1}?', set.size, names)) }, t('Löschen …')),
+          h('button', { class: 'btn small-btn danger', onclick: () => deleteTestsDialog(ts.filter(x => set.has(x.id)), () => set.clear()) }, t('Löschen …')),
           h('button', { class: 'link-btn small', onclick: () => { set.clear(); paintP(); } }, t('Auswahl aufheben'))]
           : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie gemeinsam ein- oder auszuschalten, aus dem Paket zu nehmen oder zu löschen.'))),
         h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-pkg-tbl' },
@@ -3027,9 +3061,7 @@ export function createProbesUI(ctx) {
     };
     // aus „Aus Vorlage …“ gekommen: zurück zur Auswahl
     const extra = isNew ? (tpl?.group ? [h('button', { class: 'btn', onclick: () => { m.close(); templatePicker(); } }, `← ${t('Zurück zu den Vorlagen')}`)] : []) : [h('button', { class: 'btn', onclick: () => { m.close(); testDialog(null, null, { ...x, id: undefined, name: t('{0} (Kopie)', x.name), copy_from: x.id }); } }, t('Kopieren …')), h('button', { class: 'btn danger', onclick: async () => {
-      if (!(await confirmDialog({ title: t('Test löschen'), message: t('„{0}“ mit allen Messwerten löschen?', x.name) }))) return;
-      m.close();
-      run(() => api('DELETE', `${API}/probe-tests/${x.id}`), t('Gelöscht'), refresh);
+      await deleteTestsDialog([x], () => m.close());
     } }, t('Löschen …'))];
     const m = modal(isNew ? (src?.copy_from ? t('Test kopieren') : tpl ? t('Test aus Vorlage') : t('Test anlegen')) : t('Test bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-tests` : `${API}/probe-tests/${x.id}`, collect()), t('Gespeichert – die Probes übernehmen ihn mit der nächsten Meldung'), async () => { mm.close(); await refresh(); }), { wide: 'xl', extra });
   }
