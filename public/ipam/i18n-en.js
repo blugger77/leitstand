@@ -5151,5 +5151,9 @@ export default {
   'koordinierte Weltzeit – gleich für alle, z. B. zum Abgleich mit Logs': 'coordinated universal time – the same for everyone, e.g. to match logs',
   'Von – bis ({0})': 'From – to ({0})',
   'bei dir': 'your time',
-  'vor Ort': 'on site'
+  'vor Ort': 'on site',
+  'Uhr weicht {0} s vom Leitstand ab – Messzeiten sind verschoben': 'Clock differs {0} s from Leitstand – measurement times are shifted',
+  'Uhr nicht per NTP synchron': 'Clock not synchronised via NTP',
+  'Die Uhr der Probe ist nicht per NTP synchron – auf der Probe prüfen: timedatectl status (bzw. chronyc tracking).': 'The probe\'s clock is not synchronised via NTP – check on the probe: timedatectl status (or chronyc tracking).',
+  'Die Uhr des Leitstands geht vermutlich {0} s falsch – {1} Probes mit NTP weichen alle gleich ab. NTP auf dem Docker-Host prüfen: timedatectl status.': 'Leitstand\'s clock is probably {0} s off – {1} probes with NTP all differ the same way. Check NTP on the Docker host: timedatectl status.'
 };

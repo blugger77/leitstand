@@ -2778,6 +2778,16 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     return { id: r.id, name: r.name, scope, probes: ps.map(p => ({ id: p.id, name: p.name })), tiles, hours: W.h, ...winOut(W) };
   }
 
+  // Uhr einer Probe: nicht per NTP synchron (im Container stellt der Host die Uhr) oder ≥ 2 s neben der Uhr des Leitstands
+  const CLOCK_MAX_MS = 2000;
+  const clockIssue = pub => {
+    const ck = pub.health?.clock;
+    if (!pub.online || !ck) return null;
+    const sk = Number(ck.skew_ms);
+    if (Number.isFinite(sk) && Math.abs(sk) >= CLOCK_MAX_MS) return T('Uhr weicht {0} s vom Leitstand ab – Messzeiten sind verschoben', `${sk >= 0 ? '+' : '−'}${(Math.abs(sk) / 1000).toFixed(1)}`);
+    if (ck.synced === false && ck.source !== 'host') return T('Uhr nicht per NTP synchron');
+    return null;
+  };
   // Übersicht: Probes mit Zustand, Kennzahlen, Probleme, Sicht je Standort
   function dashboard(acc) {
     const ps = db.prepare('SELECT * FROM probes ORDER BY lower(name)').all().filter(p => allowed(acc, 'view', p.tenant_id));
@@ -2806,6 +2816,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       }
       const health = db.prepare('SELECT at, data FROM probe_health WHERE probe_id = ? AND at >= ? ORDER BY at').all(p.id, since)
         .map(r => { const d = json(r.data, {}); return { t: r.at, cpu: d.cpu ?? null, mem: d.mem_total ? (1 - d.mem_avail / d.mem_total) * 100 : null, disk: d.disk_total ? (1 - d.disk_free / d.disk_total) * 100 : null }; });
+      const ci = clockIssue(pub);
+      if (ci) problems.push({ probe_id: p.id, probe: p.name, test_id: null, test: T('Uhrzeit'), kind: 'clock', level: 'warn', error: ci, at: pub.health?.clock?.checked || null });
       probes.push({ ...pub, tests: ts.length, levels, healthSeries: health });
       const lk = p.location_id || 0;
       const e = byLoc.get(lk) || byLoc.set(lk, { location_id: p.location_id || null, probes: 0, online: 0, ok: 0, warn: 0, bad: 0, none: 0 }).get(lk);
@@ -2824,10 +2836,13 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
           top: top ? { idx: top.idx, name: top.name, alias: top.alias, label: ifLabel(ifLabelMap(t), top), util: top.util, in_bps: top.in_bps, out_bps: top.out_bps, speed: top.speed } : null });
       }
     }
+    const sk = probes.filter(q => q.online && (q.health?.clock?.synced === true || q.health?.clock?.source === 'host') && Number.isFinite(Number(q.health?.clock?.skew_ms))).map(q => Number(q.health.clock.skew_ms)).sort((a, b) => a - b);
+    const med = sk.length ? sk[Math.floor(sk.length / 2)] : 0;
+    const leitstandClock = sk.length >= 2 && Math.abs(med) >= CLOCK_MAX_MS && sk.every(v => Math.sign(v) === Math.sign(med)) ? { skew_ms: -med, probes: sk.length } : null;
     const order = { bad: 0, warn: 1 };
     problems.sort((a, b) => (a.pending ? 1 : 0) - (b.pending ? 1 : 0) || order[a.level] - order[b.level] || a.probe.localeCompare(b.probe));
     return {
-      probes, problems: problems.slice(0, 50), problemCount: problems.filter(x => !x.pending).length,
+      probes, problems: problems.slice(0, 50), problemCount: problems.filter(x => !x.pending).length, leitstandClock,
       activeAlerts: db.prepare('SELECT a.id, p.tenant_id FROM probe_alerts a JOIN probes p ON p.id = a.probe_id WHERE a.ended_at IS NULL').all().filter(r => allowed(acc, 'view', r.tenant_id)).length, locations: [...byLoc.values()], tests: testCount, lines,
       backlog: probes.reduce((n, p) => n + (p.health?.backlog || 0), 0), settings: allowed(acc, 'admin', null) ? settings() : { sync_s: settings().sync_s },
       unused: [...tmap.values()].filter(t => allowed(acc, 'view', t.tenant_id) && !ps.some(p => testsFor(p).some(x => x.id === t.id))).length

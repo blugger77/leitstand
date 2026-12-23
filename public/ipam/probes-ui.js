@@ -520,11 +520,13 @@ export function createProbesUI(ctx) {
           kpi(t('Tests'), String(ps.reduce((n, p) => n + (p.tests || 0), 0)), t('Messungen auf allen Probes')),
           kpi(t('Alarme'), String(problems.filter(x => !x.pending).length), problems.some(x => x.pending) ? t('{0} Verletzungen noch unter der Alarm-Dauer', problems.filter(x => x.pending).length) : problems.length ? t('Fehler oder Warnung bestätigt') : t('alles in Ordnung'), () => setSection('alerts'), problems.some(x => x.level === 'bad' && !x.pending) ? ' warn' : problems.length ? ' pend' : ''),
           kpi(t('Nicht übertragen'), String(backlog), t('Messungen warten auf der Probe'), null, backlog > 100 ? ' pend' : '')),
+        // weichen alle synchronen Probes in dieselbe Richtung ab, geht vermutlich die Uhr des Leitstands falsch
+        d.leitstandClock ? h('div', { class: 'dhcp-msg warn' }, t('Die Uhr des Leitstands geht vermutlich {0} s falsch – {1} Probes mit NTP weichen alle gleich ab. NTP auf dem Docker-Host prüfen: timedatectl status.', `${d.leitstandClock.skew_ms >= 0 ? '+' : '−'}${fmt(Math.abs(d.leitstandClock.skew_ms) / 1000, 1)}`, d.leitstandClock.probes)) : null,
         h('div', { class: 'dash-sec' }, t('Probes')),
         h('div', { class: 'dash-srvs' }, ps.map(probeTile)),
         problems.length ? h('div', { class: 'dns-rank dash-top' },
           h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Probleme')), h('span', { class: 'muted small' }, t('Alarme und laufende Verletzungen – Klick öffnet den Verlauf'))),
-          h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTests.load(); openTests.add(x.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
+          h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTests.load(); if (x.test_id) openTests.add(x.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
             lvDot(x.level), h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.test), h('span', { class: 'dns-rank-ip' }, x.probe)),
             h('span', { class: `small ${x.level === 'bad' ? 'warn-text' : 'muted'}` }, x.error || ((x.kind === 'ping' || x.kind === 'smoke' || x.kind === 'p2p') && x.a1 ? t('Verlust {0}', pctText(x.a1)) : x.kind === 'snmp' ? t('{0} Auslastung', pctText(x.value)) : x.kind === 'speed' ? `↓ ${mbpsText(x.value)}` : msText(x.value))),
             h('span', { class: 'muted small num nowrap' }, x.pending ? t('verletzt seit {0} · Alarm nach {1}', durText(Math.max(0, (Date.now() - Date.parse(x.since)) / 1000)), durText(x.alert_after_s)) : x.since ? t('seit {0}', durText(Math.max(0, (Date.now() - Date.parse(x.since)) / 1000))) : x.at ? ago(x.at) : ''))))) : null,
@@ -653,6 +655,7 @@ export function createProbesUI(ctx) {
           kv(t('Abweichung zum NTP-Server'), ck.offset_ms !== null && ck.offset_ms !== undefined ? `${ck.offset_ms >= 0 ? '+' : '−'}${fmt(Math.abs(ck.offset_ms), 3)} ms` : '–'),
           kv(t('Abfrage alle'), ck.poll_s ? durText(ck.poll_s) : '–')) : h('div', { class: 'muted small' }, t('Die Probe meldet Uhrzeit und NTP ab Agent 1.5.3.')),
         ck?.source === 'host' ? h('div', { class: 'muted small' }, t('Im Container stellt der Host die Uhr (z. B. Proxmox) – NTP also dort einrichten und prüfen, im Container gibt es keinen eigenen Zeitdienst.')) : null,
+        ck && ck.synced === false && ck.source !== 'host' ? h('div', { class: 'dhcp-msg warn' }, t('Die Uhr der Probe ist nicht per NTP synchron – auf der Probe prüfen: timedatectl status (bzw. chronyc tracking).')) : null,
         ck && Math.abs(skew || 0) >= 2000 ? h('div', { class: 'dhcp-msg warn' }, t('Die Uhr der Probe weicht um {0} von der Uhr des Leitstands ab – Messzeiten und Diagramme sind entsprechend verschoben. Auf beiden Seiten NTP prüfen.', skewText(skew))) : null);
       // Ressourcen: je Wert Balken, Zahl, Zusatz und Verlauf der letzten 24 h
       const meterLv = v => (v === null || v === undefined ? '' : v >= 90 ? ' bad' : v >= 75 ? ' warn' : '');
