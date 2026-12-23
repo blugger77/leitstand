@@ -3,6 +3,7 @@ import { ensureBarFade } from './barfade.js';
 import { RECORD_TYPES, ttlText, parseTtl, checkData } from './dnsname.js';
 import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
 import { tipNodes } from './chart-tip.js';
+import { zf, zAbbr, zOff, zp, toLocal, fromLocal } from './tz.js';
 
 // DNS im Netzplan: Einrichtung (Schritt für Schritt), Übersicht, Prüfung, Abgleich, Zonen mit Einträgen,
 // Server (Status, Einstellungen, Statistik, Sicherung, Verbindung) und Übernahme bestehender Zonendateien.
@@ -1534,16 +1535,17 @@ export function createDnsUI(ctx) {
     const ystep = Math.max(1, niceStep(peak));
     const ymax = Math.ceil(peak / ystep) * ystep;
     const HOUR = 3600000;
-    const off = new Date().getTimezoneOffset() * 60000;
+    // Raster auf der Wandzeit der Anzeige: Zeitpunkte, die in der Zone auf volle Schritte fallen
+    const gridAt = (a, b, stp) => { const out = []; for (let l = Math.ceil(toLocal(a) / stp) * stp; ; l += stp) { const r = fromLocal(l); if (r > b) break; if (r >= a) out.push(r); } return out; };
     // Zeitachse: so fein beschriften, wie die Breite hergibt (Beschriftungen mindestens ~70 px auseinander)
     const MIN = 60000;
     const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440].map(m => m * MIN);
     const tickStepFor = iw => STEPS.find(sv => sv >= Math.min(st.bucketMs, HOUR) && (sv / (st.hours * HOUR)) * iw >= 70) || 24 * HOUR;
     const fmt = at => {
-      const d = new Date(at);
-      const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
-      if (st.hours <= 24) return [hm, d.getHours() === 0 ? d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }) : ''];
-      return d.getHours() || d.getMinutes() ? [hm, ''] : [d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' }), ''];
+      const p = zp(at);
+      const hm = zf(at, { hour: '2-digit', minute: '2-digit' });
+      if (st.hours <= 24) return [hm, p.h === 0 && p.mi === 0 ? zf(at, { day: '2-digit', month: '2-digit' }) : ''];
+      return p.h || p.mi ? [hm, ''] : [zf(at, { weekday: 'short', day: '2-digit', month: '2-digit' }), ''];
     };
     let hoverI = -1;
     let lastW = 0;
@@ -1565,12 +1567,12 @@ export function createDnsUI(ctx) {
         svg.append(S('text', { x: pad.l - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'lbl' }, numText(v)));
       }
       // senkrechtes Raster + Zeitachse
-      if (minor) for (let at = Math.ceil((start - off) / minor) * minor + off; at <= end; at += minor) {
+      if (minor) for (const at of gridAt(start, end, minor)) {
         const xx = Math.round(xt(at)) + 0.5;
         if (xx < pad.l || xx > W - pad.r) continue;
         svg.append(S('line', { x1: xx, x2: xx, y1: pad.t + ih, y2: pad.t + ih + 3, class: 'axis faint' }));
       }
-      for (let at = Math.ceil((start - off) / tickStep) * tickStep + off; at <= end; at += tickStep) {
+      for (const at of gridAt(start, end, tickStep)) {
         const xx = Math.round(xt(at)) + 0.5;
         if (xx < pad.l || xx > W - pad.r) continue;
         svg.append(S('line', { x1: xx, x2: xx, y1: pad.t, y2: pad.t + ih, class: 'grid v' }));
@@ -1625,11 +1627,11 @@ export function createDnsUI(ctx) {
         const pt = parts(it);
         const from = new Date((first + i) * st.bucketMs);
         const to = new Date((first + i + 1) * st.bucketMs);
-        const hm = d => d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+        const hm = d => zf(d, { hour: '2-digit', minute: '2-digit' });
         tip.hidden = false;
         tip.classList.add('chart-tip');
         // Reihenfolge wie gestapelt: oberster Teil der Säule zuerst
-        put(tip, ...tipNodes(h, { title: `${from.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm(from)}–${hm(to)}`,
+        put(tip, ...tipNodes(h, { title: `${zf(from, { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm(from)}–${hm(to)} ${zAbbr(from)}`,
           rows: KINDS.filter(([k]) => pt[k]).map(([k, l, col]) => ({ sw: col ? { color: col } : k, label: l, value: numText(pt[k]) })).reverse(),
           total: { label: t('Anfragen'), value: numText(totalOf(it)) },
           foot: o.onPick ? t('Klick: nur diesen Abschnitt unten zeigen') : '' }));
@@ -1946,7 +1948,7 @@ export function createDnsUI(ctx) {
     const go = m => run(() => api('POST', `${API}/dns/filter/pause`, { minutes: m }), m ? t('Filter für {0} Minuten pausiert', m) : t('Filter ist wieder aktiv'), done);
     if (until) {
       return h('div', { class: 'dhcp-msg warn dns-pause' }, icon('mdi-pause-circle-outline', '', 'sm'),
-        h('span', {}, t('Filter pausiert bis {0} – danach automatisch wieder aktiv.', new Date(until).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }))),
+        h('span', {}, t('Filter pausiert bis {0} – danach automatisch wieder aktiv.', zf(until, { hour: '2-digit', minute: '2-digit' }))),
         canWrite() ? busyBtn(t('Jetzt fortsetzen'), () => go(0)) : null);
     }
     if (!canWrite()) return null;
@@ -2123,7 +2125,7 @@ export function createDnsUI(ctx) {
   let blPick = null;
   let blPickCache = null;
   const chartWidth = body => body.querySelector('.dns-chart-box')?.clientWidth || 0;
-  const fmtPick = (ms, timeOnly = false) => { const d = new Date(ms); const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }); return timeOnly ? hm : `${d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm}`; };
+  const fmtPick = (ms, timeOnly = false) => { const hm = zf(ms, { hour: '2-digit', minute: '2-digit' }); return timeOnly ? hm : `${zf(ms, { weekday: 'short', day: '2-digit', month: '2-digit' })} ${hm} ${zAbbr(ms)}`; };
 
   // Letzte Abfragen: Tabelle mit Filtern, erlaubt grün / geblockt rot
   // Liste mit Beschreibung (falls eingetragen) als Kennzeichen
@@ -2191,9 +2193,9 @@ export function createDnsUI(ctx) {
         h('span', { class: 'muted small' }, t('{0} Abfragen, davon {1} geblockt', numText(rows.length), numText(nb))),
         anyF ? h('button', { class: 'link-btn small', onclick: () => { qFilter = { ...QF_EMPTY }; saveQF(); paint(); } }, t('Filter zurücksetzen')) : null),
       rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dns-qtable' },
-        h('thead', {}, h('tr', {}, ...[t('Zeit'), t('Client'), t('Name'), t('Typ'), t('Antwort'), t('Grund'), t('Server'), ''].map(x => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ...[`${t('Zeit')} (${zAbbr()})`, t('Client'), t('Name'), t('Typ'), t('Antwort'), t('Grund'), t('Server'), ''].map(x => h('th', {}, x)))),
         h('tbody', {}, rows.map(r => h('tr', { class: `row ${r.blocked ? 'q-bl' : 'q-ok'}` },
-          h('td', { class: 'nowrap mono small', title: r.at }, new Date(r.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' })),
+          h('td', { class: 'nowrap mono small', title: r.at }, zf(r.at, { hour: '2-digit', minute: '2-digit', second: '2-digit' })),
           h('td', { class: 'nowrap q-click', onclick: () => setF('client', r.client), oncontextmenu: e => popMenu(e, clientMenu(r.client, reload)), title: t('Klick: nur diesen Client · Rechtsklick: mehr') }, who(r)),
           h('td', { class: 'mono dns-data q-click', onclick: () => { search.value = r.name; setF('name', r.name); }, oncontextmenu: e => popMenu(e, nameMenu(r.name, !!r.blocked, reload)), title: t('Klick: nur diesen Namen · Rechtsklick: mehr') }, r.name),
           h('td', { class: 'mono small q-click', title: t('Rechtsklick: nach Typ filtern'), oncontextmenu: e => popMenu(e, [
@@ -2471,7 +2473,7 @@ export function createDnsUI(ctx) {
               tab === 'bypass' ? h('td', { class: 'small' }, r.info ? h('span', {}, h('strong', {}, r.info.hostname || r.info.fqdn || '–'), r.info.fqdn && r.info.fqdn !== r.info.hostname ? h('span', { class: 'muted mono' }, ` ${r.info.fqdn}`) : null, r.info.device ? h('span', { class: 'muted' }, ` · ${r.info.device}`) : null, r.info.description ? h('div', { class: 'muted' }, r.info.description) : null) : h('span', { class: 'muted' }, r.ip ? t('nicht im Netzplan') : t('Netz'))) : null,
               h('td', {}, noteEl),
               h('td', { class: 'num small' }, r.hits24 ? (tab === 'bypass' ? t('{0} Abfragen', numText(r.hits24.n)) : numText(r.hits24.n)) : '–'),
-              tab === 'bypass' ? h('td', { class: 'small nowrap' }, r.until ? h('span', { class: 'warn-text', title: new Date(r.until).toLocaleString(locale()) }, t('noch {0}', untilText(r.until))) : h('span', { class: 'muted' }, t('dauerhaft'))) : null,
+              tab === 'bypass' ? h('td', { class: 'small nowrap' }, r.until ? h('span', { class: 'warn-text', title: zf(r.until) }, t('noch {0}', untilText(r.until))) : h('span', { class: 'muted' }, t('dauerhaft'))) : null,
               h('td', { class: 'small muted nowrap' }, r.added_at ? ago(r.added_at) : '–'),
               h('td', { class: 'nowrap' }, h('div', { class: 'dns-ex-acts' },
                 r.ip ? h('button', { class: 'icon-btn', title: t('Client-Profil öffnen'), onclick: () => openProfile(r.ip) }, icon('mdi-account-search-outline', '', 'sm')) : null,

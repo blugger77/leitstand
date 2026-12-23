@@ -314,7 +314,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     // Namen der Integrationen (für „woher kommt der Wert“ in den Hinweisen) – nur sichtbare Bereiche
     const integrationNames = Object.fromEntries(db.prepare('SELECT id, name, space_id FROM integrations').all()
       .filter(r => acc.superuser || acl.readScope(acc, acl.scopeOfSpace(r.space_id))).map(r => [r.id, r.name]));
-    return { ...d, version, integrationNames, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsOpenZones, dnsZoneTenant, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    return { ...d, version, tz: probes.leitstandTz(), integrationNames, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsOpenZones, dnsZoneTenant, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
   }));
 
   // Standorte, VRFs, eigene Felder

@@ -1,7 +1,9 @@
-// Zeitzone der Anzeige in den Probes: gespeichert wird immer UTC, angezeigt wird
-//   'site'    – Ortszeit des Standorts der Probe (Standard; in Ansichten mit mehreren Probes die Zeit des Browsers),
+// Zeitzone der Anzeige im Netzplan: gespeichert wird immer UTC, angezeigt wird
+//   'site'    – Ortszeit: bei einer Probe die ihres Standorts, in Ansichten mit mehreren Probes die des Browsers,
+//               sonst (DNS, DHCP, Netze, Protokoll …) die des Leitstands (Standard),
 //   'browser' – die Zeitzone dieses Browsers,
 //   'utc'     – UTC.
+// Eine Einstellung für den ganzen Netzplan (je Browser gemerkt).
 // Alle Zeitangaben tragen ihre Zone (z. B. „MEZ“, „UTC“), Tage/Wochen/Monate rechnen in der Zone der Anzeige
 // (Sommerzeit inklusive: ein Tag hat dann 23 oder 25 Stunden).
 import { locale } from './i18n.js';
@@ -10,13 +12,25 @@ const KEY = 'leitstand.ipam.probes.tzmode';
 export const browserTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
 let mode = (() => { try { const v = localStorage.getItem(KEY); return ['site', 'browser', 'utc'].includes(v) ? v : 'site'; } catch { return 'site'; } })();
 let site = null; // Zeitzone des Standorts der gerade angezeigten Probe (null = mehrere Probes)
+let scope = 'leitstand'; // was „Standort“ gerade heißt: 'probe' (eine Probe), 'multi' (mehrere Probes), 'leitstand'
+let leitstand = null; // Zeitzone des Leitstands (vom Server)
+const subs = new Set();
+// Bescheid geben, wenn sich Zone oder Bereich ändern (z. B. das Kürzel in der Kopfleiste)
+export const onTzChange = fn => { subs.add(fn); return () => subs.delete(fn); };
+const notify = () => { for (const fn of subs) { try { fn(); } catch { /* egal */ } } };
+export const setLeitstandTz = z => { leitstand = z || null; };
+export const leitstandTz = () => leitstand || browserTz;
+// Bereich: Probes setzen 'probe'/'multi' (mit Zone der Probe), alle anderen Bereiche 'leitstand'
+export const setScope = (s, z = null) => { scope = s; site = s === 'probe' ? z || null : null; notify(); };
+export const tzScope = () => scope;
 
 export const tzMode = () => mode;
-export const setTzMode = m => { mode = m; try { localStorage.setItem(KEY, m); } catch { /* egal */ } };
-export const setSiteTz = z => { site = z || null; };
-export const siteTz = () => site;
+export const setTzMode = m => { mode = m; try { localStorage.setItem(KEY, m); } catch { /* egal */ } notify(); };
+export const setSiteTz = z => { site = z || null; scope = z ? 'probe' : 'multi'; notify(); };
+// Ortszeit des Bereichs: Probe → ihr Standort, mehrere Probes → keine, sonst der Leitstand
+export const siteTz = () => (scope === 'probe' ? site : scope === 'leitstand' ? leitstandTz() : null);
 // Zone der Anzeige
-export const viewTz = () => (mode === 'utc' ? 'UTC' : mode === 'site' && site ? site : browserTz);
+export const viewTz = () => (mode === 'utc' ? 'UTC' : mode === 'site' && siteTz() ? siteTz() : browserTz);
 
 const cache = new Map();
 const dtf = (opts, tz) => {

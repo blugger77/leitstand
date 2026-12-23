@@ -7,6 +7,7 @@ import {
 } from '../ipcore.js';
 import { createRegistryUI } from './registry-ui.js';
 import { openHelp } from './help.js';
+import { setLeitstandTz, setScope, tzMode, setTzMode, zAbbr, zCity, siteTz, browserTz, tzScope, zf, onTzChange, zName } from './tz.js';
 import { t, lang, setLang, locale, LANGS } from './i18n.js';
 import { tipScale, setTipScale } from '../tooltip.js';
 import { fqdnOf as dnsFqdn, cleanHost as dnsCleanHost, aliasList as dnsAliasList, normDomain as dnsNormDomain, normAliases as dnsNormAliases, NO_DNS } from './dnsname.js';
@@ -570,6 +571,7 @@ function createView(host, opts) {
       // automatisches Aktualisieren: hat der Benutzer inzwischen zu bearbeiten oder scrollen begonnen, nichts anfassen
       if (quiet && busyNow()) return false;
       model = build(data);
+      setLeitstandTz(data.tz);
       idxVer++;
       model.history = data.history || {};
       model.vendors = data.vendors || {};
@@ -964,6 +966,7 @@ function createView(host, opts) {
       ...acts.map(a => btn(a)),
       h('span', { class: 'tb-space' }),
       mode === 'nets' ? tplBtn : null,
+      tzButton(),
       acc().superuser ? h('button', { class: 'ipam-tb', title: t('Stand sichern und zu gesicherten Ständen zurückkehren'), onclick: () => timeMachine() }, icon('mdi-backup-restore', 'Zeitmaschine', 'sm'), h('span', {}, t('Zeitmaschine'))) : null,
       h('button', { class: 'ipam-tb', title: t('Anleitung (F1)'), onclick: () => showHelp() }, icon('mdi-help-circle-outline', 'Hilfe', 'sm'), h('span', {}, t('Hilfe'))),
       dataBtn].filter(Boolean));
@@ -1682,7 +1685,8 @@ function createView(host, opts) {
     } catch { /* nicht kritisch */ }
   }
 
-  const when = iso => new Date(iso).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' });
+  // Zeitpunkt mit Zone (MEZ, UTC …) in der Zone der Anzeige
+  const when = iso => `${zf(iso, { dateStyle: 'short', timeStyle: 'short' })} ${zAbbr(iso)}`;
 
   async function timeMachine() {
     let snaps;
@@ -1826,6 +1830,23 @@ function createView(host, opts) {
     menu.style.top = `${Math.min(y, window.innerHeight - r.height - 8)}px`;
   }
 
+  // Zeitzone der Anzeige für den ganzen Netzplan: Ortszeit (Leitstand bzw. Standort der Probe), Browser oder UTC
+  let tzLabelEl = null;
+  onTzChange(() => { if (tzLabelEl?.isConnected) { tzLabelEl.textContent = zAbbr(); tzLabelEl.parentElement.title = `${t('Zeitzone der Anzeige – alle Zeiten im Netzplan')}: ${zName()}`; } });
+  function tzButton() {
+    const sc = tzScope();
+    const site = siteTz();
+    const siteLabel = sc === 'probe' ? t('Ortszeit der Probe · {0}', zCity(site)) : sc === 'multi' ? t('Ortszeit (mehrere Probes – Browser-Zeit)') : t('Ortszeit des Leitstands · {0}', zCity(site));
+    const lbl = h('span', {}, zAbbr());
+    const b = h('button', { class: 'ipam-tb ipam-tz', title: t('Zeitzone der Anzeige – alle Zeiten im Netzplan') }, icon('mdi-earth', 'Zeitzone', 'sm'), lbl);
+    // Kürzel aktuell halten (die Probes stellen beim Zeichnen ihre Zone ein, die Zeitauswahl dort schaltet mit)
+    tzLabelEl = lbl;
+    b.addEventListener('click', () => menuAt(b, [
+      { label: siteLabel, icon: tzMode() === 'site' ? 'mdi-check' : null, run: () => { setTzMode('site'); render(); } },
+      { label: t('Browser · {0}', zCity(browserTz)), icon: tzMode() === 'browser' ? 'mdi-check' : null, run: () => { setTzMode('browser'); render(); } },
+      { label: 'UTC', icon: tzMode() === 'utc' ? 'mdi-check' : null, run: () => { setTzMode('utc'); render(); } }]));
+    return b;
+  }
   const menuAt = (anchor, items) => {
     const r = (anchor || toolbar).getBoundingClientRect();
     showMenu(r.left, r.bottom + 4, items);
@@ -2675,7 +2696,7 @@ function createView(host, opts) {
     if (col === 'mac') return `${item.mac || ''} ${macHexOf(item.mac)} ${vendorText(item.mac)}`.trim();
     if (['status', 'astatus', 'vstatus'].includes(col)) return GRID[kind]?.statuses?.[item.status] || item.status || '';
     if (col === 'ping') return item.ping_ok === 1 ? `online ${item.ping_ms ?? ''} ms` : item.ping_ok === 0 ? 'offline' : '';
-    if (col === 'seen') { const v = seenAt(item); return v ? new Date(v).toLocaleString(locale()) : ''; }
+    if (col === 'seen') { const v = seenAt(item); return v ? when(v) : ''; }
     if (col === 'asn' && kind === 'asns') return `AS${item.asn}`;
     if (col === 'use' && kind === 'nets') return `${usage(item).pct} %`;
     const v = sortValue(kind, col, item);
@@ -4296,6 +4317,8 @@ function createView(host, opts) {
   }
 
   function render() {
+    // außerhalb der Probes heißt „Ortszeit“ die des Leitstands (die Probes setzen ihre eigene)
+    if (mode !== 'probes') setScope('leitstand');
     paintModes();
     renderToolbar();
     if (mode === 'nets') {
@@ -5919,7 +5942,7 @@ function createView(host, opts) {
         ? h('div', { class: 'ipam-table-wrap tall' }, h('table', { class: 'ipam-table' },
           h('thead', {}, h('tr', {}, [t('Zeit'), t('Aktion'), t('Details')].map(x => h('th', {}, x)))),
           h('tbody', {}, rows.map(r => h('tr', {},
-            h('td', { class: 'muted nowrap' }, new Date(r.at).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'medium' })),
+            h('td', { class: 'muted nowrap' }, `${zf(r.at, { dateStyle: 'short', timeStyle: 'medium' })} ${zAbbr(r.at)}`),
             h('td', {}, t(r.action)), h('td', { class: 'mono' }, t(r.detail)))))))
         : h('div', { class: 'muted' }, t('Noch keine Einträge.'))
     });
