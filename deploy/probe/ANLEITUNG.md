@@ -69,7 +69,7 @@ Links in der Seitenleiste:
 |---|---|
 | **Dashboard** | alle Probes mit Zustand (meldet sich, CPU, Speicher, Platte, offener Puffer), Probleme, Übersicht je Standort und Standortgruppe, Leitungen (SNMP) |
 | **Alarme** | aktive und vergangene Alarme mit Beginn, Dauer und Spitzenwert |
-| **Probes** | jede Probe einzeln: Position im Netz, Zustand, alle ihre Tests nach Schicht |
+| **Probes** | jede Probe einzeln: Position im Netz, Zustand, alle ihre Tests nach Schicht; gegliedert nach **Einsatzbereich** (z. B. Core, Edge), zuklappbar |
 | **Tests** | alle Tests: anlegen, aus Vorlage, bearbeiten, ankreuzen und als Testpaket speichern |
 | **Testpakete** | mehrere Tests gemeinsam zuweisen |
 | **Diagramme** | eigene Diagramme aus beliebigen Messreihen, auch als Summe |
@@ -77,6 +77,8 @@ Links in der Seitenleiste:
 | **Geräteprofile** | fertige Werte für API- und SNMP-Tests (mitgeliefert oder eigene) |
 | **Grenzwert-Profile** | Grenzwerte, Alarm-Dauer und Baseline für viele Tests auf einmal |
 | **Einrichtung** | Probes anlegen, öffentliche Adresse, Aufbewahrung, automatische Agent-Updates |
+
+**Einsatzbereich und Typ** (Probe › Bearbeiten …): Der *Einsatzbereich* gliedert die Probes in der Seitenleiste – z. B. **Core** für große Probes im Rechenzentrum und **Edge** für kleine Probes draußen; frei wählbar, bereits benutzte werden vorgeschlagen. Probes ohne Einsatzbereich stehen unter „ohne Einsatzbereich“. Der *Typ* (z. B. „LXC (Proxmox)“, „Raspberry Pi 4“) steht mit Symbol in der Seitenleiste und in der Kachel „System“. Leer gelassen gilt, was der Agent ab 1.5.8 selbst erkennt: Container (LXC, Docker), virtuelle Maschine (KVM, VMware, Hyper-V …), Raspberry-Pi-Modell oder Hersteller und Modell der Hardware.
 
 Der Knopf **Kurzname** oben zeigt die Standorte in der Seitenleiste mit ihrem Kürzel statt dem vollen Namen.
 

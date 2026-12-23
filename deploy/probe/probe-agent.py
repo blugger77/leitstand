@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.5.7'
+VERSION = '1.5.8'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -254,6 +254,38 @@ def container_kind():
     return None
 
 
+_PLAT = {}
+
+
+def platform_info():
+    """Worauf die Probe läuft: Virtualisierung (lxc, kvm, docker …), Gerätemodell (Raspberry Pi, DMI) und Architektur."""
+    if _PLAT:
+        return _PLAT
+    p = {'virt': None, 'model': None, 'vendor': None, 'arch': os.uname().machine}
+    code, out = run_cmd(['systemd-detect-virt'], 5)
+    if code == 0 and out.strip() and out.strip() != 'none':
+        p['virt'] = out.strip()[:30]
+    elif container_kind():
+        p['virt'] = container_kind()
+    for path in ('/proc/device-tree/model', '/sys/firmware/devicetree/base/model'):
+        try:
+            with open(path, 'rb') as f:
+                p['model'] = f.read().decode('utf-8', 'replace').strip('\x00 \n')[:80] or None
+            if p['model']:
+                break
+        except OSError:
+            pass
+    if not p['model']:
+        for key, path in (('vendor', '/sys/class/dmi/id/sys_vendor'), ('model', '/sys/class/dmi/id/product_name')):
+            try:
+                with open(path, encoding='utf-8', errors='replace') as f:
+                    p[key] = f.read().strip()[:80] or None
+            except OSError:
+                pass
+    _PLAT.update(p)
+    return p
+
+
 def time_sync():
     if _TIME_CACHE['v'] is not None and time.time() - _TIME_CACHE['at'] < 300:
         return _TIME_CACHE['v']
@@ -321,7 +353,7 @@ def health():
     except OSError:
         pass
     return {
-        'agent': VERSION, 'update_failed': update_failed(), 'python': sys.version.split()[0], 'os': osname, 'hostname': socket.gethostname(),
+        'agent': VERSION, 'update_failed': update_failed(), 'python': sys.version.split()[0], 'os': osname, 'hostname': socket.gethostname(), 'platform': platform_info(),
         'cpu': cpu_percent(), 'ncpu': os.cpu_count(), 'load': os.getloadavg()[0] if hasattr(os, 'getloadavg') else None,
         'mem_total': m.get('MemTotal'), 'mem_avail': m.get('MemAvailable'),
         'disk_total': st.f_blocks * st.f_frsize, 'disk_free': st.f_bavail * st.f_frsize,

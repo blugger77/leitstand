@@ -224,6 +224,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
 
   // Schichten (DNS/HTTP): Zeiten Gateway/L3/L4 und je Schicht erreicht ja/nein (NULL = nicht gemessen)
   const addCols = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, d] of Object.entries(cols)) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); };
+  // Bereich (z. B. Edge/Core) für die Gliederung in der Seitenleiste, Typ (z. B. LXC Proxmox, Raspberry Pi 4) – leer: vom Agent erkannt
+  addCols('probes', { area: "TEXT NOT NULL DEFAULT ''", platform: "TEXT NOT NULL DEFAULT ''" });
   addCols('probe_results', { g_ms: 'REAL', l3_ms: 'REAL', l4_ms: 'REAL', g_ok: 'INTEGER', l3_ok: 'INTEGER', l4_ok: 'INTEGER' });
   const HL = ['g_ms_n', 'g_ms_sum', 'l3_ms_n', 'l3_ms_sum', 'l4_ms_n', 'l4_ms_sum', 'g_n', 'g_okn', 'l3_n', 'l3_okn', 'l4_n', 'l4_okn'];
   addCols('probe_hourly', Object.fromEntries(HL.map(c => [c, c.endsWith('sum') ? 'REAL NOT NULL DEFAULT 0' : 'INTEGER NOT NULL DEFAULT 0'])));
@@ -326,7 +328,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   function publicProbe(p) {
     const h = json(p.health, {});
     return {
-      id: p.id, name: p.name, description: p.description, tenant_id: p.tenant_id ?? null, location_id: p.location_id ?? null,
+      id: p.id, name: p.name, description: p.description, tenant_id: p.tenant_id ?? null, location_id: p.location_id ?? null, area: p.area || '', platform: p.platform || '',
       enrolled: !!p.token_sha256, enrolled_at: p.enrolled_at, enroll_pending: !!(p.enroll_sha256 && p.enroll_exp && Date.parse(p.enroll_exp) > Date.now()),
       enroll_exp: p.enroll_exp, last_seen: p.last_seen, online: online(p), last_ip: p.last_ip, agent: p.agent, hostname: p.hostname,
       health: h, position: json(p.position, {}), position_at: p.position_at, update_req: !!p.update_req, disabled: !!p.disabled,
@@ -355,8 +357,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const name = String(b.name || '').trim().slice(0, 80) || fail(T('Name fehlt'));
     if (db.prepare('SELECT 1 FROM probes WHERE lower(name) = lower(?)').get(name)) fail(T('Eine Probe mit diesem Namen gibt es schon'));
     const loc = checkLocation(b.location_id, tid);
-    const r = db.prepare('INSERT INTO probes (name, description, tenant_id, location_id, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(name, String(b.description || '').slice(0, 500), tid, loc, nowIso());
+    const r = db.prepare('INSERT INTO probes (name, description, tenant_id, location_id, area, platform, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(name, String(b.description || '').slice(0, 500), tid, loc, String(b.area || '').trim().slice(0, 40), String(b.platform || '').trim().slice(0, 60), nowIso());
     const id = Number(r.lastInsertRowid);
     note('Probe angelegt', name, tid);
     const enroll = newEnroll(id);
@@ -370,8 +372,9 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const name = 'name' in b ? (String(b.name || '').trim().slice(0, 80) || fail(T('Name fehlt'))) : p.name;
     if (db.prepare('SELECT 1 FROM probes WHERE lower(name) = lower(?) AND id != ?').get(name, p.id)) fail(T('Eine Probe mit diesem Namen gibt es schon'));
     const loc = 'location_id' in b ? checkLocation(b.location_id, tid) : p.location_id;
-    db.prepare('UPDATE probes SET name = ?, description = ?, tenant_id = ?, location_id = ?, disabled = ? WHERE id = ?')
-      .run(name, 'description' in b ? String(b.description || '').slice(0, 500) : p.description, tid, loc, 'disabled' in b ? (b.disabled ? 1 : 0) : p.disabled, p.id);
+    db.prepare('UPDATE probes SET name = ?, description = ?, tenant_id = ?, location_id = ?, disabled = ?, area = ?, platform = ? WHERE id = ?')
+      .run(name, 'description' in b ? String(b.description || '').slice(0, 500) : p.description, tid, loc, 'disabled' in b ? (b.disabled ? 1 : 0) : p.disabled,
+        'area' in b ? String(b.area || '').trim().slice(0, 40) : p.area || '', 'platform' in b ? String(b.platform || '').trim().slice(0, 60) : p.platform || '', p.id);
     note('Probe geändert', name, tid);
     return publicProbe(probeRow(p.id));
   }
@@ -2009,7 +2012,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       if (typeof e.in_err === 'number' || typeof e.out_err === 'number') b.err = (b.err || 0) + (e.in_err || 0) + (e.out_err || 0);
       if (typeof e.in_disc === 'number' || typeof e.out_disc === 'number') b.disc = (b.disc || 0) + (e.in_disc || 0) + (e.out_disc || 0);
       // Auslastung mit der jetzt eingetragenen Bandbreite (je Richtung) rechnen – gilt so auch rückwirkend für den Verlauf
-      // je Richtung gegen ihre Bandbreite (eingetragen, sonst Port-Geschwindigkeit)
+      // je Richtung gegen ihre Bandbreite (eingetragen, sonst Port-Geschwindigkeit); im Abschnitt gemittelt wie der Durchsatz
       const bw = ifBw(bws, e);
       const capIn = bw ? bw.in : e.speed; const capOut = bw ? bw.out : e.speed;
       const uIn = capIn > 0 ? e.in_bps / (capIn * 1e6) * 100 : null;
@@ -2019,7 +2022,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const util = bw ? Math.max(uIn ?? 0, uOut ?? 0) : e.util;
       if (util !== null && util !== undefined) b.util.push(Math.round(util * 100) / 100);
     }
-    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: 1, in: b.in / b.n, out: b.out / b.n, inMax: b.inMax, outMax: b.outMax, util: b.util.length ? Math.max(...b.util) : null, util_in: b.uIn.length ? Math.round(Math.max(...b.uIn) * 100) / 100 : null, util_out: b.uOut.length ? Math.round(Math.max(...b.uOut) * 100) / 100 : null, err: b.err, disc: b.disc }));
+    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: 1, in: b.in / b.n, out: b.out / b.n, inMax: b.inMax, outMax: b.outMax, util: b.util.length ? Math.max(...b.util) : null, util_in: b.uIn.length ? Math.round(b.uIn.reduce((a, c) => a + c, 0) / b.uIn.length * 100) / 100 : null, util_out: b.uOut.length ? Math.round(b.uOut.reduce((a, c) => a + c, 0) / b.uOut.length * 100) / 100 : null, err: b.err, disc: b.disc }));
     return { hours: W.h, bucketMs, iface: info, points, test: pubTest(t), limited: from > W.from + 60000, ...winOut(W) };
   }
   // Datenvolumen je Interface im Zeitraum: Durchsatz × Zeit bis zur nächsten Messung (= Zählerzuwachs).

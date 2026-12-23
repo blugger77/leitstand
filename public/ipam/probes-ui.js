@@ -542,7 +542,7 @@ export function createProbesUI(ctx) {
   function probeView(p) {
     const wrap = h('div', { class: 'ipam-detail dns-dash' },
       h('div', { class: 'ipam-dhead' },
-        h('div', { class: 'ipam-dtitle' }, dot(p), h('span', { class: 'dt-net' }, p.name), h('span', { class: 'dt-name' }, [locName(p.location_id), p.description].filter(Boolean).join(' · ')), tenantChip(p.tenant_id)),
+        h('div', { class: 'ipam-dtitle' }, dot(p), h('span', { class: 'dt-net' }, p.name), h('span', { class: 'dt-name' }, [locName(p.location_id), p.description].filter(Boolean).join(' · ')), p.area ? h('span', { class: 'chip tiny', title: t('Einsatzbereich') }, p.area) : null, tenantChip(p.tenant_id)),
         h('div', { class: 'net-chips' },
           h('span', { class: 'probe-top-slot' }),
           p.enrolled ? busyBtn(t('Position neu ermitteln'), () => run(() => api('POST', `${API}/probes/${p.id}/position`), t('Kommt mit der nächsten Meldung der Probe'))) : null,
@@ -623,12 +623,13 @@ export function createProbesUI(ctx) {
       const sysBox = h('div', { class: 'dhcp-conf probe-box' },
         boxHead('mdi-chip', t('System'), pr.hostname || ''),
         hl.agent ? h('div', { class: 'dhcp-conf-grid' },
+          (() => { const pf = platformOf(pr); return kv(t('Typ'), pf.label ? h('span', { class: 'probe-plat', title: pf.own ? (pf.det ? t('selbst eingetragen – erkannt: {0}', pf.det) : t('selbst eingetragen')) : t('vom Agent erkannt') }, icon(pf.icon, '', 'xs'), pf.label) : '–'); })(),
+          kv(t('Einsatzbereich'), pr.area || '–'),
           kv(t('Agent'), h('span', {}, h('span', { class: 'mono' }, hl.agent), p.agentOld ? h('span', { class: 'chip tiny warn', title: t('Agent {0} – neu: {1}', p.agent, p.agentLatest) }, t('{0} verfügbar', p.agentLatest)) : null)),
           kv(t('Betriebssystem'), hl.os || '–'),
           kv(t('Läuft seit'), hl.uptime ? durText(hl.uptime) : '–'),
           kv(t('Datenbank'), bytesText(hl.db_size)),
           kv(t('Meldet sich von'), pr.last_ip ? h('span', { class: 'mono' }, pr.last_ip) : '–'),
-          kv(t('Hostname'), pr.hostname || '–'),
           kv(t('Für andere Probes'), hl.p2p?.port ? h('span', { title: t('antwortet anderen Probes auf UDP {0}', hl.p2p.port) }, t('antwortet auf UDP {0}', hl.p2p.port)) : no(t('aus'))),
           kv(t('Werkzeuge'), hl.tools ? h('span', { class: 'probe-tools' }, hl.tools.mtr ? yes('mtr') : no(t('mtr fehlt'), false), hl.tools.snmpbulkwalk === false ? no(t('snmp fehlt'), needSnmp) : yes('snmp')) : '–'),
           hl.clock ? null : kv(t('Uhrzeit synchron'), hl.ntp === false ? no(t('nein'), true) : hl.ntp ? yes(t('ja')) : '–'))
@@ -4112,20 +4113,46 @@ export function createProbesUI(ctx) {
       showEnroll(r.probe, r.enroll);
     }));
   }
+  // Typ einer Probe: selbst eingetragen, sonst vom Agent erkannt (Virtualisierung, Modell); mit Symbol
+  const VIRT = () => ({ lxc: t('LXC-Container'), 'lxc-libvirt': t('LXC-Container'), docker: t('Docker-Container'), podman: t('Podman-Container'), 'systemd-nspawn': t('nspawn-Container'), openvz: t('OpenVZ-Container'),
+    kvm: t('VM (KVM)'), qemu: t('VM (QEMU)'), vmware: t('VM (VMware)'), microsoft: t('VM (Hyper-V)'), oracle: t('VM (VirtualBox)'), xen: t('VM (Xen)'), wsl: 'WSL' });
+  const platformIcon = txt => {
+    const l = String(txt || '').toLowerCase();
+    return /raspberry|rasp|pi ?[345]/.test(l) ? 'mdi-raspberry-pi' : /docker|podman/.test(l) ? 'mdi-docker' : /lxc|container|nspawn|openvz/.test(l) ? 'mdi-cube-outline'
+      : /vm|kvm|qemu|vmware|hyper-v|virtualbox|xen|proxmox/.test(l) ? 'mdi-monitor-dashboard' : l ? 'mdi-server' : 'mdi-help-circle-outline';
+  };
+  function detectedPlatform(p) {
+    const pl = p.health?.platform || {};
+    if (pl.model && /raspberry/i.test(pl.model)) return pl.model.replace(/\s+Rev\s+[\d.]+$/i, '');
+    if (pl.virt) return VIRT()[pl.virt] || pl.virt;
+    const hw = [pl.vendor, pl.model].filter(v => v && !/to be filled|default string|system product name/i.test(v)).join(' ');
+    return hw || (p.health?.agent ? t('Hardware') : '');
+  }
+  const platformOf = p => { const own = (p.platform || '').trim(); const det = detectedPlatform(p); const label = own || det; return { label, own: !!own, det, icon: platformIcon(label) }; };
+  const AREA_SUGGEST = ['Core', 'Edge'];
+  const areasInUse = () => [...new Set(data.probes.map(p => (p.area || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, locale()));
   function probeDialog(p) {
     const name = input(p.name);
     const tenant = selectEl(tenantOptions(), String(p.tenant_id ?? ''));
     const loc = selectEl(locOptions(p.tenant_id), String(p.location_id ?? ''));
     const desc = input(p.description || '');
     const disabled = h('input', { type: 'checkbox', checked: p.disabled });
+    const dlA = `probe-area-${Math.random().toString(36).slice(2, 7)}`; const dlP = `${dlA}-p`;
+    const area = input(p.area || '', { list: dlA, placeholder: t('z. B. Core oder Edge') });
+    const det = detectedPlatform(p);
+    const plat = input(p.platform || '', { list: dlP, placeholder: det ? t('erkannt: {0}', det) : t('z. B. LXC Proxmox, Raspberry Pi 4') });
+    const lists = [h('datalist', { id: dlA }, [...new Set([...areasInUse(), ...AREA_SUGGEST])].map(v => h('option', { value: v }))),
+      h('datalist', { id: dlP }, [...new Set([...data.probes.map(q => q.platform).filter(Boolean), 'LXC (Proxmox)', 'VM (Proxmox)', 'Raspberry Pi 4', 'Raspberry Pi 5', 'Docker', 'Mini-PC'])].map(v => h('option', { value: v })))];
     const extra = [h('button', { class: 'btn danger', onclick: async () => {
       if (!(await confirmDialog({ title: t('Probe löschen'), message: t('„{0}“ mit allen Messwerten löschen? Der Agent auf der Probe wird danach abgewiesen – den Container selbst löschst du auf dem Proxmox-Host.', p.name) }))) return;
       m.close();
       run(() => api('DELETE', `${API}/probes/${p.id}`), t('Gelöscht'), async () => { section = 'dash'; await refresh(); });
     } }, t('Löschen …'))];
-    const m = modal(t('Probe bearbeiten'), h('div', { class: 'dns-form' }, h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)), field(t('Standort'), loc), field(t('Beschreibung'), desc),
+    const m = modal(t('Probe bearbeiten'), h('div', { class: 'dns-form' }, h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)), field(t('Standort'), loc),
+      h('div', { class: 'ipam-two' }, field(t('Einsatzbereich'), area, t('gliedert die Probes in der Seitenleiste, z. B. Core (große Probes im Rechenzentrum) und Edge (kleine Probes draußen)')),
+        field(t('Typ'), plat, det ? t('leer lassen, dann gilt der erkannte Typ: {0}', det) : t('leer lassen, dann erkennt ihn der Agent (ab 1.5.8)'))), lists, field(t('Beschreibung'), desc),
       h('label', { class: 'check-row' }, disabled, h('span', {}, t('Gesperrt'), h('div', { class: 'muted small' }, t('Meldungen dieser Probe werden abgewiesen (z. B. Gerät verloren).'))))),
-    t('Speichern'), mm => run(() => api('PUT', `${API}/probes/${p.id}`, { name: name.value, tenant_id: tenant.value || null, location_id: loc.value || null, description: desc.value, disabled: disabled.checked }), t('Gespeichert'), async () => { mm.close(); await refresh(); }), { extra });
+    t('Speichern'), mm => run(() => api('PUT', `${API}/probes/${p.id}`, { name: name.value, tenant_id: tenant.value || null, location_id: loc.value || null, description: desc.value, disabled: disabled.checked, area: area.value, platform: plat.value }), t('Gespeichert'), async () => { mm.close(); await refresh(); }), { extra });
   }
   function reEnrollDialog(p) {
     const revoke = h('input', { type: 'checkbox' });
@@ -4202,6 +4229,31 @@ export function createProbesUI(ctx) {
 
   // ---------- Seitenleiste ----------
 
+  // Probes in der Seitenleiste, nach Bereich gegliedert (z. B. Core/Edge); Bereiche lassen sich zuklappen (gemerkt)
+  const AREAS_CLOSED_KEY = 'leitstand.ipam.probes.areasClosed';
+  function probeSideRows(ps) {
+    const rowOf = (p, d = 1) => h('div', { class: `ipam-row k-net${section === `p:${p.id}` ? ' sel' : ''}`, style: { '--d': d }, onclick: () => setSection(`p:${p.id}`), title: [locName(p.location_id), p.last_seen ? t('zuletzt {0}', ago(p.last_seen)) : ''].filter(Boolean).join(' · ') },
+          h('span', { class: 'caret none' }), dot(p), h('span', { class: 'probe-side-plat', title: platformOf(p).label || '' }, icon(platformOf(p).icon, '', 'xs')), h('span', { class: 'ipam-label' }, p.name), h('span', { class: 'dhcp-side-name probe-side-loc', title: locName(p.location_id) }, sideLoc(p.location_id)),
+          p.updating ? h('span', { class: `mode-badge${p.update_stuck ? ' warn' : ''}`, title: p.update_stuck ? t('Update läuft nicht an') : t('Agent wird aktualisiert …') }, p.update_stuck ? '!' : h('span', { class: 'probe-spin' }))
+            : p.agentOld ? h('span', { class: 'mode-badge muted', title: t('Agent-Update verfügbar') }, '↑') : null);
+    const areas = [...new Set(ps.map(p => (p.area || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, locale()));
+    if (!areas.length) return ps.map(rowOf);
+    const closed = new Set(lsGet(AREAS_CLOSED_KEY, []));
+    const head = (key, label, list) => {
+      const open = !closed.has(key);
+      const off = list.filter(p => p.enrolled && !p.disabled && !p.online).length;
+      return h('div', { class: `ipam-row probe-area-head${list.some(p => `p:${p.id}` === section) && !open ? ' sel' : ''}`, style: { '--d': 1 }, title: open ? t('zuklappen') : t('aufklappen'),
+        onclick: () => { if (open) closed.add(key); else closed.delete(key); lsSet(AREAS_CLOSED_KEY, [...closed]); paint(); } },
+        h('span', { class: `caret${open ? ' open' : ''}` }, open ? '▾' : '▸'), h('span', { class: 'ipam-label' }, label),
+        off ? h('span', { class: 'mode-badge warn', title: t('{0} Probes melden sich nicht', off) }, String(off)) : null,
+        h('span', { class: 'ipam-sub' }, String(list.length)));
+    };
+    const out = [];
+    for (const a of areas) { const list = ps.filter(p => (p.area || '').trim() === a); out.push(head(a, a, list)); if (!closed.has(a)) out.push(...list.map(p => rowOf(p, 2))); }
+    const rest = ps.filter(p => !(p.area || '').trim());
+    if (rest.length) { out.push(head('', t('ohne Einsatzbereich'), rest)); if (!closed.has('')) out.push(...rest.map(p => rowOf(p, 2))); }
+    return out;
+  }
   function paint() {
     if (!container?.isConnected) return;
     const ps = probes();
@@ -4216,10 +4268,7 @@ export function createProbesUI(ctx) {
         item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline'),
         item('alerts', t('Alarme'), null, 'mdi-bell-alert-outline'),
         group(t('Probes')),
-        ...ps.map(p => h('div', { class: `ipam-row k-net${section === `p:${p.id}` ? ' sel' : ''}`, style: { '--d': 1 }, onclick: () => setSection(`p:${p.id}`), title: [locName(p.location_id), p.last_seen ? t('zuletzt {0}', ago(p.last_seen)) : ''].filter(Boolean).join(' · ') },
-          h('span', { class: 'caret none' }), dot(p), h('span', { class: 'ipam-label' }, p.name), h('span', { class: 'dhcp-side-name probe-side-loc', title: locName(p.location_id) }, sideLoc(p.location_id)),
-          p.updating ? h('span', { class: `mode-badge${p.update_stuck ? ' warn' : ''}`, title: p.update_stuck ? t('Update läuft nicht an') : t('Agent wird aktualisiert …') }, p.update_stuck ? '!' : h('span', { class: 'probe-spin' }))
-            : p.agentOld ? h('span', { class: 'mode-badge muted', title: t('Agent-Update verfügbar') }, '↑') : null)),
+        ...probeSideRows(ps),
         ps.length ? null : h('div', { class: 'muted small reg-hint' }, t('noch keine')),
         group(t('Messungen')),
         item('tests', t('Tests'), tests().length, 'mdi-clipboard-pulse-outline'),

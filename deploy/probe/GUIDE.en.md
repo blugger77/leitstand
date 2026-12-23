@@ -69,7 +69,7 @@ In the sidebar:
 |---|---|
 | **Dashboard** | all probes with state (reporting, CPU, memory, disk, open buffer), problems, overview per site and site group, lines (SNMP) |
 | **Alerts** | active and past alerts with start, duration and peak value |
-| **Probes** | each probe: position in the network, state, all its tests by layer |
+| **Probes** | each probe: position in the network, state, all its tests by layer; grouped by **area** (e.g. Core, Edge), collapsible |
 | **Tests** | all tests: create, from template, edit, tick and save as a test package |
 | **Test packages** | assign several tests together |
 | **Charts** | your own charts from any series, also as sums |
@@ -77,6 +77,8 @@ In the sidebar:
 | **Device profiles** | ready-made values for API and SNMP tests (built-in or your own) |
 | **Threshold profiles** | thresholds, alert durations and baseline for many tests at once |
 | **Setup** | add probes, public address, retention, automatic agent updates |
+
+**Area and type** (probe › Edit …): the *area* groups the probes in the sidebar – e.g. **Core** for big probes in the data centre and **Edge** for small probes out in the field; free text, areas already in use are suggested. Probes without an area are listed under "no area". The *type* (e.g. "LXC (Proxmox)", "Raspberry Pi 4") is shown with an icon in the sidebar and in the "System" tile. Left empty, what the agent detects itself from 1.5.8 applies: container (LXC, Docker), virtual machine (KVM, VMware, Hyper-V …), Raspberry Pi model or the hardware's vendor and model.
 
 The **Short name** button at the top shows sites in the sidebar by their code instead of the full name.
 

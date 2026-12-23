@@ -2432,3 +2432,9 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-cap-line.io-out { stroke: #c9b07e; opacity: 0.8; }
 .dhcp-days-svg text.probe-cap-lbl { fill: var(--text); opacity: 0.75; font-size: 10.5px; }
 .probe-sw.cap { background: none; border-top: 2px dashed var(--muted); height: 0; margin-top: 4px; }
+/* Seitenleiste der Probes: Bereiche (Core/Edge …) und Typ-Symbol */
+.probe-area-head { cursor: pointer; font-size: 0.82em; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.probe-area-head .caret { width: 14px; display: inline-block; text-align: center; }
+.probe-area-head:hover { color: var(--text); }
+.probe-side-plat { display: inline-flex; color: var(--muted); opacity: 0.8; margin: 0 2px; }
+.probe-plat { display: inline-flex; align-items: center; gap: 4px; }
