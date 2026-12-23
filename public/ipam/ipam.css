@@ -2206,7 +2206,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-cmpt td { word-break: break-word; }
 .probe-cmp-apply { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 /* Vorlagen */
-.modal.xl:has(.probe-tpl-picker) { height: min(820px, calc(100vh - 48px)); }
+.modal.xl:has(.probe-tpl-picker) { width: min(1480px, calc(100vw - 48px)); height: min(1100px, calc(100vh - 32px)); max-height: calc(100vh - 32px); }
 .probe-tpl-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); margin: 2px 0 0; padding-top: 4px; }
 .probe-tpl-head { position: sticky; top: -12px; z-index: 3; background: rgb(28, 32, 40); padding: 12px 0 8px; margin: -12px 0 12px; box-shadow: 0 6px 10px -8px rgba(0, 0, 0, 0.6); }
 .probe-tpl-tab { padding: 7px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; cursor: pointer; margin-bottom: -1px; }
