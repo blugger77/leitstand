@@ -38,12 +38,14 @@ export function showTip(h, tip, spec, { x, top, width }) {
   tip.style.left = '0px';
   tip.style.maxWidth = '';
   const w = tip.offsetWidth || 220;
-  let left = x + 14 + w > width ? x - w - 14 : x + 14;
+  // rechts der Linie etwas mehr Abstand (dort sitzen Mauszeiger und Messpunkt), links genügt weniger
+  const GAP_R = 26; const GAP_L = 16;
+  let left = x + GAP_R + w > width ? x - w - GAP_L : x + GAP_R;
   // zusätzlich im sichtbaren Fenster halten (Diagramme, die breiter sind als der Bildschirm)
   const pr = tip.offsetParent?.getBoundingClientRect?.();
   if (pr) {
     const maxLeft = window.innerWidth - 8 - w - pr.left;
-    if (left > maxLeft) left = Math.min(maxLeft, x - w - 14);
+    if (left > maxLeft) left = Math.min(maxLeft, x - w - GAP_L);
     if (pr.left + left < 8) left = 8 - pr.left;
   }
   tip.style.left = `${Math.max(0, left)}px`;

@@ -514,6 +514,31 @@ export function createProbesUI(ctx) {
     if (p.update_stuck) return h('span', { class: 'chip warn', title: t('Im Container: journalctl -u leitstand-probe -n 50') }, icon('mdi-alert-outline', '', 'sm'), ` ${t('Update auf {0} läuft nicht an – Probe arbeitet mit {1} weiter', p.agentLatest, p.agent)}`);
     return h('span', { class: 'chip probe-updating', title: t('angefordert {0}', ago(p.update_at)) }, h('span', { class: 'probe-spin' }), ` ${p.update_auto ? t('Automatisches Update {0} → {1} läuft …', p.agent, p.agentLatest) : t('Update {0} → {1} läuft …', p.agent, p.agentLatest)}`);
   }
+  // Erklärung der Zustände in der Status-Spalte
+  function statusHelp() {
+    const badge = (lv, label) => h('span', { class: `probe-st-badge ${lv}` }, label);
+    const rows = [
+      [badge('ok', 'OK'), t('Die letzte Messung liegt innerhalb der Grenzwerte.'), h('span', { class: 'probe-thc-line' }, t('die geltenden Grenzen:'), h('span', { class: 'probe-thc-v' }, lvDot('warn'), t('Warnung')), h('span', { class: 'probe-thc-v' }, lvDot('bad'), t('Fehler')))],
+      [badge('warn', t('Warnung')), t('Die Warnschwelle ist erreicht, der Dienst antwortet.'), t('der Grund, z. B. Zeit, Verlust, Abweichung von der Baseline, Auslastung oder ein bald ablaufendes Zertifikat')],
+      [badge('bad', t('Grenze überschritten')), t('Die Fehlerschwelle ist erreicht, der Dienst antwortet aber.'), t('der Grund, z. B. „Wert 120 ms ≥ Grenze 100 ms“')],
+      [badge('bad', t('Fehler')), t('Keine Antwort oder der Test ist fehlgeschlagen.'), t('nichts – die Fehlermeldung steht unter „Details“')],
+      [badge('bad', t('Alarm offen')), t('Die letzte Messung ist wieder in Ordnung, der Alarm ist aber noch nicht entwarnt.'), t('die Meldung des Alarms; entwarnt wird nach der Zeit unter „Entwarnung nach“')],
+      [badge('none', t('noch kein Wert')), t('Der Test hat auf dieser Probe noch nicht gemessen.'), '–']
+    ];
+    const extras = [
+      [h('span', { class: 'small warn-text' }, t('Alarm seit {0}', '…')), t('Ein Alarm ist ausgelöst – er steht auch unter „Alarme“.')],
+      [h('span', { class: 'small muted' }, t('wird geprüft seit {0}', '…')), t('Ein Grenzwert ist verletzt, aber noch nicht so lange wie unter „Alarm nach“ eingestellt. Erst dann wird daraus ein Alarm.')]
+    ];
+    const body = h('div', { class: 'dns-form probe-help' },
+      h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-help-tbl' },
+        h('thead', {}, h('tr', {}, h('th', {}, t('Status')), h('th', {}, t('Bedeutung')), h('th', {}, t('Darunter steht')))),
+        h('tbody', {}, rows.map(([b, m, u]) => h('tr', {}, h('td', { class: 'nowrap' }, b), h('td', {}, m), h('td', { class: 'muted small' }, u)))))),
+      h('div', { class: 'section-title' }, t('Zusätze')),
+      h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-help-tbl' },
+        h('tbody', {}, extras.map(([b, m]) => h('tr', {}, h('td', { class: 'nowrap' }, b), h('td', {}, m)))))),
+      h('div', { class: 'muted small' }, t('Gezeigt wird immer der schlechtere Zustand aus der letzten Messung und dem Alarm. Der Punkt ganz links in der Zeile hat dieselbe Farbe. Grenzwerte, „Alarm nach“ und „Entwarnung nach“ stellst du im Test unter „Grenzwerte und Alarm“ ein.')));
+    openModal({ title: t('Zustände der Tests'), body, wide: true });
+  }
   function probeView(p) {
     const wrap = h('div', { class: 'ipam-detail dns-dash' },
       h('div', { class: 'ipam-dhead' },
@@ -658,10 +683,12 @@ export function createProbesUI(ctx) {
           onclick: () => { testSort = testSort.key === key ? { key, dir: -testSort.dir } : { key, dir: key === 'at' || key === 'value' ? -1 : 1 }; renderTable(); }
         }, label, testSort.key === key ? h('span', { class: 'sort-arrow' }, testSort.dir > 0 ? ' ▲' : ' ▼') : null);
         // Status: Zustand als Badge, darunter warum (Grenze, Verlust, Baseline, Fehler) bzw. bei „in Ordnung“ die wirksamen Grenzen; Alarm/Prüfung
+        // gezeigter Zustand: der schlechtere aus letzter Messung und Alarmzustand (Punkt links und Status-Spalte gleich)
+        const RANK = { none: 0, ok: 1, warn: 2, bad: 3 };
+        const shownLv = x => { const cur = x.raw_level || x.level || 'none'; return RANK[x.level || 'none'] > RANK[cur] ? x.level : cur; };
         const statusCell = x => {
-          const RANK = { none: 0, ok: 1, warn: 2, bad: 3 };
           const cur = x.raw_level || x.level || 'none'; // aktuelle Messung
-          const lv = RANK[x.level || 'none'] > RANK[cur] ? x.level : cur; // schlechter von Messung und Alarmzustand
+          const lv = shownLv(x);
           const eth = x.th_eff || {};
           const main = x.kind === 'speed' ? mbpsText : x.kind === 'snmp' ? pctText : msText;
           const pre = x.kind === 'speed' || eth.dir === 'below' ? '< ' : '';
@@ -681,7 +708,7 @@ export function createProbesUI(ctx) {
         const rowsOf = items => items.flatMap(x => {
             const open = openTests.has(x.id);
             const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openTests.delete(x.id); else openTests.add(x.id); renderTable(); } },
-              h('td', { class: 'pick' }, lvDot(x.level)),
+              h('td', { class: 'pick' }, lvDot(shownLv(x))),
               h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), h('span', {}, x.name))),
               h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
               h('td', { class: 'mono small' }, targetText(x, pr)),
@@ -705,7 +732,7 @@ export function createProbesUI(ctx) {
           return h('div', { class: 'probe-osi-head' }, h('span', { class: 'probe-osi-title' }, g.title), h('span', { class: 'muted small' }, g.sub),
             h('span', { class: 'probe-osi-count small' }, bad ? h('span', { class: 'warn-text' }, t('{0} Fehler', bad)) : null, warn ? h('span', { class: 'muted' }, t('{0} Warnungen', warn)) : null, h('span', { class: 'muted' }, t('{0} Tests', items.length))));
         };
-        const thead = () => h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('kind', t('Art')), th('target', t('Ziel')), th('interval', t('Abstand')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), th('level', t('Status')), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num')));
+        const thead = () => h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('kind', t('Art')), th('target', t('Ziel')), th('interval', t('Abstand')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), th('level', h('span', { class: 'probe-th-help' }, t('Status'), h('button', { class: 'icon-btn probe-help-q', title: t('Was bedeuten die Zustände?'), onclick: e => { e.stopPropagation(); statusHelp(); } }, icon('mdi-help-circle-outline', '', 'xs')))), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num')));
         // feste Spaltenbreiten: die Tabellen der Schichten stehen genau untereinander
         const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-kind', 'c-tgt', 'c-iv', 'c-val', 'c-det', 'c-st', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
         const table = items => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests probe-fixed' }, cols(), thead(), h('tbody', {}, rowsOf(items))));

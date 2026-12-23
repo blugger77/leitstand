@@ -2420,3 +2420,10 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-st-badge.bad { background: color-mix(in srgb, #c98484 20%, transparent); color: #e0a7a7; }
 .probe-st-badge.none { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
 .probe-st-why { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Fragezeichen im Spaltenkopf, Erklärung der Zustände */
+.probe-th-help { display: inline-flex; align-items: center; gap: 4px; }
+.probe-help-q { padding: 0 2px; min-width: 0; height: auto; opacity: 0.7; }
+.probe-help-q:hover { opacity: 1; }
+.probe-help { display: flex; flex-direction: column; gap: 10px; }
+.probe-help-tbl td { vertical-align: top; padding-top: 8px; padding-bottom: 8px; }
+.probe-help-tbl td:first-child { width: 180px; }
