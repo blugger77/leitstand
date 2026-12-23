@@ -553,6 +553,18 @@ View **Probes** (top, next to “DNS”). A probe is a small LXC or machine at a
 - **From outside:** only expose `/api/probe-agent/` and `/probe-install/` (e.g. a separate proxy host in Nginx Proxy Manager); everything else stays internal. The guide in the view shows the settings.
 - **Permissions:** probes, tests and groups belong to a tenant or are global. Read: whoever sees the tenant; maintain tests: write permission; set up, disable and delete probes and settings: administration (admin) of the tenant or global.
 
+## Diagrams
+
+Network diagrams are built from **building blocks** instead of free-hand drawings. A building block is a ready-made section following fixed rules; names and addresses are **placeholders** that the network plan fills or that you add by hand. All plans look alike, and only the values change from plan to plan.
+
+- **Create:** Diagrams → "+" → choose name and location. The first building block is the **site core**: provider, firewall, core and out-of-band.
+- **Variants:** provider *one/two*, firewall *single/HA pair*, core *single/stack*, out-of-band *on/off*. Dependent parts follow automatically (HA links only for a pair, backup line only with a second path, stack links only for a stack). Everything is **mirror-symmetric to the centre axis**: pairs sit left and right with labels facing outwards, single devices sit on the axis with role and name on the left, model and addresses on the right.
+- **Views:** *logical (L3)* shows clusters and stacks as one symbol; *devices (L1/L2)* shows every device with HA and stack links.
+- **Values:** *by hand* beats *from the network plan* beats *from the naming pattern*. Location name and code come from the location, hostnames from the naming pattern (`{code}` code, `{role}` FW/CS/OOB, `{nr}` 01, 02 …), management IPs from the address with that hostname. Empty required placeholders show as ‹name› in amber in the plan and in the list on the right; a click jumps to the field. Clicking a symbol in the plan jumps to its hostname.
+- **Grid and lines:** everything sits on a fixed 10 px grid, connections run at right angles with fine lines. The legend only lists what the plan uses: primary, backup, HA, stack, internet, management.
+- **Colours:** *dark* (default in Leitstand) or *light* for white paper; SVG or PNG export (four-fold resolution) follows the choice. **Print** is always light, A4 landscape.
+- Changes are saved automatically while editing (shown next to the buttons). Deleting asks first and cannot be undone.
+
 ## Permissions
 
 An admin sets who may do what in the network plan under **Account → Users & permissions**:

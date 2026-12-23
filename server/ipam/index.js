@@ -16,6 +16,7 @@ import { createDns, DNS_SCHEMA, DNS_COLUMNS } from './dns/index.js';
 import { createDevices, DEVICE_SCHEMA, DEVICE_COLUMNS } from './devices.js';
 import { createProbes } from './probes/index.js';
 import { createGeo } from './geo.js';
+import { createDiagrams } from './diagrams.js';
 import { translate, langOf, T } from './i18n.js';
 import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 import { parseCidr, parseAddr } from '../../public/ipcore.js';
@@ -199,6 +200,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   dhcp.start();
   dns.start();
   const acl = createAccess(db);
+  const diagrams = createDiagrams({ db, acl, fail: store.internal.fail, T, AccessError });
   const geo = createGeo({ fail: store.internal.fail, T, logger, isUserError: e => store.isUserError(e) });
   const probes = createProbes({ db, logger, accounting, acl, AccessError, fail: store.internal.fail, isUserError: e => store.isUserError(e), secrets });
   journal.setScoper(id => { const sc = acl.scopesOfBatch(id); accounting?.addScopes(sc); return sc; });
@@ -811,6 +813,21 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const visible = db.prepare('SELECT id, tenant_id FROM spaces WHERE is_template = 0').all().filter(sp => acl.canRead(acc, sp.tenant_id ?? null)).map(sp => sp.id);
     res.send(store.exportCsv(null, what, visible));
   });
+
+  // Netzwerk-Diagramme (Bausteine + Werte; gezeichnet im Browser)
+  // eigener Ablauf ohne Journal und ohne Neuladen des Netzplans (Speichern läuft beim Bearbeiten laufend mit)
+  const quiet = fn => (req, res) => {
+    try { res.json(fn(req) ?? { ok: true }); } catch (err) {
+      if (err instanceof AccessError) return res.status(403).json({ error: translate(err.msg, langOf(req)) });
+      if (isUserError(err)) return res.status(400).json({ error: translate(err.msg ?? err.message, langOf(req)) });
+      logger.error('Netzplan:', err);
+      res.status(500).json({ error: translate('Interner Fehler im Netzplan', langOf(req)) });
+    }
+  };
+  router.get('/diagrams', quiet(req => ({ diagrams: diagrams.list(accOf(req)) })));
+  router.post('/diagrams', quiet(req => diagrams.create(accOf(req), body(req), accOf(req).user)));
+  router.put('/diagrams/:id', quiet(req => diagrams.update(accOf(req), req.params.id, body(req), accOf(req).user)));
+  router.delete('/diagrams/:id', quiet(req => diagrams.remove(accOf(req), req.params.id)));
 
   // Zeitzone aus Adresse (Standorte) – fragt den Adressdienst, schreibt nichts
   router.get('/geo/timezone', slow(async req => { accOf(req); return geo.timezoneOf(req.query.q, langOf(req) === 'en' ? 'en' : 'de'); }));

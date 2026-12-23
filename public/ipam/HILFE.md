@@ -551,6 +551,18 @@ Ansicht **Probes** (oben neben „DNS“). Eine Probe ist ein kleiner LXC oder R
 - **Von außen:** nur `/api/probe-agent/` und `/probe-install/` freigeben (z. B. eigener Proxy-Host im Nginx Proxy Manager); alles andere bleibt intern. Die Anleitung in der Ansicht zeigt die Einstellungen.
 - **Rechte:** Probes, Tests und Gruppen gehören einem Mandanten oder sind global. Lesen: wer den Mandanten sieht; Tests pflegen: Schreibrecht; Probes einrichten, sperren, löschen und Einstellungen: Verwaltung (Admin) des Mandanten bzw. global.
 
+## Diagramme
+
+Netzwerk-Diagramme entstehen aus **Bausteinen** statt aus freihändig gezeichneten Plänen. Ein Baustein ist ein fertig gestalteter Ausschnitt nach festen Regeln; Namen und Adressen sind **Platzhalter**, die der Netzplan füllt oder du von Hand ergänzt. So sehen alle Pläne gleich aus, und von Plan zu Plan ändern sich nur die Werte.
+
+- **Anlegen:** Diagramme → „+“ → Name und Standort wählen. Der erste Baustein ist der **Standort-Kern**: Provider, Firewall, Core und Out-of-Band.
+- **Varianten:** Provider *einer/zwei*, Firewall *einzeln/HA-Paar*, Core *einzeln/Stack*, Out-of-Band *an/aus*. Abhängige Teile folgen von selbst (HA-Links nur beim Paar, Backup-Linie nur mit zweitem Weg, Stack-Links nur beim Stack). Alles ist **spiegelgleich zur Mittelachse**: Paare stehen links und rechts mit der Beschriftung nach außen, Einzelgeräte auf der Achse mit Rolle und Name links, Modell und Adressen rechts.
+- **Ansichten:** *Logisch (L3)* zeigt Cluster und Stacks als ein Symbol; *Geräte (L1/L2)* zeigt jedes Gerät einzeln mit HA- und Stack-Verbindungen.
+- **Werte:** Reihenfolge *von Hand* vor *aus dem Netzplan* vor *aus dem Namensmuster*. Standort-Name und -Kürzel kommen vom Standort, Hostnamen aus dem Namensmuster (`{code}` Kürzel, `{role}` FW/CS/OOB, `{nr}` 01, 02 …), Management-IPs aus der Adresse mit diesem Hostnamen. Leere Pflicht-Platzhalter erscheinen im Plan als ‹name› in Bernstein und in der Liste rechts; ein Klick springt zum Feld. Ein Klick auf ein Symbol im Plan springt zu dessen Hostnamen.
+- **Raster und Linien:** Alles liegt auf einem festen 10-px-Raster, Verbindungen laufen rechtwinklig mit feinen Linien. Die Legende zeigt nur, was im Plan vorkommt: primär, Backup, HA, Stack, Internet, Management.
+- **Farbgebung:** *Dunkel* (Standard im Leitstand) oder *Hell* für weißes Papier; Export als SVG oder PNG (vierfache Auflösung) folgt der Wahl. **Drucken** ist immer hell, A4 quer.
+- Gespeichert wird beim Bearbeiten automatisch (Anzeige neben den Knöpfen). Löschen fragt nach und lässt sich nicht rückgängig machen.
+
 ## Rechte
 
 Wer was im Netzplan darf, legt ein Admin unter **Konto → Benutzer & Rechte** fest:
