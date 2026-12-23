@@ -4498,9 +4498,7 @@ export default {
   'getrennt oben/unten': 'split above/below',
   'automatisch (Warnung, wenn in der Nähe der Werte)': 'automatic (warning, if close to the values)',
   'Warnung und Fehler': 'Warning and error',
-  'z. B. igb0 = 300/50 (Mbit/s ein/aus)': 'e.g. igb0 = 300/50 (Mbit/s in/out)',
   'Bandbreite je Interface': 'Bandwidth per interface',
-  'Index oder Name = ein/aus in Mbit/s, z. B. für die Internet-Leitung laut Vertrag. Auslastung, Alarm und Linien rechnen dann damit statt mit der Port-Geschwindigkeit. Beim WAN-Interface ist „ein“ der Download.': 'Index or name = in/out in Mbit/s, e.g. for the internet line as per contract. Utilisation, alerts and lines then use it instead of the port speed. On the WAN interface “in” is the download.',
   'Linien im Diagramm': 'Lines in the chart',
   'gestrichelt im Durchsatz je Richtung: Prozent der eingetragenen Bandbreite (sonst der Port-Geschwindigkeit). Automatisch nur mit eingetragener Bandbreite.': 'dashed in the throughput per direction: percent of the entered bandwidth (otherwise the port speed). Automatic only with an entered bandwidth.',
   'gestrichelt im Verlauf; ausdrücklich gewählte Linien stehen immer im Bild, auch wenn sie weit über den Werten liegen': 'dashed in the history; explicitly chosen lines are always in view, even if they are far above the values',
@@ -4930,5 +4928,7 @@ export default {
   'Eingehend (von {0})': 'Incoming (of {0})',
   'Ausgehend (von {0})': 'Outgoing (of {0})',
   '{0} – Auslastung gegen {1}/{2} Mbit/s': '{0} – utilisation against {1}/{2} Mbit/s',
-  '{0} – Auslastung gegen die Port-Geschwindigkeit': '{0} – utilisation against the port speed'
+  '{0} – Auslastung gegen die Port-Geschwindigkeit': '{0} – utilisation against the port speed',
+  'Interface = eingehend/ausgehend in Mbit/s, mehrere mit Komma. Beispiel: vtnet5 = 300/50 heißt 300 Mbit/s eingehend und 50 Mbit/s ausgehend – beim Internet-Interface also Download/Upload laut Vertrag. Eine Zahl allein (vtnet5 = 1000) gilt für beide Richtungen. Die Auslastung rechnet dann je Richtung gegen diese Werte statt gegen die Port-Geschwindigkeit.': 'Interface = incoming/outgoing in Mbit/s, several separated by commas. Example: vtnet5 = 300/50 means 300 Mbit/s incoming and 50 Mbit/s outgoing – for the internet interface that is download/upload as per contract. A single number (vtnet5 = 1000) applies to both directions. Utilisation is then calculated per direction against these values instead of the port speed.',
+  'z. B. vtnet5 = 300/50': 'e.g. vtnet5 = 300/50'
 };

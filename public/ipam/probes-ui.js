@@ -3126,7 +3126,7 @@ export function createProbesUI(ctx) {
       ppass: input('', { type: 'password', autocomplete: 'new-password', placeholder: pv.has_priv ? t('gespeichert – leer lassen = behalten') : t('leer = ohne Verschlüsselung') }),
       sifs: input(pv.interfaces || '', { class: 'mono', placeholder: t('leer = alle verbundenen, z. B. igb0, igb1 oder Gi1/0/1') }),
       siflab: input(pv.if_labels || '', { class: 'mono', placeholder: t('z. B. 1 = Internet, igb1 = LAN, Gi1/0/48 = Uplink') }),
-      sifbw: input(pv.if_bw || '', { class: 'mono', placeholder: t('z. B. igb0 = 300/50 (Mbit/s ein/aus)') }),
+      sifbw: input(pv.if_bw || '', { class: 'mono', placeholder: t('z. B. vtnet5 = 300/50') }),
       // Probe zu Probe
       peer: selectEl([['', t('Gegenstelle wählen …')], ...data.probes.map(q => [String(q.id), q.name])], String(pv.peer_id ?? '')),
       via: selectEl([['internal', t('interne Adresse der Gegenstelle')], ['public', t('öffentliche Adresse der Gegenstelle (Portweiterleitung nötig)')], ['address', t('eigene Adresse …')]], pv.via || 'internal'),
@@ -3312,7 +3312,7 @@ export function createProbesUI(ctx) {
           profValues(f.sprof, snmpVals),
           f.snoif.checked ? null : field(t('Interfaces'), f.sifs, t('Name oder Index, mit Komma getrennt. Am Gerät nur Lesezugriff (z. B. eigener SNMP-Benutzer) freigeben – und nur für die IP der Probe.')),
           f.snoif.checked ? null : field(t('Eigene Namen'), f.siflab, t('Index oder Name = Bezeichnung, mit Komma getrennt. Nur für die Anzeige – gemessen und gespeichert wird weiter je Index.')),
-          f.snoif.checked ? null : field(t('Bandbreite je Interface'), f.sifbw, t('Index oder Name = ein/aus in Mbit/s, z. B. für die Internet-Leitung laut Vertrag. Auslastung, Alarm und Linien rechnen dann damit statt mit der Port-Geschwindigkeit. Beim WAN-Interface ist „ein“ der Download.')),
+          f.snoif.checked ? null : field(t('Bandbreite je Interface'), f.sifbw, t('Interface = eingehend/ausgehend in Mbit/s, mehrere mit Komma. Beispiel: vtnet5 = 300/50 heißt 300 Mbit/s eingehend und 50 Mbit/s ausgehend – beim Internet-Interface also Download/Upload laut Vertrag. Eine Zahl allein (vtnet5 = 1000) gilt für beide Richtungen. Die Auslastung rechnet dann je Richtung gegen diese Werte statt gegen die Port-Geschwindigkeit.')),
           h('details', { class: 'dhcp-howto' }, h('summary', {}, t('Interfaces holen und OIDs erkunden')), snmpPanel),
           h('div', { class: 'section-title' }, t('Eigene Werte (OIDs)')), snmpVals.el,
           helpBox(h('p', {}, t('Die Zugangsdaten werden verschlüsselt gespeichert, nie im Browser angezeigt und nur über die verschlüsselte Verbindung an die Probe gegeben. Die Probe braucht das Paket „snmp“ (bei neuen Probes schon dabei).')))] : null,
