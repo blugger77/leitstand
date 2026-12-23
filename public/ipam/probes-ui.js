@@ -2922,17 +2922,20 @@ export function createProbesUI(ctx) {
         return h('button', { class: `probe-tpl-tab${tplSub === S.key ? ' on' : ''}${n ? '' : ' empty'}`, title: S.sub || '', onclick: () => { tplSub = S.key; paintT(); } }, S.title, h('span', { class: 'muted small' }, ` ${n}`));
       }));
       const items = list.filter(x => inTab(x, tplTab, tplSub) && hit(x));
-      const byGroup = (arr, sec) => [...new Set(arr.map(x => x.group))].map((g, i, all) => h('div', { class: 'probe-tpl-group' }, all.length > 1 || g !== sec ? h('div', { class: 'probe-tpl-gtitle small' }, g) : null, h('div', { class: 'probe-tpls' }, arr.filter(x => x.group === g).map(card))));
+      const byGroup = arr => [...new Set(arr.map(x => x.group))].map((g, i, all) => h('div', { class: 'probe-tpl-group' }, all.length > 1 ? h('div', { class: 'probe-tpl-gtitle small' }, g) : null, h('div', { class: 'probe-tpls' }, arr.filter(x => x.group === g).map(card))));
       put(grid, items.length ? SECTIONS().filter(([k]) => items.some(x => tplLayer(x) === k)).map(([k, title]) => h('div', { class: 'probe-tpl-section' },
         h('div', { class: 'section-title' }, k.startsWith('l') ? h('span', { class: `chip tiny probe-osi-chip ${k.slice(0, 2)}` }, k.slice(0, 2).toUpperCase()) : null, ` ${title}`),
-        byGroup(items.filter(x => tplLayer(x) === k), title)))
+        byGroup(items.filter(x => tplLayer(x) === k))))
         : h('div', { class: 'ipam-empty muted' }, t('Keine Vorlage passt zur Suche.')));
     };
     search.addEventListener('input', () => { q = search.value; paintT(); });
     paintT();
     const body = h('div', { class: 'dns-form probe-tpl-picker' },
-      h('div', { class: 'probe-tl-tools' }, h('span', { class: 'muted small' }, t('Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Eigene Tests kopierst du in der Liste mit dem Kopier-Symbol.')), h('span', { class: 'tb-space' }), search),
-      tabs, subs, grid);
+      // Kopf (Hinweis, Suche, Reiter, Unterreiter) bleibt beim Scrollen stehen, mit eigenem Hintergrund
+      h('div', { class: 'probe-tpl-head' },
+        h('div', { class: 'probe-tl-tools' }, h('span', { class: 'muted small' }, t('Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Eigene Tests kopierst du in der Liste mit dem Kopier-Symbol.')), h('span', { class: 'tb-space' }), search),
+        tabs, subs),
+      grid);
     m = openModal({ title: t('Test aus Vorlage'), body, wide: 'xl' });
     requestAnimationFrame(() => search.focus());
   }
