@@ -1899,7 +1899,11 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         // Grund für den Zustand (Grenzwert, Verlust, Baseline, Wert einer API/SNMP-Abfrage oder Fehler) und die wirksamen Grenzwerte
         const reason = !l || raw === 'ok' || raw === 'none' ? '' : !l.ok ? String(data.error || '').slice(0, 200) : stateReason(t, l, raw, p.id, data);
         const eth = effTh(t);
-        return { ...pubTest(t), reason, th_eff: { warn: eth.warn, crit: eth.crit, loss_warn: eth.loss_warn, loss_crit: eth.loss_crit, dir: eth.dir }, baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data: labelIfs(t, data) } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
+        // SNMP mit eingetragener Bandbreite: höchste Auslastung neu aus den Interfaces (wie beim Speichern neuer Messungen)
+        const ld = l ? labelIfs(t, data) : data;
+        const lastValue = l && t.kind === 'snmp' && !json(t.params, {}).no_interfaces && ifBwMap(t).size && (ld.interfaces || []).some(e => typeof e.util === 'number')
+          ? Math.max(...ld.interfaces.filter(e => typeof e.util === 'number').map(e => e.util)) : l?.value;
+        return { ...pubTest(t), reason, th_eff: { warn: eth.warn, crit: eth.crit, loss_warn: eth.loss_warn, loss_crit: eth.loss_crit, dir: eth.dir }, baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: lastValue, a1: l.a1, a2: l.a2, data: ld } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
           value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
       })
     };
@@ -1974,7 +1978,12 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const bw = ifBwMap(t);
     for (const e of d.interfaces) {
       const l = ifLabel(m, e); if (l) e.label = l;
-      const b = ifBw(bw, e); if (b) { e.bw_in = b.in; e.bw_out = b.out; }
+      const b = ifBw(bw, e);
+      if (b) {
+        e.bw_in = b.in; e.bw_out = b.out;
+        // Auslastung mit der jetzt eingetragenen Bandbreite (auch für Messungen von vor der Eintragung)
+        if (typeof e.in_bps === 'number') e.util = Math.round(Math.max(e.in_bps / (b.in * 1e6), (e.out_bps || 0) / (b.out * 1e6)) * 10000) / 100;
+      }
     }
     return d;
   }
@@ -1999,7 +2008,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       // Fehler und Verworfene (Zuwachs seit der Messung davor, ein + aus) je Abschnitt aufsummiert
       if (typeof e.in_err === 'number' || typeof e.out_err === 'number') b.err = (b.err || 0) + (e.in_err || 0) + (e.out_err || 0);
       if (typeof e.in_disc === 'number' || typeof e.out_disc === 'number') b.disc = (b.disc || 0) + (e.in_disc || 0) + (e.out_disc || 0);
-      if (e.util !== null && e.util !== undefined) b.util.push(e.util);
+      // Auslastung mit der jetzt eingetragenen Bandbreite (je Richtung) rechnen – gilt so auch rückwirkend für den Verlauf
+      const bw = ifBw(bws, e);
+      const util = bw ? Math.max(e.in_bps / (bw.in * 1e6), (e.out_bps || 0) / (bw.out * 1e6)) * 100 : e.util;
+      if (util !== null && util !== undefined) b.util.push(Math.round(util * 100) / 100);
     }
     const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: 1, in: b.in / b.n, out: b.out / b.n, inMax: b.inMax, outMax: b.outMax, util: b.util.length ? Math.max(...b.util) : null, err: b.err, disc: b.disc }));
     return { hours: W.h, bucketMs, iface: info, points, test: pubTest(t), limited: from > W.from + 60000, ...winOut(W) };

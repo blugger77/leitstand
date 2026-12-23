@@ -1234,8 +1234,9 @@ export function createProbesUI(ctx) {
       chartHolder.style.minHeight = '';
       put(chartHolder,
         ioChart(s, { up: { key: 'in', cls: 'io-in', label: t('Eingehend') }, down: { key: 'out', cls: 'io-out', label: t('Ausgehend') }, fmt: bpsText, fails: false, title: t('{0} – Durchsatz', ifName(cur)),
-          upTh: ioTh(x, (s.iface?.bw?.in || s.iface?.speed || 0) * 1e6, !!s.iface?.bw), downTh: ioTh(x, (s.iface?.bw?.out || s.iface?.speed || 0) * 1e6, !!s.iface?.bw), onToggle: redraw }),
-        s.points.some(q => q.util !== null) ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: q.util })) }, 'a1', t('Auslastung (höherer Wert von ein/aus)'), v => pctText(v)) : null,
+          upTh: ioTh(x, (s.iface?.bw?.in || s.iface?.speed || 0) * 1e6, !!s.iface?.bw), downTh: ioTh(x, (s.iface?.bw?.out || s.iface?.speed || 0) * 1e6, !!s.iface?.bw), onToggle: redraw,
+          upCap: s.iface?.bw ? s.iface.bw.in * 1e6 : undefined, downCap: s.iface?.bw ? s.iface.bw.out * 1e6 : undefined }),
+        s.points.some(q => q.util !== null) ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: q.util })) }, 'a1', s.iface?.bw ? t('Auslastung gegen {0}/{1} Mbit/s (höherer Wert von ein/aus)', fmt(s.iface.bw.in), fmt(s.iface.bw.out)) : t('Auslastung (höherer Wert von ein/aus)'), v => pctText(v)) : null,
         // Fehler und verworfene Pakete je Abschnitt (ein + aus), klein darunter
         s.points.some(q => q.err !== null && q.err !== undefined) ? (s.points.some(q => q.err || q.disc)
           ? ioChart(s, { up: { key: 'err', cls: 'io-err', label: t('Fehler') }, down: { key: 'disc', cls: 'io-disc', label: t('Verworfen') }, fmt: v => String(Math.round(v)), bars: true, mirrorable: false, fails: false, small: true, stats: false, title: t('Fehler und verworfene Pakete') })
@@ -1645,14 +1646,16 @@ export function createProbesUI(ctx) {
   // „getrennt oben/unten“ je Art merken: Interfaces standardmäßig zusammen, Speedtest standardmäßig getrennt
   const ioMirrorOf = key => { try { const v = localStorage.getItem(`${IO_KEY}.${key}`); return v === null ? key === 'speed' : v === '1'; } catch { return key === 'speed'; } };
   function ioChart(s, opts) {
-    const { up, down = null, fmt, bars = false, intervalMs = 0, upTh = {}, downTh = {}, title = null, fails = true, mirrorable = true, onToggle = null, small = false, stats: showStats = true, mirrorKey = 'iface' } = opts;
+    const { up, down = null, fmt, bars = false, intervalMs = 0, upTh = {}, downTh = {}, title = null, fails = true, mirrorable = true, onToggle = null, small = false, stats: showStats = true, mirrorKey = 'iface', upCap, downCap } = opts;
+    const hasCap = upCap > 0 || downCap > 0;
     const mirror = mirrorable && !!down && ioMirrorOf(mirrorKey);
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const anyFail = fails && s.points.some(q => q.ok !== null && q.ok !== undefined && q.ok < 1);
     const legend = h('div', { class: 'dns-types-leg small probe-legend' },
       [up, down].filter(Boolean).map(l => h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label)),
-      anyFail ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw fail' }), t('fehlgeschlagen')) : null);
+      anyFail ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw fail' }), t('fehlgeschlagen')) : null,
+      hasCap ? h('span', { class: 'dns-leg', title: t('eingetragene Bandbreite – die Auslastung rechnet damit') }, h('span', { class: 'sw probe-sw cap' }), t('Bandbreite {0}', [upCap, downCap].filter(v => v > 0).map(v => fmt(v)).join(' / '))) : null);
     const toggle = mirrorable && down ? h('button', { class: `chip tiny${mirror ? ' on' : ''}`, title: t('Eingehend/Download über der Achse, ausgehend/Upload darunter'), onclick: e => {
       e.stopPropagation(); try { localStorage.setItem(`${IO_KEY}.${mirrorKey}`, mirror ? '0' : '1'); } catch { /* egal */ }
       if (onToggle) onToggle(); else wrap.replaceWith(ioChart(s, opts));
@@ -1684,8 +1687,8 @@ export function createProbesUI(ctx) {
       const iw = W - pad.l - pad.r;
       const ih = H - pad.t - pad.b;
       const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
-      const upMax = Math.max(0, ...s.points.map(q => val(q, up) ?? 0), ...thv(upTh));
-      const dnMax = down ? Math.max(0, ...s.points.map(q => val(q, down) ?? 0), ...thv(downTh)) : 0;
+      const upMax = Math.max(0, ...s.points.map(q => val(q, up) ?? 0), ...thv(upTh), upCap || 0);
+      const dnMax = down ? Math.max(0, ...s.points.map(q => val(q, down) ?? 0), ...thv(downTh), downCap || 0) : 0;
       // gespiegelt: jede Hälfte mit eigener Skala (asymmetrische Leitungen wie 300/50 bleiben lesbar), sonst eine gemeinsame
       const top = Math.max(1e-6, mirror ? upMax : Math.max(upMax, dnMax)) * 1.12;
       const topD = mirror ? Math.max(1e-6, dnMax) * 1.12 : top;
@@ -1772,6 +1775,13 @@ export function createProbesUI(ctx) {
       for (const [th, yf] of [[upTh, yU], [down ? downTh : {}, yD]]) {
         if (th.warn) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yf(th.warn), y2: yf(th.warn), class: 'warn-line' }));
         if (th.crit) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yf(th.crit), y2: yf(th.crit), class: 'warn-line crit' }));
+      }
+      // eingetragene Bandbreite je Richtung als eigene Linie mit Beschriftung
+      for (const [cap, yf, l, below] of [[upCap, yU, up, false], [down ? downCap : 0, yD, down, mirror]]) {
+        if (!(cap > 0)) continue;
+        const yy = yf(cap);
+        kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yy, y2: yy, class: `probe-cap-line ${l?.cls || ''}` }),
+          S('text', { x: W - pad.r - 4, y: below ? yy + 12 : yy - 4, class: 'lbl probe-cap-lbl', 'text-anchor': 'end' }, `${l?.label || ''} ${fmt(cap)}`));
       }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
