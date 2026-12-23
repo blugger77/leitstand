@@ -55,8 +55,17 @@ const TEST_TEMPLATES = () => [
   { group: t('Netzdienste'), kind: 'ldap', name: t('LDAP / Active Directory'), desc: t('Anmeldung und Suche, z. B. am Domänencontroller'), interval: 120, params: { host: 'dc1.my.home', tls: 'ldaps', scope: 'base' } },
   { group: t('Netzdienste'), kind: 'radius', name: t('RADIUS-Anmeldung'), desc: t('Access-Request mit Testbenutzer (PAP)'), interval: 120, params: { server: '192.168.5.20', user: 'probe-test' } },
   { group: t('Netzdienste'), kind: 'ssh', name: t('SSH-Anmeldung'), desc: t('Anmelden und auf die Eingabeaufforderung warten, z. B. an Switch, Firewall oder Server'), interval: 300, params: { host: '192.168.5.1', port: 22, user: 'probe', auth: 'password' } },
-  { group: t('Netzdienste'), kind: 'ssh', name: t('Linux Systemzustand (SSH)'), desc: t('Meldet sich an und prüft: systemd ohne fehlgeschlagene Dienste, Systemplatte unter 90 % voll, CPU-Temperatur unter 75 °C (wenn das Gerät einen Fühler hat). Nur dann kommt HEALTH_OK.'), use: t('Ein Test, der zeigt, ob ein Linux-Rechner gesund ist – Raspberry Pi OS, Debian, Ubuntu, Fedora. Braucht nur einen Benutzer ohne Admin-Rechte. In LXC-Containern meldet systemd oft „degraded“ – dort lieber nur Platte und Anmeldung prüfen.'), interval: 300, params: { host: '192.168.5.1', port: 22, user: 'probe', auth: 'password', command: 'x=OK; t=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null); [ "$(systemctl is-system-running)" = running ] && [ $(df -P /|awk \'NR==2{print $5+0}\') -lt 90 ] && [ ${t:-0} -lt 75000 ] && echo HEALTH_$x', expect: 'HEALTH_OK' } },
-  { group: t('Netzdienste'), kind: 'ssh', name: t('Raspberry Pi Spannung und Drosselung (SSH)'), desc: t('Fragt vcgencmd get_throttled ab. Gut ist nur throttled=0x0 – jeder andere Wert heißt: seit dem Start gab es Unterspannung, Drosselung oder Überhitzung.'), use: t('Findet das häufigste Pi-Problem: ein zu schwaches Netzteil. Nur Raspberry Pi OS (oder Ubuntu mit libraspberrypi-bin). Der Benutzer braucht einmalig die Gruppe video: sudo usermod -aG video probe'), interval: 300, params: { host: '192.168.5.1', port: 22, user: 'probe', auth: 'password', command: 'vcgencmd get_throttled', expect: 'throttled=0x0' } },
+  { group: t('Netzdienste'), kind: 'ssh', name: t('Linux Systemzustand (SSH)'), desc: t('Meldet sich an und prüft: systemd ohne fehlgeschlagene Dienste, Systemplatte unter 90 % voll, CPU-Temperatur unter 75 °C (wenn das Gerät einen Fühler hat). Nur dann kommt HEALTH_OK.'), use: t('Ein Test, der zeigt, ob ein Linux-Rechner gesund ist – Raspberry Pi OS, Debian, Ubuntu, Fedora. Braucht nur einen Benutzer ohne Admin-Rechte. In LXC-Containern meldet systemd oft „degraded“ – dort lieber nur Platte und Anmeldung prüfen.'), explain: () => [
+    [t('systemd'), 'systemctl is-system-running', t('muss „running“ melden. „degraded“ heißt: mindestens ein Dienst ist fehlgeschlagen – welcher, zeigt systemctl --failed.')],
+    [t('Platte'), "df -P / | awk 'NR==2{print $5+0}'", t('Belegung der Systemplatte in Prozent – muss unter 90 liegen.')],
+    [t('Temperatur'), 'cat /sys/class/thermal/thermal_zone0/temp', t('CPU-Temperatur in tausendstel Grad – muss unter 75000 (75 °C) liegen. Hat das Gerät keinen Fühler (z. B. eine VM), zählt sie als 0.')],
+    [t('Ergebnis'), 'echo HEALTH_$x', t('nur wenn alles stimmt, kommt HEALTH_OK. Das Wort steht absichtlich so nicht im Befehl – sonst zählte schon die mitgelesene Befehlszeile als Erfolg.')]], interval: 300, params: { host: '192.168.5.1', port: 22, user: 'probe', auth: 'password', command: 'x=OK; t=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null); [ "$(systemctl is-system-running)" = running ] && [ $(df -P /|awk \'NR==2{print $5+0}\') -lt 90 ] && [ ${t:-0} -lt 75000 ] && echo HEALTH_$x', expect: 'HEALTH_OK' } },
+  { group: t('Netzdienste'), kind: 'ssh', name: t('Raspberry Pi Spannung und Drosselung (SSH)'), desc: t('Fragt vcgencmd get_throttled ab. Gut ist nur throttled=0x0 – jeder andere Wert heißt: seit dem Start gab es Unterspannung, Drosselung oder Überhitzung.'), use: t('Findet das häufigste Pi-Problem: ein zu schwaches Netzteil. Nur Raspberry Pi OS (oder Ubuntu mit libraspberrypi-bin). Der Benutzer braucht einmalig die Gruppe video: sudo usermod -aG video probe'), explain: () => [
+    [t('Abfrage'), 'vcgencmd get_throttled', t('liest die Statusbits der Pi-Firmware.')],
+    [t('Gut'), 'throttled=0x0', t('keine Unterspannung, keine Drosselung, keine Überhitzung seit dem Start.')],
+    [t('Jetzt'), '0x1 · 0x2 · 0x4 · 0x8', t('Unterspannung · Takt begrenzt · gedrosselt · Temperaturgrenze – gerade eben.')],
+    [t('Seit dem Start'), '0x10000 · 0x20000 · 0x40000 · 0x80000', t('dasselbe, ist seit dem Start mindestens einmal passiert – z. B. 0x50000 = Unterspannung und Drosselung.')],
+    [t('Fehler'), 'VCHI initialization failed', t('der Benutzer ist nicht in der Gruppe video.')]], interval: 300, params: { host: '192.168.5.1', port: 22, user: 'probe', auth: 'password', command: 'vcgencmd get_throttled', expect: 'throttled=0x0' } },
   { group: t('Netzdienste'), kind: 'smtp', name: t('Mailserver (SMTP)'), desc: t('Begrüßung, STARTTLS, Zertifikat, optional Anmeldung'), interval: 300, params: { host: 'mail.my.home', port: 587, tls: 'starttls' } },
   { group: t('Web und Dienste'), kind: 'http', name: t('Webseite erreichbar'), desc: t('Zeiten für DNS, Verbindung, TLS und erstes Byte; Zertifikat'), interval: 120, params: { url: 'https://www.example.com/', follow: true, verify_tls: true }, thresholds: { warn: 1000, crit: 3000 } },
   { group: t('Web und Dienste'), kind: 'http', name: t('Eigener Dienst (selbst signiert)'), desc: t('z. B. Proxmox-Weboberfläche – ohne Zertifikatsprüfung'), interval: 120, params: { url: 'https://192.168.5.10:8006/', verify_tls: false, follow: true } },
@@ -327,6 +336,36 @@ export function createProbesUI(ctx) {
     }[f];
     return `${t('Fehler auf Schicht {0}', LAYER_NAME()[f] || f)}: ${txt}`;
   }
+  // Vorlage zu einem Test (Herkunft oder gleicher Befehl) – für Erklärungen im Dialog und im „mehr …“-Fenster
+  const tplFor = x => TEST_TEMPLATES().find(tp => tp.kind === x?.kind && ((x.origin?.type === 'tpl' && x.origin.name === tp.name) || (tp.params?.command && tp.params.command === x.params?.command)));
+  const tplExplain = tp => (!tp ? null : h('div', { class: 'probe-tpl-explain' },
+    tp.desc ? h('p', { class: 'small' }, tp.desc) : null,
+    tp.use ? h('p', { class: 'small' }, h('strong', {}, `${t('Wofür')}: `), tp.use) : null,
+    tp.explain ? h('div', { class: 'probe-explain-rows' }, tp.explain().map(([k, c, d]) => h('div', { class: 'probe-explain-row' }, h('span', { class: 'muted small' }, k), h('code', {}, c), h('span', { class: 'small' }, d)))) : null));
+  // Was ein Test genau macht und was zuletzt herauskam
+  function testInfo(x, pr = null) {
+    const p = x.params || {};
+    const d = x.last?.data || {};
+    const kv = (k, v, mono = false) => (v === undefined || v === null || v === '' ? null : h('div', { class: 'probe-info-kv' }, h('span', { class: 'muted small' }, k), mono ? h('code', {}, String(v)) : h('span', {}, String(v))));
+    const body = h('div', { class: 'dns-form probe-info' },
+      h('div', { class: 'probe-info-grid' },
+        kv(t('Art'), KIND()[x.kind]), kv(t('Abstand'), everyText(x.interval)), kv(t('Ziel'), targetText0({ ...x, params: { ...p, command: '' } }), true),
+        x.kind === 'ssh' ? [kv(t('Befehl nach der Anmeldung'), p.command, true), kv(t('Ausgabe muss enthalten'), p.expect, true), kv(t('Eingabeaufforderung (Muster)'), p.prompt || t('automatisch'), true)] : null),
+      tplExplain(tplFor(x)),
+      x.last ? [h('div', { class: 'section-title' }, t('Letzte Messung')), h('div', { class: 'small' }, `${x.last.ok ? 'OK' : t('fehlgeschlagen')} · ${ago(x.last.at)}${pr ? ` · ${pr.name}` : ''}`),
+        extraText(x.kind, x.last) ? h('div', { class: `small${x.last.ok ? '' : ' warn-text'}` }, extraText(x.kind, x.last)) : null,
+        d.output ? [h('div', { class: 'muted small' }, t('Ausgabe des Befehls')), h('pre', { class: 'dns-code' }, d.output)] : null] : null);
+    openModal({ title: x.name, body, wide: true });
+  }
+  // langer Text in einer Tabellenzelle: gekürzt mit „mehr …“ (öffnet testInfo)
+  // Text läuft bis zur Spaltenbreite und endet mit „…“, der Knopf bleibt immer sichtbar
+  const CLIP = 40;
+  const clipCell = (text, x, pr = null) => {
+    const s0 = String(text ?? '');
+    if (s0.length <= CLIP) return s0;
+    return h('span', { class: 'probe-clip' }, h('span', { class: 'probe-clip-t', title: s0 }, s0.length > 300 ? `${s0.slice(0, 299)}…` : s0),
+      h('button', { class: 'link-btn small probe-more', onclick: e => { e.stopPropagation(); testInfo(x, pr); } }, t('mehr …')));
+  };
   function extraText(kind, last) {
     if (!last) return '';
     const d = last.data || {};
@@ -716,12 +755,12 @@ export function createProbesUI(ctx) {
               h('td', { class: 'pick' }, lvDot(shownLv(x))),
               h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), h('span', {}, x.name))),
               h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
-              h('td', { class: 'mono small' }, targetText(x, pr)),
+              h('td', { class: 'mono small' }, clipCell(targetText(x, pr), x, pr)),
               h('td', { class: 'nowrap small' }, everyText(x.interval)),
               h('td', { class: 'num mono' }, valueText(x.kind, x.last ? { ...x.last, levels: x.value_levels } : null)),
               h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}`, title: x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '' },
                 agentTooOld(x.kind, pr.agent) ? h('span', { class: 'warn-text' }, t('braucht Agent {0} – die Probe hat {1}; „Agent aktualisieren“ oben', NEED_AGENT[x.kind], pr.agent || '?')) : null,
-                extraText(x.kind, x.last), x.kind === 'dns' && x.last?.data?.error && dnsHint(x.last.data) ? h('span', { class: 'muted' }, ' ⓘ') : null),
+                clipCell(extraText(x.kind, x.last), x, pr), x.kind === 'dns' && x.last?.data?.error && dnsHint(x.last.data) ? h('span', { class: 'muted' }, ' ⓘ') : null),
               ...thCells(x),
               h('td', {}, statusCell(x)),
               h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
@@ -2837,7 +2876,7 @@ export function createProbesUI(ctx) {
           h('td', { class: 'pick' }, cb(x)),
           h('td', {}, h('span', { class: 'probe-tl-name' }, x.name), tenantChip(x.tenant_id)),
           h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
-          h('td', { class: 'mono small probe-tl-target' }, targetText(x)),
+          h('td', { class: 'mono small probe-tl-target' }, clipCell(targetText(x), x)),
           h('td', { class: 'nowrap' }, everyText(x.interval)),
           h('td', { class: 'small' }, runsCell(x)),
           ...(() => { const v = thVals(x); const cell = (val, cls = '') => h('td', { class: `num nowrap small probe-thv${cls}` }, val ?? h('span', { class: 'muted' }, '–'));
@@ -3223,7 +3262,7 @@ export function createProbesUI(ctx) {
             h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: set.has(x.id), onclick: e => e.stopPropagation(), onchange: e => { if (e.target.checked) set.add(x.id); else set.delete(x.id); paintP(); } })),
             h('td', {}, h('span', { class: 'probe-tl-name' }, x.name)),
             h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
-            h('td', { class: 'mono small probe-tl-target' }, targetText(x)), h('td', { class: 'nowrap' }, everyText(x.interval)),
+            h('td', { class: 'mono small probe-tl-target' }, clipCell(targetText(x), x)), h('td', { class: 'nowrap' }, everyText(x.interval)),
             ...(() => { const v = thVals(x); const cell = (val, cls = '') => h('td', { class: `num nowrap small probe-thv${cls}` }, val ?? h('span', { class: 'muted' }, '–'));
               return [cell(v.w, ' probe-thg-first'), cell(v.c), cell(v.lw), cell(v.lc), h('td', { class: 'small nowrap probe-thg-last' }, v.extra.length ? h('span', { class: 'probe-thc-line' }, v.extra) : h('span', { class: 'muted' }, '–'))]; })(),
             h('td', {}, onoff(x)),
@@ -3799,6 +3838,13 @@ export function createProbesUI(ctx) {
           field(t('Eingabeaufforderung (Muster)'), f.sprompt, t('regulärer Ausdruck für die letzte Zeile, z. B. ^switch01# oder [>#]\\s*$ – leer erkennt die üblichen Zeichen')),
           sshPromptTools(),
           h('div', { class: 'ipam-two' }, field(t('Befehl nach der Anmeldung'), f.scmd), field(t('Ausgabe muss enthalten'), f.sexp)),
+          (() => {
+            const box = h('div', {});
+            const upd = () => { const tp = tplFor({ kind: 'ssh', origin: x?.origin || (tpl?.group ? { type: 'tpl', name: tpl.name } : null), params: { command: f.scmd.value } }); put(box, tp?.explain && tp.params.command === f.scmd.value ? h('div', { class: 'dns-help' }, icon('mdi-information-outline', '', 'sm'), h('div', {}, h('strong', { class: 'small' }, t('Was der Befehl prüft')), tplExplain({ explain: tp.explain }))) : null); };
+            f.scmd.addEventListener('input', upd);
+            upd();
+            return box;
+          })(),
           h('div', { class: 'ipam-two' }, layersChk(), !isNew ? chk(f.sreset, t('Hostschlüssel vergessen'), t('beim nächsten Mal den Schlüssel des Servers neu lernen – nur, wenn das Gerät wirklich ersetzt oder neu installiert wurde')) : h('div', {})),
           helpBox(h('p', {}, t('Die Probe meldet sich mit dem SSH-Programm an (Paket openssh-client), wartet, bis die Eingabeaufforderung kommt, schickt optional einen Befehl und meldet sich ab. Den Schlüssel des Servers lernt sie beim ersten Mal; ändert er sich später, schlägt der Test fehl (Schutz vor einem vertauschten Gerät). Gemessen werden TCP-Aufbau (L4), Kennung des Servers und die Zeit bis zur Eingabeaufforderung.'))), sshGuide()] : null,
         k === 'ntp' ? [h('div', { class: 'ipam-two' }, field(t('Zeitserver'), f.nhost, t('IP oder Name')), h('div', { class: 'ipam-two' }, field(t('Port'), f.nport), field(t('Höchste Abweichung (ms)'), f.noff, t('darüber gilt der Test als fehlgeschlagen')))),

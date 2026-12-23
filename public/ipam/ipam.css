@@ -2571,3 +2571,14 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 .probe-ssh-guide .seg { margin: 8px 0 4px; }
 .probe-ssh-guide p { margin: 8px 0 2px; }
 .probe-ssh-guide .dns-code { white-space: pre-wrap; word-break: break-all; }
+/* gekürzte Zellen mit „mehr …“, Fenster „Was der Test macht“, Erklärung des Befehls */
+.probe-more { margin-left: 2px; white-space: nowrap; }
+.probe-info-grid { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; align-items: baseline; }
+.probe-info-kv { display: contents; }
+.probe-info code, .probe-tpl-explain code { font-family: var(--mono, ui-monospace, monospace); font-size: .9em; padding: 1px 6px; border-radius: 5px; background: rgba(0, 0, 0, .3); word-break: break-all; }
+.probe-tpl-explain p { margin: 4px 0; }
+.probe-explain-rows { display: grid; grid-template-columns: max-content minmax(0, max-content) 1fr; gap: 6px 12px; align-items: baseline; margin-top: 6px; }
+.probe-explain-row { display: contents; }
+.probe-clip { display: flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; }
+.probe-clip-t { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.probe-clip .probe-more { flex: none; font-family: inherit; }

@@ -5120,5 +5120,20 @@ export default {
   'Ein Test, der zeigt, ob ein Linux-Rechner gesund ist – Raspberry Pi OS, Debian, Ubuntu, Fedora. Braucht nur einen Benutzer ohne Admin-Rechte. In LXC-Containern meldet systemd oft „degraded“ – dort lieber nur Platte und Anmeldung prüfen.': 'One test that shows whether a Linux machine is healthy – Raspberry Pi OS, Debian, Ubuntu, Fedora. Needs only a user without admin rights. In LXC containers systemd often reports “degraded” – there better check only disk and login.',
   'Raspberry Pi Spannung und Drosselung (SSH)': 'Raspberry Pi voltage and throttling (SSH)',
   'Fragt vcgencmd get_throttled ab. Gut ist nur throttled=0x0 – jeder andere Wert heißt: seit dem Start gab es Unterspannung, Drosselung oder Überhitzung.': 'Queries vcgencmd get_throttled. Only throttled=0x0 is good – any other value means: since boot there was under-voltage, throttling or overheating.',
-  'Findet das häufigste Pi-Problem: ein zu schwaches Netzteil. Nur Raspberry Pi OS (oder Ubuntu mit libraspberrypi-bin). Der Benutzer braucht einmalig die Gruppe video: sudo usermod -aG video probe': 'Finds the most common Pi problem: a too weak power supply. Raspberry Pi OS only (or Ubuntu with libraspberrypi-bin). The user needs the group video once: sudo usermod -aG video probe'
+  'Findet das häufigste Pi-Problem: ein zu schwaches Netzteil. Nur Raspberry Pi OS (oder Ubuntu mit libraspberrypi-bin). Der Benutzer braucht einmalig die Gruppe video: sudo usermod -aG video probe': 'Finds the most common Pi problem: a too weak power supply. Raspberry Pi OS only (or Ubuntu with libraspberrypi-bin). The user needs the group video once: sudo usermod -aG video probe',
+  'systemd': 'systemd',
+  'muss „running“ melden. „degraded“ heißt: mindestens ein Dienst ist fehlgeschlagen – welcher, zeigt systemctl --failed.': 'must report “running”. “degraded” means: at least one service has failed – systemctl --failed shows which.',
+  'Belegung der Systemplatte in Prozent – muss unter 90 liegen.': 'Usage of the system disk in percent – must be below 90.',
+  'Temperatur': 'Temperature',
+  'CPU-Temperatur in tausendstel Grad – muss unter 75000 (75 °C) liegen. Hat das Gerät keinen Fühler (z. B. eine VM), zählt sie als 0.': 'CPU temperature in thousandths of a degree – must be below 75000 (75 °C). If the device has no sensor (e.g. a VM), it counts as 0.',
+  'nur wenn alles stimmt, kommt HEALTH_OK. Das Wort steht absichtlich so nicht im Befehl – sonst zählte schon die mitgelesene Befehlszeile als Erfolg.': 'only if everything is fine, HEALTH_OK is printed. The word is deliberately not written like this in the command – otherwise the echoed command line alone would count as success.',
+  'liest die Statusbits der Pi-Firmware.': 'reads the status bits of the Pi firmware.',
+  'Gut': 'Good',
+  'keine Unterspannung, keine Drosselung, keine Überhitzung seit dem Start.': 'no under-voltage, no throttling, no overheating since boot.',
+  'Unterspannung · Takt begrenzt · gedrosselt · Temperaturgrenze – gerade eben.': 'under-voltage · frequency capped · throttled · temperature limit – right now.',
+  'Seit dem Start': 'Since boot',
+  'dasselbe, ist seit dem Start mindestens einmal passiert – z. B. 0x50000 = Unterspannung und Drosselung.': 'the same, happened at least once since boot – e.g. 0x50000 = under-voltage and throttling.',
+  'der Benutzer ist nicht in der Gruppe video.': 'the user is not in the group video.',
+  'mehr …': 'more …',
+  'Was der Befehl prüft': 'What the command checks'
 };
