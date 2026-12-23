@@ -9,6 +9,7 @@ import { showTip } from './chart-tip.js';
 // Wird erst geladen, wenn der Bereich gebraucht wird.
 
 const SECTION_KEY = 'leitstand.ipam.probes';
+const TOP_MIN_KEY = 'leitstand.ipam.probes.topMin';
 const SHORT_KEY = 'leitstand.ipam.probes.short';
 const FORECAST_KEY = 'leitstand.ipam.probes.forecast';
 const IO_KEY = 'leitstand.ipam.probes.ioMirror';
@@ -518,6 +519,7 @@ export function createProbesUI(ctx) {
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, dot(p), h('span', { class: 'dt-net' }, p.name), h('span', { class: 'dt-name' }, [locName(p.location_id), p.description].filter(Boolean).join(' · ')), tenantChip(p.tenant_id)),
         h('div', { class: 'net-chips' },
+          h('span', { class: 'probe-top-slot' }),
           p.enrolled ? busyBtn(t('Position neu ermitteln'), () => run(() => api('POST', `${API}/probes/${p.id}/position`), t('Kommt mit der nächsten Meldung der Probe'))) : null,
           p.updating ? updateChip(p) : p.update_failed ? h('span', { class: 'chip warn', title: t('Im Container: journalctl -u leitstand-probe -n 50') }, t('Update auf {0} lief nicht an – Probe arbeitet mit {1} weiter', p.update_failed.version, p.agent)) : null,
           !p.updating && data.canAdmin && p.agentOld ? busyBtn(p.update_failed ? t('Noch einmal versuchen') : t('Agent aktualisieren ({0} → {1})', p.agent, p.agentLatest), () => run(() => api('POST', `${API}/probes/${p.id}/update`), t('Update angefordert – die Probe holt es mit der nächsten Meldung'), refresh)) : null,
@@ -538,17 +540,16 @@ export function createProbesUI(ctx) {
       const kv = (k, v) => h('div', { class: 'info-item' }, h('span', { class: 'info-key' }, k), h('span', { class: 'info-val' }, v ?? '–'));
       const mem = hl.mem_total ? (1 - hl.mem_avail / hl.mem_total) * 100 : null;
       const disk = hl.disk_total ? (1 - hl.disk_free / hl.disk_total) * 100 : null;
+      const boxHead = (ic, title, meta) => h('div', { class: 'dhcp-conf-head probe-box-head' }, icon(ic, '', 'xs'), h('span', { class: 'section-title' }, title), h('span', { class: 'muted small' }, meta));
       const posBox = h('div', { class: 'dhcp-conf probe-box' },
-        h('div', { class: 'dhcp-conf-head' }, h('span', { class: 'section-title' }, t('Position im Netz')), h('span', { class: 'muted small' }, pr.position_at ? t('ermittelt {0}', ago(pr.position_at)) : t('noch nicht gemeldet'))),
+        boxHead('mdi-lan', t('Position im Netz'), pr.position_at ? t('ermittelt {0}', ago(pr.position_at)) : t('noch nicht gemeldet')),
         h('div', { class: 'dhcp-conf-grid' },
           kv(t('Interne Adressen'), (pos.interfaces || []).length ? h('span', { class: 'mono' }, (pos.interfaces || []).map(i => h('div', {}, `${i.addrs.join(', ')} `, h('span', { class: 'muted small' }, i.name)))) : '–'),
           kv(t('Gateway'), pos.gateway?.via ? h('span', { class: 'mono' }, pos.gateway.via) : '–'),
           kv(t('DNS-Server der Probe'), (pos.resolvers || []).length ? h('span', { class: 'mono' }, pos.resolvers.join(', ')) : '–'),
           kv(t('Öffentliche Adresse'), pub.ip ? h('span', {}, h('span', { class: 'mono' }, pub.ip), pub.nat ? h('span', { class: 'chip tiny', title: t('Die öffentliche Adresse liegt nicht auf der Probe – sie geht über NAT ins Internet') }, 'NAT') : null) : pub.error ? h('span', { class: 'warn-text small', title: pub.error }, t('nicht ermittelbar – Internet oder Dienst nicht erreichbar')) : '–'),
           kv(t('Anbieter'), pub.org || '–'),
-          kv(t('Ort (laut Anbieter)'), [pub.city, pub.region, pub.country].filter(Boolean).join(', ') || '–'),
-          kv(t('Meldet sich von'), pr.last_ip ? h('span', { class: 'mono' }, pr.last_ip) : '–'),
-          kv(t('Hostname'), pr.hostname || '–')));
+          kv(t('Ort (laut Anbieter)'), [pub.city, pub.region, pub.country].filter(Boolean).join(', ') || '–')));
       // Uhrzeit: Uhr der Probe (laufend, in ihrer Zeitzone), Abweichung zur Uhr des Leitstands, Zeitquelle und NTP-Server
       const ck = hl.clock || null;
       const skew = ck?.skew_ms;
@@ -563,7 +564,7 @@ export function createProbesUI(ctx) {
       const skewText = v => (v === null || v === undefined ? '–' : Math.abs(v) < 1000 ? `${v >= 0 ? '+' : '−'}${Math.abs(v)} ms` : `${v >= 0 ? '+' : '−'}${fmt(Math.abs(v) / 1000, 1)} s`);
       const SRC = { chrony: 'chrony', timesyncd: 'systemd-timesyncd', host: t('Uhr des Hosts') };
       const timeBox = h('div', { class: 'dhcp-conf probe-box' },
-        h('div', { class: 'dhcp-conf-head' }, h('span', { class: 'section-title' }, t('Uhrzeit')), h('span', { class: 'muted small' }, ck?.checked ? t('verglichen {0}', ago(ck.checked)) : t('ab Agent 1.5.3'))),
+        boxHead('mdi-clock-outline', t('Uhrzeit'), ck?.checked ? t('verglichen {0}', ago(ck.checked)) : t('ab Agent 1.5.3')),
         ck ? h('div', { class: 'dhcp-conf-grid' },
           kv(t('Uhrzeit der Probe'), h('span', {}, clockEl, ck.tz ? h('span', { class: 'muted small' }, ` ${ck.tz}`) : null)),
           kv(t('Abweichung zum Leitstand'), h('span', { class: Math.abs(skew || 0) >= 2000 ? 'warn-text' : '', title: t('Uhr der Probe minus Uhr des Leitstands beim Empfang der Meldung (die Laufzeit der Meldung ist enthalten)') }, skewText(skew))),
@@ -575,19 +576,63 @@ export function createProbesUI(ctx) {
           kv(t('Abfrage alle'), ck.poll_s ? durText(ck.poll_s) : '–')) : h('div', { class: 'muted small' }, t('Die Probe meldet Uhrzeit und NTP ab Agent 1.5.3.')),
         ck?.source === 'host' ? h('div', { class: 'muted small' }, t('Im Container stellt der Host die Uhr (z. B. Proxmox) – NTP also dort einrichten und prüfen, im Container gibt es keinen eigenen Zeitdienst.')) : null,
         ck && Math.abs(skew || 0) >= 2000 ? h('div', { class: 'dhcp-msg warn' }, t('Die Uhr der Probe weicht um {0} von der Uhr des Leitstands ab – Messzeiten und Diagramme sind entsprechend verschoben. Auf beiden Seiten NTP prüfen.', skewText(skew))) : null);
-      const row = (label, value, sub, sp) => h('div', { class: 'dash-m' }, h('span', { class: 'info-key' }, label), h('span', { class: 'dash-mv' }, value, sub ? h('span', { class: 'muted small' }, ` ${sub}`) : null), sp);
-      const hBox = h('div', { class: 'dhcp-conf probe-box' },
-        h('div', { class: 'dhcp-conf-head' }, h('span', { class: 'section-title' }, t('Zustand')), h('span', { class: 'muted small' }, pr.last_seen ? t('zuletzt gemeldet {0}', ago(pr.last_seen)) : t('hat sich noch nie gemeldet'))),
-        hl.agent ? h('div', { class: 'dash-ms' },
-          row(t('CPU'), pctText(hl.cpu), hl.load !== null && hl.load !== undefined ? t('Last {0}', fmt(hl.load, 2)) : '', spark(d.health, 'cpu', { max: 100 })),
-          row(t('Speicher'), pctText(mem), hl.mem_total ? t('von {0}', bytesText(hl.mem_total)) : '', spark(d.health, 'mem', { max: 100 })),
-          row(t('Platte'), pctText(disk), hl.disk_free ? t('{0} frei', bytesText(hl.disk_free)) : '', spark(d.health, 'disk', { max: 100 })),
-          row(t('Puffer'), t('{0} offen', hl.backlog ?? 0), hl.backlog && hl.backlog_oldest ? t('ältestes {0}', ago(hl.backlog_oldest)) : t('alles übertragen'), spark(d.health, 'backlog'))) : h('div', { class: 'muted small' }, t('Noch keine Werte – sie kommen mit der ersten Meldung der Probe.')),
-        hl.agent ? h('div', { class: 'muted small dash-sizes' }, [t('Agent {0}', hl.agent), hl.os, hl.uptime ? t('läuft seit {0}', durText(hl.uptime)) : '', hl.clock || hl.ntp === false ? '' : hl.ntp ? t('Uhrzeit synchron') : '', t('Datenbank {0}', bytesText(hl.db_size))].filter(Boolean).join(' · '),
-          hl.ntp === false ? h('span', { class: 'warn-text' }, ` · ${t('Uhrzeit nicht synchron – Messwerte ungenau')}`) : null,
-          hl.tools && !hl.tools.mtr ? h('span', { class: 'muted' }, ` · ${t('mtr fehlt – Traceroute mit traceroute')}`) : null,
-          hl.tools && hl.tools.snmpbulkwalk === false && d.tests.some(x => x.kind === 'snmp') ? h('span', { class: 'warn-text' }, ` · ${t('für SNMP fehlt das Paket „snmp“ – im Container: apt install snmp')}`) : null,
-          hl.p2p?.port ? h('span', { class: 'muted' }, ` · ${t('antwortet anderen Probes auf UDP {0}', hl.p2p.port)}`) : null) : null);
+      // Ressourcen: je Wert Balken, Zahl, Zusatz und Verlauf der letzten 24 h
+      const meterLv = v => (v === null || v === undefined ? '' : v >= 90 ? ' bad' : v >= 75 ? ' warn' : '');
+      const meter = (label, v, sub, sp, isPct = true) => h('div', { class: 'probe-meter' },
+        h('span', { class: 'info-key' }, label),
+        h('span', { class: 'probe-meter-val' }, h('strong', {}, isPct ? pctText(v) : v), sub ? h('span', { class: 'muted small' }, sub) : null),
+        isPct ? h('span', { class: `probe-meter-bar${meterLv(v)}` }, h('span', { style: { width: `${Math.max(0, Math.min(100, v || 0))}%` } })) : h('span', {}),
+        h('span', { class: 'probe-meter-spark' }, sp));
+      const resBox = h('div', { class: 'dhcp-conf probe-box' },
+        boxHead('mdi-chart-donut', t('Ressourcen'), pr.last_seen ? t('zuletzt gemeldet {0}', ago(pr.last_seen)) : t('hat sich noch nie gemeldet')),
+        hl.agent ? h('div', { class: 'probe-meters' },
+          meter(t('CPU'), hl.cpu, hl.load !== null && hl.load !== undefined ? t('Last {0}', fmt(hl.load, 2)) : '', spark(d.health, 'cpu', { max: 100 })),
+          meter(t('Speicher'), mem, hl.mem_total ? t('von {0}', bytesText(hl.mem_total)) : '', spark(d.health, 'mem', { max: 100 })),
+          meter(t('Platte'), disk, hl.disk_free ? t('{0} frei', bytesText(hl.disk_free)) : '', spark(d.health, 'disk', { max: 100 })),
+          meter(t('Puffer'), t('{0} offen', hl.backlog ?? 0), hl.backlog && hl.backlog_oldest ? t('ältestes {0}', ago(hl.backlog_oldest)) : t('alles übertragen'), spark(d.health, 'backlog'), false))
+          : h('div', { class: 'muted small' }, t('Noch keine Werte – sie kommen mit der ersten Meldung der Probe.')));
+      // System: Agent, Betriebssystem, Laufzeit, Datenbank, Gegenstelle, Werkzeuge – je eine Zeile statt eines langen Satzes
+      const yes = txt => h('span', { class: 'probe-yes' }, icon('mdi-check', '', 'xs'), ` ${txt}`);
+      const no = (txt, warn) => h('span', { class: warn ? 'warn-text' : 'muted' }, icon(warn ? 'mdi-alert-outline' : 'mdi-minus', '', 'xs'), ` ${txt}`);
+      const needSnmp = d.tests.some(x => x.kind === 'snmp');
+      const sysBox = h('div', { class: 'dhcp-conf probe-box' },
+        boxHead('mdi-chip', t('System'), pr.hostname || ''),
+        hl.agent ? h('div', { class: 'dhcp-conf-grid' },
+          kv(t('Agent'), h('span', {}, h('span', { class: 'mono' }, hl.agent), p.agentOld ? h('span', { class: 'chip tiny warn', title: t('Agent {0} – neu: {1}', p.agent, p.agentLatest) }, t('{0} verfügbar', p.agentLatest)) : null)),
+          kv(t('Betriebssystem'), hl.os || '–'),
+          kv(t('Läuft seit'), hl.uptime ? durText(hl.uptime) : '–'),
+          kv(t('Datenbank'), bytesText(hl.db_size)),
+          kv(t('Meldet sich von'), pr.last_ip ? h('span', { class: 'mono' }, pr.last_ip) : '–'),
+          kv(t('Hostname'), pr.hostname || '–'),
+          kv(t('Für andere Probes'), hl.p2p?.port ? h('span', { title: t('antwortet anderen Probes auf UDP {0}', hl.p2p.port) }, t('antwortet auf UDP {0}', hl.p2p.port)) : no(t('aus'))),
+          kv(t('Werkzeuge'), hl.tools ? h('span', { class: 'probe-tools' }, hl.tools.mtr ? yes('mtr') : no(t('mtr fehlt'), false), hl.tools.snmpbulkwalk === false ? no(t('snmp fehlt'), needSnmp) : yes('snmp')) : '–'),
+          hl.clock ? null : kv(t('Uhrzeit synchron'), hl.ntp === false ? no(t('nein'), true) : hl.ntp ? yes(t('ja')) : '–'))
+          : h('div', { class: 'muted small' }, t('Noch keine Werte – sie kommen mit der ersten Meldung der Probe.')),
+        hl.ntp === false ? h('div', { class: 'dhcp-msg warn' }, t('Uhrzeit nicht synchron – Messwerte ungenau')) : null,
+        hl.tools && hl.tools.snmpbulkwalk === false && needSnmp ? h('div', { class: 'dhcp-msg warn' }, t('für SNMP fehlt das Paket „snmp“ – im Container: apt install snmp')) : null,
+        hl.tools && !hl.tools.mtr && d.tests.some(x => x.kind === 'trace') ? h('div', { class: 'muted small' }, t('mtr fehlt – Traceroute mit traceroute')) : null);
+      // Kompaktansicht: eine Zeile mit den wichtigsten Werten; gemerkt für alle Probes
+      const topBox = h('div', {});
+      const chipKv = (ic, label, val, cls = '') => h('span', { class: `probe-mini${cls}`, title: label }, icon(ic, '', 'xs'), h('span', { class: 'muted' }, label), h('strong', {}, val));
+      const paintTop = () => {
+        const min = lsGet(TOP_MIN_KEY, false);
+        const toggle = h('button', { class: 'btn small-btn', title: min ? t('alle Angaben zur Probe zeigen') : t('auf eine Zeile verkleinern'), onclick: () => { lsSet(TOP_MIN_KEY, !min); paintTop(); } },
+          icon(min ? 'mdi-chevron-down' : 'mdi-chevron-up', '', 'xs'), ` ${min ? t('Ausführlich') : t('Kompakt')}`);
+        const firstIp = (pos.interfaces || [])[0]?.addrs?.[0];
+        const skewBad = Math.abs(skew || 0) >= 2000;
+        put(topBox, min
+          ? h('div', { class: 'probe-top-mini' },
+            chipKv('mdi-access-point', t('Gemeldet'), pr.last_seen ? ago(pr.last_seen) : t('nie'), pr.online ? '' : ' warn'),
+            hl.agent ? [chipKv('mdi-cpu-64-bit', t('CPU'), pctText(hl.cpu), meterLv(hl.cpu)), chipKv('mdi-memory', t('Speicher'), pctText(mem), meterLv(mem)), chipKv('mdi-harddisk', t('Platte'), pctText(disk), meterLv(disk)),
+              chipKv('mdi-tray-arrow-up', t('Puffer'), String(hl.backlog ?? 0), hl.backlog ? ' warn' : '')] : null,
+            firstIp ? chipKv('mdi-ip-network-outline', t('Adresse'), firstIp) : null,
+            ck ? chipKv('mdi-clock-outline', t('Uhr'), skewText(skew), skewBad || ck.synced === false ? ' warn' : '') : null,
+            hl.agent ? chipKv('mdi-package-variant', t('Agent'), hl.agent, p.agentOld ? ' warn' : '') : null)
+          : h('div', { class: 'probe-top' }, posBox, resBox, sysBox, timeBox));
+        const slot = wrap.querySelector('.probe-top-slot');
+        if (slot) put(slot, toggle);
+      };
+      paintTop();
       // Tests: sortierbar, durchsuchbar, mehrere gleichzeitig aufklappbar
       const LVO = { bad: 0, warn: 1, ok: 2, none: 3 };
       const SORT = {
@@ -659,7 +704,7 @@ export function createProbesUI(ctx) {
       put(wrap, wrap.firstChild,
         !pr.enrolled ? h('div', { class: 'dhcp-msg warn' }, pr.enroll_pending ? t('Noch nicht eingerichtet – Einrichtungscode gültig bis {0}.', new Date(pr.enroll_exp).toLocaleString(locale())) : t('Noch nicht eingerichtet und kein gültiger Code.'), ' ',
           data.canAdmin ? h('button', { class: 'link-btn', onclick: () => reEnrollDialog(pr) }, t('Einrichtungsbefehl anzeigen')) : null) : null,
-        h('div', { class: 'probe-top' }, posBox, hBox, timeBox),
+        topBox,
         h('div', { class: 'dash-sec' }, t('Tests auf dieser Probe')),
         testRows);
     }, err => put(wrap, wrap.firstChild, h('div', { class: 'kv-error' }, err.message)));
@@ -2283,8 +2328,8 @@ export function createProbesUI(ctx) {
           h('td', { class: 'small muted probe-tl-th' }, thresholdText(x)),
           h('td', { class: 'small probe-tl-origin' }, originText(x)),
           h('td', {}, toggle(x)),
-          h('td', { class: 'num nowrap' }, h('button', { class: 'icon-btn', title: t('Ergebnisse auf allen Probes'), onclick: e => { e.stopPropagation(); setSection(`t:${x.id}`); } }, icon('mdi-chart-box-outline', '', 'sm')),
-            h('button', { class: 'icon-btn', title: t('Kopieren …'), onclick: e => { e.stopPropagation(); copyTest(x); } }, icon('mdi-content-copy', '', 'sm'))))))))
+          h('td', { class: 'num nowrap' }, h('div', { class: 'probe-row-acts' }, h('button', { class: 'icon-btn', title: t('Ergebnisse auf allen Probes'), onclick: e => { e.stopPropagation(); setSection(`t:${x.id}`); } }, icon('mdi-chart-box-outline', '', 'sm')),
+            h('button', { class: 'icon-btn', title: t('Kopieren …'), onclick: e => { e.stopPropagation(); copyTest(x); } }, icon('mdi-content-copy', '', 'sm')))))))))
         : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zum Filter.')));
     };
     search.addEventListener('input', () => { testFilter.q = search.value; renderTable(); });

@@ -4874,5 +4874,22 @@ export default {
   'Wofür': 'Purpose',
   'Schnittstellen': 'Interfaces',
   'Werte über SNMP oder die API eines Systems abfragen': 'query values via SNMP or a system\'s API',
-  'DNS, Zeit, DHCP, Anmeldung, Mail': 'DNS, time, DHCP, authentication, mail'
+  'DNS, Zeit, DHCP, Anmeldung, Mail': 'DNS, time, DHCP, authentication, mail',
+  'Ressourcen': 'Resources',
+  'System': 'System',
+  '{0} verfügbar': '{0} available',
+  'Betriebssystem': 'Operating system',
+  'Läuft seit': 'Up for',
+  'Datenbank': 'Database',
+  'Für andere Probes': 'For other probes',
+  'antwortet auf UDP {0}': 'answers on UDP {0}',
+  'Werkzeuge': 'Tools',
+  'mtr fehlt': 'mtr missing',
+  'snmp fehlt': 'snmp missing',
+  'alle Angaben zur Probe zeigen': 'show all probe details',
+  'auf eine Zeile verkleinern': 'shrink to one line',
+  'Ausführlich': 'Detailed',
+  'Kompakt': 'Compact',
+  'Gemeldet': 'Reported',
+  'Uhr': 'Clock'
 };
