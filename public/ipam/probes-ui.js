@@ -142,6 +142,10 @@ export function createProbesUI(ctx) {
     const mon = add(day, -((day.getDay() + 6) % 7));
     out.push({ key: 'w0', label: t('Diese Woche (ab {0})', mon.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })), from: iso(mon), to: iso(add(mon, 7)) },
       { key: 'w1', label: t('Letzte Woche ({0}–{1})', add(mon, -7).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }), add(mon, -1).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })), from: iso(add(mon, -7)), to: iso(mon) });
+    // Monate (dieser und die 11 davor) und Jahre (dieses und die 9 davor)
+    const mStart = n => new Date(day.getFullYear(), day.getMonth() - n, 1);
+    for (let n = 0; n < 12; n++) out.push({ key: `m${n}`, label: mStart(n).toLocaleDateString(locale(), { month: 'long', year: 'numeric' }), from: iso(mStart(n)), to: iso(mStart(n - 1)) });
+    for (let n = 0; n < 10; n++) { const y = day.getFullYear() - n; out.push({ key: `y${n}`, label: String(y), from: iso(new Date(y, 0, 1)), to: iso(new Date(y + 1, 0, 1)) }); }
     return out;
   }
   // gewählter fester Zeitraum nach Tageswechsel neu berechnen (heute bleibt heute)
@@ -793,7 +797,8 @@ export function createProbesUI(ctx) {
   let forecastOn = (() => { try { return localStorage.getItem(FORECAST_KEY) === '1'; } catch { return false; } })();
   const boxMode = {}; // Test → 'series' | 'kpi'
   const HOUR = 3600000;
-  const PRESETS = () => [[0.25, '15 min'], [0.5, '30 min'], [1, '1 h'], [3, '3 h'], [6, '6 h'], [12, '12 h'], [24, '24 h'], [48, t('2 Tage')], [168, t('7 Tage')], [336, t('14 Tage')], [720, t('30 Tage')], [2160, t('90 Tage')], [8760, t('1 Jahr')]];
+  const PRESETS = () => [[0.25, '15 min'], [0.5, '30 min'], [1, '1 h'], [3, '3 h'], [6, '6 h'], [12, '12 h'], [24, '24 h'], [48, t('2 Tage')], [168, t('7 Tage')], [336, t('14 Tage')], [720, t('30 Tage')], [2160, t('90 Tage')], [4380, t('6 Monate')], [8760, t('1 Jahr')], [17520, t('2 Jahre')], [43800, t('5 Jahre')]];
+  const MAX_H = 24 * 366 * 20;
   // ältester Messwert über alle Tests: so weit lässt sich zurückgehen
   const dataFromMs = () => { const v = data?.dataFrom ? Date.parse(data.dataFrom) : NaN; return Number.isFinite(v) ? v : null; };
   const availHours = () => { const df = dataFromMs(); return df === null ? Infinity : Math.max(0, (Date.now() - df) / HOUR); };
@@ -811,7 +816,7 @@ export function createProbesUI(ctx) {
   function setRange(r, { push = true } = {}) {
     const now = Date.now();
     const df = dataFromMs();
-    if (typeof r === 'number') r = Math.min(Math.max(0.25, Math.round(r * 60) / 60), 24 * 400);
+    if (typeof r === 'number') r = Math.min(Math.max(0.25, Math.round(r * 60) / 60), MAX_H);
     else if (r.key === 'custom') {
       let a = Date.parse(r.from); let b = Math.min(now, Date.parse(r.to));
       if (df !== null && a < df) a = df;
@@ -836,7 +841,7 @@ export function createProbesUI(ctx) {
   function zoomOut() {
     const [a, b] = curSpan();
     const now = Date.now();
-    const sp = Math.min((b - a) * 2, 400 * 24 * HOUR);
+    const sp = Math.min((b - a) * 2, MAX_H * HOUR);
     let nb = Math.min(now, (a + b) / 2 + sp / 2);
     let na = nb - sp;
     const df = dataFromMs();
@@ -894,9 +899,11 @@ export function createProbesUI(ctx) {
       h('div', { class: 'probe-tr-row' }, rel, h('button', { class: 'btn small-btn', onclick: doRel }, t('Anzeigen'))), relMsg,
       h('div', { class: 'probe-tr-sec' }, t('Von – bis')),
       h('div', { class: 'probe-tr-row dt' }, fromIn, h('span', { class: 'muted' }, '–'), toIn), h('div', { class: 'probe-tr-row end' }, h('button', { class: 'btn small-btn', onclick: doAbs }, t('Anzeigen'))), absMsg,
-      fixed.length ? [h('div', { class: 'probe-tr-sec' }, t('Tag / Woche')),
+      fixed.some(o => o.key === 'today' || /^[dw]/.test(o.key)) ? [h('div', { class: 'probe-tr-sec' }, t('Tag / Woche')),
         h('div', { class: 'probe-tr-grid days' }, fixed.filter(o => o.key === 'today' || o.key.startsWith('d')).map(fixedBtn)),
         h('div', { class: 'probe-tr-grid days' }, fixed.filter(o => o.key.startsWith('w')).map(fixedBtn))] : null,
+      fixed.some(o => o.key.startsWith('m')) ? [h('div', { class: 'probe-tr-sec' }, t('Monat')), h('div', { class: 'probe-tr-grid months' }, fixed.filter(o => o.key.startsWith('m')).map(fixedBtn))] : null,
+      fixed.some(o => o.key.startsWith('y')) ? [h('div', { class: 'probe-tr-sec' }, t('Jahr')), h('div', { class: 'probe-tr-grid' }, fixed.filter(o => o.key.startsWith('y')).map(fixedBtn))] : null,
       h('div', { class: 'muted small probe-tr-foot' }, [df !== null ? t('Messwerte gibt es ab {0}.', new Date(df).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })) : t('Noch keine Messwerte.'),
         t('Im Diagramm einen Bereich mit der Maus aufziehen zoomt hinein.')].join(' '))].flat().filter(Boolean));
     document.body.append(pop);
@@ -933,8 +940,11 @@ export function createProbesUI(ctx) {
       x ? h('div', { class: 'seg' }, [['series', t('Verlauf')], ['kpi', t('Kennzahlen')]].map(([v, l]) => h('button', { class: mode === v ? 'on' : '', onclick: () => { boxMode[x.id] = v; paint(); } }, l))) : null,
       mode === 'series' && x && STAT_KINDS.has(x.kind) ? h('div', { class: 'seg', title: t('Linie je Abschnitt: Durchschnitt, Höchstwert oder 95-%-Wert – das Band dahinter reicht von Min bis Max') },
         [['avg', 'Ø'], ['max', 'Max'], ['p95', 'P95']].map(([v, l]) => h('button', { class: lineStat === v ? 'on' : '', onclick: () => { lineStat = v; try { localStorage.setItem(STAT_KEY, v); } catch { /* egal */ } paint(); } }, l))) : null,
-      mode === 'series' ? h('button', { class: `chip probe-smooth${smoothOn ? ' on' : ''}`, title: smoothOn ? t('Linien rund – Klick: eckig') : t('Linien eckig – Klick: rund'), onclick: () => { smoothOn = !smoothOn; try { localStorage.setItem(SMOOTH_KEY, smoothOn ? '1' : ''); } catch { /* egal */ } paint(); } },
-        icon(smoothOn ? 'mdi-chart-bell-curve-cumulative' : 'mdi-chart-line-variant', '', 'xs')) : null,
+      mode === 'series' ? (() => {
+        const nx = SHAPES[(SHAPES.indexOf(lineShape) + 1) % SHAPES.length];
+        return h('button', { class: `chip probe-smooth${lineShape !== 'linear' ? ' on' : ''}`, title: t('Linienform: {0} – Klick: {1}', SHAPE_INFO()[lineShape][0], SHAPE_INFO()[nx][0]),
+          onclick: () => { lineShape = nx; try { localStorage.setItem(SHAPE_KEY, nx); } catch { /* egal */ } paint(); } }, icon(SHAPE_INFO()[lineShape][1], '', 'xs'));
+      })() : null,
       mode === 'series' ? rangePicker() : null,
       mode === 'series' && typeof range === 'number' ? h('button', { class: `chip probe-fc-toggle${forecastOn ? ' on' : ''}`, title: t('Trendlinie aus den Werten im Zeitraum, in die Zukunft verlängert'), onclick: () => { forecastOn = !forecastOn; try { localStorage.setItem(FORECAST_KEY, forecastOn ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Prognose')) : null);
   }
@@ -1016,7 +1026,7 @@ export function createProbesUI(ctx) {
       const pkt = x.kind === 'ping' || x.kind === 'smoke' || x.kind === 'p2p';
       const best = st ? st.pmin ?? st.min : vals.length ? Math.min(...s.points.map(q => q.pmin ?? q.min ?? q.avg).filter(v => v !== null && v !== undefined)) : null;
       const worst = st ? st.pmax ?? st.max : vals.length ? Math.max(...s.points.map(q => q.pmax ?? q.max ?? q.avg).filter(v => v !== null && v !== undefined)) : null;
-      const srcNote = st?.src === 'hourly' ? t('aus Stundenwerten') : t('aus {0} Messungen', n);
+      const srcNote = st?.src === 'hourly' ? t('aus Stundenwerten') : st?.src === 'daily' ? t('aus Tageswerten') : t('aus {0} Messungen', n);
       const kids = [];
       if (x.kind === 'speed') {
         const avgOf = k => { const l = s.points.map(q => q[k]).filter(v => v !== null && v !== undefined); return l.length ? l.reduce((a, b) => a + b, 0) / l.length : null; };
@@ -1033,7 +1043,7 @@ export function createProbesUI(ctx) {
         kids.push(h('div', { class: 'dhcp-kpis probe-series-kpis' },
           kpi(t('Erfolgreich'), pctText(okRate), t('{0} Messungen', n), null, okRate !== null && okRate < 99 ? ' warn' : ''),
           kpi(t('Durchschnitt'), msText(avg), `${unit} · ${srcNote}`),
-          kpi(t('95 %'), msText(st?.p95 ?? null), st?.src === 'hourly' ? t('nur aus Einzelwerten') : t('95 % der Messungen waren schneller')),
+          kpi(t('95 %'), msText(st?.p95 ?? null), st?.src === 'hourly' || st?.src === 'daily' ? t('nur aus Einzelwerten') : t('95 % der Messungen waren schneller')),
           kpi(t('Bester Wert'), msText(best), pkt ? t('schnellstes Paket') : t('schnellste Messung')),
           kpi(t('Schlechtester Wert'), msText(worst), pkt ? t('langsamstes Paket') : t('langsamste Messung'))),
         ...(hasLayers(s) ? [hasPhases(s) && phaseMode ? phaseChart(s, x) : layerChart(s, x, overlay), layerStrip(s, x)]
@@ -1430,6 +1440,34 @@ export function createProbesUI(ctx) {
       return Math.ceil((tt - tz) / st) * st + tz;
     };
     const xOf = tt => padL + ((tt - t0) / span) * iw;
+    // ab gut zwei Monaten: Achse nach Kalendermonaten, oben Monats- oder Jahresnamen über der obersten Linie
+    if (span > 60 * 1440 * MIN) {
+      const months = [];
+      const d = new Date(t0); d.setDate(1); d.setHours(0, 0, 0, 0);
+      if (d.getTime() < t0) d.setMonth(d.getMonth() + 1);
+      for (; d.getTime() <= t1; d.setMonth(d.getMonth() + 1)) months.push(new Date(d));
+      const pxM = pxOf(30.44 * 1440 * MIN);
+      const k = [1, 2, 3, 6, 12].find(v => pxM * v >= 70) || 12;
+      const mo = months.filter(m => m.getMonth() % k === 0).map(m => ({ x: xOf(m.getTime()), day: m.getMonth() === 0,
+        label: m.getMonth() === 0 || k === 12 ? String(m.getFullYear()) : m.toLocaleDateString(locale(), { month: 'short' }).replace(/\.$/, '') }));
+      mo.minor = months.filter(m => m.getMonth() % k).map(m => xOf(m.getTime()));
+      mo.marks = [];
+      // oben: Monate (wenn genug Platz), sonst Jahre
+      const byMonth = pxM >= 40;
+      const bounds = byMonth ? months : months.filter(m => m.getMonth() === 0);
+      mo.days = bounds.map(m => xOf(m.getTime())).filter(x => x > padL + 0.5);
+      mo.dayLabels = [];
+      const cuts = [t0, ...bounds.map(m => m.getTime()).filter(v => v > t0), t1];
+      for (let i = 0; i < cuts.length - 1; i++) {
+        const a = cuts[i]; const b = cuts[i + 1];
+        const wpx = pxOf(b - a);
+        if (wpx < 30) continue;
+        const m = new Date(a);
+        const label = byMonth ? m.toLocaleDateString(locale(), wpx >= 110 ? { month: 'long', year: 'numeric' } : { month: 'short' }).replace(/\.$/, '') : String(m.getFullYear());
+        mo.dayLabels.push({ x: xOf(a + (b - a) / 2), label });
+      }
+      return mo;
+    }
     const out = [];
     const day = step >= 1440 * MIN;
     for (let tt = align(t0, step); tt <= t1; tt += step) {
@@ -1656,14 +1694,20 @@ export function createProbesUI(ctx) {
       onmouseenter: () => { if (!isHid(sc, k)) legHl(wrap(), k, true); }, onmouseleave: () => legHl(wrap(), k, false) }, sw, label);
     return el;
   }
-  // Linien eckig oder rund (gemerkt). Rund: monotone Kurve – geht nie über Höchst- oder Tiefstwerte hinaus
-  const SMOOTH_KEY = 'leitstand.ipam.probes.smooth';
-  let smoothOn = (() => { try { return localStorage.getItem(SMOOTH_KEY) === '1'; } catch { return false; } })();
+  // Linienform (gemerkt): eckig, rund (monotone Kurve – geht nie über Höchst- oder Tiefstwerte hinaus) oder
+  // stufenförmig (jeder Wert gilt bis zur nächsten Messung)
+  const SHAPE_KEY = 'leitstand.ipam.probes.lineShape';
+  const SHAPES = ['linear', 'smooth', 'step'];
+  let lineShape = (() => { try { const v = localStorage.getItem(SHAPE_KEY); return SHAPES.includes(v) ? v : 'linear'; } catch { return 'linear'; } })();
+  const SHAPE_INFO = () => ({ linear: [t('eckig'), 'mdi-chart-line-variant'], smooth: [t('rund'), 'mdi-chart-bell-curve-cumulative'], step: [t('stufenförmig'), 'mdi-stairs'] });
+  // Ecken einer Stufenlinie (jeder Wert gilt bis zur nächsten Messung)
+  const stepVerts = pts => pts.flatMap((p, i) => (i ? [{ x: p.x, y: pts[i - 1].y }, p] : [p]));
   function linePath(pts) {
     const n = pts.length;
     const P = v => v.toFixed(1);
     if (!n) return '';
-    if (!smoothOn || n < 3) return pts.map((p, i) => `${i ? 'L' : 'M'}${P(p.x)},${P(p.y)}`).join('');
+    if (lineShape === 'step') return stepVerts(pts).map((p, i) => `${i ? 'L' : 'M'}${P(p.x)},${P(p.y)}`).join('');
+    if (lineShape !== 'smooth' || n < 3) return pts.map((p, i) => `${i ? 'L' : 'M'}${P(p.x)},${P(p.y)}`).join('');
     const dx = []; const sl = [];
     for (let i = 0; i < n - 1; i++) { dx[i] = pts[i + 1].x - pts[i].x; sl[i] = dx[i] > 0 ? (pts[i + 1].y - pts[i].y) / dx[i] : 0; }
     const tg = [sl[0]];
@@ -1691,6 +1735,9 @@ export function createProbesUI(ctx) {
   // mehrere Messungen im Abschnitt: als Zeitraum (unter einer Minute mit Sekunden), eine einzelne Messung als Zeitpunkt
   const ptTitle = (q, bucketMs) => {
     const a = Date.parse(q.t);
+    if (bucketMs >= 28 * 86400000) return new Date(a).toLocaleDateString(locale(), { month: 'long', year: 'numeric' });
+    if (bucketMs >= 7 * 86400000) return t('Woche ab {0}', new Date(a).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }));
+    if (bucketMs >= 86400000) return new Date(a).toLocaleDateString(locale(), { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
     const fine = bucketMs < 60000;
     if ((q.n || 1) <= 1 && q.tm) { const m = Date.parse(q.tm); return new Date(m).getSeconds() ? tipTimeS(m) : tipTime(m); }
     return bucketMs > 60000 || (q.n || 1) > 1 ? `${fine ? tipTimeS(a) : tipTime(a)}–${fine ? hhmmss(a + bucketMs) : hhmm(a + bucketMs)}` : fine ? tipTimeS(a) : tipTime(a);
@@ -1815,7 +1862,10 @@ export function createProbesUI(ctx) {
         let seg = [];
         let prevT = null;
         const flushB = () => {
-          if (seg.length > 1) kids.push(S('path', { d: `${linePath(seg.map(q => ({ x: q.x, y: y(q.max) })))}${linePath(seg.slice().reverse().map(q => ({ x: q.x, y: y(q.min) }))).replace(/^M/, 'L')}Z`, class: `probe-mm-band ${lines[0]?.cls || ''}` }));
+          // Stufen: die untere Kante als dieselbe Stufenlinie rückwärts, sonst passen oben und unten nicht zusammen
+          const lower = lineShape === 'step' ? stepVerts(seg.map(q => ({ x: q.x, y: y(q.min) }))).reverse().map(p => `L${p.x.toFixed(1)},${p.y.toFixed(1)}`).join('')
+            : linePath(seg.slice().reverse().map(q => ({ x: q.x, y: y(q.min) }))).replace(/^M/, 'L');
+          if (seg.length > 1) kids.push(S('path', { d: `${linePath(seg.map(q => ({ x: q.x, y: y(q.max) })))}${lower}Z`, class: `probe-mm-band ${lines[0]?.cls || ''}` }));
           else if (seg.length === 1) kids.push(S('line', { x1: seg[0].x, x2: seg[0].x, y1: y(seg[0].max), y2: y(seg[0].min), class: `probe-mm-tick ${lines[0]?.cls || ''}` }));
           seg = [];
         };
@@ -4753,6 +4803,7 @@ export function createProbesUI(ctx) {
       const sync = input(String(st.sync_s), { type: 'number', min: 15, max: 900, class: 'dns-num' });
       const keep = input(String(st.retention_days), { type: 'number', min: 1, max: 90, class: 'dns-num' });
       const raw = input(String(st.raw_days), { type: 'number', min: 2, max: 60, class: 'dns-num' });
+      const daily = input(String(st.daily_years ?? 10), { type: 'number', min: 1, max: 30, class: 'dns-num' });
       const p2p = input(String(st.p2p_port ?? 8862), { type: 'number', min: 0, max: 65535, class: 'dns-num' });
       const auto = h('input', { type: 'checkbox', checked: st.auto_update !== false });
       const pending = data.probes.filter(p => !p.enrolled);
@@ -4768,10 +4819,11 @@ export function createProbesUI(ctx) {
         h('div', { class: 'section-title' }, t('Messung und Aufbewahrung')),
         h('div', { class: 'dns-form' },
           h('div', { class: 'dns-three' }, field(t('Meldung alle (Sekunden)'), sync, t('15 bis 900 – wie oft die Probes Ergebnisse schicken')), field(t('Puffer auf der Probe (Tage)'), keep, t('so lange hält die Probe Messungen, die der Leitstand noch nicht hat')), field(t('Einzelwerte im Leitstand (Tage)'), raw, t('danach bleiben Stundenwerte (gut ein Jahr)'))),
+          h('div', { class: 'dns-three' }, field(t('Tageswerte im Leitstand (Jahre)'), daily, t('für Monats- und Jahresansichten – je Test und Probe nur eine Zeile am Tag'))),
           field(t('Dienst für öffentliche Adresse und Ort'), posUrl, t('Die Probe fragt ihn alle 30 Minuten (JSON wie ipinfo.io). Leer = nicht abfragen.')),
           field(t('UDP-Port für Probe zu Probe'), p2p, t('Darauf beantworten die Probes signierte Pakete anderer Probes (höchstens 200 je Sekunde). 0 = aus.')),
           h('label', { class: 'check-row' }, auto, h('span', {}, t('Agents automatisch aktualisieren'), h('div', { class: 'muted small' }, t('Nach einem Leitstand-Update holen sich die Probes die neue Version selbst. Läuft sie nicht an, kehrt die Probe von selbst zur vorherigen zurück.')))),
-          h('div', { class: 'dns-row' }, busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/probes/settings`, { public_url: pub.value, position_url: posUrl.value, sync_s: sync.value, retention_days: keep.value, raw_days: raw.value, p2p_port: p2p.value, auto_update: auto.checked }), t('Gespeichert'), refresh), 'btn primary'))),
+          h('div', { class: 'dns-row' }, busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/probes/settings`, { public_url: pub.value, position_url: posUrl.value, sync_s: sync.value, retention_days: keep.value, raw_days: raw.value, daily_years: daily.value, p2p_port: p2p.value, auto_update: auto.checked }), t('Gespeichert'), refresh), 'btn primary'))),
         pending.length ? h('div', { class: 'section-title' }, t('Noch nicht eingerichtet')) : null,
         pending.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' }, h('tbody', {}, pending.map(p => h('tr', {},
           h('td', {}, p.name), h('td', { class: 'small muted' }, p.enroll_pending ? t('Code gültig bis {0}', new Date(p.enroll_exp).toLocaleString(locale())) : t('kein gültiger Code')),

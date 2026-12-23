@@ -189,7 +189,7 @@ const MIN_INTERVAL = { ping: 15, smoke: 60, dns: 15, http: 15, trace: 300, snmp:
 const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
 const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
-const DEFAULTS = { public_url: '', position_url: 'https://ipinfo.io/json', sync_s: 60, retention_days: 30, raw_days: 14, p2p_port: 8862, auto_update: true };
+const DEFAULTS = { public_url: '', position_url: 'https://ipinfo.io/json', sync_s: 60, retention_days: 30, raw_days: 14, daily_years: 10, p2p_port: 8862, auto_update: true };
 const ENROLL_TTL = 24 * 3600 * 1000;
 const HEALTH_EVERY = 5 * 60 * 1000;
 const DEPLOY_DIR = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../deploy/probe');
@@ -231,6 +231,13 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   addCols('probe_results', { g_ms: 'REAL', l3_ms: 'REAL', l4_ms: 'REAL', g_ok: 'INTEGER', l3_ok: 'INTEGER', l4_ok: 'INTEGER' });
   const HL = ['g_ms_n', 'g_ms_sum', 'l3_ms_n', 'l3_ms_sum', 'l4_ms_n', 'l4_ms_sum', 'g_n', 'g_okn', 'l3_n', 'l3_okn', 'l4_n', 'l4_okn'];
   addCols('probe_hourly', Object.fromEntries(HL.map(c => [c, c.endsWith('sum') ? 'REAL NOT NULL DEFAULT 0' : 'INTEGER NOT NULL DEFAULT 0'])));
+  // Tageswerte (Ortszeit) aus den Stundenwerten – bleiben Jahre, für Monats- und Jahresansichten
+  db.exec(`CREATE TABLE IF NOT EXISTS probe_daily (
+    probe_id INTEGER NOT NULL, test_id INTEGER NOT NULL, day TEXT NOT NULL, start TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0, ok_n INTEGER NOT NULL DEFAULT 0, v_n INTEGER NOT NULL DEFAULT 0, v_sum REAL NOT NULL DEFAULT 0, v_min REAL, v_max REAL,
+    a1_n INTEGER NOT NULL DEFAULT 0, a1_sum REAL NOT NULL DEFAULT 0, a2_n INTEGER NOT NULL DEFAULT 0, a2_sum REAL NOT NULL DEFAULT 0,
+    ${HL.map(c => `${c} ${c.endsWith('sum') ? 'REAL' : 'INTEGER'} NOT NULL DEFAULT 0`).join(', ')},
+    PRIMARY KEY (probe_id, test_id, day))`);
 
   // Testpakete: mehrere Tests gemeinsam zuweisen; die Tests eines Pakets laufen dort, wohin das Paket zugewiesen ist
   db.exec(`CREATE TABLE IF NOT EXISTS probe_packages (
@@ -299,6 +306,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if ('sync_s' in b) cur.sync_s = Math.min(900, Math.max(15, Math.round(Number(b.sync_s) || 60)));
     if ('retention_days' in b) cur.retention_days = Math.min(90, Math.max(1, Math.round(Number(b.retention_days) || 30)));
     if ('raw_days' in b) cur.raw_days = Math.min(60, Math.max(2, Math.round(Number(b.raw_days) || 14)));
+    if ('daily_years' in b) cur.daily_years = Math.min(30, Math.max(1, Math.round(Number(b.daily_years) || 10)));
     if ('p2p_port' in b) {
       const v = Math.round(Number(b.p2p_port) || 0);
       if (v && (v < 1024 || v > 65535)) fail(T('Port zwischen 1024 und 65535 (0 = aus)'));
@@ -345,7 +353,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (Date.now() - dataFromCache.at < 600000) return dataFromCache.v;
     const h = db.prepare('SELECT MIN(hour) AS m FROM probe_hourly').get()?.m;
     const r = db.prepare('SELECT MIN(at) AS m FROM probe_results').get()?.m;
-    const c = [h ? Date.parse(`${h}:00:00Z`) : NaN, r ? Date.parse(r) : NaN].filter(Number.isFinite);
+    const d = db.prepare('SELECT MIN(start) AS m FROM probe_daily').get()?.m;
+    const c = [h ? Date.parse(`${h}:00:00Z`) : NaN, r ? Date.parse(r) : NaN, d ? Date.parse(d) : NaN].filter(Number.isFinite);
     dataFromCache = { at: Date.now(), v: c.length ? new Date(Math.min(...c)).toISOString() : null };
     return dataFromCache.v;
   }
@@ -458,7 +467,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   function remove(acc, id) {
     const p = probeRow(id);
     need(acc, 'admin', p.tenant_id);
-    for (const t of ['probe_results', 'probe_hourly', 'probe_last', 'probe_health']) db.prepare(`DELETE FROM ${t} WHERE probe_id = ?`).run(p.id);
+    for (const t of ['probe_results', 'probe_hourly', 'probe_daily', 'probe_last', 'probe_health']) db.prepare(`DELETE FROM ${t} WHERE probe_id = ?`).run(p.id);
     db.prepare('DELETE FROM probes WHERE id = ?').run(p.id);
     note('Probe gelöscht', p.name, p.tenant_id);
     return { ok: true };
@@ -590,9 +599,9 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       ? ats.flatMap(at => db.prepare('SELECT * FROM probe_results WHERE probe_id = ? AND test_id = ? AND (at = ? OR at = ?) AND excluded = ?').all(p.id, t.id, at, new Date(Date.parse(at)).toISOString(), exclude ? 0 : 1))
       : db.prepare('SELECT * FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? AND at < ? AND excluded = ?').all(p.id, t.id, new Date(f).toISOString(), new Date(e).toISOString(), exclude ? 0 : 1);
     if (!rows.length) return { changed: 0 };
+    const hours = new Map();
     db.exec('BEGIN');
     try {
-      const hours = new Map();
       const sg = exclude ? -1 : 1;
       const inc = (m, k, v) => { m[k] = (m[k] || 0) + v; };
       for (const r of rows) {
@@ -607,6 +616,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       for (const [hr, d] of hours) rebuildHour(p.id, t.id, hr, d);
       db.exec('COMMIT');
     } catch (err) { db.exec('ROLLBACK'); throw err; }
+    // betroffene Tage in den Tageswerten neu rechnen
+    rollupDaily(Math.min(...[...hours.keys()].map(hr => Date.parse(`${hr}:00:00Z`))), p.id, t.id);
     rollCache.clear(); volCache.clear();
     dirty = true;
     note(exclude ? 'Probe: Messungen ausgeblendet' : 'Probe: Messungen wieder eingeblendet', `${p.name} · ${t.name}: ${rows.length}`, p.tenant_id);
@@ -645,7 +656,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const n = db.prepare('SELECT COUNT(*) AS n FROM probe_results WHERE probe_id = ?').get(p.id).n;
     db.exec('BEGIN');
     try {
-      for (const tb of ['probe_results', 'probe_hourly', 'probe_last', 'probe_health', 'probe_value_hourly', 'probe_alert_state', 'probe_alerts', 'probe_baselines', 'probe_jobs']) db.prepare(`DELETE FROM ${tb} WHERE probe_id = ?`).run(p.id);
+      for (const tb of ['probe_results', 'probe_hourly', 'probe_daily', 'probe_last', 'probe_health', 'probe_value_hourly', 'probe_alert_state', 'probe_alerts', 'probe_baselines', 'probe_jobs']) db.prepare(`DELETE FROM ${tb} WHERE probe_id = ?`).run(p.id);
       db.prepare('UPDATE probes SET reset_at = ? WHERE id = ?').run(at, p.id);
       db.exec('COMMIT');
     } catch (err) { db.exec('ROLLBACK'); throw err; }
@@ -1105,7 +1116,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   function removeTest(acc, id) {
     const t = testRow(id);
     need(acc, 'tests', t.tenant_id);
-    for (const tb of ['probe_results', 'probe_hourly', 'probe_last', 'probe_value_hourly', 'probe_alert_state', 'probe_alerts', 'probe_package_tests']) db.prepare(`DELETE FROM ${tb} WHERE test_id = ?`).run(t.id);
+    for (const tb of ['probe_results', 'probe_hourly', 'probe_daily', 'probe_last', 'probe_value_hourly', 'probe_alert_state', 'probe_alerts', 'probe_package_tests']) db.prepare(`DELETE FROM ${tb} WHERE test_id = ?`).run(t.id);
     db.prepare('DELETE FROM probe_tests WHERE id = ?').run(t.id);
     note('Probe-Test gelöscht', t.name, t.tenant_id);
     return { ok: true };
@@ -2222,7 +2233,50 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   const quant = (a, q) => { if (!a.length) return null; const i = (a.length - 1) * q; const lo = Math.floor(i); const hi = Math.ceil(i); return a[lo] + (a[hi] - a[lo]) * (i - lo); };
   // Abschnitt eines Verlaufs: so fein wie der Messabstand, höchstens ~400 Abschnitte im Zeitraum, auf dem Raster der Uhr
   // (09:00, 09:05 …). Ab 15 s – bei Tests mit 15 oder 30 s Abstand sieht man in kurzen Zeiträumen jede Messung.
-  const NICE_MS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map(x => x * 1000);
+  const NICE_MS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 7 * 86400, 30 * 86400].map(x => x * 1000);
+  const MAX_SPAN_H = 24 * 366 * 20;
+  // ---------- Tageswerte ----------
+  const DAY = 86400000;
+  const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: BL_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: BL_TZ, hour: '2-digit', hourCycle: 'h23' });
+  const localDay = ms => dayFmt.format(ms);
+  // Mitternacht (Ortszeit) des Tages einer vollen Stunde
+  const midnightOf = hourMs => hourMs - Number(hourFmt.format(hourMs)) * 3600000;
+  const DCOLS = ['n', 'ok_n', 'v_n', 'v_sum', 'a1_n', 'a1_sum', 'a2_n', 'a2_sum', ...HL];
+  // Stundenwerte ab einem Zeitpunkt zu Tagen zusammenfassen (optional nur eine Probe/ein Test)
+  function dailyAgg(sinceMs, pid = null, tid = null) {
+    const where = ['hour >= ?']; const args = [new Date(sinceMs).toISOString().slice(0, 13)];
+    if (pid !== null) { where.push('probe_id = ?', 'test_id = ?'); args.push(pid, tid); }
+    const m = new Map();
+    for (const r of db.prepare(`SELECT probe_id, test_id, hour, v_min, v_max, ${DCOLS.join(', ')} FROM probe_hourly WHERE ${where.join(' AND ')}`).iterate(...args)) {
+      const ms = Date.parse(`${r.hour}:00:00Z`);
+      const day = localDay(ms);
+      const k = `${r.probe_id}|${r.test_id}|${day}`;
+      let e = m.get(k);
+      if (!e) { e = { probe_id: r.probe_id, test_id: r.test_id, day, start: midnightOf(ms), v_min: null, v_max: null, ...Object.fromEntries(DCOLS.map(c => [c, 0])) }; m.set(k, e); }
+      e.start = Math.min(e.start, midnightOf(ms));
+      for (const c of DCOLS) e[c] += r[c] || 0;
+      if (r.v_min !== null) e.v_min = e.v_min === null ? r.v_min : Math.min(e.v_min, r.v_min);
+      if (r.v_max !== null) e.v_max = e.v_max === null ? r.v_max : Math.max(e.v_max, r.v_max);
+    }
+    return m;
+  }
+  // Tageswerte nachführen: die letzten Tage neu aus den Stundenwerten (ab Mitternacht, nie ein halber Tag)
+  function rollupDaily(sinceMs, pid = null, tid = null) {
+    const from = midnightOf(Math.floor(sinceMs / 3600000) * 3600000);
+    const m = dailyAgg(from, pid, tid);
+    if (!m.size) return;
+    const st = db.prepare(`INSERT OR REPLACE INTO probe_daily (probe_id, test_id, day, start, v_min, v_max, ${DCOLS.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ${DCOLS.map(() => '?').join(', ')})`);
+    inTx(() => { for (const e of m.values()) st.run(e.probe_id, e.test_id, e.day, new Date(e.start).toISOString(), e.v_min, e.v_max, ...DCOLS.map(c => e[c])); });
+  }
+  // Tageswerte eines Tests im Zeitraum – die letzten zwei Tage frisch aus den Stundenwerten
+  function dailyRows(pid, tid, fromMs, toMs) {
+    const fresh = midnightOf(Math.floor((Date.now() - 2 * DAY) / 3600000) * 3600000);
+    const out = db.prepare('SELECT * FROM probe_daily WHERE probe_id = ? AND test_id = ? AND start >= ? AND start <= ? AND start < ? ORDER BY start')
+      .all(pid, tid, new Date(fromMs - DAY).toISOString(), new Date(toMs).toISOString(), new Date(fresh).toISOString()).map(r => ({ ...r, start: Date.parse(r.start) }));
+    for (const e of dailyAgg(fresh, pid, tid).values()) if (e.start + DAY > fromMs && e.start <= toMs) out.push(e);
+    return out.filter(r => r.start + DAY > fromMs).sort((a, b) => a.start - b.start);
+  }
   const bucketFor = (W, intervalS, minMs = 0) => { const want = Math.max(minMs, (Number(intervalS) || 60) * 1000, (W.to - W.from) / 400); return NICE_MS.find(x => x >= want) || NICE_MS[NICE_MS.length - 1]; };
   // Kennzahlen eines Zeitraums aus allen einzelnen Werten (nicht aus den schon gemittelten Abschnitten)
   const rangeStats = (vals, n, okN, extra = {}) => {
@@ -2236,10 +2290,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const e = Date.parse(to || '');
     if (Number.isFinite(f) && Number.isFinite(e) && f < e) {
       const b = Math.min(e, now);
-      const a = Math.max(f, b - 400 * 86400000);
+      const a = Math.max(f, b - MAX_SPAN_H * 3600000);
       if (a < b) return { from: a, to: b, h: Math.max(1 / 60, (b - a) / 3600000), fixed: true, reqTo: e };
     }
-    const h = Math.min(Math.max(Number(hours) || 24, 0.25), 24 * 400);
+    const h = Math.min(Math.max(Number(hours) || 24, 0.25), MAX_SPAN_H);
     return { from: now - h * 3600000, to: now, h, fixed: false };
   }
   const winOut = W => ({ from: new Date(W.from).toISOString(), to: new Date(W.to).toISOString(), fixed: W.fixed, ...(W.reqTo ? { to_req: new Date(W.reqTo).toISOString() } : {}) });
@@ -2347,6 +2401,28 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         ...(e.phn ? { ph: Object.fromEntries(Object.entries(e.ph).map(([k, v]) => [k, v / e.phn])) } : {}),
         ...(e.pmin !== undefined ? { pmin: e.pmin } : {}), ...(e.pmax !== undefined ? { pmax: e.pmax } : {}),
         ...(e.hn ? { hp: e.H.slice(0, e.hlen).map(x => ({ ip: x.ip, rtt: x.rn ? Math.round((x.rs / x.rn) * 100) / 100 : null, loss: x.ln ? Math.round((x.ls / x.ln) * 10) / 10 : null })) } : {}) }));
+    } else if (bucketFor(W, t.interval_s, 3600000) >= DAY) {
+      // lange Zeiträume aus den Tageswerten: je Tag, Woche (ab Montag) oder Monat – nach dem Kalender, nicht nach festen Abständen
+      const want = bucketFor(W, t.interval_s, 3600000);
+      const unit = want <= DAY ? 'day' : want <= 7 * DAY ? 'week' : 'month';
+      bucketMs = unit === 'day' ? DAY : unit === 'week' ? 7 * DAY : 30.44 * DAY;
+      const rows = dailyRows(p.id, t.id, W.from, W.to);
+      const m = new Map();
+      for (const r of rows) {
+        const d = new Date(`${r.day}T12:00:00Z`);
+        const back = unit === 'day' ? 0 : unit === 'week' ? (d.getUTCDay() + 6) % 7 : d.getUTCDate() - 1;
+        const k = unit === 'day' ? r.day : unit === 'week' ? new Date(d.getTime() - back * DAY).toISOString().slice(0, 10) : r.day.slice(0, 7);
+        const e = m.get(k) || m.set(k, { start: Infinity, n: 0, ok: 0, vn: 0, vs: 0, min: null, max: null, a1n: 0, a1s: 0, a2n: 0, a2s: 0, L: LKEYS.map(() => [0, 0]), M: MKEYS.map(() => [0, 0]) }).get(k);
+        e.start = Math.min(e.start, r.start - back * DAY);
+        ['g', 'l3', 'l4'].forEach((c, i) => { e.L[i][0] += r[`${c}_n`] || 0; e.L[i][1] += r[`${c}_okn`] || 0; e.M[i][0] += r[`${c}_ms_n`] || 0; e.M[i][1] += r[`${c}_ms_sum`] || 0; });
+        e.n += r.n; e.ok += r.ok_n; e.vn += r.v_n; e.vs += r.v_sum; e.a1n += r.a1_n; e.a1s += r.a1_sum; e.a2n += r.a2_n; e.a2s += r.a2_sum;
+        if (r.v_min !== null) e.min = e.min === null ? r.v_min : Math.min(e.min, r.v_min);
+        if (r.v_max !== null) e.max = e.max === null ? r.v_max : Math.max(e.max, r.v_max);
+      }
+      points = [...m.values()].sort((a, b) => a.start - b.start).map(e => ({ t: new Date(e.start).toISOString(), n: e.n, ok: e.n ? e.ok / e.n : null, avg: e.vn ? e.vs / e.vn : null, min: e.min, max: e.max, a1: e.a1n ? e.a1s / e.a1n : null, a2: e.a2n ? e.a2s / e.a2n : null, ...layerPoint(e.L, e.M) }));
+      let n = 0; let ok = 0; let vn = 0; let vs = 0; let a1n = 0; let a1s = 0; let mn = null; let mx = null;
+      for (const r of rows) { n += r.n; ok += r.ok_n; vn += r.v_n; vs += r.v_sum; a1n += r.a1_n; a1s += r.a1_sum; if (r.v_min !== null) mn = mn === null ? r.v_min : Math.min(mn, r.v_min); if (r.v_max !== null) mx = mx === null ? r.v_max : Math.max(mx, r.v_max); }
+      stats = { n, ok: n ? ok / n : null, vn, avg: vn ? vs / vn : null, min: mn, max: mx, p95: null, a1: a1n ? a1s / a1n : null, src: 'daily', unit };
     } else {
       bucketMs = bucketFor(W, t.interval_s, 3600000);
       const rows = db.prepare('SELECT * FROM probe_hourly WHERE probe_id = ? AND test_id = ? AND hour >= ? AND hour <= ? ORDER BY hour').all(p.id, t.id, since.toISOString().slice(0, 13), until.slice(0, 13));
@@ -2427,7 +2503,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const r = draft ? null : db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(id)) || fail(T('Diagramm nicht gefunden'));
     if (r) need(acc, 'view', r.tenant_id);
     const d = draft?.__built ? draft.__built : draft ? cleanChart(draft, draft.tenant_id ? Number(draft.tenant_id) : null) : json(r.data, {});
-    const h = Math.min(Math.max(Number(hours) || 24, 0.25), 24 * 400);
+    const h = Math.min(Math.max(Number(hours) || 24, 0.25), MAX_SPAN_H);
     const got = [];
     for (const x of d.series || []) {
       let sr;
@@ -2443,9 +2519,11 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     }
     // gemeinsames Raster: das gröbste der Reihen
     const B = Math.max(15000, ...got.filter(g => g.bucketMs).map(g => g.bucketMs));
+    // gleich große Abschnitte (z. B. Monate nach Kalender) nicht neu rastern – sonst lägen Monate schief
+    const same = got.every(g => g.error || g.bucketMs === B);
     const rebucket = pts => {
       const m = new Map();
-      for (const q of pts) { const k = Math.floor(q.t / B) * B; const e = m.get(k) || m.set(k, { s: 0, n: 0 }).get(k); e.s += q.v; e.n++; }
+      for (const q of pts) { const k = same ? q.t : Math.floor(q.t / B) * B; const e = m.get(k) || m.set(k, { s: 0, n: 0 }).get(k); e.s += q.v; e.n++; }
       return new Map([...m].map(([k, e]) => [k, e.s / e.n]));
     };
     const out = [];
@@ -2709,7 +2787,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const st = settings();
     const cutRaw = new Date(Date.now() - st.raw_days * 86400000).toISOString();
     db.prepare('DELETE FROM probe_results WHERE at < ?').run(cutRaw);
+    // erst die Tageswerte nachführen, dann alte Stundenwerte löschen
+    rollupDaily(Date.now() - 2 * DAY);
     db.prepare('DELETE FROM probe_hourly WHERE hour < ?').run(new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 13));
+    db.prepare('DELETE FROM probe_daily WHERE start < ?').run(new Date(Date.now() - (st.daily_years || 10) * 366 * DAY).toISOString());
     db.prepare('DELETE FROM probe_health WHERE at < ?').run(new Date(Date.now() - 8 * 86400000).toISOString());
     db.prepare('DELETE FROM probe_jobs WHERE created_at < ?').run(new Date(Date.now() - 3600000).toISOString());
     db.prepare('DELETE FROM probe_value_hourly WHERE hour < ?').run(new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 13));
@@ -2719,6 +2800,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     db.prepare("UPDATE probes SET enroll_sha256 = NULL, enroll_exp = NULL WHERE enroll_exp IS NOT NULL AND enroll_exp < ?").run(nowIso());
   }
   setInterval(() => { try { cleanup(); } catch (err) { logger.warn?.('Probes aufräumen:', err.message); } }, 3600000).unref?.();
+  // einmalig: Tageswerte aus allen vorhandenen Stundenwerten anlegen
+  setTimeout(() => { try { if (!db.prepare('SELECT 1 FROM probe_daily LIMIT 1').get()) rollupDaily(0); } catch (err) { logger.warn?.('Probes Tageswerte:', err.message); } }, 5000).unref?.();
 
   return {
     settings, putSettings, list, dataFrom, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,

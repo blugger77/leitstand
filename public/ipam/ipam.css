@@ -1837,7 +1837,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-fc-toggle { cursor: pointer; border: 1px solid var(--line); background: none; color: var(--muted); }
 .probe-fc-toggle.on { color: var(--text); background: rgba(255, 255, 255, 0.08); }
 .probe-future { fill: rgba(255, 255, 255, 0.025); }
-.probe-fc-line { stroke: var(--text); stroke-width: 1.4; stroke-dasharray: 6 4; opacity: 0.6; fill: none; }
+.probe-fc-line { stroke: var(--text); stroke-width: 1.6; stroke-dasharray: 0.5 4; stroke-linecap: round; opacity: 0.7; fill: none; }
 .probe-fc-band { fill: rgba(255, 255, 255, 0.06); }
 .probe-fc-note { margin-top: 2px; }
 .dhcp-days-svg .warn-line.crit { stroke: rgba(205, 110, 100, 0.7); }
@@ -1932,7 +1932,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-line.l3 { stroke: #8aa7c4; }
 .probe-pt.l3 { fill: #8aa7c4; }
 .probe-sw.l3 { background: #8aa7c4; }
-.probe-line.l4 { stroke: #a99bc2; stroke-dasharray: 3 3; }
+.probe-line.l4 { stroke: #a99bc2; }
 .probe-pt.l4 { fill: #a99bc2; }
 .probe-sw.l4 { background: #a99bc2; }
 /* Zeitanteile gestapelt */
@@ -2009,7 +2009,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 /* Farben je OSI-Schicht – überall gleich (Linien, gestapelte Anteile, Marken in Tooltips und Legenden)
    Gateway grau · L3 blau · L4 ocker · L7 grün (Abstufungen für die Anteile innerhalb der Anwendung) */
 .ipam { --lay-gw: #8a96a3; --lay-l3: #6f9cbc; --lay-l4: #c4a66c; --lay-l7: #86ad84; --lay-l7b: #a9c7a3; --lay-l7c: #c8dcc3; --lay-l7d: #5f8a63; }
-.probe-line.lay-gw { stroke: var(--lay-gw); stroke-dasharray: 3 3; } .probe-pt.lay-gw { fill: var(--lay-gw); }
+.probe-line.lay-gw { stroke: var(--lay-gw); } .probe-pt.lay-gw { fill: var(--lay-gw); }
 .probe-line.lay-l3 { stroke: var(--lay-l3); } .probe-pt.lay-l3 { fill: var(--lay-l3); }
 .probe-line.lay-l4 { stroke: var(--lay-l4); } .probe-pt.lay-l4 { fill: var(--lay-l4); }
 .probe-line.lay-l7 { stroke: var(--lay-l7); } .probe-pt.lay-l7 { fill: var(--lay-l7); }
@@ -2142,8 +2142,8 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-pop-note { padding: 4px 10px 6px; }
 
 /* Ping: Max und Min als dünnere, hellere Linien in der Farbe der Schicht */
-.dhcp-days-svg path.probe-line.ext-max { stroke-width: 1; opacity: .75; stroke-dasharray: 4 2; }
-.dhcp-days-svg path.probe-line.ext-min { stroke-width: 1; opacity: .55; }
+.dhcp-days-svg path.probe-line.ext-max { stroke-width: 1; opacity: .7; }
+.dhcp-days-svg path.probe-line.ext-min { stroke-width: 1; opacity: .45; }
 .probe-sw.ext-max { opacity: .75; } .probe-sw.ext-min { opacity: .55; }
 .probe-zero { padding: 8px 12px; }
 /* innerhalb eines geöffneten Tests: gewählte Zeilen (Interface, Wert) neutral statt in der Akzentfarbe des Tests */
@@ -2556,3 +2556,6 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 .leg-focus [data-ser]:not(.hl) { opacity: .12; }
 .leg-focus .probe-line.hl, .leg-focus .probe-mline.hl { stroke-width: 2.4; }
 .probe-util .dhcp-days-box { min-height: 0; }
+.probe-tr-grid.months { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* Linienstil: durchgezogen = gemessen, gestrichelt = Trend/Normalwert (Baseline), gepunktet = Prognose (Zukunft) */
