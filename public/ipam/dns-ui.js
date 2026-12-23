@@ -1916,6 +1916,9 @@ export function createDnsUI(ctx) {
         await run(() => api('POST', `${API}/dns/filter/quick`, { name, action: allow ? 'allow' : 'deny' }), allow ? t('{0} erlaubt', name) : t('{0} gesperrt', name), done);
       } }, allow ? t('erlauben') : t('sperren'));
   }
+  const whyDialog = async name => {
+    try { const w = await api('GET', `${API}/dns/filter/why?name=${encodeURIComponent(name)}`); toast(w.by.length ? t('{0}: {1}', name, listText(w)) : t('{0}: in keiner Liste', name)); } catch (err) { toast(err.message, 'error'); }
+  };
   const whyBtn = name => h('button', { class: 'link-btn small', onclick: async e => {
     e.stopPropagation();
     try { const w = await api('GET', `${API}/dns/filter/why?name=${encodeURIComponent(name)}`); toast(w.by.length ? t('{0}: {1}', name, listText(w)) : t('{0}: in keiner Liste mehr', name)); } catch (err) { toast(err.message, 'error'); }
@@ -2001,7 +2004,7 @@ export function createDnsUI(ctx) {
     const max = Math.max(1, ...rows.map(r => r.n));
     return h('div', { class: `dns-rank k-${kind} ${cls}` },
       h('div', { class: 'dns-rank-head' }, icon(ico, '', 'sm'), h('span', { class: 'dns-rank-title' }, title), h('span', { class: 'muted small' }, sub)),
-      rows.length ? h('div', { class: 'dns-rank-list' }, rows.map((r, i) => h('div', { class: 'dns-rank-row', title: r.tip || '', onclick: r.onPick },
+      rows.length ? h('div', { class: 'dns-rank-list' }, rows.map((r, i) => h('div', { class: 'dns-rank-row', title: r.menu ? `${r.tip || ''} · ${t('Rechtsklick: mehr')}` : r.tip || '', onclick: r.onPick, oncontextmenu: r.menu ? e => popMenu(e, r.menu()) : null },
         h('span', { class: 'dns-rank-no' }, String(i + 1)),
         h('span', { class: `dns-rank-k${r.mono ? ' mono' : ''}` }, r.sw ? h('span', { class: 'sw', style: { background: r.sw } }) : null, h('span', { class: 'dns-rank-name' }, r.label), r.ip ? h('span', { class: 'dns-rank-ip mono' }, r.ip) : null),
         h('span', { class: 'dns-rank-bar' }, h('span', { class: 'ok', style: { width: `${((r.n - (r.b || 0)) / max) * 100}%` } }), h('span', { class: 'bl', style: { width: `${((r.b || 0) / max) * 100}%` } })),
@@ -2033,11 +2036,11 @@ export function createDnsUI(ctx) {
     const perMin = tot.queries / Math.max(1, (qHours * 60));
     const range = qHours === 168 ? t('7 Tage') : `${qHours} h`;
     const clientRows = st.clients.map(r => ({ n: r.n, b: r.b, label: r.host || r.k, ip: r.host ? r.k : '', tip: t('Nur Abfragen dieses Clients zeigen'),
-      onPick: () => setFocus({ client: r.k, label: r.host || r.k }), acts: [listLink({ client: r.k }), hideBtn(r.k, r.host || r.k)] }));
+      onPick: () => setFocus({ client: r.k, label: r.host || r.k }), menu: () => clientMenu(r.k, reload), acts: [listLink({ client: r.k }), hideBtn(r.k, r.host || r.k)] }));
     const nameRows = st.domains.map(r => ({ n: r.n, b: r.b, label: r.k, mono: true, tip: t('Nur Abfragen dieses Namens zeigen'),
-      onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k }), c.blocking.enabled ? quickBtn(r.k, false, reload) : null].filter(Boolean) }));
+      onPick: () => setFocus({ name: r.k }), menu: () => nameMenu(r.k, !!r.b, reload), acts: [listLink({ name: r.k }), c.blocking.enabled ? quickBtn(r.k, false, reload) : null].filter(Boolean) }));
     const blockRows = st.blockedDomains.map(r => ({ n: r.n, b: r.n, bText: '', label: r.k, mono: true, pct: pctTxt(r.n, tot.blocked), tip: t('Nur Abfragen dieses Namens zeigen'),
-      onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) }));
+      onPick: () => setFocus({ name: r.k }), menu: () => nameMenu(r.k, !!r.b, reload), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) }));
     const foot = (rows, sum) => (rows.length && rows.reduce((a, r) => a + r.n, 0) < sum ? t('Top {0} – zusammen {1}', rows.length, pctTxt(rows.reduce((a, r) => a + r.n, 0), sum)) : '');
     put(body,
       ...qNotes(cfg),
@@ -2071,12 +2074,12 @@ export function createDnsUI(ctx) {
     const nameRows = st.blockedDomains.map(r => {
       const i = st.blockedTop.indexOf(r.k);
       return { n: r.n, b: r.n, bText: '', label: r.k, mono: true, sw: i >= 0 ? PALETTE[i % PALETTE.length] : REST, pct: pctTxt(r.n, tot.blocked), tip: t('Nur diesen Namen zeigen – wer hat gefragt'),
-        onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) };
+        onPick: () => setFocus({ name: r.k }), menu: () => nameMenu(r.k, !!r.b, reload), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) };
     });
     // Geräte: Balken = Anteil geblockt an ihren eigenen Anfragen
     const ranksHolder = h('div', {});
     const devRows = st.blockedClients.map(r => ({ n: r.b, b: r.b, bText: t('von {0}', numText(r.n)), label: r.host || r.k, ip: r.host ? r.k : '', pct: pctTxt(r.b, r.n), tip: t('Nur diesen Client zeigen'),
-      onPick: () => setFocus({ client: r.k, label: r.host || r.k }), acts: [listLink({ client: r.k, blocked: '1' }), hideBtn(r.k, r.host || r.k)] }));
+      onPick: () => setFocus({ client: r.k, label: r.host || r.k }), menu: () => clientMenu(r.k, reload), acts: [listLink({ client: r.k, blocked: '1' }), hideBtn(r.k, r.host || r.k)] }));
     put(body,
       ...qNotes(cfg),
       !c.blocking.enabled ? h('div', { class: 'dhcp-msg warn' }, t('Der Filter ist aus – es wird nichts geblockt.'), ' ', h('button', { class: 'link-btn', onclick: () => setSection('filter') }, t('Filter öffnen'))) : null,
@@ -2108,9 +2111,9 @@ export function createDnsUI(ctx) {
     api('GET', `${API}/dns/queries/stats?${p}`).then(s2 => {
       if (!ranksHolder.isConnected) return;
       const nr = s2.blockedDomains.map(r => { const i = st.blockedTop.indexOf(r.k); return { ...nameRows.find(x => x.label === r.k) || {}, n: r.n, b: r.n, bText: '', label: r.k, mono: true, sw: i >= 0 ? PALETTE[i % PALETTE.length] : REST, pct: pctTxt(r.n, s2.totals.blocked),
-        onPick: () => setFocus({ name: r.k }), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) }; });
+        onPick: () => setFocus({ name: r.k }), menu: () => nameMenu(r.k, !!r.b, reload), acts: [listLink({ name: r.k, blocked: '1' }), c.blocking.enabled ? quickBtn(r.k, true, reload) : null, whyBtn(r.k)].filter(Boolean) }; });
       const dr = s2.blockedClients.map(r => ({ n: r.b, b: r.b, bText: t('von {0}', numText(r.n)), label: r.host || r.k, ip: r.host ? r.k : '', pct: pctTxt(r.b, r.n), tip: t('Nur diesen Client zeigen'),
-        onPick: () => setFocus({ client: r.k, label: r.host || r.k }), acts: [listLink({ client: r.k, blocked: '1' }), hideBtn(r.k, r.host || r.k)] }));
+        onPick: () => setFocus({ client: r.k, label: r.host || r.k }), menu: () => clientMenu(r.k, reload), acts: [listLink({ client: r.k, blocked: '1' }), hideBtn(r.k, r.host || r.k)] }));
       const els = ranks(nr, dr, s2.totals.blocked);
       blPickCache = { key: pickKey, els };
       put(ranksHolder, ...els);
@@ -2150,17 +2153,26 @@ export function createDnsUI(ctx) {
     const c = cfg.config;
     const setF = (k, v) => { qFilter[k] = v; saveQF(); paint(); };
     const who = r => (r.host ? h('span', {}, h('span', {}, r.host), ' ', h('span', { class: 'muted mono small' }, r.client)) : h('span', { class: 'mono' }, r.client));
-    const search = input(qFilter.name, { type: 'search', class: 'dns-search', placeholder: t('Name enthält … (Enter sucht sofort)') });
-    // Suchen erst nach einer kurzen Tipp-Pause (oder Enter) und nur die Tabelle neu laden – das Eingabefeld bleibt
-    // dabei erhalten, sonst stockt die Eingabe, während ein großer Datensatz gelesen wird
-    let deb = null;
-    const go = () => { clearTimeout(deb); const v = search.value.trim(); if (v === (qFilter.name || '')) return; qFilter.name = v; saveQF(); qSearchKeep = true; reload(); };
-    search.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(go, 700); });
-    search.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
-    if (qSearchKeep) {
-      qSearchKeep = false;
-      setTimeout(() => { search.focus(); const n = search.value.length; search.setSelectionRange?.(n, n); }, 0);
+    // Suche erst mit Enter (oder „Suchen“) – beim Tippen wird nichts geladen, die Eingabe stockt nicht
+    const search = input(qFilter.name, { type: 'search', class: 'dns-search', placeholder: t('Name enthält … (Enter)') });
+    const csearch = input(qFilter.client, { type: 'search', class: 'dns-search dns-csearch mono', placeholder: t('Client-IP … (Enter)') });
+    const go = () => {
+      const v = search.value.trim(); const cv = csearch.value.trim();
+      if (v === (qFilter.name || '') && cv === (qFilter.client || '')) return;
+      qSearchKeep = document.activeElement === csearch ? 'client' : 'name';
+      qFilter.name = v; qFilter.client = cv; saveQF(); reload();
+    };
+    for (const el of [search, csearch]) {
+      el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      el.addEventListener('search', go); // „×“ im Suchfeld
     }
+    const goBtn = h('button', { class: 'btn small-btn', onclick: go }, t('Suchen'));
+    if (qSearchKeep) {
+      const el = qSearchKeep === 'client' ? csearch : search;
+      qSearchKeep = false;
+      setTimeout(() => { el.focus(); const n = el.value.length; el.setSelectionRange?.(n, n); }, 0);
+    }
+
     const bsel = selectEl([['', t('alle Antworten')], ['1', t('nur geblockt')], ['0', t('nur erlaubt')]], qFilter.blocked);
     bsel.addEventListener('change', () => setF('blocked', bsel.value));
     // Typen: mehrere wählbar (Knöpfe), gemerkt
@@ -2174,8 +2186,7 @@ export function createDnsUI(ctx) {
     const nb = rows.filter(r => r.blocked).length;
     put(body,
       ...qNotes(cfg),
-      h('div', { class: 'ipam-tabbar dns-filterbar' }, search, bsel, tsel,
-        qFilter.client ? h('span', { class: 'chip' }, t('Client {0}', qFilter.client), h('button', { class: 'link-btn', onclick: () => setF('client', '') }, '×')) : null,
+      h('div', { class: 'ipam-tabbar dns-filterbar' }, search, csearch, goBtn, bsel, tsel,
         h('span', { class: 'tb-space' }),
         h('span', { class: 'muted small' }, t('{0} Abfragen, davon {1} geblockt', numText(rows.length), numText(nb))),
         anyF ? h('button', { class: 'link-btn small', onclick: () => { qFilter = { ...QF_EMPTY }; saveQF(); paint(); } }, t('Filter zurücksetzen')) : null),
@@ -2183,9 +2194,11 @@ export function createDnsUI(ctx) {
         h('thead', {}, h('tr', {}, ...[t('Zeit'), t('Client'), t('Name'), t('Typ'), t('Antwort'), t('Grund'), t('Server'), ''].map(x => h('th', {}, x)))),
         h('tbody', {}, rows.map(r => h('tr', { class: `row ${r.blocked ? 'q-bl' : 'q-ok'}` },
           h('td', { class: 'nowrap mono small', title: r.at }, new Date(r.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' })),
-          h('td', { class: 'nowrap q-click', onclick: () => setF('client', r.client), title: t('Nur diesen Client zeigen') }, who(r)),
-          h('td', { class: 'mono dns-data q-click', onclick: () => { search.value = r.name; setF('name', r.name); }, title: t('Nur diesen Namen zeigen') }, r.name),
-          h('td', { class: 'mono small' }, r.qtype),
+          h('td', { class: 'nowrap q-click', onclick: () => setF('client', r.client), oncontextmenu: e => popMenu(e, clientMenu(r.client, reload)), title: t('Klick: nur diesen Client · Rechtsklick: mehr') }, who(r)),
+          h('td', { class: 'mono dns-data q-click', onclick: () => { search.value = r.name; setF('name', r.name); }, oncontextmenu: e => popMenu(e, nameMenu(r.name, !!r.blocked, reload)), title: t('Klick: nur diesen Namen · Rechtsklick: mehr') }, r.name),
+          h('td', { class: 'mono small q-click', title: t('Rechtsklick: nach Typ filtern'), oncontextmenu: e => popMenu(e, [
+            { icon: 'mdi-filter-outline', label: t('Nur Typ {0}', r.qtype), run: () => setF('qtype', r.qtype) },
+            qFilter.qtype ? { icon: 'mdi-filter-remove-outline', label: t('alle Typen'), run: () => setF('qtype', '') } : null]) }, r.qtype),
           h('td', {}, r.blocked ? h('span', { class: 'q-chip bl', title: r.via }, icon('mdi-shield-off-outline', '', 'xs'), t('geblockt')) : h('span', { class: 'q-chip ok' }, icon('mdi-check', '', 'xs'), t('erlaubt'))),
           r.blocked ? h('td', { class: 'q-why small', 'data-n': r.name }, whyCell(r.name)) : h('td', {}),
           h('td', { class: 'small muted' }, r.server),
@@ -2378,6 +2391,181 @@ export function createDnsUI(ctx) {
     ];
   }
 
+  // ---------- Kontextmenü (Rechtsklick) ----------
+  function popMenu(e, items) {
+    e.preventDefault(); e.stopPropagation();
+    document.querySelector('.probe-pop')?.remove();
+    const m = h('div', { class: 'probe-pop glass dns-pop', style: { left: `${e.clientX + 4}px`, top: `${e.clientY + 4}px` } },
+      items.filter(Boolean).map(it => (it.sep ? h('div', { class: 'menu-sep' }) : it.label ? h('button', { class: `probe-pop-item${it.danger ? ' danger-text' : ''}`, onclick: ev => { ev.stopPropagation(); m.remove(); it.run(); } }, it.icon ? icon(it.icon, '', 'xs') : null, h('span', {}, it.label)) : h('div', { class: 'muted small probe-pop-note' }, it.note))));
+    document.body.append(m);
+    const r = m.getBoundingClientRect();
+    if (r.right > window.innerWidth - 8) m.style.left = `${Math.max(8, window.innerWidth - 8 - r.width)}px`;
+    if (r.bottom > window.innerHeight - 8) m.style.top = `${Math.max(8, e.clientY - r.height - 4)}px`;
+    const off = ev => { if (ev.type === 'keydown' && ev.key !== 'Escape') return; if (ev.type === 'mousedown' && m.contains(ev.target)) return; m.remove(); document.removeEventListener('mousedown', off, true); document.removeEventListener('keydown', off, true); };
+    setTimeout(() => { document.addEventListener('mousedown', off, true); document.addEventListener('keydown', off, true); }, 0);
+  }
+  // Ausnahmen ändern (ohne die ganze Filter-Einstellung zu speichern)
+  const addEx = (kind, values, extra = {}) => api('POST', `${API}/dns/filter/exceptions`, { kind, values, ...extra });
+  const removeEx = (kind, values) => api('POST', `${API}/dns/filter/exceptions/remove`, { kind, values });
+  const EX_LABEL = () => ({ allow: t('Immer erlaubt'), deny: t('Eigene Sperrliste'), bypass: t('Clients ohne Filter') });
+  const bypassDurations = () => [['0', t('dauerhaft')], ['30', t('30 Minuten')], ['60', t('1 Stunde')], ['240', t('4 Stunden')], ['1440', t('24 Stunden')]];
+  const ipLabel = info => (info ? [info.hostname || info.fqdn, info.device].filter(Boolean).join(' · ') : '');
+  // Client ohne Filter (auf Zeit): z. B. als Lernmodus, um zu sehen, was ein Gerät braucht
+  function bypassDialog(ip, after) {
+    const dur = selectEl(bypassDurations(), '30');
+    const noteIn = input('', { placeholder: t('z. B. Sonos – Alexa testen') });
+    modal(t('Client {0} ohne Filter', ip), h('div', { class: 'dns-form' },
+      h('p', { class: 'small' }, t('Der Client bekommt alle Namen ungefiltert. Im Client-Profil siehst du dann unter „wäre geblockt“, welche Namen er braucht, die sonst gesperrt würden – die kannst du gezielt erlauben und den Client danach wieder filtern.')),
+      h('div', { class: 'ipam-two' }, field(t('Für'), dur), field(t('Kommentar'), noteIn))),
+    t('Übernehmen'), m => run(() => addEx('bypass', [ip], { minutes: Number(dur.value), note: noteIn.value }), Number(dur.value) ? t('{0} ist für {1} ungefiltert', ip, bypassDurations().find(([v]) => v === dur.value)[1]) : t('{0} ist ungefiltert', ip), async () => { m.close(); if (after) await after(); }));
+  }
+  function exceptionsBox(ro) {
+    const box = h('div', { class: 'dns-ex' }, h('div', { class: 'muted small' }, t('Lade …')));
+    let ex = null;
+    let tab = (() => { try { return localStorage.getItem('leitstand.ipam.dns.extab') || 'allow'; } catch { return 'allow'; } })();
+    let q = '';
+    const pick = new Set();
+    const draw = () => {
+      if (!ex) return;
+      const L = EX_LABEL();
+      const rows = (ex[tab] || []).filter(r => !q || `${r.value} ${r.note} ${ipLabel(r.info)} ${r.info?.fqdn || ''}`.toLowerCase().includes(q.toLowerCase()));
+      const valIn = input('', { class: 'mono', placeholder: tab === 'bypass' ? t('IP oder Netz, z. B. 192.168.5.20 oder 192.168.30.0/24') : t('Name, z. B. wichtig.example.com'), disabled: ro });
+      const noteIn = input('', { placeholder: t('Kommentar (optional)'), disabled: ro });
+      const dur = tab === 'bypass' ? selectEl(bypassDurations(), '0') : null;
+      const doAdd = () => { const v = valIn.value.trim(); if (!v) { valIn.focus(); return; } run(() => addEx(tab, v.split(/[\s,;]+/), { note: noteIn.value, minutes: dur ? Number(dur.value) : 0 }), t('Hinzugefügt'), r => { ex = r; draw(); }); };
+      valIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
+      const search = input(q, { type: 'search', class: 'dns-search', placeholder: t('Suchen … (Enter)') });
+      search.addEventListener('keydown', e => { if (e.key === 'Enter') { q = search.value.trim(); draw(); } });
+      search.addEventListener('search', () => { q = search.value.trim(); draw(); });
+      const bulkPaste = () => {
+        const ta = h('textarea', { rows: 10, class: 'mono', placeholder: tab === 'bypass' ? '192.168.2.50\n192.168.30.0/24' : 'werbung.example.com\nwichtig.example.com' });
+        const n2 = input('', { placeholder: t('Kommentar für alle (optional)') });
+        modal(t('Mehrere eintragen – {0}', L[tab]), h('div', { class: 'dns-form' }, field(tab === 'bypass' ? t('IPs oder Netze, je Zeile') : t('Namen, je Zeile'), ta), field(t('Kommentar'), n2)),
+          t('Hinzufügen'), m => run(() => addEx(tab, ta.value.split(/[\s,;]+/), { note: n2.value }), t('Hinzugefügt'), r => { m.close(); ex = r; draw(); }));
+      };
+      const delSel = async vals => {
+        if (!(await confirmDialog({ title: t('Ausnahmen entfernen'), message: t('{0} aus „{1}“ entfernen: {2}?', vals.length, L[tab], vals.slice(0, 8).join(', ') + (vals.length > 8 ? ' …' : '')) }))) return;
+        run(() => removeEx(tab, vals), t('Entfernt'), r => { ex = r; pick.clear(); draw(); });
+      };
+      const tabs = h('div', { class: 'seg small-seg' }, ['allow', 'deny', 'bypass'].map(k => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; pick.clear(); try { localStorage.setItem('leitstand.ipam.dns.extab', k); } catch { /* egal */ } draw(); } }, L[k], h('span', { class: 'muted small' }, ` ${(ex[k] || []).length}`))));
+      const help = { allow: t('Gilt vor allen Listen – auch für alle Unternamen. Treffer = Abfragen in den letzten 24 Stunden.'), deny: t('Wird zusätzlich zu den Listen gesperrt, mit allen Unternamen.'), bypass: t('Diese Clients bekommen alle Namen ungefiltert – dauerhaft oder auf Zeit (danach filtert der Leitstand wieder).') }[tab];
+      const sel = rows.filter(r => pick.has(r.value));
+      put(box,
+        h('div', { class: 'dns-ex-top' }, tabs, h('span', { class: 'tb-space' }), search),
+        h('div', { class: 'muted small' }, help, ' ', t('Änderungen hier wirken sofort – ohne „Speichern“.')),
+        ro ? null : h('div', { class: 'dns-row dns-ex-add' }, valIn, dur, noteIn, h('button', { class: 'btn small-btn primary', onclick: doAdd }, t('Hinzufügen')), h('button', { class: 'btn small-btn', onclick: bulkPaste }, t('Mehrere …'))),
+        ro || !sel.length ? null : h('div', { class: 'probe-pick-bar' }, h('span', { class: 'small' }, t('{0} ausgewählt', sel.length)), h('button', { class: 'btn small-btn danger', onclick: () => delSel(sel.map(r => r.value)) }, t('Entfernen …')), h('button', { class: 'link-btn small', onclick: () => { pick.clear(); draw(); } }, t('Auswahl aufheben'))),
+        rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dns-ex-tbl' },
+          h('thead', {}, h('tr', {}, ro ? null : h('th', { class: 'pick' }, h('input', { type: 'checkbox', checked: rows.length > 0 && rows.every(r => pick.has(r.value)), onchange: e => { for (const r of rows) { if (e.target.checked) pick.add(r.value); else pick.delete(r.value); } draw(); } })),
+            h('th', {}, tab === 'bypass' ? t('Client') : t('Name')), tab === 'bypass' ? h('th', {}, t('Im Netzplan')) : null, h('th', {}, t('Kommentar')),
+            h('th', { class: 'num' }, t('Treffer 24 h')), tab === 'bypass' ? h('th', {}, t('Gilt bis')) : null, h('th', {}, t('Eingetragen')), h('th', {}))),
+          h('tbody', {}, rows.map(r => {
+            const noteEl = input(r.note, { class: 'dns-ex-note', placeholder: '–', disabled: ro });
+            noteEl.addEventListener('change', () => run(() => api('PUT', `${API}/dns/filter/exceptions`, { kind: tab, value: r.value, note: noteEl.value }), t('Gespeichert'), x => { ex = x; }));
+            return h('tr', { class: 'row', oncontextmenu: e => popMenu(e, [
+              r.ip ? { icon: 'mdi-account-search-outline', label: t('Client-Profil öffnen'), run: () => openProfile(r.ip) } : null,
+              tab !== 'bypass' ? { icon: 'mdi-format-list-text', label: t('Abfragen zu diesem Namen zeigen'), run: () => { qFilter = { ...QF_EMPTY, name: r.value }; saveQF(); qTab = 'list'; setSection('queries'); } } : null,
+              ro ? null : { icon: 'mdi-delete-outline', label: t('Entfernen …'), danger: true, run: () => delSel([r.value]) }]) },
+              ro ? null : h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: pick.has(r.value), onchange: e => { if (e.target.checked) pick.add(r.value); else pick.delete(r.value); draw(); } })),
+              h('td', { class: 'mono' }, r.value),
+              tab === 'bypass' ? h('td', { class: 'small' }, r.info ? h('span', {}, h('strong', {}, r.info.hostname || r.info.fqdn || '–'), r.info.fqdn && r.info.fqdn !== r.info.hostname ? h('span', { class: 'muted mono' }, ` ${r.info.fqdn}`) : null, r.info.device ? h('span', { class: 'muted' }, ` · ${r.info.device}`) : null, r.info.description ? h('div', { class: 'muted' }, r.info.description) : null) : h('span', { class: 'muted' }, r.ip ? t('nicht im Netzplan') : t('Netz'))) : null,
+              h('td', {}, noteEl),
+              h('td', { class: 'num small' }, r.hits24 ? (tab === 'bypass' ? t('{0} Abfragen', numText(r.hits24.n)) : numText(r.hits24.n)) : '–'),
+              tab === 'bypass' ? h('td', { class: 'small nowrap' }, r.until ? h('span', { class: 'warn-text', title: new Date(r.until).toLocaleString(locale()) }, t('noch {0}', untilText(r.until))) : h('span', { class: 'muted' }, t('dauerhaft'))) : null,
+              h('td', { class: 'small muted nowrap' }, r.added_at ? ago(r.added_at) : '–'),
+              h('td', { class: 'nowrap' }, h('div', { class: 'dns-ex-acts' },
+                r.ip ? h('button', { class: 'icon-btn', title: t('Client-Profil öffnen'), onclick: () => openProfile(r.ip) }, icon('mdi-account-search-outline', '', 'sm')) : null,
+                ro ? null : h('button', { class: 'icon-btn', title: t('Entfernen …'), onclick: () => delSel([r.value]) }, icon('mdi-delete-outline', '', 'sm')))));
+          }))))
+          : h('div', { class: 'ipam-empty muted' }, q ? t('Nichts gefunden.') : t('Noch kein Eintrag.')));
+    };
+    api('GET', `${API}/dns/filter/exceptions`).then(r => { ex = r; draw(); }).catch(err => put(box, h('div', { class: 'kv-error' }, err.message)));
+    return box;
+  }
+  const untilText = iso => { const m = Math.max(0, Math.round((Date.parse(iso) - Date.now()) / 60000)); return m >= 120 ? t('{0} Std.', Math.round(m / 60)) : t('{0} Min.', m); };
+
+  // ---------- Client-Profil ----------
+  let profileClient = (() => { try { return localStorage.getItem('leitstand.ipam.dns.profile') || ''; } catch { return ''; } })();
+  let profileHours = 24;
+  let profileTab = 'all';
+  const openProfile = ip => { profileClient = ip; try { localStorage.setItem('leitstand.ipam.dns.profile', ip); } catch { /* egal */ } setSection('client'); };
+  function profileView() {
+    const wrap = h('div', { class: 'ipam-detail dns-profile' });
+    const ipIn = input(profileClient, { class: 'mono', placeholder: t('IP des Clients, z. B. 192.168.5.40') });
+    ipIn.addEventListener('keydown', e => { if (e.key === 'Enter' && ipIn.value.trim()) openProfile(ipIn.value.trim()); });
+    const ranges = h('div', { class: 'seg' }, [[1, '1 h'], [24, '24 h'], [168, t('7 Tage')]].map(([v, l]) => h('button', { class: profileHours === v ? 'on' : '', onclick: () => { profileHours = v; paint(); } }, l)));
+    const body = h('div', {}, profileClient ? h('div', { class: 'muted dns-loading' }, t('Lade …')) : h('div', { class: 'ipam-empty muted' }, t('IP eingeben und Enter – oder im Abfrage-Log mit Rechtsklick auf einen Client „Client-Profil“ wählen.')));
+    put(wrap, h('div', { class: 'ipam-dhead' },
+      h('div', { class: 'ipam-dtitle' }, icon('mdi-account-search-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Client-Profil')), h('span', { class: 'dt-name' }, t('was ein Gerät fragt und was der Filter ihm sperrt'))),
+      h('div', { class: 'net-chips dns-prof-head' }, ipIn, ranges)), body);
+    if (!profileClient) return wrap;
+    const reload = () => paint();
+    api('GET', `${API}/dns/clients/profile?client=${encodeURIComponent(profileClient)}&hours=${profileHours}`).then(async pr => {
+      // nicht geblockte Namen gegen die Listen prüfen: „wäre geblockt“ (z. B. während der Client ungefiltert ist)
+      const open = pr.names.filter(x => !x.blocked).map(x => x.name).slice(0, 300);
+      let would = {};
+      if (open.length) { try { would = (await api('POST', `${API}/dns/filter/why-many`, { names: open })).names || {}; } catch { would = {}; } }
+      const wouldBy = n => { const v = would[n.toLowerCase()]; const by = (v?.by || []).filter(x => !/^erlaubt/.test(x)); return v?.blocked && by.length ? v : null; };
+      const rows = pr.names.map(x => ({ ...x, would: !x.blocked ? wouldBy(x.name) : null }));
+      const nBl = rows.filter(r => r.blocked).length;
+      const nWould = rows.filter(r => r.would).length;
+      const shown = rows.filter(r => profileTab === 'all' || (profileTab === 'blocked' ? r.blocked : profileTab === 'would' ? r.would : !r.blocked && !r.would));
+      const info = pr.info;
+      const act = (r) => [
+        h('button', { class: 'link-btn small', title: t('für alle Clients erlauben (Immer erlaubt)'), onclick: () => run(() => addEx('allow', [r.name], { note: t('aus Client-Profil {0}', pr.client) }), t('{0} ist immer erlaubt', r.name), reload) }, t('erlauben')),
+        r.blocked || r.would ? null : h('button', { class: 'link-btn small', title: t('auf die eigene Sperrliste'), onclick: () => run(() => addEx('deny', [r.name], { note: t('aus Client-Profil {0}', pr.client) }), t('{0} ist gesperrt', r.name), reload) }, t('sperren'))];
+      const tabs = h('div', { class: 'seg small-seg' }, [['all', t('alle'), rows.length], ['blocked', t('geblockt'), nBl], ['would', t('wäre geblockt'), nWould], ['ok', t('erlaubt'), rows.length - nBl - nWould]]
+        .map(([k, l, n]) => h('button', { class: profileTab === k ? 'on' : '', onclick: () => { profileTab = k; paint(); } }, l, h('span', { class: 'muted small' }, ` ${n}`))));
+      put(body,
+        h('div', { class: 'dhcp-kpis dns-prof-kpis' },
+          h('div', { class: 'dhcp-kpi' }, h('span', { class: 'info-key' }, t('Gerät')), h('strong', {}, info?.hostname || info?.fqdn || pr.client), h('span', { class: 'muted small mono' }, [info?.hostname || info?.fqdn ? pr.client : '', info?.fqdn && info.fqdn !== info.hostname ? info.fqdn : '', info?.mac].filter(Boolean).join(' · ') || null), info?.device || info?.description ? h('span', { class: 'muted small' }, [info.device, info.description].filter(Boolean).join(' · ')) : (!info ? h('span', { class: 'muted small' }, t('nicht im Netzplan')) : null)),
+          h('div', { class: 'dhcp-kpi' }, h('span', { class: 'info-key' }, t('Abfragen')), h('strong', {}, numText(pr.totals.queries)), h('span', { class: 'muted small' }, t('{0} verschiedene Namen', numText(pr.totals.names)))),
+          h('div', { class: `dhcp-kpi${nBl ? ' warn' : ''}` }, h('span', { class: 'info-key' }, t('Geblockt')), h('strong', {}, numText(pr.totals.blocked)), h('span', { class: 'muted small' }, t('{0} Namen', nBl))),
+          h('div', { class: `dhcp-kpi${pr.bypass ? ' warn' : ''}` }, h('span', { class: 'info-key' }, t('Filter für diesen Client')),
+            h('strong', {}, pr.bypass ? t('aus') : pr.filter.enabled ? t('an') : t('Filter aus (für alle)')),
+            pr.bypass ? h('span', { class: 'muted small' }, pr.bypass.until ? t('ungefiltert noch {0}', untilText(pr.bypass.until)) : t('dauerhaft ungefiltert ({0})', pr.bypass.net)) : h('span', { class: 'muted small' }, pr.last ? t('zuletzt gefragt {0}', ago(pr.last)) : t('im Zeitraum nichts gefragt')),
+            canWrite() ? h('div', { class: 'dns-row' }, pr.bypass ? h('button', { class: 'btn small-btn', onclick: () => run(() => removeEx('bypass', [pr.bypass.net]), t('{0} wird wieder gefiltert', pr.client), reload) }, t('Wieder filtern'))
+              : h('button', { class: 'btn small-btn', onclick: () => bypassDialog(pr.client, reload) }, t('Ohne Filter (Lernmodus) …'))) : null)),
+        pr.bypass && nWould ? helpBox(h('p', {}, t('Lernmodus: Diese {0} Namen hat der Client gefragt, sie stehen aber auf einer Liste. Was das Gerät braucht, gezielt erlauben – danach „Wieder filtern“.', nWould))) : null,
+        h('div', { class: 'dns-ex-top' }, tabs, h('span', { class: 'tb-space' }), h('span', { class: 'muted small' }, t('die {0} häufigsten Namen im Zeitraum', rows.length))),
+        shown.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dns-prof-tbl' },
+          h('thead', {}, h('tr', {}, h('th', {}, t('Name')), h('th', { class: 'num' }, t('Abfragen')), h('th', {}, t('Typen')), h('th', {}, t('Zustand')), h('th', {}, t('Liste')), h('th', {}, t('Zuletzt')), h('th', {}))),
+          h('tbody', {}, shown.map(r => h('tr', { class: `row ${r.blocked ? 'q-bl' : r.would ? 'q-would' : 'q-ok'}`, oncontextmenu: e => popMenu(e, nameMenu(r.name, !!r.blocked, reload, pr.client)) },
+            h('td', { class: 'mono dns-data' }, r.name),
+            h('td', { class: 'num' }, numText(r.n)),
+            h('td', { class: 'small mono muted' }, r.types.join(' ')),
+            h('td', {}, r.blocked ? h('span', { class: 'q-chip bl' }, icon('mdi-shield-off-outline', '', 'xs'), t('geblockt')) : r.would ? h('span', { class: 'q-chip would', title: t('steht auf einer Liste – wurde nur durchgelassen, weil der Client ungefiltert ist') }, icon('mdi-shield-alert-outline', '', 'xs'), t('wäre geblockt')) : h('span', { class: 'q-chip ok' }, icon('mdi-check', '', 'xs'), t('erlaubt'))),
+            h('td', { class: 'small q-why', 'data-n': r.blocked ? r.name : '' }, r.would ? listChips(r.would) : r.blocked ? whyCell(r.name) : null),
+            h('td', { class: 'small muted nowrap' }, ago(r.last)),
+            h('td', { class: 'nowrap' }, canWrite() && (r.blocked || r.would) ? act(r) : null)))))) : h('div', { class: 'ipam-empty muted' }, t('Keine Abfragen in diesem Zeitraum.')));
+      const bl = rows.filter(r => r.blocked).map(r => r.name);
+      if (bl.length) fillWhy(body, bl);
+    }).catch(err => put(body, h('div', { class: 'kv-error' }, err.message)));
+    return wrap;
+  }
+  // Menü zu einem Namen (Abfrage-Log, Client-Profil)
+  function nameMenu(name, blocked, reload, client) {
+    const parts = name.split('.');
+    const dom = parts.length > 2 ? parts.slice(-2).join('.') : null;
+    return [
+      { icon: 'mdi-filter-outline', label: t('Nur diesen Namen zeigen'), run: () => { qFilter = { ...qFilter, name }; saveQF(); qTab = 'list'; setSection('queries'); } },
+      dom ? { icon: 'mdi-filter-outline', label: t('Alles mit „{0}“ zeigen', dom), run: () => { qFilter = { ...qFilter, name: dom }; saveQF(); qTab = 'list'; setSection('queries'); } } : null,
+      { icon: 'mdi-content-copy', label: t('Namen kopieren'), run: () => { navigator.clipboard?.writeText(name); toast(t('Kopiert')); } },
+      canWrite() ? { sep: true } : null,
+      canWrite() ? { icon: 'mdi-check-circle-outline', label: t('Immer erlauben'), run: () => run(() => addEx('allow', [name], client ? { note: t('aus Client-Profil {0}', client) } : {}), t('{0} ist immer erlaubt', name), reload) } : null,
+      canWrite() && dom ? { icon: 'mdi-check-circle-outline', label: t('„{0}“ mit allen Unternamen erlauben', dom), run: () => run(() => addEx('allow', [dom], client ? { note: t('aus Client-Profil {0}', client) } : {}), t('{0} ist immer erlaubt', dom), reload) } : null,
+      canWrite() && !blocked ? { icon: 'mdi-shield-off-outline', label: t('Sperren'), run: () => run(() => addEx('deny', [name]), t('{0} ist gesperrt', name), reload) } : null,
+      { icon: 'mdi-help-circle-outline', label: t('Warum geblockt?'), run: () => whyDialog(name) }];
+  }
+  function clientMenu(ip, reload) {
+    return [
+      { icon: 'mdi-account-search-outline', label: t('Client-Profil öffnen'), run: () => openProfile(ip) },
+      { icon: 'mdi-filter-outline', label: t('Nur diesen Client zeigen'), run: () => { qFilter = { ...qFilter, client: ip }; saveQF(); qTab = 'list'; setSection('queries'); } },
+      { icon: 'mdi-content-copy', label: t('IP kopieren'), run: () => { navigator.clipboard?.writeText(ip); toast(t('Kopiert')); } },
+      canWrite() ? { sep: true } : null,
+      canWrite() ? { icon: 'mdi-shield-off-outline', label: t('Ohne Filter (Lernmodus) …'), run: () => bypassDialog(ip, reload) } : null];
+  }
+
   function filterView() {
     const wrap = h('div', { class: 'ipam-detail dns-filter' },
       h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-shield-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Filter')), h('span', { class: 'dt-name' }, t('Werbung, Tracker und Schadseiten sperren')))),
@@ -2398,10 +2586,6 @@ export function createDnsUI(ctx) {
     const mode = selectEl([['nxdomain', t('Name gibt es nicht (NXDOMAIN) – empfohlen')], ['null', t('Adresse 0.0.0.0 / ::')]], b.mode);
     const hours = selectEl([[6, t('alle 6 Stunden')], [12, t('alle 12 Stunden')], [24, t('täglich')], [72, t('alle 3 Tage')], [168, t('wöchentlich')]].map(([v, l]) => [String(v), l]), String(b.update_hours));
     const days = input(String(c.retention_days), { type: 'number', min: 1, max: 90, class: 'dns-num' });
-    const ta = (list, ph) => h('textarea', { rows: 5, class: 'mono', placeholder: ph, disabled: ro }, (list || []).join('\n'));
-    const deny = ta(b.deny, 'werbung.example.com');
-    const allow = ta(b.allow, 'wichtig.example.com');
-    const bypass = ta(b.bypass, '192.168.2.50\n192.168.30.0/24');
     // Listen
     let lists = b.lists.map(x => ({ ...x }));
     const listBox = h('div', {});
@@ -2447,10 +2631,9 @@ export function createDnsUI(ctx) {
       preset.value = '';
       drawLists();
     };
-    const lines = el => el.value.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean);
     const save = () => run(() => api('PUT', `${API}/dns/filter`, {
       query_log: qlog.i.checked, retention_days: Number(days.value),
-      blocking: { enabled: enabled.i.checked, mode: mode.value, subdomains: subs.i.checked, update_hours: Number(hours.value), lists, deny: lines(deny), allow: lines(allow), bypass: lines(bypass) }
+      blocking: { enabled: enabled.i.checked, mode: mode.value, subdomains: subs.i.checked, update_hours: Number(hours.value), lists }
     }), r => { const bad = r.servers.filter(x => !x.ok); return bad.length ? t('Gespeichert – nicht übernommen auf {0}', bad.map(x => `${x.name} (${x.old ? t('Agent zu alt') : x.error})`).join(', ')) : t('Gespeichert – Listen werden geladen'); }, after);
     // Status je Server
     const srv = h('div', { class: 'dns-srv-cards' }, f.servers.map(sv => {
@@ -2491,10 +2674,7 @@ export function createDnsUI(ctx) {
         h('div', { class: 'ipam-two' }, field(t('Gesperrte Namen antworten mit'), mode), field(t('Listen neu laden'), hours)),
         h('div', { class: 'section-title' }, t('Blocklisten')), listBox,
         ro ? null : h('div', { class: 'dns-row dns-add-list' }, preset, h('span', { class: 'muted small' }, t('oder')), url, h('button', { class: 'btn small-btn', onclick: addList }, t('Hinzufügen'))),
-        h('div', { class: 'dns-three' },
-          field(t('Eigene Sperrliste'), deny, t('ein Name je Zeile')),
-          field(t('Immer erlaubt'), allow, t('ein Name je Zeile – gilt vor allen Listen')),
-          field(t('Clients ohne Filter'), bypass, t('IP oder Netz je Zeile, z. B. ein Arbeitslaptop'))),
+        h('div', { class: 'section-title' }, t('Ausnahmen')), exceptionsBox(ro),
         h('div', { class: 'section-title' }, t('Abfrage-Protokoll')),
         qlog.el,
         field(t('Aufbewahren (Tage)'), days, t('1 bis 90 Tage – ältere Abfragen löscht der Leitstand stündlich')),
@@ -2546,6 +2726,7 @@ export function createDnsUI(ctx) {
         infra() || canWrite() ? group(t('Betrieb')) : null,
         infra() ? item('tool', t('DNS-Werkzeug'), null, 'mdi-magnify') : null,
         canWrite() ? item('queries', t('Abfrage-Log'), null, 'mdi-format-list-text') : null,
+        canWrite() ? item('client', t('Client-Profil'), profileClient || null, 'mdi-account-search-outline') : null,
         !canWrite() ? null : item('filter', t('Filter'), null, 'mdi-shield-outline', data.servers.some(sv => sv.status?.blocking?.paused_until && new Date(sv.status.blocking.paused_until) > new Date()) ? h('span', { class: 'mode-badge muted', title: t('Filter pausiert') }, t('Pause')) : null),
         !infra() ? null : item('check', t('Prüfung'), null, 'mdi-clipboard-check-outline', iss.error ? h('span', { class: 'mode-badge err', title: t('{0} Fehler', iss.error) }, String(iss.error)) : iss.warn ? h('span', { class: 'mode-badge muted', title: t('{0} Warnungen', iss.warn) }, String(iss.warn)) : null),
         canWrite() ? item('proxy', t('Proxy-Namen'), null, 'mdi-arrow-decision-outline') : null,
@@ -2573,6 +2754,7 @@ export function createDnsUI(ctx) {
     else if (section === 'guide') main = guideView();
     else if (section === 'queries') main = queriesView();
     else if (section === 'filter') main = filterView();
+    else if (section === 'client') main = profileView();
     else if (section === 'proxy') main = proxyView();
     else if (section === 'tool') main = toolView();
     else if (section === 'resolver') main = resolverView();

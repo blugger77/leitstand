@@ -165,6 +165,133 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     return putConfig({ blocking: b });
   }
 
+  // ---------- Ausnahmen verwalten (Immer erlaubt, eigene Sperrliste, Clients ohne Filter) ----------
+  // Die Server bekommen nur die Werte; Kommentar, Datum und Ablaufzeit (für „Clients ohne Filter“ auf Zeit) bleiben im Leitstand
+  const EX_KINDS = ['allow', 'deny', 'bypass'];
+  const meta = () => getSetting('dns_filter_meta', { allow: {}, deny: {}, bypass: {} });
+  const saveMeta = m => setSetting('dns_filter_meta', m);
+  const normName = v => String(v || '').trim().replace(/\.$/, '').toLowerCase();
+  // Netzplan: IP → Adresse (Hostname, FQDN, Beschreibung, MAC, Gerät)
+  function ipInfo(ip) {
+    const a = db.prepare('SELECT address, hostname, dns_fqdn, dns_name, description, mac, device_id FROM addresses WHERE address = ? ORDER BY id LIMIT 1').get(String(ip));
+    if (!a) return null;
+    let device = '';
+    if (a.device_id) { try { device = db.prepare('SELECT name FROM devices WHERE id = ?').get(a.device_id)?.name || ''; } catch { device = ''; } }
+    return { hostname: a.hostname || '', fqdn: a.dns_fqdn || a.dns_name || '', description: a.description || '', mac: a.mac || '', device };
+  }
+  const isIp = v => /^[0-9.]+$|^[0-9a-f:]+$/i.test(v);
+  function exceptions() {
+    const b = config().blocking;
+    const m = meta();
+    const since = new Date(Date.now() - 86400000).toISOString();
+    const nameHits = qdb.prepare("SELECT COUNT(*) AS n, SUM(blocked) AS b FROM queries WHERE at >= ? AND (name = ? OR name LIKE ?)");
+    const clientHits = qdb.prepare('SELECT COUNT(*) AS n, SUM(blocked) AS b, COUNT(DISTINCT name) AS d FROM queries WHERE at >= ? AND client = ?');
+    const row = (kind, v) => {
+      const mm = m[kind]?.[v] || {};
+      const base = { value: v, note: mm.note || '', added_at: mm.at || null, until: mm.until || null };
+      if (kind === 'bypass') {
+        const plain = v.replace(/\/(32|128)$/, '');
+        const info = isIp(plain) ? ipInfo(plain) : null;
+        const hits = isIp(plain) ? clientHits.get(since, plain) : null;
+        return { ...base, ip: isIp(plain) ? plain : null, info, hits24: hits ? { n: hits.n || 0, names: hits.d || 0 } : null };
+      }
+      const h = nameHits.get(since, v, `%.${v}`);
+      return { ...base, hits24: { n: h.n || 0, blocked: h.b || 0 } };
+    };
+    return Object.fromEntries(EX_KINDS.map(k => [k, (b[k] || []).slice(0, 2000).map(v => row(k, v))]));
+  }
+  async function addExceptions(body) {
+    const kind = EX_KINDS.includes(body.kind) ? body.kind : fail(T('Unbekannte Liste'));
+    const vals = [...new Set((Array.isArray(body.values) ? body.values : String(body.values || '').split(/[\s,;]+/)).map(v => (kind === 'bypass' ? String(v || '').trim() : normName(v))).filter(Boolean))].slice(0, 500);
+    if (!vals.length) fail(T('Nichts eingetragen'));
+    const b = { ...config().blocking };
+    const m = meta();
+    const now = new Date().toISOString();
+    const mins = Number(body.minutes) || 0;
+    const until = kind === 'bypass' && mins > 0 ? new Date(Date.now() + Math.min(mins, 10080) * 60000).toISOString() : null;
+    b[kind] = [...new Set([...(b[kind] || []), ...vals])];
+    // erlauben und sperren schließen sich aus
+    if (kind === 'allow') b.deny = (b.deny || []).filter(x => !vals.includes(x));
+    if (kind === 'deny') b.allow = (b.allow || []).filter(x => !vals.includes(x));
+    const r = await putConfig({ blocking: b });
+    // was der Server daraus gemacht hat (Netze normalisiert: 192.168.5.20 → 192.168.5.20/32)
+    const stored = r.config.blocking[kind] || [];
+    m[kind] = m[kind] || {};
+    for (const v of vals) {
+      const key = kind === 'bypass' ? stored.find(x => x === v || x.replace(/\/(32|128)$/, '') === v) || v : v;
+      m[kind][key] = { ...(m[kind][key] || {}), at: m[kind][key]?.at || now, note: body.note !== undefined ? String(body.note || '').slice(0, 200) : m[kind][key]?.note || '', until };
+    }
+    saveMeta(m);
+    note('DNS-Filter: Ausnahme hinzugefügt', `${kind}: ${vals.join(', ')}${until ? ` bis ${until}` : ''}`);
+    return exceptions();
+  }
+  function setExceptionNote(body) {
+    const kind = EX_KINDS.includes(body.kind) ? body.kind : fail(T('Unbekannte Liste'));
+    const m = meta();
+    m[kind] = m[kind] || {};
+    m[kind][body.value] = { ...(m[kind][body.value] || {}), note: String(body.note || '').slice(0, 200) };
+    saveMeta(m);
+    return exceptions();
+  }
+  async function removeExceptions(body) {
+    const kind = EX_KINDS.includes(body.kind) ? body.kind : fail(T('Unbekannte Liste'));
+    const vals = new Set(Array.isArray(body.values) ? body.values.map(String) : []);
+    const b = { ...config().blocking };
+    b[kind] = (b[kind] || []).filter(x => !vals.has(x));
+    await putConfig({ blocking: b });
+    const m = meta();
+    for (const v of vals) delete m[kind]?.[v];
+    saveMeta(m);
+    note('DNS-Filter: Ausnahme entfernt', `${kind}: ${[...vals].join(', ')}`);
+    return exceptions();
+  }
+  // „Clients ohne Filter“ auf Zeit: abgelaufene wieder filtern (jede Minute geprüft)
+  let expiring = false;
+  async function expireBypass() {
+    if (expiring) return;
+    const m = meta();
+    const now = Date.now();
+    const gone = Object.entries(m.bypass || {}).filter(([, v]) => v.until && Date.parse(v.until) <= now).map(([k]) => k);
+    if (!gone.length) return;
+    expiring = true;
+    try { await removeExceptions({ kind: 'bypass', values: gone }); note('DNS-Filter: Client wieder gefiltert', gone.join(', ')); } catch (err) { logger.warn?.('DNS-Filter:', err.message); } finally { expiring = false; }
+  }
+  setInterval(() => { expireBypass(); }, 60000).unref?.();
+
+  // ---------- Client-Profil: was ein Gerät fragt, was geblockt wurde, ob es gerade ungefiltert ist ----------
+  function clientProfile(q = {}) {
+    const client = String(q.client || '').trim();
+    if (!/^[0-9a-fA-F.:]{2,45}$/.test(client)) fail(T('Ungültige Adresse'));
+    const hours = Math.min(24 * 90, Math.max(1, Number(q.hours) || 24));
+    const since = new Date(Date.now() - hours * 3600000).toISOString();
+    const one = (sql, ...a) => qdb.prepare(sql).get(...a);
+    const tot = one('SELECT COUNT(*) AS n, SUM(blocked) AS b, COUNT(DISTINCT name) AS d, MIN(at) AS first, MAX(at) AS last FROM queries WHERE client = ? AND at >= ?', client, since);
+    const bucket = hours <= 1 ? 60000 : hours <= 6 ? 300000 : hours <= 24 ? 900000 : hours <= 24 * 7 ? 3600000 : 86400000;
+    const series = qdb.prepare(`SELECT CAST(strftime('%s', at) AS INTEGER) * 1000 / ${bucket} AS k, COUNT(*) AS n, SUM(blocked) AS b FROM queries WHERE client = ? AND at >= ? GROUP BY k ORDER BY k`).all(client, since)
+      .map(r => ({ t: new Date(r.k * bucket).toISOString(), n: r.n, b: r.b || 0 }));
+    const names = qdb.prepare(`SELECT name, COUNT(*) AS n, SUM(blocked) AS b, MIN(at) AS first, MAX(at) AS last, GROUP_CONCAT(DISTINCT qtype) AS types FROM queries WHERE client = ? AND at >= ? GROUP BY name ORDER BY n DESC LIMIT 400`).all(client, since)
+      .map(r => ({ name: r.name, n: r.n, blocked: r.b || 0, first: r.first, last: r.last, types: String(r.types || '').split(',').filter(Boolean) }));
+    const b = config().blocking;
+    const m = meta();
+    // liegt die Adresse im Netz eines Eintrags? (IPv4 mit Präfix, IPv6 nur genau)
+    const inNet = (ip, net) => {
+      const [base, bitsS] = net.split('/');
+      if (ip.includes(':') || base.includes(':')) return base === ip;
+      const d = 2 ** (32 - (bitsS === undefined ? 32 : Number(bitsS)));
+      const toN = x => x.split('.').reduce((acc, o) => acc * 256 + Number(o), 0);
+      return Math.floor(toN(ip) / d) === Math.floor(toN(base) / d);
+    };
+    const by = (b.bypass || []).find(net => inNet(client, net));
+    return {
+      client, hours, bucketMs: bucket, info: ipInfo(client),
+      totals: { queries: tot.n || 0, blocked: tot.b || 0, names: tot.d || 0 }, first: tot.first, last: tot.last,
+      bypass: by ? { net: by, until: m.bypass?.[by]?.until || null, note: m.bypass?.[by]?.note || '' } : null,
+      filter: { enabled: !!b.enabled },
+      series, names,
+      allowed: (b.allow || []).filter(a => names.some(x => x.name === a || x.name.endsWith(`.${a}`)))
+    };
+  }
+
   // ---------- Abholen ----------
 
   const ins = qdb.prepare('INSERT OR IGNORE INTO queries (at, server_id, client, name, qtype, blocked, via) VALUES (?, ?, ?, ?, ?, ?, ?)');
@@ -330,5 +457,5 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     };
   }
 
-  return { config, putConfig, suspicious, status, pause, updateLists, why, whyMany, quick, collect, list, stats, presets: BLOCKLIST_PRESETS };
+  return { config, putConfig, suspicious, status, pause, updateLists, why, whyMany, quick, collect, list, stats, exceptions, addExceptions, setExceptionNote, removeExceptions, clientProfile, ipInfo, presets: BLOCKLIST_PRESETS };
 }

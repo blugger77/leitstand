@@ -511,6 +511,11 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/dns/filter/quick', slow(req => { dnsWrite(req); return dns.queries.quick(body(req).name, body(req).action); }));
   router.get('/dns/filter/why', slow(req => { dnsAdmin(req); return dns.queries.why(req.query.name); }));
   router.post('/dns/filter/why-many', slow(req => { dnsAdmin(req); return dns.queries.whyMany(req.body?.names); }));
+  router.get('/dns/filter/exceptions', read(req => { dnsAdmin(req); return dns.queries.exceptions(); }));
+  router.post('/dns/filter/exceptions', slow(req => { dnsWrite(req); return dns.queries.addExceptions(body(req)); }));
+  router.put('/dns/filter/exceptions', read(req => { dnsWrite(req); return dns.queries.setExceptionNote(body(req)); }));
+  router.post('/dns/filter/exceptions/remove', slow(req => { dnsWrite(req); return dns.queries.removeExceptions(body(req)); }));
+  router.get('/dns/clients/profile', read(req => { dnsAdmin(req); return dns.queries.clientProfile(req.query); }));
   router.post('/dns/push-addresses', slow(req => {
     dnsAny(req, true);
     const ids = (body(req).ids || []).map(Number);

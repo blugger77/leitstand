@@ -1537,6 +1537,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .dns-qtabs button { display: inline-flex; align-items: center; gap: 6px; }
 .dns-rank-k .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .dns-rank-k.mono { display: block; }
+.dns-rank-k.mono .sw { margin-right: 8px; vertical-align: -1px; }
 .dns-pause { display: flex; align-items: center; gap: 10px; }
 .dns-pause > span { flex: 1; }
 .dns-pause-ctl { display: flex; align-items: center; gap: 10px; justify-content: flex-end; }
@@ -2464,3 +2465,22 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-tests .probe-thg-first { border-left: 1px solid var(--line); }
 .probe-tests .probe-thg-last { border-right: 1px solid var(--line); }
 .probe-tests tr.probe-thsub th { font-size: 0.92em; }
+
+/* DNS: Ausnahmen, Kontextmenü, Client-Profil */
+.dns-ex { display: flex; flex-direction: column; gap: 8px; }
+.dns-ex-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.dns-ex-add { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.dns-ex-add input.mono { min-width: 300px; flex: 1 1 300px; }
+.dns-ex-add input:not(.mono) { min-width: 220px; flex: 1 1 220px; }
+.dns-ex-tbl input.dns-ex-note { width: 100%; min-width: 160px; background: transparent; border-color: transparent; }
+.dns-ex-tbl input.dns-ex-note:hover, .dns-ex-tbl input.dns-ex-note:focus { border-color: var(--line); background: var(--input-bg, rgba(0,0,0,.2)); }
+.dns-ex-acts { display: inline-flex; gap: 2px; }
+.dns-pop .probe-pop-item { display: flex; align-items: center; gap: 8px; }
+.dns-pop .menu-sep { height: 1px; background: var(--line); margin: 4px 0; }
+.dns-csearch { max-width: 200px; }
+.q-chip.would { background: color-mix(in srgb, #d9c08f 16%, transparent); color: #e0cb9f; }
+tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
+.dns-prof-kpis { margin: 4px 0 10px; }
+.dns-prof-kpis .dns-row { margin-top: 6px; }
+.dns-prof-head { flex-wrap: nowrap; align-items: center; }
+.dns-prof-head input { width: 220px; }
