@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.5.9'
+VERSION = '1.5.10'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -1722,6 +1722,9 @@ def test_ssh(p, test_id=0):
             got = read_until(prompt, end)
             t_prompt = time.perf_counter()
             tail = buf.strip().split('\n')[-3:]
+            # die letzten Zeilen der Sitzung (ohne Steuerzeichen) – der Prompt-Check im Leitstand zeigt sie an
+            if p.get('want_tail'):
+                d['tail'] = [ln.rstrip('\r')[-160:] for ln in buf.rstrip().split('\n')[-6:]]
             low = buf.lower()
             if got is not True:
                 if 'permission denied' in low or 'authentication failed' in low:
@@ -2346,6 +2349,10 @@ def run_job(j):
         res = _api_request(p, limit=512 << 10)
         return {'status': res['status'], 'ms': res['ms'], 'ip': res['ip'], 'ctype': res['ctype'], 'truncated': res['truncated'],
                 'body': res['body'].decode('utf-8', 'replace')}
+    if kind == 'ssh_check':
+        # SSH-Test einmal ausführen: Anmeldung, Eingabeaufforderung, optional Befehl – Ergebnis wie bei der Messung
+        ok, ms, d = test_ssh({**p, 'want_tail': True}, int(p.get('test_id') or 0))
+        return {'ok': bool(ok), 'ms': ms, 'data': {k: v for k, v in d.items() if k not in ('layers',)}}
     if kind in ('snmp_walk', 'snmp_ifaces'):
         sess = SnmpSession(p)
         try:

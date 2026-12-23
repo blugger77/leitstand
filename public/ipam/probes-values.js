@@ -301,5 +301,5 @@ export function createValuesKit(env) {
   }
   const helpBox = (...kids) => h('div', { class: 'dns-help' }, icon('mdi-information-outline', '', 'sm'), h('div', {}, ...kids));
 
-  return { loadProfiles, profilesNow, valuesEditor, treeView, responsePanel, snmpTools, runJob };
+  return { loadProfiles, profilesNow, valuesEditor, treeView, responsePanel, snmpTools, runJob, probePicker };
 }

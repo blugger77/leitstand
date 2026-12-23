@@ -3639,6 +3639,81 @@ export function createProbesUI(ctx) {
     const apiPanel = kit.responsePanel({ probes: data.probes, preferIds: targetIds, format: () => f.aformat.value,
       jobBody: () => ({ kind: 'api_sample', test_id: x?.kind === 'api' ? x.id : src?.copy_from, params: { ...apiParams(), values: [] } }),
       onPick: c => apiVals.add(c), onDoc: fetch => { apiFetch = fetch; apiVals.refreshPreview(); } });
+    // SSH: Eingabeaufforderung prüfen – an einer Beispielzeile sofort, an der echten Anmeldung über eine Probe
+    const sshPromptTools = () => {
+      const DEF = '[\\w.@:~/()\\[\\] -]*[$#>%]\\s*$';
+      const sample = input('', { class: 'mono', placeholder: t('letzte Zeile, z. B. admin@switch01:~$ oder switch01#') });
+      const verdict = h('div', { class: 'small' });
+      const rx = () => { try { return new RegExp(f.sprompt.value.trim() || DEF, 'm'); } catch (err) { return err; } };
+      const local = () => {
+        const r = rx();
+        if (r instanceof Error) { put(verdict, h('span', { class: 'kv-error' }, t('Muster ungültig: {0}', r.message))); return; }
+        if (!sample.value) { put(verdict, h('span', { class: 'muted' }, f.sprompt.value.trim() ? t('Muster: {0}', f.sprompt.value.trim()) : t('leer = automatisch: $, #, > oder % am Zeilenende'))); return; }
+        put(verdict, r.test(sample.value) ? h('span', { class: 'ok-text' }, '✓ ', t('passt – so würde die Messung die Eingabeaufforderung erkennen')) : h('span', { class: 'warn-text' }, '✗ ', t('passt nicht – die Messung würde hier bis zur Zeitgrenze warten')));
+      };
+      sample.addEventListener('input', local);
+      f.sprompt.addEventListener('input', local);
+      local();
+      const probeSel = kit.probePicker(data.probes, targetIds());
+      const status = h('div', {});
+      const out = h('div', {});
+      const esc = v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const btn = h('button', { class: 'btn small-btn' }, t('An der Probe prüfen'));
+      btn.addEventListener('click', async () => {
+        if (!probeSel.value) { toast(t('Erst eine Probe einrichten'), 'error'); return; }
+        btn.disabled = true; put(out);
+        try {
+          const params = { host: f.nhost.value, port: f.nport.value, user: f.ruser.value, auth: f.sauth.value, secret: f.sauth.value === 'key' ? f.skey.value : f.rsecret.value, prompt: f.sprompt.value, command: f.scmd.value, expect: f.sexp.value, layers: false };
+          const r = await kit.runJob(Number(probeSel.value), { kind: 'ssh_check', test_id: x?.kind === 'ssh' ? x.id : src?.copy_from || null, params }, status);
+          const d = r.data || {};
+          const last = (d.tail || []).filter(l => l.trim()).slice(-1)[0] || '';
+          put(out, h('div', { class: `dhcp-msg ${r.ok ? '' : 'warn'}` }, r.ok ? [t('Anmeldung und Eingabeaufforderung erkannt'), d.login_ms ? ` · ${msText(d.login_ms)}` : '', d.command_ms ? ` · ${t('Befehl')} ${msText(d.command_ms)}` : ''].join('') : d.error || t('fehlgeschlagen')),
+            d.prompt ? h('div', { class: 'small' }, t('Erkannte Eingabeaufforderung: '), h('code', {}, d.prompt)) : null,
+            (d.tail || []).length ? [h('div', { class: 'muted small' }, t('Letzte Zeilen der Sitzung')), h('pre', { class: 'dns-code' }, d.tail.join('\n'))] : null,
+            d.output ? [h('div', { class: 'muted small' }, t('Ausgabe des Befehls')), h('pre', { class: 'dns-code' }, d.output)] : null,
+            !r.ok && last ? h('div', { class: 'dns-row' }, h('span', { class: 'small muted' }, t('Vorschlag aus der letzten Zeile:')), h('code', {}, `^${esc(last.trim())}`),
+              h('button', { class: 'btn small-btn', onclick: () => { f.sprompt.value = `^${esc(last.trim())}`; sample.value = last; local(); } }, t('übernehmen'))) : null);
+          if (last && !sample.value) { sample.value = last; local(); }
+        } catch (err) { put(status, h('div', { class: 'kv-error' }, err.message)); } finally { btn.disabled = false; }
+      });
+      return h('div', { class: 'probe-ssh-check' },
+        h('div', { class: 'section-title' }, t('Eingabeaufforderung prüfen')),
+        field(t('Beispielzeile'), sample, t('prüft das Muster sofort, ohne Verbindung')), verdict,
+        h('div', { class: 'pv-fetch' }, h('label', { class: 'small muted' }, t('echte Anmeldung über Probe')), probeSel, btn),
+        h('div', { class: 'muted small' }, t('Meldet sich mit den Werten oben an (leeres Kennwort/leerer Schlüssel = der gespeicherte), wartet auf die Eingabeaufforderung, schickt den Befehl und meldet sich ab – genau wie die Messung. Braucht Agent 1.5.10.')),
+        status, out);
+    };
+    // SSH: Kurzanleitung – eigener Benutzer ohne Admin-Rechte anlegen und wieder entfernen (zum Kopieren)
+    const SSH_OS_KEY = 'leitstand.ipam.probes.sshOs';
+    const sshGuide = () => {
+      let os = (() => { try { return localStorage.getItem(SSH_OS_KEY) || 'debian'; } catch { return 'debian'; } })();
+      const body = h('div', {});
+      const paintG = () => {
+        const u = /^[a-z_][a-z0-9_-]{0,31}$/.test(f.ruser.value.trim()) ? f.ruser.value.trim() : 'probe';
+        const fed = os === 'fedora';
+        const svc = fed ? 'sshd' : 'ssh';
+        const create = fed ? `sudo useradd -m -c "Leitstand Probe" ${u}` : `sudo adduser --disabled-password --gecos "Leitstand Probe" ${u}`;
+        const del = fed ? `sudo userdel -r ${u}` : `sudo deluser --remove-home ${u}`;
+        put(body,
+          h('div', { class: 'seg' }, [['debian', 'Debian / Ubuntu'], ['fedora', 'Fedora / RHEL']].map(([v, l]) => h('button', { class: os === v ? 'on' : '', onclick: e => { e.preventDefault(); os = v; try { localStorage.setItem(SSH_OS_KEY, v); } catch { /* egal */ } paintG(); } }, l))),
+          h('p', { class: 'small' }, t('1. Benutzer anlegen – ohne Admin-Rechte (nicht in der Gruppe {0}), er kann nur lesen, was jeder Benutzer lesen darf:', fed ? 'wheel' : 'sudo')),
+          code(create),
+          h('p', { class: 'small' }, t('2a. Anmeldung mit Kennwort – Kennwort setzen und oben eintragen:')),
+          code(`sudo passwd ${u}`),
+          h('p', { class: 'small' }, t('2b. Oder mit Schlüssel – auf deinem Rechner ein Schlüsselpaar ohne Passphrase erzeugen; den Inhalt von leitstand-probe (privat) oben eintragen, leitstand-probe.pub kommt auf den Server:')),
+          code('ssh-keygen -t ed25519 -N "" -C leitstand-probe -f leitstand-probe'),
+          code([`sudo install -d -m 700 -o ${u} -g ${u} /home/${u}/.ssh`, `echo '${t('INHALT-VON-leitstand-probe.pub')}' | sudo tee /home/${u}/.ssh/authorized_keys >/dev/null`, `sudo chown ${u}:${u} /home/${u}/.ssh/authorized_keys`, `sudo chmod 600 /home/${u}/.ssh/authorized_keys`, ...(fed ? [`sudo restorecon -R /home/${u}/.ssh`] : [])].join('\n')),
+          h('p', { class: 'small' }, t('3. Optional: für diesen Benutzer Weiterleitungen und Tunnel sperren (am Ende der sshd_config, mit Prüfung vor dem Neuladen):')),
+          code([`sudo tee -a /etc/ssh/sshd_config >/dev/null <<'EOF'`, '# leitstand-probe begin', `Match User ${u}`, '    AllowTcpForwarding no', '    AllowAgentForwarding no', '    AllowStreamLocalForwarding no', '    X11Forwarding no', '    PermitTunnel no', '# leitstand-probe end', 'EOF', `sudo sshd -t && sudo systemctl reload ${svc}`].join('\n')),
+          h('p', { class: 'small' }, t('Prüfen – darf kein sudo:')),
+          code(`sudo -l -U ${u}`),
+          h('p', { class: 'small' }, t('Wieder entfernen – Sperre aus der sshd_config nehmen, offene Sitzungen beenden, Benutzer samt Home löschen:')),
+          code([`sudo sed -i '/# leitstand-probe begin/,/# leitstand-probe end/d' /etc/ssh/sshd_config`, `sudo sshd -t && sudo systemctl reload ${svc}`, `sudo pkill -u ${u} || true`, del].join('\n')));
+      };
+      f.ruser.addEventListener('input', paintG);
+      paintG();
+      return h('details', { class: 'dhcp-howto probe-ssh-guide' }, h('summary', {}, t('Benutzer für die Probe anlegen und entfernen (Debian, Ubuntu, Fedora)')), body);
+    };
     const snmpPanel = kit.snmpTools({ probes: data.probes, preferIds: targetIds, ifField: f.sifs,
       jobBody: () => ({ test_id: x?.kind === 'snmp' ? x.id : src?.copy_from, params: { ...snmpParams(), values: [] } }), onPick: c => snmpVals.add(c) });
     // Vorlage gewählt: Anmeldung und Pfad aus der Vorlage vorschlagen
@@ -3719,9 +3794,10 @@ export function createProbesUI(ctx) {
         k === 'ssh' ? [h('div', { class: 'ipam-two' }, field(t('Server'), withPh(f.nhost, ['gateway']), t('Switch, Firewall, Server – IP oder Name')), h('div', { class: 'ipam-two' }, field(t('Port'), f.nport, t('leer = 22')), field(t('Anmeldung'), f.sauth))),
           h('div', { class: 'ipam-two' }, field(t('Benutzer'), f.ruser, t('eigener Benutzer nur für die Probe, nur Leserechte')), f.sauth.value === 'key' ? field(t('Privater Schlüssel'), f.skey, t('verschlüsselt gespeichert, nie im Browser angezeigt; ohne Passphrase')) : field(t('Kennwort'), f.rsecret, t('verschlüsselt gespeichert, nie im Browser angezeigt'))),
           field(t('Eingabeaufforderung (Muster)'), f.sprompt, t('regulärer Ausdruck für die letzte Zeile, z. B. ^switch01# oder [>#]\\s*$ – leer erkennt die üblichen Zeichen')),
+          sshPromptTools(),
           h('div', { class: 'ipam-two' }, field(t('Befehl nach der Anmeldung'), f.scmd), field(t('Ausgabe muss enthalten'), f.sexp)),
           h('div', { class: 'ipam-two' }, layersChk(), !isNew ? chk(f.sreset, t('Hostschlüssel vergessen'), t('beim nächsten Mal den Schlüssel des Servers neu lernen – nur, wenn das Gerät wirklich ersetzt oder neu installiert wurde')) : h('div', {})),
-          helpBox(h('p', {}, t('Die Probe meldet sich mit dem SSH-Programm an (Paket openssh-client), wartet, bis die Eingabeaufforderung kommt, schickt optional einen Befehl und meldet sich ab. Den Schlüssel des Servers lernt sie beim ersten Mal; ändert er sich später, schlägt der Test fehl (Schutz vor einem vertauschten Gerät). Gemessen werden TCP-Aufbau (L4), Kennung des Servers und die Zeit bis zur Eingabeaufforderung.')))] : null,
+          helpBox(h('p', {}, t('Die Probe meldet sich mit dem SSH-Programm an (Paket openssh-client), wartet, bis die Eingabeaufforderung kommt, schickt optional einen Befehl und meldet sich ab. Den Schlüssel des Servers lernt sie beim ersten Mal; ändert er sich später, schlägt der Test fehl (Schutz vor einem vertauschten Gerät). Gemessen werden TCP-Aufbau (L4), Kennung des Servers und die Zeit bis zur Eingabeaufforderung.'))), sshGuide()] : null,
         k === 'ntp' ? [h('div', { class: 'ipam-two' }, field(t('Zeitserver'), f.nhost, t('IP oder Name')), h('div', { class: 'ipam-two' }, field(t('Port'), f.nport), field(t('Höchste Abweichung (ms)'), f.noff, t('darüber gilt der Test als fehlgeschlagen')))),
           layersChk(),
           helpBox(h('p', {}, t('Die Probe fragt den Server direkt (SNTP) und rechnet Laufzeit und Zeitabweichung zu ihrer eigenen Uhr aus. Stratum 16 heißt: der Server ist selbst nicht synchron. Die Abweichung ist nur so gut wie die Uhr der Probe – sie sollte selbst per NTP gestellt sein.')))] : null,

@@ -1438,7 +1438,19 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const p = probeRow(probeId);
     need(acc, 'tests', p.tenant_id);
     if (p.disabled) fail(T('Probe ist gesperrt'));
-    const kind = ['api_sample', 'snmp_walk', 'snmp_ifaces', 'dns_raw'].includes(b.kind) ? b.kind : fail(T('Unbekannter Auftrag'));
+    const kind = ['api_sample', 'snmp_walk', 'snmp_ifaces', 'dns_raw', 'ssh_check'].includes(b.kind) ? b.kind : fail(T('Unbekannter Auftrag'));
+    if (kind === 'ssh_check') {
+      // SSH-Test einmal ausführen (Eingabeaufforderung prüfen) – mit den Werten aus dem Dialog, leeres Kennwort = das gespeicherte
+      const base = b.test_id ? testRow(b.test_id) : null;
+      if (base) { need(acc, 'tests', base.tenant_id); if (base.kind !== 'ssh') fail(T('Test passt nicht zum Auftrag')); }
+      const pr = cleanParams('ssh', { ...(b.params || {}), hostkey_reset: false }, base ? json(base.params, {}) : {});
+      const params = { ...agentParams({ kind: 'ssh', params: JSON.stringify(pr) }, p), test_id: base?.id || 0 };
+      const open = db.prepare("SELECT COUNT(*) AS n FROM probe_jobs WHERE probe_id = ? AND status IN ('queued', 'sent')").get(p.id).n;
+      if (open >= 5) fail(T('Die Probe hat noch {0} Aufträge offen – bitte kurz warten', open));
+      const jid = Number(db.prepare("INSERT INTO probe_jobs (probe_id, kind, params, status, created_at) VALUES (?, ?, ?, 'queued', ?)").run(p.id, kind, enc(JSON.stringify(params)), nowIso()).lastInsertRowid);
+      const fast = p.last_seen && db.prepare('SELECT 1 FROM probe_jobs WHERE probe_id = ? AND id < ? AND created_at > ? LIMIT 1').get(p.id, jid, new Date(Date.now() - 10 * 60000).toISOString());
+      return { id: jid, status: 'queued', wait_s: fast ? 5 : settings().sync_s };
+    }
     if (kind === 'dns_raw') {
       const q = b.params || {};
       if (!ipOk(String(q.server || ''))) fail(T('DNS-Server: IP-Adresse'));

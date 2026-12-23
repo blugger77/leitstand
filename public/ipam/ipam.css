@@ -2561,3 +2561,13 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 /* Linienstil: durchgezogen = gemessen, gestrichelt = Trend/Normalwert (Baseline), gepunktet = Prognose (Zukunft) */
 /* Zeitauswahl: fast deckend, damit die Diagramme darunter nicht durchscheinen */
 .probe-tr-pop.glass { background: linear-gradient(color-mix(in srgb, var(--accent) 4%, transparent), color-mix(in srgb, var(--accent) 4%, transparent)), rgba(24, 28, 36, 0.97); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+/* SSH-Test: Prompt prüfen, Kurzanleitung Benutzer */
+.ok-text { color: #8fbf9a; }
+.probe-ssh-check { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .02); }
+.probe-ssh-check .section-title { margin: 0; }
+.probe-ssh-check code, .probe-ssh-guide code { font-family: var(--mono, ui-monospace, monospace); font-size: .92em; padding: 1px 5px; border-radius: 5px; background: rgba(0, 0, 0, .3); }
+.probe-ssh-guide { color: var(--text); }
+.probe-ssh-guide > summary { color: var(--muted); }
+.probe-ssh-guide .seg { margin: 8px 0 4px; }
+.probe-ssh-guide p { margin: 8px 0 2px; }
+.probe-ssh-guide .dns-code { white-space: pre-wrap; word-break: break-all; }

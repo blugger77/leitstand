@@ -114,6 +114,8 @@ Each test sits in the **highest OSI layer it checks** – it checks the layers b
 | L3 | Traceroute | path to the target (mtr), loss and time per hop | path changes are shown; interval from 5 minutes |
 | L3 | Probe to probe | round trip, loss, jitter, reordered packets between two probes (UDP) | the peer only answers signed packets of other probes |
 
+**SSH test:** in the test dialog "Check prompt" tests the pattern immediately against a sample line and, with "Check on the probe", against the real login (from agent 1.5.10) – showing the last lines of the session and a suggested pattern. Below is a short copy-and-paste guide: create a dedicated user without admin rights (Debian/Ubuntu, Fedora/RHEL), with password or key, block forwarding and remove the user again.
+
 **Interval:** how often a test runs – ping, DNS, HTTP, API, NTP, port check and probe to probe from 15 s (from agent 1.5.9, older agents measure at most every 30 s), LDAP and RADIUS from 30 s, SNMP, DHCP, SMTP and SSH from 60 s, traceroute from 300 s, speed test from 600 s (10 minutes; from agent 1.5.1 – older agents measure at most every 15 minutes).
 
 **Timing of measurements (from agent 1.5.2):** the probe measures on the clock grid – every 5 minutes means at :00, :05, :10 …, every 30 seconds at :00 and :30. Each test gets a fixed small offset (at most 4 % of the interval, never more than 10 seconds) so that not all tests start in the same second; a probe still runs at most 8 tests at the same time. What is stored is the **start** of the measurement (previously the end – a traceroute or speed test was up to a minute off). If a test runs longer than its interval, the next slot is skipped instead of shifting. Bars in the charts therefore sit exactly on the times (:00, :05 …).
