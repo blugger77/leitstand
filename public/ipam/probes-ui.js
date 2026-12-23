@@ -1522,6 +1522,7 @@ export function createProbesUI(ctx) {
         if (crit !== undefined && crit !== null && crit <= top) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(crit), y2: y(crit), class: 'warn-line crit' }));
       }
       // Lücke erst, wenn deutlich mehr Zeit als der Abstand des Tests zwischen zwei Werten liegt
+      // Lücke: deutlich länger als der Abstand – auch als der vorige Abstand, damit eine Umstellung (z. B. 5 → 1 min) die Linie nicht bricht
       const gap = Math.max(s.bucketMs, (s.test?.interval || 0) * 1000) * 2.5;
       // Flächen (Schichten): jede Linie bis zur Achse gefüllt, die größte hinten – die Linien darüber sind die feinen Trennungen
       const areaKids = [];
@@ -1537,11 +1538,12 @@ export function createProbesUI(ctx) {
           seg = [];
         };
         let prevT = null;
+        let prevDt = 0;
         for (const q of s.points) {
           const v = q[l.key];
           const tt = Date.parse(q.t) + s.bucketMs / 2;
           if (v === null || v === undefined) { flush(); prevT = null; continue; }
-          if (prevT !== null && tt - prevT > gap) flush();
+          if (prevT !== null && tt - prevT > Math.max(gap, prevDt * 2.5)) { flush(); prevDt = 0; } else if (prevT !== null) prevDt = tt - prevT;
           seg.push({ x: xs(tt), v, q });
           prevT = tt;
         }
@@ -1616,10 +1618,11 @@ export function createProbesUI(ctx) {
       const kids = [];
       for (let i = 0; i <= 4; i++) { const v = (top / 4) * i; kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, msText(v))); }
       { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
-      const colW = tt => [Math.max(pad.l, xs(tt)), Math.min(pad.l + iw, xs(tt + s.bucketMs))];
+      // Breite: so lange, wie der Abschnitt gilt (q.w – bis zur nächsten Messung), sonst ein Abschnitt
+      const colW = (tt, w) => [Math.max(pad.l, xs(tt)), Math.min(pad.l + iw, xs(tt + (w || s.bucketMs)))];
       for (const q of s.points) {
         const tt = Date.parse(q.t);
-        const [a, b] = colW(tt);
+        const [a, b] = colW(tt, q.w);
         if (q.ok === 0) { kids.push(S('rect', { x: a, width: Math.max(2, b - a), y: pad.t, height: ih, class: 'probe-fail-band all' })); continue; }
         const v = qOf(q);
         const w = Math.max(1.5, b - a - (b - a > 4 ? 1 : 0));
@@ -1634,7 +1637,7 @@ export function createProbesUI(ctx) {
       for (const q of pts) {
         const m = qOf(q)[3];
         if (m === null || m === undefined || q.ok === 0) continue;
-        const [a, b] = colW(Date.parse(q.t));
+        const [a, b] = colW(Date.parse(q.t), q.w);
         kids.push(S('line', { x1: a, x2: Math.max(a + 2, b), y1: y(m), y2: y(m), class: `probe-smoke-med ${smokeCls(q.a1)}` }));
       }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
@@ -1642,9 +1645,9 @@ export function createProbesUI(ctx) {
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, describe: tt => {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
-        if (q.ok === 0) return { at: ptAt(q, s.bucketMs), title: ptTitle(q, s.bucketMs), rows: [{ sw: 'fail', label: t('keine Antwort'), value: pctText(q.a1 ?? 100) }] };
+        if (q.ok === 0) return { at: ptAt(q, q.w || s.bucketMs), title: ptTitle(q, q.w || s.bucketMs), rows: [{ sw: 'fail', label: t('keine Antwort'), value: pctText(q.a1 ?? 100) }] };
         const v = qOf(q);
-        return { at: ptAt(q, s.bucketMs), marks: [{ y: v[3] === null || v[3] === undefined ? NaN : y(v[3]), cls: `smoke-med ${smokeCls(q.a1)}` }], title: ptTitle(q, s.bucketMs), rows: [
+        return { at: ptAt(q, q.w || s.bucketMs), marks: [{ y: v[3] === null || v[3] === undefined ? NaN : y(v[3]), cls: `smoke-med ${smokeCls(q.a1)}` }], title: ptTitle(q, q.w || s.bucketMs), rows: [
           { sw: `smoke-med ${smokeCls(q.a1)}`, shape: 'line', label: t('Median'), value: msText(v[3]) },
           v[1] !== null && v[1] !== undefined ? { sw: 'smoke-sw', label: t('10–90 %'), value: `${msText(v[1])} – ${msText(v[5])}` } : null,
           { sw: 'smoke-sw', label: t('Min – Max'), value: `${msText(v[0])} – ${msText(v[6])}` },
@@ -2117,9 +2120,11 @@ export function createProbesUI(ctx) {
       const runs = [];
       let run = [];
       let prevT = null;
+      let prevDt = 0;
       for (const q of s.points) {
         const tt = Date.parse(q.t) + s.bucketMs / 2;
-        if (!q.ph || (prevT !== null && tt - prevT > gap)) { if (run.length) runs.push(run); run = []; }
+        const broken = !q.ph || (prevT !== null && tt - prevT > Math.max(gap, prevDt * 2.5));
+        if (broken) { if (run.length) runs.push(run); run = []; prevDt = 0; } else if (prevT !== null) prevDt = tt - prevT;
         if (q.ph) { run.push({ x: xs(tt), ph: q.ph }); prevT = tt; } else prevT = null;
       }
       if (run.length) runs.push(run);

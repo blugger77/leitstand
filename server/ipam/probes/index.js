@@ -2223,8 +2223,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   const SMOKE_Q = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1];
   const quant = (a, q) => { if (!a.length) return null; const i = (a.length - 1) * q; const lo = Math.floor(i); const hi = Math.ceil(i); return a[lo] + (a[hi] - a[lo]) * (i - lo); };
   function smokePoints(p, t, W) {
-    const NICE = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map(x => x * 1000);
-    const want = Math.max(t.interval_s * 1000, (W.to - W.from) / 300);
+    const NICE = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map(x => x * 1000);
+    // Abschnitt: so fein wie der jetzige Abstand, höchstens ~400 Abschnitte im Zeitraum; Raster der Uhr (09:00, 09:05 …)
+    const want = Math.max(t.interval_s * 1000, (W.to - W.from) / 400);
     const bucketMs = NICE.find(x => x >= want) || NICE[NICE.length - 1];
     const rows = db.prepare('SELECT at, ok, value, a1, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at')
       .all(p.id, t.id, new Date(W.from).toISOString(), new Date(W.to).toISOString());
@@ -2241,6 +2242,16 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const a = e.rtts.sort((x, y) => x - y);
       const q = SMOKE_Q.map(x => quant(a, x));
       return { t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: q[3], min: q[0], max: q[6], a1: e.sent ? Math.round((1000 * (e.sent - e.recv)) / e.sent) / 10 : null, a2: null, q, pings: a.length };
+    });
+    // Breite je Abschnitt: bis zum nächsten Abschnitt, wenn dazwischen keine Lücke ist – so füllen ältere Messungen mit
+    // größerem Abstand (z. B. 5 min vor einer Umstellung auf 1 min) ihre Zeit, statt schmale Streifen mit Lücken zu zeigen
+    let prevDt = points.length > 1 ? Date.parse(points[1].t) - Date.parse(points[0].t) : null;
+    points.forEach((q, i) => {
+      const nx = points[i + 1];
+      const dt = nx ? Date.parse(nx.t) - Date.parse(q.t) : null;
+      const limit = 2.5 * Math.max(bucketMs, t.interval_s * 1000, prevDt ?? 0);
+      q.w = dt && dt <= limit ? dt : Math.max(bucketMs, prevDt && prevDt <= limit ? Math.min(prevDt, t.interval_s * 1000 * 5) : bucketMs);
+      if (dt) prevDt = dt;
     });
     return { bucketMs, points };
   }
