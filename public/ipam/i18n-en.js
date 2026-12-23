@@ -4925,7 +4925,10 @@ export default {
   'nur der Hinweis wird entfernt – am Test ändert sich nichts': 'only the note is removed – nothing changes in the test',
   'Herkunft wird beim Speichern entfernt.': 'The origin is removed when saving.',
   'rückgängig': 'undo',
-  'Auslastung gegen {0}/{1} Mbit/s (höherer Wert von ein/aus)': 'Utilisation against {0}/{1} Mbit/s (higher of in/out)',
   'Bandbreite {0}': 'Bandwidth {0}',
-  'eingetragene Bandbreite – die Auslastung rechnet damit': 'entered bandwidth – utilisation is calculated against it'
+  'eingetragene Bandbreite – die Auslastung rechnet damit': 'entered bandwidth – utilisation is calculated against it',
+  'Eingehend (von {0})': 'Incoming (of {0})',
+  'Ausgehend (von {0})': 'Outgoing (of {0})',
+  '{0} – Auslastung gegen {1}/{2} Mbit/s': '{0} – utilisation against {1}/{2} Mbit/s',
+  '{0} – Auslastung gegen die Port-Geschwindigkeit': '{0} – utilisation against the port speed'
 };

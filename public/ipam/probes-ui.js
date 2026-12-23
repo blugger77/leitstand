@@ -1235,8 +1235,13 @@ export function createProbesUI(ctx) {
       put(chartHolder,
         ioChart(s, { up: { key: 'in', cls: 'io-in', label: t('Eingehend') }, down: { key: 'out', cls: 'io-out', label: t('Ausgehend') }, fmt: bpsText, fails: false, title: t('{0} – Durchsatz', ifName(cur)),
           upTh: ioTh(x, (s.iface?.bw?.in || s.iface?.speed || 0) * 1e6, !!s.iface?.bw), downTh: ioTh(x, (s.iface?.bw?.out || s.iface?.speed || 0) * 1e6, !!s.iface?.bw), onToggle: redraw,
-          upCap: s.iface?.bw ? s.iface.bw.in * 1e6 : undefined, downCap: s.iface?.bw ? s.iface.bw.out * 1e6 : undefined }),
-        s.points.some(q => q.util !== null) ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: q.util })) }, 'a1', s.iface?.bw ? t('Auslastung gegen {0}/{1} Mbit/s (höherer Wert von ein/aus)', fmt(s.iface.bw.in), fmt(s.iface.bw.out)) : t('Auslastung (höherer Wert von ein/aus)'), v => pctText(v)) : null,
+          // Bandbreiten-Linien nur, wenn „Linien im Diagramm“ nicht aus ist
+          ...(s.iface?.bw && (x.effective?.lines || 'none') !== 'none' ? { upCap: s.iface.bw.in * 1e6, downCap: s.iface.bw.out * 1e6 } : {}) }),
+        // Auslastung je Richtung: eingehend gegen die Bandbreite ein, ausgehend gegen die Bandbreite aus (ohne Eintrag: gegen die Port-Geschwindigkeit)
+        s.points.some(q => q.util_in !== null && q.util_in !== undefined) ? ioChart(s, { up: { key: 'util_in', cls: 'io-in', short: t('Eingehend'), label: s.iface?.bw ? t('Eingehend (von {0})', mbpsText(s.iface.bw.in)) : t('Eingehend') }, down: { key: 'util_out', cls: 'io-out', short: t('Ausgehend'), label: s.iface?.bw ? t('Ausgehend (von {0})', mbpsText(s.iface.bw.out)) : t('Ausgehend') },
+          fmt: pctText, fails: false, stats: true, mirrorKey: 'util', title: s.iface?.bw ? t('{0} – Auslastung gegen {1}/{2} Mbit/s', ifName(cur), fmt(s.iface.bw.in), fmt(s.iface.bw.out)) : t('{0} – Auslastung gegen die Port-Geschwindigkeit', ifName(cur)), onToggle: redraw,
+          upTh: ioTh(x, 100, !!s.iface?.bw), downTh: ioTh(x, 100, !!s.iface?.bw) })
+          : s.points.some(q => q.util !== null) ? barChart({ ...s, points: s.points.map(q => ({ ...q, a1: q.util })) }, 'a1', t('Auslastung (höherer Wert von ein/aus)'), v => pctText(v)) : null,
         // Fehler und verworfene Pakete je Abschnitt (ein + aus), klein darunter
         s.points.some(q => q.err !== null && q.err !== undefined) ? (s.points.some(q => q.err || q.disc)
           ? ioChart(s, { up: { key: 'err', cls: 'io-err', label: t('Fehler') }, down: { key: 'disc', cls: 'io-disc', label: t('Verworfen') }, fmt: v => String(Math.round(v)), bars: true, mirrorable: false, fails: false, small: true, stats: false, title: t('Fehler und verworfene Pakete') })
@@ -1667,7 +1672,7 @@ export function createProbesUI(ctx) {
     };
     const stats = showStats ? [up, down].filter(Boolean).map(l => [l, statsOf(l)]).filter(([, st]) => st) : [];
     const statTable = stats.length ? h('div', { class: 'probe-io-stats small' }, stats.map(([l, st]) => h('div', { class: 'probe-io-stat' },
-      h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.label),
+      h('span', { class: 'dns-leg' }, h('span', { class: `sw probe-sw ${l.cls}` }), l.short || l.label),
       h('span', { class: 'muted' }, t('aktuell')), h('span', { class: 'mono' }, fmt(st.cur)),
       h('span', { class: 'muted' }, t('Ø')), h('span', { class: 'mono' }, fmt(st.avg)),
       h('span', { class: 'muted' }, t('max.')), h('span', { class: 'mono' }, fmt(st.max))))) : null;

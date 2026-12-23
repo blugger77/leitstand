@@ -2003,17 +2003,23 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       info = { idx: e.idx, name: e.name, alias: e.alias, speed: e.speed, label: ifLabel(labels, e), bw: ifBw(bws, e) };
       if (e.in_bps === null || e.in_bps === undefined) continue;
       const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
-      const b = m.get(k) || m.set(k, { n: 0, in: 0, out: 0, inMax: 0, outMax: 0, util: [], err: null, disc: null }).get(k);
+      const b = m.get(k) || m.set(k, { n: 0, in: 0, out: 0, inMax: 0, outMax: 0, util: [], uIn: [], uOut: [], err: null, disc: null }).get(k);
       b.n++; b.in += e.in_bps; b.out += e.out_bps || 0; b.inMax = Math.max(b.inMax, e.in_bps); b.outMax = Math.max(b.outMax, e.out_bps || 0);
       // Fehler und Verworfene (Zuwachs seit der Messung davor, ein + aus) je Abschnitt aufsummiert
       if (typeof e.in_err === 'number' || typeof e.out_err === 'number') b.err = (b.err || 0) + (e.in_err || 0) + (e.out_err || 0);
       if (typeof e.in_disc === 'number' || typeof e.out_disc === 'number') b.disc = (b.disc || 0) + (e.in_disc || 0) + (e.out_disc || 0);
       // Auslastung mit der jetzt eingetragenen Bandbreite (je Richtung) rechnen – gilt so auch rückwirkend für den Verlauf
+      // je Richtung gegen ihre Bandbreite (eingetragen, sonst Port-Geschwindigkeit)
       const bw = ifBw(bws, e);
-      const util = bw ? Math.max(e.in_bps / (bw.in * 1e6), (e.out_bps || 0) / (bw.out * 1e6)) * 100 : e.util;
+      const capIn = bw ? bw.in : e.speed; const capOut = bw ? bw.out : e.speed;
+      const uIn = capIn > 0 ? e.in_bps / (capIn * 1e6) * 100 : null;
+      const uOut = capOut > 0 ? (e.out_bps || 0) / (capOut * 1e6) * 100 : null;
+      if (uIn !== null) b.uIn.push(uIn);
+      if (uOut !== null) b.uOut.push(uOut);
+      const util = bw ? Math.max(uIn ?? 0, uOut ?? 0) : e.util;
       if (util !== null && util !== undefined) b.util.push(Math.round(util * 100) / 100);
     }
-    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: 1, in: b.in / b.n, out: b.out / b.n, inMax: b.inMax, outMax: b.outMax, util: b.util.length ? Math.max(...b.util) : null, err: b.err, disc: b.disc }));
+    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: 1, in: b.in / b.n, out: b.out / b.n, inMax: b.inMax, outMax: b.outMax, util: b.util.length ? Math.max(...b.util) : null, util_in: b.uIn.length ? Math.round(Math.max(...b.uIn) * 100) / 100 : null, util_out: b.uOut.length ? Math.round(Math.max(...b.uOut) * 100) / 100 : null, err: b.err, disc: b.disc }));
     return { hours: W.h, bucketMs, iface: info, points, test: pubTest(t), limited: from > W.from + 60000, ...winOut(W) };
   }
   // Datenvolumen je Interface im Zeitraum: Durchsatz × Zeit bis zur nächsten Messung (= Zählerzuwachs).
