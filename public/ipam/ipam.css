@@ -2559,3 +2559,5 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 .probe-tr-grid.months { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 /* Linienstil: durchgezogen = gemessen, gestrichelt = Trend/Normalwert (Baseline), gepunktet = Prognose (Zukunft) */
+/* Zeitauswahl: fast deckend, damit die Diagramme darunter nicht durchscheinen */
+.probe-tr-pop.glass { background: linear-gradient(color-mix(in srgb, var(--accent) 4%, transparent), color-mix(in srgb, var(--accent) 4%, transparent)), rgba(24, 28, 36, 0.97); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
