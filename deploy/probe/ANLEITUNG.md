@@ -327,7 +327,7 @@ Jede Probe beantwortet auf **UDP 8862** (Einrichtung, 0 = aus) Pakete anderer Pr
 
 Wie [SmokePing](https://oss.oetiker.ch/smokeping/): Je Messung gehen viele Pings an das Ziel – Standard **20 Pings im Abstand von 1 s, alle 5 Minuten** (Pakete × Abstand höchstens 240 s). Die Probe schickt alle Laufzeiten mit; der Leitstand zeigt daraus je Abschnitt die **Streuung als „Rauch“** in drei Grautönen (Min–Max, 10–90 %, 25–75 %) und den **Median als Linie**, eingefärbt nach Verlust: grün ohne Verlust, blau bis 5 %, gelb bis 20 %, rot darüber. Ein breiter Rauch heißt: die Laufzeiten schwanken stark (Überlast, WLAN, Puffer), obwohl der Durchschnitt unauffällig ist. Ausfälle stehen als rote Fläche im Bild. Die Skala richtet sich nach dem typischen 90-%-Wert; einzelne Spitzen darüber werden abgeschnitten (Hinweis in der Legende).
 
-Grenzwerte gelten für den Median, Verlust wie beim Ping. Vorlagen: „Smoke-Ping Internet“ (1.1.1.1) und „Smoke-Ping Gateway“ (`{gateway}`). Der Rauch braucht die Einzelwerte – nach deren Aufbewahrung (Standard 14 Tage) zeigt das Diagramm Min/Median/Max der Stundenwerte. Braucht Agent 1.5.6 (kommt mit „Agents automatisch aktualisieren“ von selbst).
+Grenzwerte gelten für den Median, Verlust wie beim Ping. Vorlagen: „Smoke-Ping Internet“ (1.1.1.1) und „Smoke-Ping Gateway“ (`{gateway}`). Der Rauch braucht die Einzelwerte – nach deren Aufbewahrung (Standard 14 Tage) zeigt das Diagramm Min/Median/Max der Stundenwerte. Braucht Agent 1.5.7 (kommt mit „Agents automatisch aktualisieren“ von selbst); mit einem älteren Agent zeigt die Probe beim Test einen Hinweis.
 
 ### Speedtest
 

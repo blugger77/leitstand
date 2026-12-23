@@ -327,7 +327,7 @@ Every probe answers packets of other probes on **UDP 8862** (Setup, 0 = off) –
 
 Like [SmokePing](https://oss.oetiker.ch/smokeping/): each measurement sends many pings to the target – default **20 pings 1 s apart, every 5 minutes** (packets × spacing at most 240 s). The probe sends all round-trip times; per section Leitstand shows their **spread as “smoke”** in three shades of grey (min–max, 10–90 %, 25–75 %) and the **median as a line**, coloured by loss: green without loss, blue up to 5 %, yellow up to 20 %, red above. Wide smoke means the round-trip times fluctuate strongly (congestion, Wi-Fi, buffers) even though the average looks normal. Outages show as a red area. The scale follows the typical 90 % value; single peaks above are cut off (note in the legend).
 
-Thresholds apply to the median, loss as for ping. Templates: “Smoke ping internet” (1.1.1.1) and “Smoke ping gateway” (`{gateway}`). The smoke needs the single values – after their retention (default 14 days) the chart shows min/median/max of the hourly values. Needs agent 1.5.6 (arrives by itself with “Update agents automatically”).
+Thresholds apply to the median, loss as for ping. Templates: “Smoke ping internet” (1.1.1.1) and “Smoke ping gateway” (`{gateway}`). The smoke needs the single values – after their retention (default 14 days) the chart shows min/median/max of the hourly values. Needs agent 1.5.7 (arrives by itself with “Update agents automatically”); with an older agent the probe shows a note at the test.
 
 ### Speed test
 

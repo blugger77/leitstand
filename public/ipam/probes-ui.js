@@ -222,6 +222,10 @@ export function createProbesUI(ctx) {
     return `${v.label} ${v.error ? '–' : v.text !== undefined ? v.text : valText(v.value, v.unit)}`;
   }
   // Hauptwert eines Ergebnisses lesbar
+  // Testarten, die erst ab einer Agent-Version gemessen werden – ältere Agents überspringen sie still
+  const NEED_AGENT = { smoke: '1.5.7' };
+  const verLess = (a, b) => { const pa = String(a || '0').split('.').map(Number); const pb = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0); } return false; };
+  const agentTooOld = (kind, agent) => !!NEED_AGENT[kind] && !!agent && verLess(agent, NEED_AGENT[kind]);
   function valueText(kind, last) {
     if (!last) return '–';
     if (kind === 'ping' || kind === 'smoke') return last.ok ? msText(last.value) : t('keine Antwort');
@@ -574,7 +578,9 @@ export function createProbesUI(ctx) {
               h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name)), h('div', { class: 'muted small' }, `${KIND()[x.kind]} · ${t('alle {0}', everyText(x.interval))}`)),
               h('td', { class: 'mono small' }, targetText(x, pr)),
               h('td', { class: 'num mono' }, valueText(x.kind, x.last ? { ...x.last, levels: x.value_levels } : null)),
-              h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}`, title: x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '' }, extraText(x.kind, x.last), x.kind === 'dns' && x.last?.data?.error && dnsHint(x.last.data) ? h('span', { class: 'muted' }, ' ⓘ') : null),
+              h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}`, title: x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '' },
+                agentTooOld(x.kind, pr.agent) ? h('span', { class: 'warn-text' }, t('braucht Agent {0} – die Probe hat {1}; „Agent aktualisieren“ oben', NEED_AGENT[x.kind], pr.agent || '?')) : null,
+                extraText(x.kind, x.last), x.kind === 'dns' && x.last?.data?.error && dnsHint(x.last.data) ? h('span', { class: 'muted' }, ' ⓘ') : null),
               h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
               h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
             if (!open) return [tr];
