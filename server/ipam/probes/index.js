@@ -972,6 +972,16 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         need(acc, 'tests', src.tenant_id);
         copyIntoPkg(pkg, src);
       }
+      // Verschieben: der Test selbst kommt ins Paket (keine Doppelung); seine bisherige Zuweisung weicht der des Pakets.
+      // Aus einem anderen Paket wird kopiert, damit jenes Paket vollständig bleibt.
+      for (const tId of (Array.isArray(b.move_tests) ? b.move_tests : []).slice(0, 200)) {
+        const src = testRow(tId);
+        need(acc, 'tests', src.tenant_id);
+        if (src.package_id === pkg.id) continue;
+        if (pkg.tenant_id && src.tenant_id && src.tenant_id !== pkg.tenant_id) fail(T('Test „{0}“ gehört zu einem anderen Mandanten', raw(src.name)));
+        if (src.package_id) { copyIntoPkg(pkg, src); continue; }
+        db.prepare('UPDATE probe_tests SET package_id = ?, target = ?, tenant_id = COALESCE(tenant_id, ?), updated_at = ? WHERE id = ?').run(pkg.id, pkg.target, pkg.tenant_id, nowIso(), src.id);
+      }
       db.exec('COMMIT');
       note(cur ? 'Testpaket geändert' : 'Testpaket angelegt', name, tid);
       dirty = true;

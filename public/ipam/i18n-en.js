@@ -4289,7 +4289,7 @@ export default {
   'Testpakete': 'Test packages',
   'mehrere Tests gemeinsam zuweisen': 'assign several tests together',
   'Paket anlegen …': 'New package …',
-  'Ein Testpaket fasst mehrere Tests zusammen, z. B. „Standard-Standort“ mit Ping zum Gateway, DNS ns1/ns2, NTP und DHCP. Weist du das Paket Probes, Standorten oder Standortgruppen zu, laufen alle seine Tests dort. Tests kommen als Kopie ins Paket – unter „Tests“ ankreuzen und „Als Testpaket speichern“, oder hier „Tests hinzufügen“.': 'A test package groups several tests, e.g. “Standard site” with ping to the gateway, DNS ns1/ns2, NTP and DHCP. When you assign the package to probes, locations or location groups, all its tests run there. Tests go into the package as copies – tick them under “Tests” and “Save as test package”, or use “Add tests” here.',
+  'Ein Testpaket fasst mehrere Tests zusammen, z. B. „Standard-Standort“ mit Ping zum Gateway, DNS ns1/ns2, NTP und DHCP. Weist du das Paket Probes, Standorten oder Standortgruppen zu, laufen alle seine Tests dort. Tests wandern ins Paket (wahlweise als Kopie) – unter „Tests“ ankreuzen und „Als Testpaket speichern“, oder hier „Tests hinzufügen“.': 'A test package groups several tests, e.g. “Standard site” with ping to the gateway, DNS ns1/ns2, NTP and DHCP. When you assign the package to probes, locations or location groups, all its tests run there. Tests move into the package (optionally as a copy) – tick them under “Tests” and “Save as test package”, or use “Add tests” here.',
   'Platzhalter für Tests, die an jedem Standort anders sind: {gateway} (Gateway der Probe), {dns1} und {dns2} (DNS-Server der Probe) – z. B. Ping auf {gateway}. Jede Probe setzt ihre eigenen Werte ein.': 'Placeholders for tests that differ per site: {gateway} (the probe\'s gateway), {dns1} and {dns2} (the probe\'s DNS servers) – e.g. ping {gateway}. Each probe fills in its own values.',
   'Zuweisen und bearbeiten …': 'Assign and edit …',
   'Tests hinzufügen …': 'Add tests …',
@@ -4800,5 +4800,9 @@ export default {
   'Keine Probe im Bereich führt „{0}“ aus.': 'No probe in scope runs “{0}”.',
   'Ø {0}': 'Ø {0}',
   'braucht Agent {0} – die Probe hat {1}; „Agent aktualisieren“ oben': 'needs agent {0} – the probe has {1}; “Update agent” above',
-  'an': 'on'
+  'an': 'on',
+  'Als Kopie hinzufügen': 'Add as a copy',
+  'ohne Häkchen wandern die Tests ins Paket und laufen dort, wohin das Paket zugewiesen ist – ihre bisherige Zuweisung entfällt. Mit Häkchen bleiben die Originale als einzelne Tests. Tests aus einem anderen Paket kommen immer als Kopie.': 'without the tick the tests move into the package and run wherever the package is assigned – their previous assignment is dropped. With the tick the originals stay as single tests. Tests from another package always come as a copy.',
+  'Tests für das Paket: ': 'Tests for the package: ',
+  'ohne Zuweisung': 'unassigned'
 };

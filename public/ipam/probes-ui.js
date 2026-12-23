@@ -2211,7 +2211,9 @@ export function createProbesUI(ctx) {
     h('span', { class: 'probe-onoff-knob' }), h('span', {}, x.enabled ? t('an') : t('aus')));
     const renderTable = () => {
       const q = testFilter.q.trim().toLowerCase();
-      const byKind = list.filter(x => (testFilter.state === 'all' || (testFilter.state === 'on') === !!x.enabled) && (!q || hay(x).includes(q)));
+      const unassigned = x => !x.package_id && !assignItems(x).length;
+      const stateOk = x => testFilter.state === 'all' || (testFilter.state === 'none' ? unassigned(x) : (testFilter.state === 'on') === !!x.enabled);
+      const byKind = list.filter(x => stateOk(x) && (!q || hay(x).includes(q)));
       const rows = byKind.filter(x => !testFilter.kinds.length || testFilter.kinds.includes(x.kind));
       const key = SORTS[testFilter.sort] || SORTS.kind;
       rows.sort((a, b) => { const va = key(a); const vb = key(b); return (va < vb ? -1 : va > vb ? 1 : 0) * testFilter.dir; });
@@ -2223,7 +2225,7 @@ export function createProbesUI(ctx) {
         return h('button', { class: `chip${on ? ' on' : ''}${n ? '' : ' muted'}`, onclick: () => { testFilter.kinds = on ? testFilter.kinds.filter(v => v !== k) : [...testFilter.kinds, k]; saveTestFilter(); renderTable(); } },
           icon(KIND_ICON[k], '', 'xs'), ` ${KIND()[k]} `, h('span', { class: 'muted' }, String(n)));
       }), testFilter.kinds.length ? h('button', { class: 'link-btn small', onclick: () => { testFilter.kinds = []; saveTestFilter(); renderTable(); } }, t('alle Arten')) : null);
-      put(stateSeg, [['all', t('alle')], ['on', t('eingeschaltet')], ['off', t('ausgeschaltet')]].map(([v, l]) => h('button', { class: testFilter.state === v ? 'on' : '', onclick: () => { testFilter.state = v; saveTestFilter(); renderTable(); } }, l)));
+      put(stateSeg, [['all', t('alle')], ['on', t('eingeschaltet')], ['off', t('ausgeschaltet')], ['none', t('ohne Zuweisung')]].map(([v, l]) => h('button', { class: testFilter.state === v ? 'on' : '', onclick: () => { testFilter.state = v; saveTestFilter(); renderTable(); } }, l)));
       count.textContent = rows.length === list.length ? t('{0} Tests', list.length) : t('{0} von {1} Tests', rows.length, list.length);
       put(holder, rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list' },
         h('thead', {}, h('tr', {}, h('th', { class: 'pick' }), th('name', t('Test')), th('kind', t('Art')), th('target', t('Ziel')), th('interval', t('Abstand')), th('runs', t('Läuft auf')), h('th', {}, t('Grenzwerte')), th('origin', t('Herkunft')), th('enabled', t('Eingeschaltet')), h('th', { class: 'num' }))),
@@ -2417,7 +2419,7 @@ export function createProbesUI(ctx) {
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-package-variant-closed', '', 'sm'), h('span', { class: 'dt-net' }, t('Testpakete')), h('span', { class: 'dt-name' }, t('mehrere Tests gemeinsam zuweisen'))),
         h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => packageDialog(null, []) }, t('Paket anlegen …')))),
-      helpBox(h('p', {}, t('Ein Testpaket fasst mehrere Tests zusammen, z. B. „Standard-Standort“ mit Ping zum Gateway, DNS ns1/ns2, NTP und DHCP. Weist du das Paket Probes, Standorten oder Standortgruppen zu, laufen alle seine Tests dort. Tests kommen als Kopie ins Paket – unter „Tests“ ankreuzen und „Als Testpaket speichern“, oder hier „Tests hinzufügen“.')),
+      helpBox(h('p', {}, t('Ein Testpaket fasst mehrere Tests zusammen, z. B. „Standard-Standort“ mit Ping zum Gateway, DNS ns1/ns2, NTP und DHCP. Weist du das Paket Probes, Standorten oder Standortgruppen zu, laufen alle seine Tests dort. Tests wandern ins Paket (wahlweise als Kopie) – unter „Tests“ ankreuzen und „Als Testpaket speichern“, oder hier „Tests hinzufügen“.')),
         h('p', {}, t('Platzhalter für Tests, die an jedem Standort anders sind: {gateway} (Gateway der Probe), {dns1} und {dns2} (DNS-Server der Probe) – z. B. Ping auf {gateway}. Jede Probe setzt ihre eigenen Werte ein.'))),
       list.length ? h('div', { class: 'probe-pkgs' }, list.map(pk => {
         const ts = pk.tests.map(id => byId.get(id)).filter(Boolean);
@@ -2439,10 +2441,12 @@ export function createProbesUI(ctx) {
     if (pk) tenant.disabled = true;
     const tp = targetPicker(pk?.target || {}, tenant);
     const copies = copyIds.map(id => tests().find(x => x.id === id)).filter(Boolean);
+    const mcNew = moveOrCopy();
     const body = h('div', { class: 'dns-form' },
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)),
       field(t('Beschreibung'), desc),
-      copies.length ? h('div', { class: 'small' }, h('span', { class: 'muted' }, t('Kommt als Kopie ins Paket: ')), copies.map(x => x.name).join(', ')) : null,
+      copies.length ? h('div', { class: 'small' }, h('span', { class: 'muted' }, t('Tests für das Paket: ')), copies.map(x => x.name).join(', ')) : null,
+      copies.length ? mcNew.el : null,
       h('div', { class: 'section-title' }, t('Paket zuweisen – alle Tests des Pakets laufen auf')), tp.el,
       pk ? h('div', { class: 'muted small' }, t('Gilt sofort für alle {0} Tests des Pakets.', pk.tests.length)) : null,
       pk ? h('div', { class: 'section-title' }, t('Tests im Paket ({0})', pk.tests.length)) : null,
@@ -2462,7 +2466,7 @@ export function createProbesUI(ctx) {
       run(() => api('DELETE', `${API}/probe-packages/${pk.id}?tests=1`), t('Gelöscht'), refresh);
     } }, t('Mit Tests löschen …'))] : [];
     const m = modal(pk ? t('Testpaket bearbeiten') : t('Testpaket anlegen'), body, t('Speichern'), mm => run(
-      () => api(pk ? 'PUT' : 'POST', pk ? `${API}/probe-packages/${pk.id}` : `${API}/probe-packages`, { name: name.value, description: desc.value, tenant_id: tenant.value || null, target: tp.get(), copy_tests: copyIds }),
+      () => api(pk ? 'PUT' : 'POST', pk ? `${API}/probe-packages/${pk.id}` : `${API}/probe-packages`, { name: name.value, description: desc.value, tenant_id: tenant.value || null, target: tp.get(), ...mcNew.body(copyIds) }),
       t('Gespeichert'), async () => { mm.close(); testPick.clear(); await refresh(); if (!pk) setSection('packages'); }), { extra, wide: true });
   }
   // Tests ins Paket kopieren (Auswahl aus allen Tests, die nicht schon im Paket sind) – Suche und Art-Filter werden gemerkt
@@ -2499,14 +2503,23 @@ export function createProbesUI(ctx) {
     };
     search.addEventListener('input', () => { addFilter.q = search.value; saveAddFilter(); paintA(); });
     paintA();
-    const body = h('div', { class: 'dns-form' }, h('div', { class: 'muted small' }, t('Die gewählten Tests kommen als Kopie ins Paket (mit Zugangsdaten und Grenzwerten); die Originale bleiben, wie sie sind.')),
-      h('div', { class: 'probe-tl-tools' }, search, h('span', { class: 'tb-space' }), info), chips, listBox);
-    modal(t('Tests zu „{0}“ hinzufügen', pk.name), body, t('Hinzufügen'), mm => run(() => api('PUT', `${API}/probe-packages/${pk.id}`, { copy_tests: [...set] }), t('Hinzugefügt'), () => { mm.close(); refresh(); }), { wide: true });
+    const mc = moveOrCopy();
+    const body = h('div', { class: 'dns-form' },
+      h('div', { class: 'probe-tl-tools' }, search, h('span', { class: 'tb-space' }), info), chips, listBox, mc.el);
+    modal(t('Tests zu „{0}“ hinzufügen', pk.name), body, t('Hinzufügen'), mm => run(() => api('PUT', `${API}/probe-packages/${pk.id}`, mc.body([...set])), t('Hinzugefügt'), () => { mm.close(); refresh(); }), { wide: true });
+  }
+  // Tests ins Paket: Standard verschieben (der Test steht danach nur einmal da), wahlweise als Kopie
+  function moveOrCopy() {
+    const copy = h('input', { type: 'checkbox' });
+    const el = h('label', { class: 'check-row' }, copy, h('span', {}, t('Als Kopie hinzufügen'),
+      h('div', { class: 'muted small' }, t('ohne Häkchen wandern die Tests ins Paket und laufen dort, wohin das Paket zugewiesen ist – ihre bisherige Zuweisung entfällt. Mit Häkchen bleiben die Originale als einzelne Tests. Tests aus einem anderen Paket kommen immer als Kopie.'))));
+    return { el, body: ids => (copy.checked ? { copy_tests: ids } : { move_tests: ids }) };
   }
   function addToPackageDialog(ids) {
     const sel = selectEl((data.packages || []).map(q => [String(q.id), q.name]), '');
-    modal(t('Zu Testpaket hinzufügen'), h('div', { class: 'dns-form' }, field(t('Paket'), sel), h('div', { class: 'muted small' }, t('{0} Tests kommen als Kopie ins Paket.', ids.length))), t('Hinzufügen'),
-      mm => run(() => api('PUT', `${API}/probe-packages/${sel.value}`, { copy_tests: ids }), t('Hinzugefügt'), () => { mm.close(); testPick.clear(); refresh(); }));
+    const mc = moveOrCopy();
+    modal(t('Zu Testpaket hinzufügen'), h('div', { class: 'dns-form' }, field(t('Paket'), sel), h('div', { class: 'small' }, t('{0} Tests', ids.length)), mc.el), t('Hinzufügen'),
+      mm => run(() => api('PUT', `${API}/probe-packages/${sel.value}`, mc.body(ids)), t('Hinzugefügt'), () => { mm.close(); testPick.clear(); refresh(); }));
   }
 
   // Vorlagen: nach Gruppen, Klick öffnet den Test-Dialog vorbefüllt (Adressen und Zugangsdaten anpassen)
