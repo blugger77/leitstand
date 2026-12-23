@@ -238,6 +238,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     a1_n INTEGER NOT NULL DEFAULT 0, a1_sum REAL NOT NULL DEFAULT 0, a2_n INTEGER NOT NULL DEFAULT 0, a2_sum REAL NOT NULL DEFAULT 0,
     ${HL.map(c => `${c} ${c.endsWith('sum') ? 'REAL' : 'INTEGER'} NOT NULL DEFAULT 0`).join(', ')},
     PRIMARY KEY (probe_id, test_id, day))`);
+  addCols('probe_daily', { tz: "TEXT NOT NULL DEFAULT ''" });
 
   // Testpakete: mehrere Tests gemeinsam zuweisen; die Tests eines Pakets laufen dort, wohin das Paket zugewiesen ist
   db.exec(`CREATE TABLE IF NOT EXISTS probe_packages (
@@ -1721,19 +1722,22 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   db.exec(`CREATE TABLE IF NOT EXISTS probe_baselines (
     probe_id INTEGER NOT NULL, test_id INTEGER NOT NULL, kind TEXT NOT NULL, from_at TEXT NOT NULL, to_at TEXT NOT NULL,
     weekdays INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, created_at TEXT, PRIMARY KEY (probe_id, test_id))`);
-  const BL_TZ = process.env.TZ || 'Europe/Vienna';
+  const BL_TZ = process.env.TZ || 'Europe/Vienna'; // nur Rückfall – sonst die Zeitzone des Standorts
   const BL_DEF = { sigma: { warn: 3, crit: 5 }, pct: { warn: 50, crit: 100 } };
-  const slotFmt = new Intl.DateTimeFormat('en-GB', { timeZone: BL_TZ, hour: '2-digit', hourCycle: 'h23', weekday: 'short' });
+  // „Montag 9 Uhr“ in der Zeitzone des Standorts der Probe
+  const slotFmts = new Map();
+  const slotFmtOf = tz => { let f = slotFmts.get(tz); if (!f) { f = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23', weekday: 'short' }); slotFmts.set(tz, f); } return f; };
   const WDAY = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
   const slotCache = new Map();
-  const slotOf = (ms, weekdays) => {
+  const slotOf = (ms, weekdays, tz = BL_TZ) => {
     const hk = Math.floor(ms / 3600000);
-    let v = slotCache.get(hk);
+    const ck = `${tz}|${hk}`;
+    let v = slotCache.get(ck);
     if (!v) {
-      const parts = Object.fromEntries(slotFmt.formatToParts(new Date(hk * 3600000)).map(x => [x.type, x.value]));
+      const parts = Object.fromEntries(slotFmtOf(tz).formatToParts(new Date(hk * 3600000)).map(x => [x.type, x.value]));
       v = { h: Number(parts.hour) % 24, wd: WDAY[parts.weekday] ?? 0 };
       if (slotCache.size > 20000) slotCache.clear();
-      slotCache.set(hk, v);
+      slotCache.set(ck, v);
     }
     return weekdays ? v.wd * 24 + v.h : v.h;
   };
@@ -1760,10 +1764,11 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     }
     if (rows.length < (fromHourly ? 6 : 20)) fail(T('Zu wenige erfolgreiche Messungen im Zeitraum ({0}) – mindestens 20 nötig', rows.length));
     const by = new Map();
-    for (const [ms, v] of rows) { const k = slotOf(ms, weekdays); (by.get(k) || by.set(k, []).get(k)).push(v); }
+    const tz = probeTz(probeRow(probeId));
+    for (const [ms, v] of rows) { const k = slotOf(ms, weekdays, tz); (by.get(k) || by.set(k, []).get(k)).push(v); }
     const slots = {};
     for (const [k, vals] of by) slots[k] = statsOf(vals);
-    return { slots, all: statsOf(rows.map(r => r[1])), n: rows.length, weekdays: !!weekdays, hourly: fromHourly, unit: UNIT_OF[t.kind] || '' };
+    return { slots, all: statsOf(rows.map(r => r[1])), n: rows.length, weekdays: !!weekdays, hourly: fromHourly, unit: UNIT_OF[t.kind] || '', tz };
   }
   const rollCache = new Map();
   function baselineFor(t, probeId) {
@@ -1785,7 +1790,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     rollCache.set(key, { at: Date.now(), v });
     return v;
   }
-  const slotFor = (b, ms) => { const sl = b.slots?.[slotOf(ms, b.weekdays)]; return sl && sl.n >= 5 ? sl : b.all; };
+  // ältere Schnappschüsse ohne Zone: wie bisher die des Leitstands
+  const slotFor = (b, ms) => { const sl = b.slots?.[slotOf(ms, b.weekdays, b.tz || BL_TZ)]; return sl && sl.n >= 5 ? sl : b.all; };
   // Abweichung eines Werts von der Baseline: Stufe, Normalwert, Abweichung (σ oder %)
   function evalBaseline(t, probeId, value, ms) {
     if (value === null || value === undefined || !Number.isFinite(value)) return null;
@@ -1811,7 +1817,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const b = baselineFor(t, p.id);
     const prof = src => { if (!src?.slots) return null; const n = src.weekdays ? 168 : 24; return Array.from({ length: n }, (_, i) => src.slots[i] || null); };
     return {
-      config: effTh(t).bl || null, defaults: BL_DEF, tz: BL_TZ, raw_days: settings().raw_days,
+      config: effTh(t).bl || null, defaults: BL_DEF, tz: probeTz(p), raw_days: settings().raw_days,
       active: b ? { kind: b.kind, src: b.src, from: b.from, to: b.to, n: b.n, missing: !!b.missing, error: b.error || '', weekdays: b.weekdays, hourly: !!b.hourly, all: b.all, profile: prof(b) } : null,
       snapshot: snap ? { kind: snap.kind, from: snap.from_at, to: snap.to_at, weekdays: !!snap.weekdays, n: snap.n, created_at: snap.created_at, profile: prof(json(snap.data, {})), all: json(snap.data, {}).all } : null
     };
@@ -2256,47 +2262,74 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   const NICE_MS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 7 * 86400, 30 * 86400].map(x => x * 1000);
   const MAX_SPAN_H = 24 * 366 * 20;
   // ---------- Tageswerte ----------
+  // Ein „Tag“ ist der Tag am Standort der Probe (Zeitzone des Standorts, sonst die des Leitstands) – mit Sommerzeit
   const DAY = 86400000;
-  const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: BL_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
-  const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: BL_TZ, hour: '2-digit', hourCycle: 'h23' });
-  const localDay = ms => dayFmt.format(ms);
-  // Mitternacht (Ortszeit) des Tages einer vollen Stunde
-  const midnightOf = hourMs => hourMs - Number(hourFmt.format(hourMs)) * 3600000;
+  const zFmts = new Map();
+  const zFmtOf = tz => {
+    let f = zFmts.get(tz);
+    if (!f) { f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }); zFmts.set(tz, f); }
+    return f;
+  };
+  const zParts = (ms, tz) => Object.fromEntries(zFmtOf(tz).formatToParts(ms).filter(x => x.type !== 'literal').map(x => [x.type, Number(x.value)]));
+  const zOffS = (ms, tz) => { const p = zParts(ms, tz); return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute) - Math.floor(ms / 60000) * 60000; };
+  const localDay = (ms, tz) => { const p = zParts(ms, tz); return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`; };
+  // Mitternacht (Ortszeit) des Tages, in dem ms liegt
+  const midnightOf = (ms, tz) => { const p = zParts(ms, tz); const l = Date.UTC(p.year, p.month - 1, p.day); const g = l - zOffS(l, tz); return l - zOffS(g, tz); };
+  // Zeitzone je Probe (für viele Zeilen auf einmal gemerkt)
+  const tzOfProbe = (() => { let c = { at: 0, m: new Map() }; return pid => { if (Date.now() - c.at > 60000) c = { at: Date.now(), m: new Map() }; if (!c.m.has(pid)) c.m.set(pid, probeTz(db.prepare('SELECT * FROM probes WHERE id = ?').get(pid))); return c.m.get(pid); }; })();
   const DCOLS = ['n', 'ok_n', 'v_n', 'v_sum', 'a1_n', 'a1_sum', 'a2_n', 'a2_sum', ...HL];
-  // Stundenwerte ab einem Zeitpunkt zu Tagen zusammenfassen (optional nur eine Probe/ein Test)
+  // Stundenwerte ab einem Zeitpunkt zu Tagen zusammenfassen (optional nur eine Probe, optional ein Test)
   function dailyAgg(sinceMs, pid = null, tid = null) {
     const where = ['hour >= ?']; const args = [new Date(sinceMs).toISOString().slice(0, 13)];
-    if (pid !== null) { where.push('probe_id = ?', 'test_id = ?'); args.push(pid, tid); }
+    if (pid !== null) { where.push('probe_id = ?'); args.push(pid); }
+    if (tid !== null) { where.push('test_id = ?'); args.push(tid); }
     const m = new Map();
     for (const r of db.prepare(`SELECT probe_id, test_id, hour, v_min, v_max, ${DCOLS.join(', ')} FROM probe_hourly WHERE ${where.join(' AND ')}`).iterate(...args)) {
       const ms = Date.parse(`${r.hour}:00:00Z`);
-      const day = localDay(ms);
+      const tz = tzOfProbe(r.probe_id);
+      const day = localDay(ms, tz);
       const k = `${r.probe_id}|${r.test_id}|${day}`;
       let e = m.get(k);
-      if (!e) { e = { probe_id: r.probe_id, test_id: r.test_id, day, start: midnightOf(ms), v_min: null, v_max: null, ...Object.fromEntries(DCOLS.map(c => [c, 0])) }; m.set(k, e); }
-      e.start = Math.min(e.start, midnightOf(ms));
+      if (!e) { e = { probe_id: r.probe_id, test_id: r.test_id, day, tz, start: midnightOf(ms, tz), v_min: null, v_max: null, ...Object.fromEntries(DCOLS.map(c => [c, 0])) }; m.set(k, e); }
       for (const c of DCOLS) e[c] += r[c] || 0;
       if (r.v_min !== null) e.v_min = e.v_min === null ? r.v_min : Math.min(e.v_min, r.v_min);
       if (r.v_max !== null) e.v_max = e.v_max === null ? r.v_max : Math.max(e.v_max, r.v_max);
     }
     return m;
   }
-  // Tageswerte nachführen: die letzten Tage neu aus den Stundenwerten (ab Mitternacht, nie ein halber Tag)
+  // Tageswerte nachführen – nur ganze Tage: Tage, deren Mitternacht vor dem gelesenen Bereich liegt, bleiben, wie sie sind
+  // (bei sinceMs = 0 alles). Mit pid: ab Mitternacht des Tages in der Zeitzone dieser Probe.
   function rollupDaily(sinceMs, pid = null, tid = null) {
-    const from = midnightOf(Math.floor(sinceMs / 3600000) * 3600000);
+    const h0 = Math.floor(sinceMs / 3600000) * 3600000;
+    const from = !sinceMs ? 0 : pid !== null ? midnightOf(h0, tzOfProbe(pid)) : h0 - 26 * 3600000;
     const m = dailyAgg(from, pid, tid);
     if (!m.size) return;
-    const st = db.prepare(`INSERT OR REPLACE INTO probe_daily (probe_id, test_id, day, start, v_min, v_max, ${DCOLS.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ${DCOLS.map(() => '?').join(', ')})`);
-    inTx(() => { for (const e of m.values()) st.run(e.probe_id, e.test_id, e.day, new Date(e.start).toISOString(), e.v_min, e.v_max, ...DCOLS.map(c => e[c])); });
+    const st = db.prepare(`INSERT OR REPLACE INTO probe_daily (probe_id, test_id, day, start, tz, v_min, v_max, ${DCOLS.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ?, ${DCOLS.map(() => '?').join(', ')})`);
+    inTx(() => { for (const e of m.values()) if (!from || e.start >= from) st.run(e.probe_id, e.test_id, e.day, new Date(e.start).toISOString(), e.tz, e.v_min, e.v_max, ...DCOLS.map(c => e[c])); });
+  }
+  // Zeitzone des Standorts geändert (Probe umgezogen oder Standort neu eingestellt): die Tage, für die es noch
+  // Stundenwerte gibt, in der neuen Zone neu rechnen – ältere Tage bleiben, wie sie waren
+  function ensureDailyTz(pid) {
+    const tz = tzOfProbe(pid);
+    const first = db.prepare('SELECT MIN(hour) AS h FROM probe_hourly WHERE probe_id = ?').get(pid)?.h;
+    if (!first) return;
+    const fromMs = Date.parse(`${first}:00:00Z`);
+    if (!db.prepare('SELECT 1 FROM probe_daily WHERE probe_id = ? AND start >= ? AND tz != ? LIMIT 1').get(pid, new Date(fromMs - DAY).toISOString(), tz)) return;
+    inTx(() => db.prepare('DELETE FROM probe_daily WHERE probe_id = ? AND start >= ?').run(pid, new Date(fromMs - DAY).toISOString()));
+    const m = dailyAgg(fromMs - DAY, pid);
+    const st = db.prepare(`INSERT OR REPLACE INTO probe_daily (probe_id, test_id, day, start, tz, v_min, v_max, ${DCOLS.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ?, ${DCOLS.map(() => '?').join(', ')})`);
+    inTx(() => { for (const e of m.values()) st.run(e.probe_id, e.test_id, e.day, new Date(e.start).toISOString(), e.tz, e.v_min, e.v_max, ...DCOLS.map(c => e[c])); });
   }
   // Tageswerte eines Tests im Zeitraum – die letzten zwei Tage frisch aus den Stundenwerten
   function dailyRows(pid, tid, fromMs, toMs) {
-    const fresh = midnightOf(Math.floor((Date.now() - 2 * DAY) / 3600000) * 3600000);
+    ensureDailyTz(pid);
+    const fresh = midnightOf(Math.floor((Date.now() - 2 * DAY) / 3600000) * 3600000, tzOfProbe(pid));
     const out = db.prepare('SELECT * FROM probe_daily WHERE probe_id = ? AND test_id = ? AND start >= ? AND start <= ? AND start < ? ORDER BY start')
       .all(pid, tid, new Date(fromMs - DAY).toISOString(), new Date(toMs).toISOString(), new Date(fresh).toISOString()).map(r => ({ ...r, start: Date.parse(r.start) }));
-    for (const e of dailyAgg(fresh, pid, tid).values()) if (e.start + DAY > fromMs && e.start <= toMs) out.push(e);
+    for (const e of dailyAgg(fresh, pid, tid).values()) if (e.start >= fresh && e.start + DAY > fromMs && e.start <= toMs) out.push(e);
     return out.filter(r => r.start + DAY > fromMs).sort((a, b) => a.start - b.start);
   }
+
   const bucketFor = (W, intervalS, minMs = 0) => { const want = Math.max(minMs, (Number(intervalS) || 60) * 1000, (W.to - W.from) / 400); return NICE_MS.find(x => x >= want) || NICE_MS[NICE_MS.length - 1]; };
   // Kennzahlen eines Zeitraums aus allen einzelnen Werten (nicht aus den schon gemittelten Abschnitten)
   const rangeStats = (vals, n, okN, extra = {}) => {
@@ -2809,6 +2842,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     db.prepare('DELETE FROM probe_results WHERE at < ?').run(cutRaw);
     // erst die Tageswerte nachführen, dann alte Stundenwerte löschen
     rollupDaily(Date.now() - 2 * DAY);
+    for (const r of db.prepare('SELECT id FROM probes').all()) ensureDailyTz(r.id);
     db.prepare('DELETE FROM probe_hourly WHERE hour < ?').run(new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 13));
     db.prepare('DELETE FROM probe_daily WHERE start < ?').run(new Date(Date.now() - (st.daily_years || 10) * 366 * DAY).toISOString());
     db.prepare('DELETE FROM probe_health WHERE at < ?').run(new Date(Date.now() - 8 * 86400000).toISOString());
