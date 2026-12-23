@@ -1991,8 +1991,9 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-osi-title { font-size: 14px; font-weight: 600; }
 .probe-tests.probe-fixed { table-layout: fixed; width: 100%; }
 .probe-tests.probe-fixed col.c-lv { width: 36px; }
-.probe-tests.probe-fixed col.c-name { width: 21%; }
-.probe-tests.probe-fixed col.c-tgt { width: 20%; }
+.probe-tests.probe-fixed col.c-name { width: 15%; }
+.probe-tests.probe-fixed col.c-kind { width: 120px; }
+.probe-tests.probe-fixed col.c-tgt { width: 16%; }
 .probe-tests.probe-fixed col.c-iv { width: 80px; }
 .probe-tests.probe-fixed col.c-val { width: 120px; }
 .probe-tests.probe-fixed col.c-st { width: 210px; }

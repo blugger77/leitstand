@@ -638,6 +638,7 @@ export function createProbesUI(ctx) {
       const SORT = {
         level: (a, b) => LVO[a.level] - LVO[b.level],
         name: (a, b) => a.name.localeCompare(b.name, locale()),
+        kind: (a, b) => KIND()[a.kind].localeCompare(KIND()[b.kind], locale()),
         target: (a, b) => String(targetText(a)).localeCompare(String(targetText(b)), locale()),
         interval: (a, b) => (a.interval || 0) - (b.interval || 0),
         value: (a, b) => (a.last?.value ?? -Infinity) - (b.last?.value ?? -Infinity),
@@ -681,7 +682,8 @@ export function createProbesUI(ctx) {
             const open = openTests.has(x.id);
             const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openTests.delete(x.id); else openTests.add(x.id); renderTable(); } },
               h('td', { class: 'pick' }, lvDot(x.level)),
-              h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name)), h('div', { class: 'muted small' }, KIND()[x.kind])),
+              h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), h('span', {}, x.name))),
+              h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
               h('td', { class: 'mono small' }, targetText(x, pr)),
               h('td', { class: 'nowrap small' }, everyText(x.interval)),
               h('td', { class: 'num mono' }, valueText(x.kind, x.last ? { ...x.last, levels: x.value_levels } : null)),
@@ -692,7 +694,7 @@ export function createProbesUI(ctx) {
               h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
               h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
             if (!open) return [tr];
-            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 9 },
+            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 10 },
               alertLine(x), boxMode[x.id] === 'kpi' ? kpiBox(pr, x) : seriesBox(pr, x, d.tests),
               // unten: Schließen, damit man nach dem Lesen nicht zurück nach oben muss
               h('div', { class: 'probe-detail-foot' }, h('button', { class: 'link-btn small', title: t('Verlauf schließen'), onclick: e => { e.stopPropagation(); openTests.delete(x.id); renderTable(); } }, t('▴ {0} schließen', x.name)))))];
@@ -703,9 +705,9 @@ export function createProbesUI(ctx) {
           return h('div', { class: 'probe-osi-head' }, h('span', { class: 'probe-osi-title' }, g.title), h('span', { class: 'muted small' }, g.sub),
             h('span', { class: 'probe-osi-count small' }, bad ? h('span', { class: 'warn-text' }, t('{0} Fehler', bad)) : null, warn ? h('span', { class: 'muted' }, t('{0} Warnungen', warn)) : null, h('span', { class: 'muted' }, t('{0} Tests', items.length))));
         };
-        const thead = () => h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('target', t('Ziel')), th('interval', t('Abstand')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), th('level', t('Status')), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num')));
+        const thead = () => h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('kind', t('Art')), th('target', t('Ziel')), th('interval', t('Abstand')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), th('level', t('Status')), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num')));
         // feste Spaltenbreiten: die Tabellen der Schichten stehen genau untereinander
-        const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-tgt', 'c-iv', 'c-val', 'c-det', 'c-st', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
+        const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-kind', 'c-tgt', 'c-iv', 'c-val', 'c-det', 'c-st', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
         const table = items => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests probe-fixed' }, cols(), thead(), h('tbody', {}, rowsOf(items))));
         // je Schicht ein eigener Block mit Abstand – oben L7, unten L3
         // „eine Liste“: ebenfalls nach Schicht geordnet (L7 oben … L3 unten), innerhalb der Schicht nach der gewählten Spalte
