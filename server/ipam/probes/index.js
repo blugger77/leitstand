@@ -946,6 +946,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (cur) {
       db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ? WHERE id = ?')
         .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, cur.id);
+      // Herkunft (Vorlage/Kopie) ist nur ein Hinweis – auf Wunsch entfernen
+      if (b.origin === null) db.prepare("UPDATE probe_tests SET origin = '{}' WHERE id = ?").run(cur.id);
     } else {
       id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, JSON.stringify(origin)).lastInsertRowid);

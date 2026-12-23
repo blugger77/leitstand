@@ -2537,25 +2537,26 @@ export function createProbesUI(ctx) {
     f.enabled = !!x.enabled;
     f['th.bl.on'] = !!x.thresholds?.bl?.on;
     if (x.description !== undefined) f.description = x.description || '';
+    f.origin = x.origin?.name ? `${x.origin.type === 'tpl' ? t('Vorlage') : t('Kopie')} „${x.origin.name}“` : '';
     return f;
   };
   function bulkEditDialog(list) {
-    const L = { ...CMP_LABEL(), enabled: t('Eingeschaltet'), description: t('Beschreibung'), interval: t('Abstand (s)'), 'th.breach_s': t('Alarm nach (min)'), 'th.clear_s': t('Entwarnung nach (min)') };
+    const L = { ...CMP_LABEL(), enabled: t('Eingeschaltet'), description: t('Beschreibung'), origin: t('Herkunft'), interval: t('Abstand (s)'), 'th.breach_s': t('Alarm nach (min)'), 'th.clear_s': t('Entwarnung nach (min)') };
     const EN = BULK_ENUM();
     const flats = new Map(list.map(x => [x.id, bulkFlat(x)]));
     const kinds = [...new Set(list.map(x => x.kind))];
     const mixed = kinds.length > 1;
     // Schlüssel je Art aus allen Tests dieser Art (auch nicht gewählten) – so fehlen keine optionalen Einstellungen
-    const perKind = kinds.map(k => new Set(['interval', 'store', 'enabled', 'description', 'th.bl.on', ...BULK_TH(k), ...tests().filter(x => x.kind === k).flatMap(x => Object.keys(bulkFlat(x)))]));
+    const perKind = kinds.map(k => new Set(['interval', 'store', 'enabled', 'description', 'origin', 'th.bl.on', ...BULK_TH(k), ...tests().filter(x => x.kind === k).flatMap(x => Object.keys(bulkFlat(x)))]));
     let keys = [...perKind[0]].filter(k => perKind.every(ks => ks.has(k)) && !CMP_OWN.has(k) && !CMP_SKIP.test(k));
     if (mixed) keys = keys.filter(k => !k.startsWith('th.') || BULK_MIXED_TH.has(k));
     // Baseline-Feinheiten nur, wenn sie bei allen eingeschaltet ist
     if (!list.every(x => x.thresholds?.bl?.on)) keys = keys.filter(k => !k.startsWith('th.bl.') || k === 'th.bl.on');
     const sample = k => { for (const x of tests()) { const v = bulkFlat(x)[k]; if (x.kind === list[0].kind || mixed) if (!cmpEmpty(v)) return v; } return undefined; };
-    const typeOf = k => (k === 'enabled' || k === 'th.bl.on' ? 'bool' : EN[k] ? 'enum' : k === 'interval' || k === 'th.breach_s' || k === 'th.clear_s' ? 'num' : (() => { const v = sample(k); return typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? 'num' : v && typeof v === 'object' ? 'complex' : 'text'; })());
+    const typeOf = k => (k === 'enabled' || k === 'th.bl.on' ? 'bool' : k === 'origin' ? 'origin' : EN[k] ? 'enum' : k === 'interval' || k === 'th.breach_s' || k === 'th.clear_s' ? 'num' : (() => { const v = sample(k); return typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? 'num' : v && typeof v === 'object' ? 'complex' : 'text'; })());
     const complex = keys.filter(k => typeOf(k) === 'complex');
     keys = keys.filter(k => typeOf(k) !== 'complex');
-    const order = k => (['enabled', 'interval', 'store', 'description'].includes(k) ? 0 : k.startsWith('p.') ? 1 : k.startsWith('th.bl.') ? 3 : 2);
+    const order = k => (['enabled', 'interval', 'store', 'description', 'origin'].includes(k) ? 0 : k.startsWith('p.') ? 1 : k.startsWith('th.bl.') ? 3 : 2);
     const LK = Object.keys(L);
     keys.sort((a, b) => order(a) - order(b) || LK.indexOf(a) - LK.indexOf(b));
     const vals = k => list.map(x => flats.get(x.id)[k]);
@@ -2570,7 +2571,7 @@ export function createProbesUI(ctx) {
       if (ty === 'num') { const n = Number(String(s).replace(',', '.')); return (k === 'th.breach_s' || k === 'th.clear_s') ? Math.round(n * 60) : n; }
       return s;
     };
-    const valText = (k, v) => cmpText(k, v);
+    const valText = (k, v) => (k === 'origin' ? (v === 'clear' ? t('entfernen') : v || '–') : cmpText(k, v));
     const rows = new Map();
     const countEl = h('span', { class: 'small' });
     const paintCount = () => {
@@ -2586,10 +2587,11 @@ export function createProbesUI(ctx) {
       const revert = h('button', { class: 'btn small-btn probe-bulk-revert', title: multi ? t('zurücksetzen – jeder Test behält seinen eigenen Wert') : t('zurücksetzen auf den bisherigen Wert'), onclick: () => { edits.delete(k); paintRow(); paintCount(); } }, icon('mdi-undo-variant', '', 'xs'), ` ${t('Zurücksetzen')}`);
       let ctl;
       const changed = () => { edits.set(k, fromUi(k, ctl.value)); paintRow(); paintCount(); };
-      if (ty === 'bool') ctl = selectEl([...(multi ? [['', t('mehrere Werte')]] : []), ['true', t('ja')], ['false', t('nein')]], multi ? '' : String(!!first));
+      if (ty === 'origin') ctl = selectEl([['', multi ? t('mehrere Werte – behalten') : first ? t('behalten') : t('keine')], ...(vals(k).some(Boolean) ? [['clear', t('entfernen')]] : [])], '');
+      else if (ty === 'bool') ctl = selectEl([...(multi ? [['', t('mehrere Werte')]] : []), ['true', t('ja')], ['false', t('nein')]], multi ? '' : String(!!first));
       else if (ty === 'enum') ctl = selectEl([...(multi ? [['', t('mehrere Werte')]] : []), ...EN[k]], multi ? '' : String(first ?? EN[k][0][0]));
       else ctl = input(multi ? '' : toUi(k, first), { type: ty === 'num' ? 'number' : 'text', step: 'any', placeholder: multi ? t('mehrere Werte') : '' });
-      ctl.addEventListener(ty === 'bool' || ty === 'enum' ? 'change' : 'input', () => { if ((ty === 'bool' || ty === 'enum') && ctl.value === '') { edits.delete(k); paintRow(); paintCount(); return; } changed(); });
+      ctl.addEventListener(ty === 'bool' || ty === 'enum' || ty === 'origin' ? 'change' : 'input', () => { if ((ty === 'bool' || ty === 'enum' || ty === 'origin') && ctl.value === '') { edits.delete(k); paintRow(); paintCount(); return; } changed(); });
       const info = h('div', { class: 'probe-bulk-info small' });
       const tr = h('div', { class: 'probe-bulk-row' }, h('label', { class: 'probe-bulk-label' }, L[k] || k.replace(/^(p|th)\./, '')), h('div', {}, h('div', { class: 'probe-bulk-line' }, ctl, revert), info));
       const paintRow = () => {
@@ -2598,7 +2600,8 @@ export function createProbesUI(ctx) {
         tr.classList.toggle('edited', ed);
         revert.hidden = !ed;
         if (!ed) {
-          if (ty === 'bool' || ty === 'enum') ctl.value = multi ? '' : String(ty === 'bool' ? !!first : first ?? EN[k][0][0]);
+          if (ty === 'origin') ctl.value = '';
+          else if (ty === 'bool' || ty === 'enum') ctl.value = multi ? '' : String(ty === 'bool' ? !!first : first ?? EN[k][0][0]);
           else ctl.value = multi ? '' : toUi(k, first);
         }
         // unterschiedliche Werte je Test aufzählen
@@ -2632,7 +2635,7 @@ export function createProbesUI(ctx) {
           const thresholds = JSON.parse(JSON.stringify(x.thresholds || {}));
           const b = {};
           for (const [k, v] of ch) {
-            if (['interval', 'store', 'enabled', 'description'].includes(k)) b[k] = k === 'description' ? (v ?? '') : v;
+            if (k === 'origin') { if (v === 'clear') b.origin = null; } else if (['interval', 'store', 'enabled', 'description'].includes(k)) b[k] = k === 'description' ? (v ?? '') : v;
             else if (k === 'th.bl.on') thresholds.bl = { ...(thresholds.bl || {}), on: v };
             else if (k.startsWith('p.')) { if (v === undefined) delete params[k.slice(2)]; else params[k.slice(2)] = v; }
             else if (k.startsWith('th.bl.')) { thresholds.bl = { ...(thresholds.bl || {}) }; if (v === undefined) delete thresholds.bl[k.slice(6)]; else thresholds.bl[k.slice(6)] = v; }
@@ -3351,6 +3354,14 @@ export function createProbesUI(ctx) {
     pkgPick.setTenant(tenant.value || null);
     // Bereiche mit Sprungleiste oben: Allgemein · Messung · Grenzwerte · Baseline/Aufbewahrung · Läuft auf
     const org = x?.origin || (tpl?.group ? { type: 'tpl', name: tpl.name } : src?.copy_from ? { type: 'copy', name: tests().find(q => q.id === src.copy_from)?.name } : null);
+    // Herkunft: nur ein Hinweis, woher der Test stammt (Vorlage oder Kopie) – bei bestehenden Tests entfernbar
+    let dropOrigin = false;
+    const originBox = h('div', {});
+    const paintOrigin = () => put(originBox, org?.name && !dropOrigin ? h('div', { class: 'small probe-tsec-origin' },
+      h('span', { class: 'muted' }, t('Herkunft: ')), org.type === 'tpl' ? t('Vorlage „{0}“', org.name) : t('Kopie von „{0}“', org.name),
+      isNew ? null : h('button', { class: 'link-btn small', title: t('nur der Hinweis wird entfernt – am Test ändert sich nichts'), onclick: () => { dropOrigin = true; paintOrigin(); } }, ` · ${t('entfernen')}`))
+      : dropOrigin ? h('div', { class: 'small muted' }, t('Herkunft wird beim Speichern entfernt.'), ' ', h('button', { class: 'link-btn small', onclick: () => { dropOrigin = false; paintOrigin(); } }, t('rückgängig'))) : null);
+    paintOrigin();
     const secs = [];
     const sec = (id, ic, title, ...kids) => {
       const el = h('section', { class: 'probe-tsec', 'data-sec': id }, h('div', { class: 'probe-tsec-head' }, icon(ic, '', 'sm'), typeof title === 'string' ? h('span', {}, title) : title), h('div', { class: 'probe-tsec-body' }, ...kids));
@@ -3367,7 +3378,7 @@ export function createProbesUI(ctx) {
           field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval), h('div', { class: 'span2 probe-tsec-check' }, chk(enabled, t('Eingeschaltet'), t('ausgeschaltet bleibt der Test mit allen Messwerten erhalten, die Probes messen ihn aber nicht')))),
         h('div', { class: 'muted small' }, t('Ping/DNS/HTTP/API/NTP/LDAP/RADIUS/Probe zu Probe ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)')),
         field(t('Beschreibung'), desc),
-        org?.name ? h('div', { class: 'small probe-tsec-origin' }, h('span', { class: 'muted' }, t('Herkunft: ')), org.type === 'tpl' ? t('Vorlage „{0}“', org.name) : t('Kopie von „{0}“', org.name)) : null),
+        originBox),
       sec('measure', KIND_ICON[kind.value] || 'mdi-tune', kindTitle, kindBox),
       sec('thresholds', 'mdi-alert-outline', t('Grenzwerte und Alarm'), thBox),
       sec('baseline', 'mdi-chart-bell-curve', blTitle, blBox),
@@ -3403,7 +3414,7 @@ export function createProbesUI(ctx) {
         thresholds: { warn: warn.value, crit: crit.value, loss_warn: lossW.value, loss_crit: lossC.value, profile_id: thProf.value || null, dir: dir.value || undefined, lines: thLinesSel.value || undefined,
           breach_s: breach.value === '' ? undefined : Math.round(Number(breach.value) * 60), clear_s: clear.value === '' ? undefined : Math.round(Number(clear.value) * 60), bl: k === 'api' || k === 'snmp' ? undefined : blf.get() },
         store: hourlyOnly.checked ? 'hourly' : 'all',
-        origin: isNew && tpl?.group ? { type: 'tpl', name: tpl.name } : undefined
+        origin: isNew && tpl?.group ? { type: 'tpl', name: tpl.name } : !isNew && dropOrigin ? null : undefined
       };
     };
     // aus „Aus Vorlage …“ gekommen: zurück zur Auswahl

@@ -4919,5 +4919,10 @@ export default {
   'Gezeigt wird immer der schlechtere Zustand aus der letzten Messung und dem Alarm. Der Punkt ganz links in der Zeile hat dieselbe Farbe. Grenzwerte, „Alarm nach“ und „Entwarnung nach“ stellst du im Test unter „Grenzwerte und Alarm“ ein.': 'The worse state of the last measurement and the alarm is always shown. The dot at the far left of the row has the same colour. Thresholds, “Alarm after” and “All-clear after” are set in the test under “Thresholds and alarm”.',
   'Zustände der Tests': 'Test states',
   'Was bedeuten die Zustände?': 'What do the states mean?',
-  'die geltenden Grenzen:': 'the thresholds in effect:'
+  'die geltenden Grenzen:': 'the thresholds in effect:',
+  'Kopie': 'Copy',
+  'mehrere Werte – behalten': 'multiple values – keep',
+  'nur der Hinweis wird entfernt – am Test ändert sich nichts': 'only the note is removed – nothing changes in the test',
+  'Herkunft wird beim Speichern entfernt.': 'The origin is removed when saving.',
+  'rückgängig': 'undo'
 };
