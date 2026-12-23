@@ -746,13 +746,14 @@ export function createProbesUI(ctx) {
         };
         // feste Spaltenbreiten: die Tabellen der Schichten stehen genau untereinander
         const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-kind', 'c-tgt', 'c-iv', 'c-val', 'c-det', 'c-thv', 'c-thv', 'c-thv', 'c-thv', 'c-st', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
-        const table = items => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests probe-fixed' }, cols(), thead(), h('tbody', {}, rowsOf(items))));
+        const table = items => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests probe-fixed', 'data-cols': 'probe' }, cols(), thead(), h('tbody', {}, rowsOf(items))));
         // je Schicht ein eigener Block mit Abstand – oben L7, unten L3
         // „eine Liste“: ebenfalls nach Schicht geordnet (L7 oben … L3 unten), innerhalb der Schicht nach der gewählten Spalte
         const osiRank = kind => { const i = OSI().findIndex(g => g.kinds.includes(kind)); return i < 0 ? 99 : i; };
         const blocks = osiGroups ? OSI().map(g => { const items = list.filter(x => g.kinds.includes(x.kind)); return items.length ? h('div', { class: `probe-osi-block ${g.key}` }, groupHead(g, items), table(items)) : null; }).filter(Boolean)
           : [table(list.slice().sort((a, b) => osiRank(a.kind) - osiRank(b.kind)))];
         put(holder, list.length ? h('div', { class: 'probe-osi-blocks' }, blocks) : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zur Suche.')));
+        fitLater(holder, 'probe', 'c-det');
         put(tools, search, h('span', { class: 'tb-space' }),
           h('span', { class: 'muted small' }, testQuery ? t('{0} von {1} Tests', list.length, d.tests.length) : t('{0} Tests', d.tests.length)),
           h('div', { class: 'seg small-seg' }, [[true, t('nach Schicht')], [false, t('eine Liste')]].map(([v, l]) => h('button', { class: osiGroups === v ? 'on' : '', onclick: () => { osiGroups = v; try { localStorage.setItem(OSI_KEY, v ? '1' : '0'); } catch { /* egal */ } renderTable(); } }, l))),
@@ -2416,7 +2417,7 @@ export function createProbesUI(ctx) {
       count.textContent = rows.length === list.length ? t('{0} Tests', list.length) : t('{0} von {1} Tests', rows.length, list.length);
       // fester Spaltenaufbau: alle Schicht-Tabellen stehen genau untereinander
       const colsT = () => h('colgroup', {}, ['c-pick', 'c-name', 'c-kind', 'c-target', 'c-iv', 'c-runs', 'c-thv', 'c-thv', 'c-thv', 'c-thv', ...(anyExtra ? ['c-thx'] : []), 'c-origin', 'c-on', 'c-act'].map(c => h('col', { class: c })));
-      const tableOf = rows => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-tl-fixed' }, colsT(),
+      const tableOf = rows => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-tl-fixed', 'data-cols': 'tests' }, colsT(),
         h('thead', {}, h('tr', {}, h('th', { class: 'pick', rowspan: 2 }, h('input', { type: 'checkbox', title: t('alle angezeigten auswählen'), checked: rows.length > 0 && rows.every(x => testPick.has(x.id)), onchange: e => { for (const x of rows) { if (e.target.checked) testPick.add(x.id); else testPick.delete(x.id); } renderTable(); paintBar(); } })), th('name', t('Test'), '', { rowspan: 2 }), th('kind', t('Art'), '', { rowspan: 2 }), th('target', t('Ziel'), '', { rowspan: 2 }), th('interval', t('Abstand'), '', { rowspan: 2 }), th('runs', t('Läuft auf'), '', { rowspan: 2 }), h('th', { colspan: anyExtra ? 5 : 4, class: 'probe-thg' }, t('Grenzwerte')), th('origin', t('Herkunft'), '', { rowspan: 2 }), th('enabled', t('Eingeschaltet'), '', { rowspan: 2 }), h('th', { class: 'num', rowspan: 2 })),
           h('tr', { class: 'probe-thsub' }, th('thw', h('span', {}, lvDot('warn'), ` ${t('Warnung')}`), 'num probe-thg-first'), th('thc', h('span', {}, lvDot('bad'), ` ${t('Fehler')}`), 'num'), th('thlw', h('span', {}, lvDot('warn'), ` ${t('Verlust')}`), 'num'), th('thlc', h('span', {}, lvDot('bad'), ` ${t('Verlust')}`), `num${anyExtra ? '' : ' probe-thg-last'}`), anyExtra ? th('thx', t('Profil'), 'probe-thg-last') : null)),
         h('tbody', {}, rows.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
@@ -2439,6 +2440,7 @@ export function createProbesUI(ctx) {
         ? h('div', { class: 'probe-osi-blocks' }, OSI().map(g => { const items = rows.filter(x => g.kinds.includes(x.kind)); return items.length ? h('div', { class: `probe-osi-block ${g.key}` }, osiHead(g, items), tableOf(items)) : null; }).filter(Boolean))
         : tableOf(rows))
         : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zum Filter.')));
+      fitLater(holder, 'tests', 'c-name');
     };
     search.addEventListener('input', () => { testFilter.q = search.value; renderTable(); });
     renderTable();
@@ -2795,7 +2797,7 @@ export function createProbesUI(ctx) {
           h('button', { class: 'btn small-btn danger', onclick: () => deleteTestsDialog(ts.filter(x => set.has(x.id)), () => set.clear()) }, t('Löschen …')),
           h('button', { class: 'link-btn small', onclick: () => { set.clear(); paintP(); } }, t('Auswahl aufheben'))]
           : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie gemeinsam ein- oder auszuschalten, aus dem Paket zu nehmen oder zu löschen.'))),
-        h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-pkg-tbl' },
+        h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-pkg-tbl', 'data-cols': 'pkg' },
           // feste Spaltenbreiten: alle Paket-Tabellen stehen exakt untereinander; Spalten wie unter „Tests“
           h('colgroup', {}, ['c-pick', 'c-name', 'c-kind', 'c-target', 'c-iv', 'c-thv', 'c-thv', 'c-thv', 'c-thv', 'c-thx', 'c-on', 'c-act'].map(c => h('col', { class: c }))),
           h('thead', {},
@@ -2813,6 +2815,7 @@ export function createProbesUI(ctx) {
               return [cell(v.w, ' probe-thg-first'), cell(v.c), cell(v.lw), cell(v.lc), h('td', { class: 'small nowrap probe-thg-last' }, v.extra.length ? h('span', { class: 'probe-thc-line' }, v.extra) : h('span', { class: 'muted' }, '–'))]; })(),
             h('td', {}, onoff(x)),
             h('td', { class: 'num nowrap' }, h('button', { class: 'link-btn small', title: t('nimmt nur den Verweis heraus – der Test läuft weiter, wo er selbst oder über andere Pakete zugewiesen ist'), onclick: e => { e.stopPropagation(); run(() => api('POST', `${API}/probe-tests/${x.id}/detach`, { package_id: pk.id }), t('Aus dem Paket genommen'), refresh); } }, t('herausnehmen')))))))));
+      fitLater(container, 'pkg', 'c-name');
     };
     paintP();
     return box;
@@ -3537,6 +3540,96 @@ export function createProbesUI(ctx) {
   const BOARD_SCOPE_KEY = 'leitstand.ipam.probes.boardScope';
   const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* egal */ } };
+  // ---------- Spaltenbreiten der Probe-Tabellen (wie im IPAM) ----------
+  // Automatisch: jede Spalte so breit wie ihr Inhalt (höchstens COL_MAX), alle Tabellen derselben Art gleich breit,
+  // übriger Platz an die Spalte „flex“. Manuell: am rechten Rand des Spaltenkopfs ziehen (gemerkt), Doppelklick = wieder automatisch.
+  const COLW_KEY = 'leitstand.ipam.probes.colw';
+  const COL_MAX = 460;
+  const colKeys = table => [...(table.querySelector('colgroup')?.children || [])].map((c, i) => `${i}:${[...c.classList].join('.')}`);
+  // Spaltenanfang jedes Kopf-Felds (rowspan/colspan berücksichtigt)
+  function headCols(table) {
+    const occ = []; const out = [];
+    [...(table.tHead?.rows || [])].forEach((row, r) => {
+      let ci = 0;
+      for (const cell of row.cells) {
+        while (occ[r]?.[ci]) ci++;
+        for (let dr = 0; dr < cell.rowSpan; dr++) for (let dc = 0; dc < cell.colSpan; dc++) { (occ[r + dr] = occ[r + dr] || [])[ci + dc] = true; }
+        out.push({ cell, ci, span: cell.colSpan });
+        ci += cell.colSpan;
+      }
+    });
+    return out;
+  }
+  function fitCols(root, key, flexCls) {
+    const tables = [...(root || document).querySelectorAll(`table[data-cols="${key}"]`)].filter(tb => tb.isConnected && tb.offsetParent !== null);
+    if (!tables.length) return;
+    const keys = colKeys(tables[0]);
+    const manual = lsGet(COLW_KEY, {})[key] || {};
+    // natürliche Breite je Spalte messen: Tabelle kurz ohne feste Breiten auf Inhaltsbreite
+    const nat = keys.map(() => 0);
+    for (const tb of tables) {
+      const cols = [...tb.querySelector('colgroup').children];
+      cols.forEach(c => { c.style.width = ''; });
+      tb.style.tableLayout = 'auto'; tb.style.width = 'max-content'; tb.style.minWidth = '0';
+      const row = [...tb.tBodies[0]?.rows || []].find(r => r.cells.length === keys.length);
+      if (row) [...row.cells].forEach((td, i) => { nat[i] = Math.max(nat[i], td.offsetWidth); });
+      for (const { cell, ci, span } of headCols(tb)) if (span === 1) nat[ci] = Math.max(nat[ci], cell.offsetWidth);
+    }
+    const w = keys.map((k, i) => manual[k] || Math.max(36, Math.min(COL_MAX, Math.ceil(nat[i]))));
+    // übriger Platz an die Flex-Spalte (wenn sie nicht manuell gesetzt ist), sonst an die letzte Spalte
+    const wrap = tables[0].closest('.ipam-table-wrap');
+    const room = (wrap?.clientWidth || 0) - 2;
+    let sum = w.reduce((a, b) => a + b, 0);
+    // zu wenig Platz: breite, nicht manuell gesetzte Spalten (Text) anteilig schmaler, höchstens bis 120 px – erst dann seitlich scrollen
+    if (room > 0 && sum > room) {
+      const MINW = 120;
+      const idx = keys.map((k, i) => i).filter(i => !manual[keys[i]] && w[i] > MINW);
+      const slack = idx.reduce((a, i) => a + (w[i] - MINW), 0);
+      const cut = Math.min(slack, sum - room);
+      if (slack > 0) for (const i of idx) w[i] = Math.floor(w[i] - (w[i] - MINW) * cut / slack);
+      sum = w.reduce((a, b) => a + b, 0);
+    }
+    if (room > sum) {
+      let fi = keys.findIndex(k => flexCls && k.split(':')[1].split('.').includes(flexCls) && !manual[k]);
+      if (fi < 0) fi = keys.length - 1;
+      w[fi] += room - sum;
+    }
+    const total = w.reduce((a, b) => a + b, 0);
+    for (const tb of tables) {
+      [...tb.querySelector('colgroup').children].forEach((c, i) => { c.style.width = `${w[i]}px`; });
+      tb.style.tableLayout = 'fixed'; tb.style.width = `${total}px`;
+      for (const { cell, ci, span } of headCols(tb)) {
+        if (span !== 1 || cell.querySelector(':scope > .col-rs')) continue;
+        cell.classList.toggle('manual-w', !!manual[keys[ci]]);
+        cell.append(h('span', { class: 'col-rs', title: t('Ziehen: Breite ändern · Doppelklick: automatische Breite'), onclick: e => e.stopPropagation(),
+          ondblclick: e => { e.stopPropagation(); const all = lsGet(COLW_KEY, {}); if (all[key]) delete all[key][keys[ci]]; lsSet(COLW_KEY, all); fitCols(root, key, flexCls); },
+          onpointerdown: e => {
+            if (e.button !== 0) return;
+            e.preventDefault(); e.stopPropagation();
+            const ratio = (cell.getBoundingClientRect().width / (cell.offsetWidth || 1)) || 1;
+            const startX = e.clientX; const start = w[ci];
+            document.body.classList.add('col-resizing');
+            let nw = start;
+            const apply = () => { const tot = total - start + nw; for (const t2 of tables) { t2.querySelector('colgroup').children[ci].style.width = `${nw}px`; t2.style.width = `${tot}px`; } };
+            const move = ev => { nw = Math.max(36, Math.round(start + (ev.clientX - startX) / ratio)); apply(); };
+            const up = () => {
+              window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+              document.body.classList.remove('col-resizing');
+              const all = lsGet(COLW_KEY, {}); all[key] = { ...(all[key] || {}), [keys[ci]]: nw }; lsSet(COLW_KEY, all);
+              fitCols(root, key, flexCls);
+            };
+            window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+          } }));
+      }
+    }
+  }
+  // nach dem Zeichnen und bei Größenänderung anpassen
+  const fitLater = (root, key, flexCls) => {
+    requestAnimationFrame(() => fitCols(root, key, flexCls));
+    if (!root) return;
+    root._fitRo = root._fitRo || {};
+    if (!root._fitRo[key]) { root._fitRo[key] = new ResizeObserver(() => { if (!document.body.classList.contains('col-resizing')) requestAnimationFrame(() => fitCols(root, key, flexCls)); }); root._fitRo[key].observe(root); }
+  };
   const TILE_TYPE = () => ({ series: t('Diagramm aus Test'), chart: t('festes Diagramm'), kpi: t('Kennzahl'), status: t('Zustand der Tests') });
   const COMBINE_SERIES = () => [['each', t('je Probe eine Linie')], ['sum', t('Summe über die Probes')], ['avg', t('Durchschnitt über die Probes')]];
   const COMBINE_KPI = () => [['avg', t('Durchschnitt über die Probes')], ['sum', t('Summe über die Probes')], ['min', t('kleinster Wert einer Probe')], ['max', t('größter Wert einer Probe')]];

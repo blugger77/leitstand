@@ -1989,7 +1989,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-osi-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; }
 .probe-osi-head .probe-osi-count { margin-left: auto; float: none; display: inline-flex; gap: 10px; }
 .probe-osi-title { font-size: 14px; font-weight: 600; }
-.probe-tests.probe-fixed { table-layout: fixed; width: 100%; min-width: 1770px; }
+.probe-tests.probe-fixed { table-layout: fixed; width: 100%; }
 .probe-tests.probe-fixed col.c-lv { width: 36px; }
 .probe-tests.probe-fixed col.c-name { width: 12%; }
 .probe-tests.probe-fixed col.c-kind { width: 112px; }
@@ -2444,7 +2444,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-area-probes select, .probe-area-probes input.probe-area-plat { min-width: 200px; max-width: 320px; }
 /* Testliste: feste Spalten, damit die Schicht-Tabellen untereinander stehen */
 .ipam-detail .ipam-table-wrap:has(> .probe-tl-fixed) { width: 100%; overflow-x: auto; }
-.probe-test-list.probe-tl-fixed { table-layout: fixed; width: 100%; min-width: 1500px; }
+.probe-test-list.probe-tl-fixed { table-layout: fixed; width: 100%; }
 .probe-tl-fixed col.c-pick { width: 36px; }
 .probe-tl-fixed col.c-name { width: 17%; }
 .probe-tl-fixed col.c-kind { width: 136px; }
