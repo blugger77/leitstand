@@ -4799,5 +4799,6 @@ export default {
   'Standortgruppe nicht gefunden': 'Site group not found',
   'Keine Probe im Bereich führt „{0}“ aus.': 'No probe in scope runs “{0}”.',
   'Ø {0}': 'Ø {0}',
-  'braucht Agent {0} – die Probe hat {1}; „Agent aktualisieren“ oben': 'needs agent {0} – the probe has {1}; “Update agent” above'
+  'braucht Agent {0} – die Probe hat {1}; „Agent aktualisieren“ oben': 'needs agent {0} – the probe has {1}; “Update agent” above',
+  'an': 'on'
 };

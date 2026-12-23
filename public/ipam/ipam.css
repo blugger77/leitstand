@@ -2306,3 +2306,15 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .ipam-main.other:has(> .ipam-mode-root > .probe-split) > .ipam-mode-root > .ipam-side { border-right: 0; min-width: 0; }
 .ipam-side.measure .ipam-row { width: max-content; overflow: visible; }
 @media (max-width: 900px) { .ipam-main.other:has(> .ipam-mode-root > .probe-split) { grid-template-columns: 1fr; } .probe-split { display: none; } }
+/* Testpakete: gleiche Spalten in allen Paket-Tabellen */
+.probe-pkg-tbl { table-layout: fixed; width: 100%; }
+.probe-pkg-tbl col.c-pick { width: 40px; }
+.probe-pkg-tbl col.c-name { width: 26%; }
+.probe-pkg-tbl col.c-target { width: 18%; }
+.probe-pkg-tbl col.c-iv { width: 90px; }
+.probe-pkg-tbl col.c-on { width: 140px; }
+.probe-pkg-tbl col.c-act { width: 110px; }
+.probe-pkg-tbl td, .probe-pkg-tbl th { overflow: hidden; text-overflow: ellipsis; }
+.probe-pkg-tbl td.probe-tl-th { max-width: none; white-space: normal; }
+.probe-pkg-tbl .probe-tname > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ipam-detail .ipam-table-wrap:has(> .probe-pkg-tbl) { width: 100%; overflow-x: auto; }

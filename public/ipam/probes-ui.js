@@ -2208,7 +2208,7 @@ export function createProbesUI(ctx) {
     };
     const toggle = x => h('button', { class: `probe-onoff${x.enabled ? ' on' : ''}`, title: x.enabled ? t('eingeschaltet – klicken zum Ausschalten') : t('ausgeschaltet – klicken zum Einschalten'),
       onclick: e => { e.stopPropagation(); run(() => api('PUT', `${API}/probe-tests/${x.id}`, { enabled: !x.enabled }), x.enabled ? t('Ausgeschaltet') : t('Eingeschaltet'), refresh); } },
-    h('span', { class: 'probe-onoff-knob' }), h('span', {}, x.enabled ? t('ein') : t('aus')));
+    h('span', { class: 'probe-onoff-knob' }), h('span', {}, x.enabled ? t('an') : t('aus')));
     const renderTable = () => {
       const q = testFilter.q.trim().toLowerCase();
       const byKind = list.filter(x => (testFilter.state === 'all' || (testFilter.state === 'on') === !!x.enabled) && (!q || hay(x).includes(q)));
@@ -2384,7 +2384,7 @@ export function createProbesUI(ctx) {
     };
     const onoff = x => h('button', { class: `probe-onoff${x.enabled ? ' on' : ''}`, title: x.enabled ? t('eingeschaltet – klicken zum Ausschalten') : t('ausgeschaltet – klicken zum Einschalten'),
       onclick: e => { e.stopPropagation(); run(() => api('PUT', `${API}/probe-tests/${x.id}`, { enabled: !x.enabled }), x.enabled ? t('Ausgeschaltet') : t('Eingeschaltet'), refresh); } },
-    h('span', { class: 'probe-onoff-knob' }), h('span', {}, x.enabled ? t('ein') : t('aus')));
+    h('span', { class: 'probe-onoff-knob' }), h('span', {}, x.enabled ? t('an') : t('aus')));
     const paintP = () => {
       const names = ts.filter(x => set.has(x.id)).map(x => x.name).join(', ');
       put(box,
@@ -2395,7 +2395,9 @@ export function createProbesUI(ctx) {
           h('button', { class: 'btn small-btn danger', onclick: () => bulk(id => api('DELETE', `${API}/probe-tests/${id}`), t('Tests löschen'), t('{0} Tests mit allen Messwerten löschen: {1}?', set.size, names)) }, t('Löschen …')),
           h('button', { class: 'link-btn small', onclick: () => { set.clear(); paintP(); } }, t('Auswahl aufheben'))]
           : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie gemeinsam ein- oder auszuschalten, aus dem Paket zu lösen oder zu löschen.'))),
-        h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list' },
+        h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-pkg-tbl' },
+          // feste Spaltenbreiten: alle Paket-Tabellen stehen exakt untereinander
+          h('colgroup', {}, h('col', { class: 'c-pick' }), h('col', { class: 'c-name' }), h('col', { class: 'c-target' }), h('col', { class: 'c-iv' }), h('col', { class: 'c-th' }), h('col', { class: 'c-on' }), h('col', { class: 'c-act' })),
           h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, h('input', { type: 'checkbox', title: t('alle wählen'), checked: ts.every(x => set.has(x.id)), onchange: e => { for (const x of ts) { if (e.target.checked) set.add(x.id); else set.delete(x.id); } paintP(); } })),
             h('th', {}, t('Test')), h('th', {}, t('Ziel')), h('th', {}, t('Abstand')), h('th', {}, t('Grenzwerte')), h('th', {}, t('Eingeschaltet')), h('th', { class: 'num' }))),
           h('tbody', {}, ts.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
