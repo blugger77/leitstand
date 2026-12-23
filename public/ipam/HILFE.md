@@ -533,6 +533,8 @@ Ansicht **Probes** (oben neben „DNS“). Eine Probe ist ein kleiner LXC oder R
 - **Kennzahlen:** je Test (bzw. je Wert bei API/SNMP) Stunden-, Tages- oder Wochenwerte als Maximum, Durchschnitt oder Minimum – mit Überschreitungen je Periode und Prognose für die nächsten Perioden. Grundlage sind die Stundenwerte (400 Tage). „Nur Stundenwerte aufbewahren“ im Test spart Platz: Einzelwerte nur 2 Stunden.
 - **Gemeinsame Zeitlinie:** Mehrere Tests aufklappen („Alle aufklappen“); die Maus zeigt in allen Diagrammen dieselbe Zeit, Klick hält die Linie fest. Die Tabelle lässt sich sortieren und durchsuchen.
 - **Diagramme:** eigene Diagramme mit mehreren Messreihen – auch von verschiedenen Probes und Geräten. Zwei Einheiten bekommen je eine Achse (z. B. Durchsatz links, Ping rechts). „**Summe bilden …**“ addiert angekreuzte Reihen gleicher Einheit, z. B. die WAN-Interfaces zweier Firewalls zu „Internet gesamt“; „nur die Summe zeigen“ blendet die Einzelreihen aus.
+- **Dashboards:** einmal anlegen, ansehen für einen Standort, eine Standortgruppe oder global. Kacheln: Test auf allen Probes im Bereich (je Probe, Summe, Durchschnitt), festes Diagramm, Kennzahl, Zustand der Tests.
+- **Smoke-Ping:** viele Pings je Messung (Standard 20 alle 5 Minuten); das Diagramm zeigt die Streuung als „Rauch“ und den Median, gefärbt nach Verlust.
 - **Vergleichen mit:** im Verlauf eines Tests Auslastung oder **Durchsatz** (ein/aus, rechte Achse) eines SNMP-Interfaces einblenden.
 - **Standortgruppen:** fassen Standorte zusammen – Sicht im Dashboard, Tests für die ganze Gruppe.
 - **Von außen:** nur `/api/probe-agent/` und `/probe-install/` freigeben (z. B. eigener Proxy-Host im Nginx Proxy Manager); alles andere bleibt intern. Die Anleitung in der Ansicht zeigt die Einstellungen.

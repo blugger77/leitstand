@@ -323,6 +323,12 @@ Jede Probe beantwortet auf **UDP 8862** (Einrichtung, 0 = aus) Pakete anderer Pr
 - Im eigenen Netz reicht „interne Adresse der Gegenstelle“.
 - Zwischen Standorten: über VPN die interne Adresse, sonst „öffentliche Adresse“ – dann am Standort der Gegenstelle UDP 8862 per Portweiterleitung auf die Probe freigeben (Quelle am besten auf die öffentliche Adresse der messenden Probe beschränken).
 
+### Smoke-Ping
+
+Wie [SmokePing](https://oss.oetiker.ch/smokeping/): Je Messung gehen viele Pings an das Ziel – Standard **20 Pings im Abstand von 1 s, alle 5 Minuten** (Pakete × Abstand höchstens 240 s). Die Probe schickt alle Laufzeiten mit; der Leitstand zeigt daraus je Abschnitt die **Streuung als „Rauch“** in drei Grautönen (Min–Max, 10–90 %, 25–75 %) und den **Median als Linie**, eingefärbt nach Verlust: grün ohne Verlust, blau bis 5 %, gelb bis 20 %, rot darüber. Ein breiter Rauch heißt: die Laufzeiten schwanken stark (Überlast, WLAN, Puffer), obwohl der Durchschnitt unauffällig ist. Ausfälle stehen als rote Fläche im Bild. Die Skala richtet sich nach dem typischen 90-%-Wert; einzelne Spitzen darüber werden abgeschnitten (Hinweis in der Legende).
+
+Grenzwerte gelten für den Median, Verlust wie beim Ping. Vorlagen: „Smoke-Ping Internet“ (1.1.1.1) und „Smoke-Ping Gateway“ (`{gateway}`). Der Rauch braucht die Einzelwerte – nach deren Aufbewahrung (Standard 14 Tage) zeigt das Diagramm Min/Median/Max der Stundenwerte. Braucht Agent 1.5.6 (kommt mit „Agents automatisch aktualisieren“ von selbst).
+
 ### Speedtest
 
 Misst Download, Upload und Latenz ohne Last gegen speed.cloudflare.com (oder einen eigenen Server). Während der Messung ist die Leitung voll ausgelastet; der Dialog zeigt die Datenmenge pro Tag. Standard: stündlich mit 25 MB Download und 10 MB Upload. Grenzwerte gelten hier nach unten („Warnung unter 50 Mbit/s“).
@@ -387,6 +393,19 @@ Für **Azure** misst man üblicherweise gegen Blob-Storage einer Region (TCP 443
 ### Eigene Diagramme und Summen
 
 *Probes › Diagramme* zeigt beliebige Messreihen zusammen: Probe, Test und – bei SNMP – Interface mit eingehend, ausgehend, ein + aus oder Auslastung, bei API/SNMP auch eigene Werte. Zwei Einheiten bekommen je eine Achse. **Summen:** unter den Messreihen „Summe bilden …“, Namen vergeben (z. B. „Internet gesamt“) und die Reihen ankreuzen – die Summe steht dann als Formel da („Σ Internet gesamt = 1 + 2“), mit „Bearbeiten“ und „Auflösen“. Addiert werden nur Reihen gleicher Einheit – so ergeben die ISP-Interfaces zweier Geräte eine gemeinsame Kurve (Summe nur zu Zeitpunkten, an denen alle Reihen einen Wert haben). Interface-Werte gibt es für die Aufbewahrung der Einzelwerte (Standard 14 Tage).
+
+### Dashboards
+
+*Probes › Dashboards* fasst Kacheln zu einer Seite zusammen. Ein Dashboard legst du **einmal** an; oben wählst du den **Bereich** – global (alle Probes), eine Standortgruppe oder ein Standort – und den Zeitraum. Der zuletzt gewählte Bereich bleibt je Dashboard gemerkt; „Bereich beim Öffnen“ legt den Start fest.
+
+| Kachel | zeigt |
+|---|---|
+| **Diagramm aus Test** | einen Test auf allen Probes im Bereich, die ihn ausführen – je Probe eine Linie, als **Summe** (z. B. Verkehr aller Leitungen) oder als **Durchschnitt** (z. B. Ping aller Standorte). Probes ohne Werte im Zeitraum stehen unter dem Diagramm. Smoke-Ping auf genau einer Probe erscheint als Rauch-Diagramm. |
+| **festes Diagramm** | ein Diagramm aus *Diagramme* – immer mit seinen eigenen Reihen, unabhängig vom Bereich |
+| **Kennzahl** | eine Zahl: je Probe letzter Wert, Durchschnitt, Minimum oder Maximum im Zeitraum, dann über die Probes zusammengefasst (Durchschnitt, Summe, kleinster, größter Wert); beim Hauptwert gefärbt nach den Grenzwerten des Tests |
+| **Zustand der Tests** | Tests im Bereich nach Zustand (in Ordnung, Warnung, Fehler, ohne Wert), die Probleme – Klick führt zur Probe – und die Probes mit Status |
+
+Breite je Kachel: ¼, ½, ¾ oder ganze Breite; Reihenfolge mit den Pfeilen. Weil „Diagramm aus Test“ die Probes erst beim Ansehen aus dem Bereich nimmt, passt dasselbe Dashboard für jeden Standort und für die ganze Firma – neue Probes kommen von selbst dazu.
 
 ## Grenzwerte und Alarme
 

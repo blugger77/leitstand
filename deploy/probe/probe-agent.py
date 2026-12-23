@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.5.5'
+VERSION = '1.5.6'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -47,7 +47,7 @@ DB_FILE = os.path.join(DATA_DIR, 'probe.db')
 AGENT_FILE = os.path.abspath(__file__)
 
 KINDS = ('ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp', 'ssh')
-MIN_INTERVAL = {'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 600, 'api': 30,
+MIN_INTERVAL = {'smoke': 60, 'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 600, 'api': 30,
                 'ntp': 30, 'dhcp': 60, 'ldap': 30, 'radius': 30, 'smtp': 60, 'tcp': 30, 'ssh': 60}
 BATCH = 2000                  # Ergebnisse je Übertragung
 MAX_DB_MB = 300               # darüber werden die ältesten Ergebnisse verworfen (auch unbestätigte)
@@ -486,8 +486,30 @@ def test_ping(p):
          'min': min(rtts) if rtts else None, 'max': max(rtts) if rtts else None, 'jitter': jitter}
     if not rtts and code != 0:
         d['error'] = out.strip().splitlines()[-1][:200] if out.strip() else f'ping: {code}'
+    if p.get('_keep_rtts'):
+        d['_rtts'] = rtts
     avg = round(sum(rtts) / len(rtts), 3) if rtts else None
     return recv > 0, avg, d
+
+
+# Smoke-Ping (wie SmokePing): viele Pings je Messung; alle Laufzeiten sortiert, Median als Hauptwert –
+# das Diagramm zeigt daraus die Streuung („Rauch“) und den Median, eingefärbt nach Verlust
+def test_smoke(p):
+    q = dict(p)
+    q['count'] = max(5, min(int(p.get('count') or 20), 100))
+    q['interval'] = max(0.2, float(p.get('interval') or 1.0))
+    q['_keep_rtts'] = True
+    ok, _avg, d = test_ping(q)
+    cmd_rtts = d.pop('_rtts', None)
+    rtts = sorted(cmd_rtts or [])
+    d['rtts'] = [round(x, 3) for x in rtts]
+    med = None
+    if rtts:
+        n = len(rtts)
+        med = rtts[n // 2] if n % 2 else (rtts[n // 2 - 1] + rtts[n // 2]) / 2
+        med = round(med, 3)
+    d['median'] = med
+    return ok, med, d
 
 
 # DNS: eigene kleine Abfrage direkt an den gewählten Server (ohne Betriebssystem-Resolver und ohne dessen Cache)
@@ -2214,7 +2236,7 @@ def test_smtp(p):
         return done(False, None, str(e)[:200])
 
 
-RUNNERS = {'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http, 'snmp': test_snmp, 'p2p': test_p2p, 'speed': test_speed, 'api': test_api,
+RUNNERS = {'smoke': test_smoke, 'ping': test_ping, 'dns': test_dns, 'trace': test_trace, 'http': test_http, 'snmp': test_snmp, 'p2p': test_p2p, 'speed': test_speed, 'api': test_api,
            'ntp': test_ntp, 'dhcp': test_dhcp, 'ldap': test_ldap, 'radius': test_radius, 'smtp': test_smtp, 'tcp': test_tcp, 'ssh': test_ssh}
 
 

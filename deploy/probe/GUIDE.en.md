@@ -323,6 +323,12 @@ Every probe answers packets of other probes on **UDP 8862** (Setup, 0 = off) –
 - In your own network "internal address of the peer" is enough.
 - Between sites: over VPN the internal address, otherwise "public address" – then forward UDP 8862 to the probe at the peer's site (best restrict the source to the public address of the measuring probe).
 
+### Smoke ping
+
+Like [SmokePing](https://oss.oetiker.ch/smokeping/): each measurement sends many pings to the target – default **20 pings 1 s apart, every 5 minutes** (packets × spacing at most 240 s). The probe sends all round-trip times; per section Leitstand shows their **spread as “smoke”** in three shades of grey (min–max, 10–90 %, 25–75 %) and the **median as a line**, coloured by loss: green without loss, blue up to 5 %, yellow up to 20 %, red above. Wide smoke means the round-trip times fluctuate strongly (congestion, Wi-Fi, buffers) even though the average looks normal. Outages show as a red area. The scale follows the typical 90 % value; single peaks above are cut off (note in the legend).
+
+Thresholds apply to the median, loss as for ping. Templates: “Smoke ping internet” (1.1.1.1) and “Smoke ping gateway” (`{gateway}`). The smoke needs the single values – after their retention (default 14 days) the chart shows min/median/max of the hourly values. Needs agent 1.5.6 (arrives by itself with “Update agents automatically”).
+
 ### Speed test
 
 Measures download, upload and idle latency against speed.cloudflare.com (or your own server). During the measurement the line is fully loaded; the dialog shows the data volume per day. Default: hourly with 25 MB download and 10 MB upload. Thresholds apply downwards here ("warning below 50 Mbit/s").
@@ -387,6 +393,19 @@ For **Azure** one usually measures against blob storage in a region (TCP 443 or 
 ### Your own charts and sums
 
 *Probes › Charts* shows any series together: probe, test and – for SNMP – interface with in, out, in + out or utilisation, for API/SNMP also your own values. Two units get one axis each. **Sums:** below the series "Build sum …", give it a name (e.g. "internet total") and tick the series – the sum then shows as a formula ("Σ internet total = 1 + 2"), with "Edit" and "Dissolve". Only series of the same unit are added – so the ISP interfaces of two devices give one combined curve (sum only at times when all series have a value). Interface values are available for the retention of single values (default 14 days).
+
+### Dashboards
+
+*Probes › Dashboards* combines tiles on one page. You create a dashboard **once**; at the top you choose the **scope** – global (all probes), a site group or a site – and the period. The last chosen scope is remembered per dashboard; “Scope when opening” sets the start.
+
+| Tile | shows |
+|---|---|
+| **Chart from test** | a test on all probes in scope that run it – one line per probe, as a **sum** (e.g. traffic of all lines) or as an **average** (e.g. ping of all sites). Probes without values in the period are listed below the chart. Smoke ping on exactly one probe shows as a smoke chart. |
+| **fixed chart** | a chart from *Charts* – always with its own series, regardless of scope |
+| **KPI** | one number: per probe the last value, average, minimum or maximum in the period, then combined over the probes (average, sum, smallest, largest value); for the main value coloured by the test's thresholds |
+| **State of the tests** | tests in scope by state (OK, warning, error, no value), the problems – a click leads to the probe – and the probes with status |
+
+Width per tile: ¼, ½, ¾ or full width; order with the arrows. Because “Chart from test” takes the probes from the scope only when viewing, the same dashboard fits every site and the whole company – new probes join by themselves.
 
 ## Thresholds and alerts
 

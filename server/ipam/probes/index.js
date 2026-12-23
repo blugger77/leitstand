@@ -184,8 +184,8 @@ export const PROBE_SCHEMA = `
   );
 `;
 
-export const PROBE_KINDS = ['ping', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp', 'ssh'];
-const MIN_INTERVAL = { ping: 30, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 600, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60, tcp: 30, ssh: 60 };
+export const PROBE_KINDS = ['ping', 'smoke', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp', 'ssh'];
+const MIN_INTERVAL = { ping: 30, smoke: 60, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 600, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60, tcp: 30, ssh: 60 };
 const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
 const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
@@ -210,6 +210,15 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   if (!db.prepare('PRAGMA table_info(probe_results)').all().some(c => c.name === 'excluded')) db.exec('ALTER TABLE probe_results ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0');
   // store: 'all' = Einzelwerte aufbewahren, 'hourly' = nur Stundenwerte (Einzelwerte nur 2 Stunden)
   if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'store')) db.exec("ALTER TABLE probe_tests ADD COLUMN store TEXT NOT NULL DEFAULT 'all'");
+  // Dashboards: Kacheln (Diagramm-Vorlage je Test, festes Diagramm, Kennzahl, Zustand) – Bereich wählt man beim Ansehen
+  db.exec(`CREATE TABLE IF NOT EXISTS probe_boards (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id  INTEGER,
+    name       TEXT NOT NULL,
+    data       TEXT NOT NULL DEFAULT '{}',
+    sort       INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  )`);
   // Herkunft beim Anlegen: aus Vorlage („Ping Internet“) oder Kopie eines Tests – nur zur Anzeige
   if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'origin')) db.exec("ALTER TABLE probe_tests ADD COLUMN origin TEXT NOT NULL DEFAULT '{}'");
 
@@ -611,6 +620,15 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       const target = String(p.target || '').trim();
       if (!hostOk(target)) fail(T('Ziel: IP-Adresse oder Name'));
       return { target, count: Math.min(50, Math.max(1, Math.round(Number(p.count) || 10))), interval: Math.min(5, Math.max(0.2, Number(p.interval) || 0.5)), size: Math.min(1472, Math.max(16, Math.round(Number(p.size) || 56))), family: ['4', '6'].includes(String(p.family)) ? String(p.family) : '' };
+    }
+    // Smoke-Ping: viele Pings je Messung (Standard 20 im Abstand von 1 s) – höchstens 4 Minuten je Messung
+    if (kind === 'smoke') {
+      const target = String(p.target || '').trim();
+      if (!hostOk(target)) fail(T('Ziel: IP-Adresse oder Name'));
+      const count = Math.min(100, Math.max(5, Math.round(Number(p.count) || 20)));
+      const interval = Math.min(5, Math.max(0.2, Number(p.interval) || 1));
+      if (count * interval > 240) fail(T('Smoke-Ping: Pakete × Abstand höchstens 240 Sekunden'));
+      return { target, count, interval, size: Math.min(1472, Math.max(16, Math.round(Number(p.size) || 56))), family: ['4', '6'].includes(String(p.family)) ? String(p.family) : '' };
     }
     if (kind === 'dns') {
       const name = String(p.name || '').trim().replace(/\.$/, '');
@@ -1059,7 +1077,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   // Zusatzwerte je Testart für die Verdichtung: a1/a2
   function extract(kind, r) {
     const d = r.data || {};
-    if (kind === 'ping') return [num(d.loss), num(d.jitter)];
+    if (kind === 'ping' || kind === 'smoke') return [num(d.loss), num(d.jitter)];
     if (kind === 'http') return [num(d.ttfb), num(d.cert_days)];
     if (kind === 'trace') return [Array.isArray(d.hops) ? d.hops.length : null, null];
     if (kind === 'snmp') return [num(d.in_bps), num(d.out_bps)];
@@ -1515,7 +1533,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       if (json(last.data, last.data || {}).down > 0) return 'warn';
       return 'ok';
     }
-    if ((t?.kind === 'ping' || t?.kind === 'p2p' || t?.kind === 'tcp') && last.a1 !== null) {
+    if ((t?.kind === 'ping' || t?.kind === 'smoke' || t?.kind === 'p2p' || t?.kind === 'tcp') && last.a1 !== null) {
       if (last.a1 >= (th.loss_crit ?? 20)) return 'bad';
       if (last.a1 >= (th.loss_warn ?? 1)) return 'warn';
     }
@@ -1534,7 +1552,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const be = evalBaseline(t, probeId, last.value, Date.parse(last.at) || Date.now());
       if (be && be.level === lv) return be.method === 'pct' ? T('{0} % gegenüber der Baseline ({1} {2})', `${be.dev >= 0 ? '+' : ''}${Math.round(be.dev)}`, r(be.m), UNIT_OF[t.kind] || '') : T('{0} × Streuung gegenüber der Baseline ({1} {2})', `${be.dev >= 0 ? '+' : ''}${r(be.dev)}`, r(be.m), UNIT_OF[t.kind] || '');
     }
-    if ((t.kind === 'ping' || t.kind === 'p2p' || t.kind === 'tcp') && last.a1 !== null && last.a1 >= (lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1)) return T('Verlust {0} % (Grenze {1} %)', r(last.a1), lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1);
+    if ((t.kind === 'ping' || t.kind === 'smoke' || t.kind === 'p2p' || t.kind === 'tcp') && last.a1 !== null && last.a1 >= (lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1)) return T('Verlust {0} % (Grenze {1} %)', r(last.a1), lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1);
     const x = lv === 'bad' ? th.crit : th.warn;
     if (last.value === null || x === undefined) return '';
     return T('Wert {0} {1} Grenze {2}', r(last.value), th.dir === 'below' ? '≤' : '≥', r(x));
@@ -2064,6 +2082,32 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     return { from: now - h * 3600000, to: now, h, fixed: false };
   }
   const winOut = W => ({ from: new Date(W.from).toISOString(), to: new Date(W.to).toISOString(), fixed: W.fixed, ...(W.reqTo ? { to_req: new Date(W.reqTo).toISOString() } : {}) });
+  // Smoke-Ping: je Abschnitt alle einzelnen Laufzeiten zusammen – daraus Perzentile (der „Rauch“), Median und Verlust.
+  // Abschnitt: mindestens ein Messabstand, sonst etwa 300 Abschnitte über den Zeitraum
+  const SMOKE_Q = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1];
+  const quant = (a, q) => { if (!a.length) return null; const i = (a.length - 1) * q; const lo = Math.floor(i); const hi = Math.ceil(i); return a[lo] + (a[hi] - a[lo]) * (i - lo); };
+  function smokePoints(p, t, W) {
+    const NICE = [60, 300, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map(x => x * 1000);
+    const want = Math.max(t.interval_s * 1000, (W.to - W.from) / 300);
+    const bucketMs = NICE.find(x => x >= want) || NICE[NICE.length - 1];
+    const rows = db.prepare('SELECT at, ok, value, a1, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at')
+      .all(p.id, t.id, new Date(W.from).toISOString(), new Date(W.to).toISOString());
+    const m = new Map();
+    for (const r of rows) {
+      const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
+      const e = m.get(k) || m.set(k, { n: 0, ok: 0, rtts: [], sent: 0, recv: 0 }).get(k);
+      const d = json(r.data, {});
+      e.n++; e.ok += r.ok;
+      if (Array.isArray(d.rtts)) for (const v of d.rtts) if (typeof v === 'number') e.rtts.push(v);
+      e.sent += Number(d.sent) || 0; e.recv += Number(d.recv) || 0;
+    }
+    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => {
+      const a = e.rtts.sort((x, y) => x - y);
+      const q = SMOKE_Q.map(x => quant(a, x));
+      return { t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: q[3], min: q[0], max: q[6], a1: e.sent ? Math.round((1000 * (e.sent - e.recv)) / e.sent) / 10 : null, a2: null, q, pings: a.length };
+    });
+    return { bucketMs, points };
+  }
   function series(acc, probeId, testId, hours, iface, valueIdx, from, to) {
     const p = probeRow(probeId);
     need(acc, 'view', p.tenant_id);
@@ -2079,7 +2123,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     // „Nur Stundenwerte“: Einzelwerte gibt es nur 2 Stunden – der Verlauf kommt dann immer aus den Stundenwerten.
     // Einzelwerte nur, solange sie für den ganzen Zeitraum noch da sind
     const rawOk = W.from >= Date.now() - settings().raw_days * 86400000 + 60000;
-    if (h <= 48 && t.store !== 'hourly' && rawOk) {
+    if (t.kind === 'smoke' && t.store !== 'hourly' && rawOk) {
+      ({ bucketMs, points } = smokePoints(p, t, W));
+    } else if (h <= 48 && t.store !== 'hourly' && rawOk) {
       bucketMs = h <= 6 ? 60000 : h <= 24 ? 5 * 60000 : 15 * 60000;
       const withPh = PHASE_KINDS.has(t.kind);
       const withHops = t.kind === 'trace';
@@ -2195,12 +2241,14 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     note('Diagramm gelöscht', r.name, r.tenant_id);
     return { ok: true };
   }
-  const UNIT_OF = { ping: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', api: 'ms', ntp: 'ms', dhcp: 'ms', ldap: 'ms', radius: 'ms', smtp: 'ms', tcp: 'ms', ssh: 'ms' };
+  const UNIT_OF = { ping: 'ms', smoke: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', api: 'ms', ntp: 'ms', dhcp: 'ms', ldap: 'ms', radius: 'ms', smtp: 'ms', tcp: 'ms', ssh: 'ms' };
+  const unitOfMetric = (t, metric, sr) => (['in', 'out', 'inout'].includes(metric) ? 'bit/s' : metric === 'util' ? '%' : metric === 'value' ? sr?.value?.unit || '' : metric === 'a1' && (t.kind === 'ping' || t.kind === 'smoke' || t.kind === 'p2p' || t.kind === 'tcp') ? '%'
+    : metric === 'a1' && t.kind === 'speed' ? 'Mbit/s' : metric === 'a1' && t.kind === 'http' ? 'ms' : metric === 'a2' && t.kind === 'speed' ? 'ms' : UNIT_OF[t.kind] || '');
   // Daten für ein Diagramm (gespeichert oder nur zur Vorschau): Reihen auf ein gemeinsames Raster, Summen addiert
   function chartData(acc, id, hours, draft = null, from, to) {
     const r = draft ? null : db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(id)) || fail(T('Diagramm nicht gefunden'));
     if (r) need(acc, 'view', r.tenant_id);
-    const d = draft ? cleanChart(draft, draft.tenant_id ? Number(draft.tenant_id) : null) : json(r.data, {});
+    const d = draft?.__built ? draft.__built : draft ? cleanChart(draft, draft.tenant_id ? Number(draft.tenant_id) : null) : json(r.data, {});
     const h = Math.min(Math.max(Number(hours) || 24, 1), 24 * 400);
     const got = [];
     for (const x of d.series || []) {
@@ -2209,9 +2257,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const key = x.metric === 'value' ? 'avg' : x.metric;
       const pick = q => (x.metric === 'inout' ? (q.in ?? 0) + (q.out ?? 0) : q[key]);
       const t = testRow(x.test_id);
-      const unit = ['in', 'out', 'inout'].includes(x.metric) ? 'bit/s' : x.metric === 'util' ? '%' : x.metric === 'value' ? sr.value?.unit || '' : x.metric === 'a1' && (t.kind === 'ping' || t.kind === 'p2p') ? '%' : x.metric === 'a1' && t.kind === 'speed' ? 'Mbit/s' : x.metric === 'a1' && t.kind === 'http' ? 'ms' : x.metric === 'a2' && t.kind === 'speed' ? 'ms' : UNIT_OF[t.kind] || '';
+      const unit = unitOfMetric(t, x.metric, sr);
       const p = probeRow(x.probe_id);
-      const ml = { avg: '', a1: t.kind === 'ping' || t.kind === 'p2p' ? T('Verlust') : t.kind === 'speed' ? T('Upload') : T('erstes Byte'), a2: '', in: T('Eingehend'), out: T('Ausgehend'), inout: T('ein + aus'), util: T('Auslastung'), value: sr.value?.label || '' }[x.metric];
+      const ml = { avg: '', a1: t.kind === 'ping' || t.kind === 'smoke' || t.kind === 'p2p' ? T('Verlust') : t.kind === 'speed' ? T('Upload') : T('erstes Byte'), a2: '', in: T('Eingehend'), out: T('Ausgehend'), inout: T('ein + aus'), util: T('Auslastung'), value: sr.value?.label || '' }[x.metric];
       const label = x.label || [p.name, t.name, sr.iface?.label || sr.iface?.name, ml].filter(Boolean).join(' · ');
       got.push({ x, label, unit, bucketMs: sr.bucketMs, points: sr.points.map(q => ({ t: Date.parse(q.t), v: pick(q) })).filter(q => q.v !== null && q.v !== undefined), limited: !!sr.limited });
     }
@@ -2238,6 +2286,145 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     }
     const W = winOf(hours, from, to);
     return { hours: W.h, bucketMs: B, series: out, name: r?.name || draft?.name || '', ...winOut(W) };
+  }
+
+  // ---------- Dashboards ----------
+  // Kacheln: „series“ = ein Test auf allen Probes im Bereich (je Probe eine Linie, Summe oder Durchschnitt),
+  // „chart“ = ein festes Diagramm, „kpi“ = eine Zahl (letzter Wert, Ø, Min, Max – über die Probes zusammengefasst),
+  // „status“ = Zustand der Tests im Bereich. Bereich (global, Standortgruppe, Standort) wählt man beim Ansehen.
+  const TILE_TYPES = ['series', 'chart', 'kpi', 'status'];
+  function cleanBoard(b, tid) {
+    const tiles = [];
+    for (const [n, x] of (Array.isArray(b.tiles) ? b.tiles : []).slice(0, 40).entries()) {
+      if (!TILE_TYPES.includes(x?.type)) continue;
+      if ((x.type === 'series' || x.type === 'kpi') && !Number(x.test_id)) fail(T('Kachel {0}: Test wählen', n + 1));
+      if (x.type === 'chart' && !Number(x.chart_id)) fail(T('Kachel {0}: Diagramm wählen', n + 1));
+      const width = Math.min(4, Math.max(1, Math.round(Number(x.width) || (x.type === 'kpi' ? 1 : 2))));
+      const tile = { type: x.type, width, title: String(x.title || '').trim().slice(0, 60) };
+      if (x.type === 'series' || x.type === 'kpi') {
+        const t = testRow(x.test_id);
+        if (tid && t.tenant_id && t.tenant_id !== tid) fail(T('Test „{0}“ gehört zu einem anderen Mandanten', raw(t.name)));
+        const metric = METRICS.includes(x.metric) ? x.metric : 'avg';
+        if (['in', 'out', 'inout', 'util'].includes(metric) && (t.kind !== 'snmp' || x.iface === undefined || x.iface === '' || x.iface === null)) fail(T('„{0}“: für Durchsatz ein Interface wählen', raw(t.name)));
+        if (metric === 'value' && !Number.isInteger(Number(x.value))) fail(T('„{0}“: Wert wählen', raw(t.name)));
+        Object.assign(tile, { test_id: t.id, metric, iface: ['in', 'out', 'inout', 'util'].includes(metric) ? String(x.iface) : undefined, value: metric === 'value' ? Number(x.value) : undefined });
+        if (x.type === 'series') tile.combine = ['each', 'sum', 'avg'].includes(x.combine) ? x.combine : 'each';
+        else { tile.stat = ['last', 'avg', 'min', 'max'].includes(x.stat) ? x.stat : 'last'; tile.combine = ['avg', 'sum', 'min', 'max'].includes(x.combine) ? x.combine : 'avg'; }
+      }
+      if (x.type === 'chart') {
+        const c = db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(x.chart_id)) || fail(T('Diagramm nicht gefunden'));
+        if (tid && c.tenant_id && c.tenant_id !== tid) fail(T('Diagramm „{0}“ gehört zu einem anderen Mandanten', raw(c.name)));
+        tile.chart_id = c.id;
+      }
+      tiles.push(tile);
+    }
+    const sc = b.scope || {};
+    const scope = ['loc', 'grp'].includes(sc.kind) && Number(sc.id) ? { kind: sc.kind, id: Number(sc.id) } : { kind: 'all' };
+    return { tiles, scope, description: String(b.description || '').slice(0, 300) };
+  }
+  const pubBoard = r => ({ id: r.id, tenant_id: r.tenant_id, name: r.name, sort: r.sort, ...json(r.data, {}) });
+  function boards(acc) { return db.prepare('SELECT * FROM probe_boards ORDER BY sort, lower(name)').all().filter(r => allowed(acc, 'view', r.tenant_id)).map(pubBoard); }
+  function saveBoard(acc, id, b) {
+    const cur = id ? db.prepare('SELECT * FROM probe_boards WHERE id = ?').get(Number(id)) || fail(T('Dashboard nicht gefunden')) : null;
+    const tid = 'tenant_id' in b ? (b.tenant_id ? Number(b.tenant_id) : null) : cur?.tenant_id ?? null;
+    if (cur) need(acc, 'tests', cur.tenant_id);
+    need(acc, 'tests', tid);
+    const name = String(b.name ?? cur?.name ?? '').trim().slice(0, 80) || fail(T('Name fehlt'));
+    const d = cleanBoard(b, tid);
+    if (cur) db.prepare('UPDATE probe_boards SET tenant_id = ?, name = ?, data = ?, updated_at = ? WHERE id = ?').run(tid, name, JSON.stringify(d), nowIso(), cur.id);
+    else id = Number(db.prepare('INSERT INTO probe_boards (tenant_id, name, data, sort, updated_at) VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM probe_boards), ?)').run(tid, name, JSON.stringify(d), nowIso()).lastInsertRowid);
+    note(cur ? 'Dashboard geändert' : 'Dashboard angelegt', name, tid);
+    return pubBoard(db.prepare('SELECT * FROM probe_boards WHERE id = ?').get(id));
+  }
+  function removeBoard(acc, id) {
+    const r = db.prepare('SELECT * FROM probe_boards WHERE id = ?').get(Number(id)) || fail(T('Dashboard nicht gefunden'));
+    need(acc, 'tests', r.tenant_id);
+    db.prepare('DELETE FROM probe_boards WHERE id = ?').run(r.id);
+    note('Dashboard gelöscht', r.name, r.tenant_id);
+    return { ok: true };
+  }
+  // Probes im Bereich: sichtbar, passend zum Mandanten des Dashboards, dann global / Standortgruppe / Standort
+  function scopeProbes(acc, tid, scope) {
+    let ps = db.prepare('SELECT * FROM probes ORDER BY lower(name)').all().filter(p => allowed(acc, 'view', p.tenant_id) && (!tid || p.tenant_id === tid));
+    if (scope.kind === 'loc') ps = ps.filter(p => p.location_id === scope.id);
+    if (scope.kind === 'grp') {
+      const g = db.prepare('SELECT * FROM probe_groups WHERE id = ?').get(scope.id) || fail(T('Standortgruppe nicht gefunden'));
+      need(acc, 'view', g.tenant_id);
+      const locs = new Set(json(g.location_ids, []));
+      ps = ps.filter(p => p.location_id && locs.has(p.location_id));
+    }
+    return ps;
+  }
+  const parseScope = v => { const m = /^(loc|grp):(\d+)$/.exec(String(v || '')); return m ? { kind: m[1], id: Number(m[2]) } : { kind: 'all' }; };
+  function boardData(acc, id, scopeQ, hours, from, to) {
+    const r = db.prepare('SELECT * FROM probe_boards WHERE id = ?').get(Number(id)) || fail(T('Dashboard nicht gefunden'));
+    need(acc, 'view', r.tenant_id);
+    const b = json(r.data, {});
+    const scope = scopeQ ? parseScope(scopeQ) : b.scope || { kind: 'all' };
+    const ps = scopeProbes(acc, r.tenant_id, scope);
+    const runs = new Map(ps.map(p => [p.id, new Set(testsFor(p).map(t => t.id))]));
+    const runners = testId => ps.filter(p => runs.get(p.id).has(testId));
+    let overview = null;
+    const tiles = (b.tiles || []).map((x, i) => {
+      try {
+        if (x.type === 'chart') return { i, chart: chartData(acc, x.chart_id, hours, null, from, to) };
+        if (x.type === 'status') {
+          overview = overview || dashboard(acc);
+          const ids = new Set(ps.map(p => p.id));
+          const levels = { ok: 0, warn: 0, bad: 0, none: 0 };
+          const probesOut = overview.probes.filter(p => ids.has(p.id)).map(p => { for (const k of Object.keys(levels)) levels[k] += p.levels?.[k] || 0; return { id: p.id, name: p.name, online: p.online, location_id: p.location_id, levels: p.levels }; });
+          return { i, levels, probes: probesOut, problems: overview.problems.filter(q => ids.has(q.probe_id) && !q.pending).slice(0, 12) };
+        }
+        const t = testRow(x.test_id);
+        const rs = runners(t.id);
+        if (!rs.length) return { i, empty: T('Keine Probe im Bereich führt „{0}“ aus.', raw(t.name)) };
+        const isIf = ['in', 'out', 'inout', 'util'].includes(x.metric);
+        if (x.type === 'series') {
+          const label = x.title || t.name;
+          // Smoke-Ping auf genau einer Probe: das Rauch-Diagramm statt einer einfachen Linie
+          if (t.kind === 'smoke' && x.metric === 'avg' && x.combine === 'each' && rs.length === 1) return { i, smoke: series(acc, rs[0].id, t.id, hours, undefined, undefined, from, to), probes: 1 };
+          const d = { series: rs.slice(0, 24).map(p => ({ probe_id: p.id, test_id: t.id, metric: x.metric, iface: isIf ? x.iface : undefined, value: x.metric === 'value' ? x.value : undefined, label: p.name, group: '' })), only_sums: false };
+          const cd = chartData(acc, null, hours, { __built: d }, from, to);
+          const nodata = cd.series.filter(sr => !sr.error && !sr.points.length).map(sr => sr.label);
+          if (x.combine !== 'each') {
+            // Probes ohne Werte im Zeitraum zählen nicht mit. Ø: je Zeitpunkt die vorhandenen Werte;
+            // Summe: nur Zeitpunkte, an denen alle Probes mit Werten einen haben (sonst wäre sie zu niedrig)
+            const withData = cd.series.filter(sr => !sr.error && sr.points.length);
+            const unit = withData[0]?.unit || '';
+            const maps = withData.filter(sr => sr.unit === unit).map(sr => new Map(sr.points.map(q => [q.t, q.v])));
+            const keys = [...new Set(maps.flatMap(m => [...m.keys()]))].sort();
+            const pts = keys.map(k => { const vs = maps.map(m => m.get(k)).filter(v => v !== undefined && v !== null); if (!vs.length || (x.combine === 'sum' && vs.length < maps.length)) return null; const sum = vs.reduce((a, c) => a + c, 0); return { t: k, v: x.combine === 'avg' ? sum / vs.length : sum }; }).filter(Boolean);
+            cd.series = [{ label: x.combine === 'avg' ? T('Ø {0}', label) : T('Summe {0}', label), unit, sum: true, members: withData.map(sr => sr.label), points: pts }];
+          } else cd.series = cd.series.filter(sr => sr.error || sr.points.length);
+          return { i, chart: cd, probes: rs.length, nodata, truncated: rs.length > 24 };
+        }
+        // Kennzahl: je Probe den Wert über den Zeitraum, dann über die Probes zusammenfassen
+        const key = x.metric === 'value' ? 'avg' : x.metric;
+        const per = [];
+        let unit = '';
+        for (const p of rs) {
+          const sr = series(acc, p.id, t.id, hours, isIf ? x.iface : undefined, x.metric === 'value' ? x.value : undefined, from, to);
+          unit = unitOfMetric(t, x.metric, sr);
+          const vals = sr.points.map(q => (x.metric === 'inout' ? (q.in ?? 0) + (q.out ?? 0) : q[key])).filter(v => v !== null && v !== undefined && Number.isFinite(v));
+          if (!vals.length) continue;
+          const v = x.stat === 'last' ? vals[vals.length - 1] : x.stat === 'min' ? Math.min(...vals) : x.stat === 'max' ? Math.max(...vals) : vals.reduce((a, c) => a + c, 0) / vals.length;
+          per.push({ probe_id: p.id, probe: p.name, v });
+        }
+        const vs = per.map(q => q.v);
+        const value = !vs.length ? null : x.combine === 'sum' ? vs.reduce((a, c) => a + c, 0) : x.combine === 'min' ? Math.min(...vs) : x.combine === 'max' ? Math.max(...vs) : vs.reduce((a, c) => a + c, 0) / vs.length;
+        // Stufe nur für den Hauptwert gegen die Grenzwerte des Tests
+        const th = effTh(t);
+        const below = th.dir === 'below';
+        const over = (v, lim) => lim !== undefined && lim !== null && lim !== '' && (below ? v < Number(lim) : v > Number(lim));
+        const level = value === null || x.metric !== 'avg' ? null : over(value, th.crit) ? 'bad' : over(value, th.warn) ? 'warn' : 'ok';
+        return { i, value, unit, per, probes: rs.length, level };
+      } catch (err) {
+        if (!isUserError(err) && !(err instanceof AccessError)) throw err;
+        return { i, error: err.message };
+      }
+    });
+    const W = winOf(hours, from, to);
+    return { id: r.id, name: r.name, scope, probes: ps.map(p => ({ id: p.id, name: p.name })), tiles, hours: W.h, ...winOut(W) };
   }
 
   // Übersicht: Probes mit Zustand, Kennzahlen, Probleme, Sicht je Standort
@@ -2316,7 +2503,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
-    profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
+    profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };
 }

@@ -2247,3 +2247,57 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-sum-terms { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .probe-sum-form { border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 8px; padding: 10px 12px; margin: 6px 0; display: grid; gap: 6px; }
 .probe-sum-pick { display: grid; gap: 2px; }
+/* Smoke-Ping: Rauch in Grautönen (außen hell, innen dunkler), Median nach Verlust gedämpft gefärbt */
+.probe-smoke { fill: #8a96a3; }
+.probe-smoke.s0 { fill-opacity: 0.09; }
+.probe-smoke.s1 { fill-opacity: 0.2; }
+.probe-smoke.s2 { fill-opacity: 0.36; }
+.probe-smoke-med { stroke-width: 2.2; stroke-linecap: round; }
+.probe-smoke-med.l0 { stroke: #7fb08a; }
+.probe-smoke-med.l1 { stroke: #6f9cbc; }
+.probe-smoke-med.l2 { stroke: #c4a66c; }
+.probe-smoke-med.l3 { stroke: #c27a72; }
+.probe-sw.smoke-sw { background: linear-gradient(to bottom, rgba(138, 150, 163, 0.2), rgba(138, 150, 163, 0.5), rgba(138, 150, 163, 0.2)); }
+.probe-sw.smoke-med { height: 3px; align-self: center; }
+.probe-sw.smoke-med.l0, .dhcp-tip .sw.smoke-med.l0 { background: #7fb08a; }
+.probe-sw.smoke-med.l1, .dhcp-tip .sw.smoke-med.l1 { background: #6f9cbc; }
+.probe-sw.smoke-med.l2, .dhcp-tip .sw.smoke-med.l2 { background: #c4a66c; }
+.probe-sw.smoke-med.l3, .dhcp-tip .sw.smoke-med.l3 { background: #c27a72; }
+.dhcp-tip .sw.smoke-sw { background: rgba(138, 150, 163, 0.45); }
+/* Dashboards: Raster mit vier Spalten, Kacheln ¼ bis ganze Breite */
+.probe-board-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 4px 0 12px; }
+.probe-board-bar select { min-width: 220px; }
+.probe-board-name { font-size: 1.05em; }
+.probe-board-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.probe-tile { border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.02); min-width: 0; }
+.probe-tile.w1 { grid-column: span 1; } .probe-tile.w2 { grid-column: span 2; } .probe-tile.w3 { grid-column: span 3; } .probe-tile.w4 { grid-column: span 4; }
+@media (max-width: 1200px) { .probe-board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .probe-tile.w3, .probe-tile.w4 { grid-column: span 2; } }
+.probe-tile-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.probe-tile-body { padding: 8px 12px 10px; min-width: 0; }
+.probe-tile-body .dhcp-chart-wrap { margin: 0; }
+.probe-tile-empty { padding: 12px 0; }
+.probe-kpi-tile { display: grid; gap: 4px; }
+.probe-kpi-big { font-size: 2em; font-weight: 600; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+.probe-kpi-big.lv-warn { color: #c4a66c; }
+.probe-kpi-big.lv-bad { color: #c27a72; }
+.probe-kpi-per { display: grid; gap: 2px; margin-top: 4px; }
+.probe-kpi-per > div { display: flex; justify-content: space-between; gap: 10px; }
+.probe-status-tile { display: grid; gap: 8px; }
+.probe-st-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.probe-st-chip { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.88em; color: var(--muted); }
+.probe-st-chip strong { color: var(--text); }
+.probe-st-chip.ok { border-color: color-mix(in srgb, #7fb08a 45%, var(--line)); }
+.probe-st-chip.warn { border-color: color-mix(in srgb, #c4a66c 50%, var(--line)); }
+.probe-st-chip.bad { border-color: color-mix(in srgb, #c27a72 55%, var(--line)); }
+.probe-st-probs { display: grid; gap: 2px; max-height: 220px; overflow: auto; }
+.probe-st-prob { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 6px; cursor: pointer; min-width: 0; }
+.probe-st-prob:hover { background: rgba(255, 255, 255, 0.04); }
+.probe-st-err { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.probe-st-probes { display: flex; flex-wrap: wrap; gap: 4px 12px; border-top: 1px solid var(--line); padding-top: 6px; }
+.probe-st-probe { display: inline-flex; align-items: center; gap: 5px; }
+/* Editor */
+.probe-tile-row { display: grid; gap: 6px; }
+.probe-tile-line { display: grid; grid-template-columns: 200px 140px minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.probe-tile-btns { display: flex; gap: 2px; padding-bottom: 10px; }
+.probe-tile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 10px; }
+.probe-board-bar select { width: auto; flex: 0 0 auto; }

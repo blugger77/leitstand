@@ -535,6 +535,8 @@ View **Probes** (top, next to “DNS”). A probe is a small LXC or machine at a
 - **KPIs:** per test (or per value for API/SNMP) hourly, daily or weekly values as maximum, average or minimum – with violations per period and a forecast for the next periods. Based on the hourly values (400 days). “Keep hourly values only” in the test saves space: single values only 2 hours.
 - **Shared time line:** expand several tests (“Expand all”); the mouse shows the same time in all charts, a click pins the line. The table can be sorted and searched.
 - **Charts:** your own charts with several series – also from different probes and devices. Two units get one axis each (e.g. throughput left, ping right). “**Build sum …**” adds up ticked series of the same unit, e.g. the WAN interfaces of two firewalls to “internet total”; “show only the sum” hides the single series.
+- **Dashboards:** create once, view for a site, a site group or globally. Tiles: test on all probes in scope (per probe, sum, average), fixed chart, KPI, state of the tests.
+- **Smoke ping:** many pings per measurement (default 20 every 5 minutes); the chart shows the spread as “smoke” and the median, coloured by loss.
 - **Compare with:** in a test's history show utilisation or **throughput** (in/out, right axis) of an SNMP interface.
 - **Site groups:** group sites – view in the dashboard, tests for the whole group.
 - **From outside:** only expose `/api/probe-agent/` and `/probe-install/` (e.g. a separate proxy host in Nginx Proxy Manager); everything else stays internal. The guide in the view shows the settings.
