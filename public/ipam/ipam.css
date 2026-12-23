@@ -2384,3 +2384,9 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-row-acts { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 2px; }
 .probe-yes, .probe-tools > span { display: inline-flex; align-items: center; gap: 4px; }
 .probe-top-slot:empty { display: none; }
+/* Grenzwerte in der Testliste: je Messgröße eine Zeile, ohne Umbruch */
+.probe-thcs { display: flex; flex-direction: column; gap: 3px; }
+.probe-thc { display: grid; grid-template-columns: 76px 84px 84px; align-items: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.probe-thc-line { display: flex; gap: 6px; white-space: nowrap; }
+.probe-thc-v { display: inline-flex; align-items: center; gap: 5px; }
+.probe-test-list .probe-tl-th, .probe-pkg-tbl td.probe-tl-th { white-space: nowrap; max-width: none; min-width: 0; }

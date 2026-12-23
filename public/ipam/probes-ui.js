@@ -2325,7 +2325,7 @@ export function createProbesUI(ctx) {
           h('td', { class: 'mono small probe-tl-target' }, targetText(x)),
           h('td', { class: 'nowrap' }, everyText(x.interval)),
           h('td', { class: 'small' }, runsCell(x)),
-          h('td', { class: 'small muted probe-tl-th' }, thresholdText(x)),
+          h('td', { class: 'small probe-tl-th' }, thresholdCell(x)),
           h('td', { class: 'small probe-tl-origin' }, originText(x)),
           h('td', {}, toggle(x)),
           h('td', { class: 'num nowrap' }, h('div', { class: 'probe-row-acts' }, h('button', { class: 'icon-btn', title: t('Ergebnisse auf allen Probes'), onclick: e => { e.stopPropagation(); setSection(`t:${x.id}`); } }, icon('mdi-chart-box-outline', '', 'sm')),
@@ -2680,7 +2680,7 @@ export function createProbesUI(ctx) {
           h('tbody', {}, ts.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
             h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: set.has(x.id), onclick: e => e.stopPropagation(), onchange: e => { if (e.target.checked) set.add(x.id); else set.delete(x.id); paintP(); } })),
             h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name))),
-            h('td', { class: 'mono small probe-tl-target' }, targetText(x)), h('td', { class: 'nowrap small' }, everyText(x.interval)), h('td', { class: 'small muted probe-tl-th' }, thresholdText(x)),
+            h('td', { class: 'mono small probe-tl-target' }, targetText(x)), h('td', { class: 'nowrap small' }, everyText(x.interval)), h('td', { class: 'small probe-tl-th' }, thresholdCell(x)),
             h('td', {}, onoff(x)),
             h('td', { class: 'num nowrap' }, h('button', { class: 'link-btn small', title: t('nimmt nur den Verweis heraus – der Test läuft weiter, wo er selbst oder über andere Pakete zugewiesen ist'), onclick: e => { e.stopPropagation(); run(() => api('POST', `${API}/probe-tests/${x.id}/detach`, { package_id: pk.id }), t('Aus dem Paket genommen'), refresh); } }, t('herausnehmen')))))))));
     };
@@ -2850,15 +2850,30 @@ export function createProbesUI(ctx) {
     m = openModal({ title: t('Test aus Vorlage'), body, wide: 'xl' });
     requestAnimationFrame(() => search.focus());
   }
-  function thresholdText(x) {
+  // Grenzwerte als kleine, umbruchfreie Zeilen: je Messgröße Warnung (gelb) und Fehler (rot)
+  function thresholdCell(x) {
     const th = x.thresholds || {};
-    if (x.kind === 'speed') return [th.warn !== undefined ? t('Warnung unter {0}', mbpsText(th.warn)) : '', th.crit !== undefined ? t('Fehler unter {0}', mbpsText(th.crit)) : ''].filter(Boolean).join(' · ') || '–';
+    const pair = (label, w, c, f, below) => (w === undefined && c === undefined ? null : h('div', { class: 'probe-thc' },
+      h('span', { class: 'probe-thc-k muted' }, label),
+      w !== undefined ? h('span', { class: 'probe-thc-v', title: t('Warnung') }, lvDot('warn'), `${below ? '< ' : ''}${f(w)}`) : h('span', {}),
+      c !== undefined ? h('span', { class: 'probe-thc-v', title: t('Fehler') }, lvDot('bad'), `${below ? '< ' : ''}${f(c)}`) : h('span', {})));
+    const prof = th.profile_id ? (data.thresholdProfiles || []).find(q => q.id === Number(th.profile_id)) : null;
+    const extra = [prof ? h('span', { class: 'chip tiny', title: t('Grenzwert-Profil') }, prof.name) : null, th.bl?.on ? h('span', { class: 'chip tiny', title: t('Baseline prüfen') }, t('Baseline')) : null].filter(Boolean);
     const nv = (x.params?.values || []).filter(v => v.warn !== undefined || v.crit !== undefined || v.ok).length + (kit.profilesNow().find(q => q.id === x.params?.profile_id)?.values || []).filter(v => v.warn !== undefined || v.crit !== undefined || v.ok).length;
-    if (x.kind === 'api') return nv ? t('{0} Werte mit Grenzwerten', nv) : '–';
-    if (x.kind === 'snmp') return [x.params?.no_interfaces ? '' : t('Auslastung ab {0} / {1}', pctText(th.warn ?? 80), pctText(th.crit ?? 95)), nv ? t('{0} Werte mit Grenzwerten', nv) : ''].filter(Boolean).join(' · ') || '–';
-    return [th.warn !== undefined ? t('Warnung ab {0}', msText(th.warn)) : '', th.crit !== undefined ? t('Fehler ab {0}', msText(th.crit)) : '',
-      x.kind === 'ping' || x.kind === 'smoke' || x.kind === 'p2p' || x.kind === 'tcp' ? t('Verlust ab {0} / {1}', pctText(th.loss_warn ?? 1), pctText(th.loss_crit ?? 20)) : ''].filter(Boolean).join(' · ') || '–';
+    const lines = [];
+    if (x.kind === 'speed') lines.push(pair(t('Download'), th.warn, th.crit, mbpsText, true));
+    else if (x.kind === 'api') { /* nur eigene Werte */ }
+    else if (x.kind === 'snmp') { if (!x.params?.no_interfaces) lines.push(pair(t('Auslastung'), th.warn ?? 80, th.crit ?? 95, pctText)); }
+    else {
+      lines.push(pair(t('Zeit'), th.warn, th.crit, msText, th.dir === 'below'));
+      if (LOSS_KINDS.has(x.kind)) lines.push(pair(t('Verlust'), th.loss_warn ?? 1, th.loss_crit ?? 20, pctText));
+    }
+    if ((x.kind === 'api' || x.kind === 'snmp') && nv) lines.push(h('div', { class: 'probe-thc-line muted' }, t('{0} Werte mit Grenzwerten', nv)));
+    const out = lines.filter(Boolean);
+    if (extra.length) out.push(h('div', { class: 'probe-thc-line' }, extra));
+    return out.length ? h('div', { class: 'probe-thcs' }, out) : h('span', { class: 'muted' }, '–');
   }
+
   // Baseline-Einstellungen (Test und Grenzwert-Profil): Empfehlung = eigene Probe, mitlaufend 14 Tage, Streuung 3/5
   function baselineFields(bl, { inherit = false } = {}) {
     const b = bl || {};
