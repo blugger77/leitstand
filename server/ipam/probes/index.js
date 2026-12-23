@@ -2084,7 +2084,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       if (e.in_bps === null || e.in_bps === undefined) continue;
       const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
       const b = m.get(k) || m.set(k, { n: 0, in: 0, out: 0, inMax: 0, outMax: 0, util: [], uIn: [], uOut: [], err: null, disc: null }).get(k);
-      b.n++; b.in += e.in_bps; b.out += e.out_bps || 0; b.inMax = Math.max(b.inMax, e.in_bps); b.outMax = Math.max(b.outMax, e.out_bps || 0);
+      b.n++; b.ts = (b.ts || 0) + Date.parse(r.at); b.in += e.in_bps; b.out += e.out_bps || 0; b.inMax = Math.max(b.inMax, e.in_bps); b.outMax = Math.max(b.outMax, e.out_bps || 0);
       // Fehler und Verworfene (Zuwachs seit der Messung davor, ein + aus) je Abschnitt aufsummiert
       if (typeof e.in_err === 'number' || typeof e.out_err === 'number') b.err = (b.err || 0) + (e.in_err || 0) + (e.out_err || 0);
       if (typeof e.in_disc === 'number' || typeof e.out_disc === 'number') b.disc = (b.disc || 0) + (e.in_disc || 0) + (e.out_disc || 0);
@@ -2099,7 +2099,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const util = bw ? Math.max(uIn ?? 0, uOut ?? 0) : e.util;
       if (util !== null && util !== undefined) b.util.push(Math.round(util * 100) / 100);
     }
-    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: 1, in: b.in / b.n, out: b.out / b.n, inMax: b.inMax, outMax: b.outMax, util: b.util.length ? Math.max(...b.util) : null, util_in: b.uIn.length ? Math.round(b.uIn.reduce((a, c) => a + c, 0) / b.uIn.length * 100) / 100 : null, util_out: b.uOut.length ? Math.round(b.uOut.reduce((a, c) => a + c, 0) / b.uOut.length * 100) / 100 : null, err: b.err, disc: b.disc }));
+    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), tm: tmOf(b.ts, b.n), n: b.n, ok: 1, in: b.in / b.n, out: b.out / b.n, inMax: b.inMax, outMax: b.outMax, util: b.util.length ? Math.max(...b.util) : null, util_in: b.uIn.length ? Math.round(b.uIn.reduce((a, c) => a + c, 0) / b.uIn.length * 100) / 100 : null, util_out: b.uOut.length ? Math.round(b.uOut.reduce((a, c) => a + c, 0) / b.uOut.length * 100) / 100 : null, err: b.err, disc: b.disc }));
     return { hours: W.h, bucketMs, iface: info, points, test: pubTest(t), limited: from > W.from + 60000, ...winOut(W) };
   }
   // Datenvolumen je Interface im Zeitraum: Durchsatz × Zeit bis zur nächsten Messung (= Zählerzuwachs).
@@ -2152,12 +2152,12 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const v = (json(r.data, {}).values || [])[idx];
       const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
       const b = m.get(k) || m.set(k, { n: 0, ok: 0, vs: [] }).get(k);
-      b.n++; b.ok += r.ok && v && !v.error ? 1 : 0;
+      b.n++; b.ts = (b.ts || 0) + Date.parse(r.at); b.ok += r.ok && v && !v.error ? 1 : 0;
       if (v && typeof v.value === 'number') b.vs.push(v.value);
     }
     const allV = [...m.values()].flatMap(b => b.vs);
     const stats = rangeStats(allV, [...m.values()].reduce((a, b) => a + b.n, 0), [...m.values()].reduce((a, b) => a + b.ok, 0), { src: 'raw' });
-    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: b.ok / b.n, avg: b.vs.length ? b.vs.reduce((x, y) => x + y, 0) / b.vs.length : null, min: b.vs.length ? Math.min(...b.vs) : null, max: b.vs.length ? Math.max(...b.vs) : null, p95: b.vs.length ? quant(b.vs.slice().sort((x, y) => x - y), 0.95) : null }));
+    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), tm: tmOf(b.ts, b.n), n: b.n, ok: b.ok / b.n, avg: b.vs.length ? b.vs.reduce((x, y) => x + y, 0) / b.vs.length : null, min: b.vs.length ? Math.min(...b.vs) : null, max: b.vs.length ? Math.max(...b.vs) : null, p95: b.vs.length ? quant(b.vs.slice().sort((x, y) => x - y), 0.95) : null }));
     const cfg = (mergedParams(t.kind, json(t.params, {})).values || [])[idx] || null;
     return { hours: hh, bucketMs, stats, value: cfg ? { index: idx, label: cfg.label, unit: cfg.unit, warn: cfg.warn, crit: cfg.crit, dir: cfg.dir, kind: cfg.kind } : null, points, test: pubTest(t), limited: from > W.from + 60000, ...winOut(W) };
   }
@@ -2217,6 +2217,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     }
     return { baseline: { kind: b.kind, from: b.from, to: b.to, n: b.n, method: b.cfg.method, src: b.src, weekdays: b.weekdays, band } };
   }
+  // mittlerer Messzeitpunkt eines Abschnitts – dort sitzt der Punkt im Diagramm (eine einzelne Messung genau auf ihrer Zeit)
+  const tmOf = (ts, n) => (n ? new Date(Math.round(ts / n)).toISOString() : undefined);
   const quant = (a, q) => { if (!a.length) return null; const i = (a.length - 1) * q; const lo = Math.floor(i); const hi = Math.ceil(i); return a[lo] + (a[hi] - a[lo]) * (i - lo); };
   // Abschnitt eines Verlaufs: so fein wie der Messabstand, höchstens ~400 Abschnitte im Zeitraum, auf dem Raster der Uhr
   // (09:00, 09:05 …). Ab 15 s – bei Tests mit 15 oder 30 s Abstand sieht man in kurzen Zeiträumen jede Messung.
@@ -2304,7 +2306,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       for (const r of rows) {
         const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
         const e = m.get(k) || m.set(k, { n: 0, ok: 0, vs: [], a1: [], a2: [], L: LKEYS.map(() => [0, 0]), M: MKEYS.map(() => []) }).get(k);
-        e.n++; e.ok += r.ok; okN += r.ok;
+        e.n++; e.ok += r.ok; okN += r.ok; e.ts = (e.ts || 0) + Date.parse(r.at);
         if (r.value !== null) allV.push(r.value);
         if (r.a1 !== null) allA1.push(r.a1);
         LKEYS.forEach((c, i) => { if (r[c] !== null && r[c] !== undefined) { e.L[i][0]++; e.L[i][1] += r[c]; } });
@@ -2341,7 +2343,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       }
       const avg = l => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null);
       stats = rangeStats(allV, rows.length, okN, { a1: avg(allA1), a1max: allA1.length ? Math.max(...allA1) : null, pmin: pminAll ?? null, pmax: pmaxAll ?? null, src: 'raw' });
-      points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: avg(e.vs), min: e.vs.length ? Math.min(...e.vs) : null, max: e.vs.length ? Math.max(...e.vs) : null, p95: e.vs.length > 1 ? quant(e.vs.slice().sort((x, y) => x - y), 0.95) : e.vs.length ? e.vs[0] : null, a1: avg(e.a1), a2: avg(e.a2), ...layerPoint(e.L.map(([n, k]) => [n, k]), e.M.map(l => [l.length, l.reduce((a, b) => a + b, 0)])),
+      points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), tm: tmOf(e.ts, e.n), n: e.n, ok: e.ok / e.n, avg: avg(e.vs), min: e.vs.length ? Math.min(...e.vs) : null, max: e.vs.length ? Math.max(...e.vs) : null, p95: e.vs.length > 1 ? quant(e.vs.slice().sort((x, y) => x - y), 0.95) : e.vs.length ? e.vs[0] : null, a1: avg(e.a1), a2: avg(e.a2), ...layerPoint(e.L.map(([n, k]) => [n, k]), e.M.map(l => [l.length, l.reduce((a, b) => a + b, 0)])),
         ...(e.phn ? { ph: Object.fromEntries(Object.entries(e.ph).map(([k, v]) => [k, v / e.phn])) } : {}),
         ...(e.pmin !== undefined ? { pmin: e.pmin } : {}), ...(e.pmax !== undefined ? { pmax: e.pmax } : {}),
         ...(e.hn ? { hp: e.H.slice(0, e.hlen).map(x => ({ ip: x.ip, rtt: x.rn ? Math.round((x.rs / x.rn) * 100) / 100 : null, loss: x.ln ? Math.round((x.ls / x.ln) * 10) / 10 : null })) } : {}) }));

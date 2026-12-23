@@ -1403,13 +1403,16 @@ export function createProbesUI(ctx) {
   // Zeitachse: Beschriftung passend zum Zeitraum
   // Zeitachse: Abstand der Beschriftung passend zur Breite (mind. ~52 px), dazu feine Hilfslinien dazwischen
   const MIN = 60000;
-  const STEPS = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map(m => m * MIN);
+  const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080].map(m => m * MIN);
   function timeTicks(t0, t1, iw, padL) {
     const span = t1 - t0;
     // über 24 h: Datum zu den Uhrzeiten – braucht mehr Platz je Beschriftung
     const long = span > 26 * 3600000;
     const step = STEPS.find(st => (iw * st) / span >= (long ? (st < 1440 * MIN ? 86 : 64) : 52)) || STEPS[STEPS.length - 1];
-    const minor = step >= 10080 * MIN ? 1440 * MIN : step >= 1440 * MIN ? (step === 1440 * MIN ? 360 * MIN : 1440 * MIN) : step >= 360 * MIN ? 60 * MIN : step >= 120 * MIN ? 30 * MIN : step >= 60 * MIN ? 15 * MIN : step / 5 >= MIN ? step / 5 : MIN;
+    const pxOf = st => (iw * st) / span;
+    let minor = step >= 10080 * MIN ? 1440 * MIN : step >= 1440 * MIN ? (step === 1440 * MIN ? 360 * MIN : 1440 * MIN) : step >= 360 * MIN ? 60 * MIN : step >= 120 * MIN ? 30 * MIN : step >= 60 * MIN ? 15 * MIN : step / 5 >= MIN ? step / 5 : MIN;
+    // tief hineingezoomt: feine Linie je Minute, noch tiefer je 30 bzw. 15 Sekunden
+    { const fine = [MIN / 4, MIN / 2, MIN].find(st => st < step && st <= minor && pxOf(st) >= 14); if (fine) minor = fine; }
     const tz = new Date().getTimezoneOffset() * MIN;
     // auf Ortszeit ausrichten (Mitternacht, volle 3/6/12 Stunden), Wochen ab Montag
     const align = (tt, st) => {
@@ -1431,8 +1434,8 @@ export function createProbesUI(ctx) {
     out.minor = [];
     // Striche unten an der Achse: kurz (z. B. 5 min), mittel (z. B. halbe Stunde), lang an jeder Beschriftung
     const px = st => (iw * st) / span;
-    const small = [5, 15, 60, 360, 1440].map(m => m * MIN).find(st => st < step && px(st) >= 4);
-    const mid = [30, 60, 180, 720, 1440].map(m => m * MIN).find(st => st < step && (!small || st > small) && px(st) >= 12 && step % st === 0);
+    const small = [0.25, 0.5, 1, 5, 15, 60, 360, 1440].map(m => m * MIN).find(st => st < step && px(st) >= (st < MIN ? 7 : 4));
+    const mid = [1, 5, 30, 60, 180, 720, 1440].map(m => m * MIN).find(st => st < step && (!small || st > small) && px(st) >= 12 && step % st === 0);
     out.marks = [];
     const seen = new Set(out.map(tk => Math.round(tk.x * 2)));
     for (const [st, size] of [[mid, 'm'], [small, 's']]) {
@@ -1570,9 +1573,11 @@ export function createProbesUI(ctx) {
     if (cursor.t !== null) show(cursor.t);
     return show;
   }
+  // Lage eines Punkts auf der Zeitachse: der (mittlere) Messzeitpunkt im Abschnitt – sonst die Mitte des Abschnitts
+  const qAt = (q, bucketMs) => (q.tm ? Date.parse(q.tm) : Date.parse(q.t) + bucketMs / 2);
   const nearest = (points, tt, bucketMs) => {
     let best = null;
-    for (const q of points) { const dd = Math.abs(Date.parse(q.t) + bucketMs / 2 - tt); if (!best || dd < best.d) best = { d: dd, q }; }
+    for (const q of points) { const dd = Math.abs(qAt(q, bucketMs) - tt); if (!best || dd < best.d) best = { d: dd, q }; }
     return best && best.d <= bucketMs * 2 ? best.q : null;
   };
   const tipTime = tt => new Date(tt).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -1584,9 +1589,10 @@ export function createProbesUI(ctx) {
   const ptTitle = (q, bucketMs) => {
     const a = Date.parse(q.t);
     const fine = bucketMs < 60000;
+    if ((q.n || 1) <= 1 && q.tm) { const m = Date.parse(q.tm); return new Date(m).getSeconds() ? tipTimeS(m) : tipTime(m); }
     return bucketMs > 60000 || (q.n || 1) > 1 ? `${fine ? tipTimeS(a) : tipTime(a)}–${fine ? hhmmss(a + bucketMs) : hhmm(a + bucketMs)}` : fine ? tipTimeS(a) : tipTime(a);
   };
-  const ptAt = (q, bucketMs) => Date.parse(q.t) + bucketMs / 2;
+  const ptAt = (q, bucketMs) => qAt(q, bucketMs);
   // Punkte an jeder Messung, wenn sie weit genug auseinanderliegen (sonst bleibt es eine ruhige Linie)
   const sparse = (points, iw, t0, t1) => { if (points.length < 2) return points.length === 1; const dt = (Date.parse(points[points.length - 1].t) - Date.parse(points[0].t)) / (points.length - 1); return (dt / (t1 - t0)) * iw >= 9; };
 
@@ -1608,7 +1614,7 @@ export function createProbesUI(ctx) {
     const [t0, tEnd] = spanOf(s);
     // Prognose: Trend der ersten Linie, 30 % des Zeitraums in die Zukunft – nur, wenn der Zeitraum bis jetzt reicht
     const fkey = lines[0]?.key;
-    const reg = forecast && forecastOn && !s.fixed ? regression(s.points.filter(q => q[fkey] !== null && q[fkey] !== undefined).map(q => ({ x: (Date.parse(q.t) + s.bucketMs / 2 - now) / 3600000, y: q[fkey] }))) : null;
+    const reg = forecast && forecastOn && !s.fixed ? regression(s.points.filter(q => q[fkey] !== null && q[fkey] !== undefined).map(q => ({ x: (qAt(q, s.bucketMs) - now) / 3600000, y: q[fkey] }))) : null;
     const t1 = reg ? now + (now - t0) * 0.3 : tEnd;
     const eta = reg ? { warn: etaOf(reg, 0, warn, below, 24 * 365), crit: etaOf(reg, 0, crit, below, 24 * 365) } : null;
     const etaText = v => (v === 'now' ? t('schon erreicht') : v === null ? null : t('in etwa {0}', durText(v * 3600)));
@@ -1661,7 +1667,7 @@ export function createProbesUI(ctx) {
         const topR = Math.max(1000, ...pts.map(q => Math.max(q.in ?? 0, q.out ?? 0))) * 1.15;
         const yb = v => pad.t + ih - (Math.min(topR, Math.max(0, v)) / topR) * ih;
         for (const [k, cls] of [['in', 'in'], ['out', 'out']]) {
-          const d = pts.filter(q => q[k] !== null && q[k] !== undefined).map((q, i) => `${i ? 'L' : 'M'}${xs(Date.parse(q.t) + overlay.bucketMs / 2).toFixed(1)},${yb(q[k]).toFixed(1)}`).join('');
+          const d = pts.filter(q => q[k] !== null && q[k] !== undefined).map((q, i) => `${i ? 'L' : 'M'}${xs(qAt(q, overlay.bucketMs)).toFixed(1)},${yb(q[k]).toFixed(1)}`).join('');
           if (d) kids.push(S('path', { d, class: `probe-ov-line ${cls}` }));
         }
         for (const v of [0, topR / 2.3, topR / 1.15]) kids.push(S('text', { x: W - pad.r + 4, y: yb(v) + 4, class: 'lbl', 'text-anchor': 'start' }, bpsText(v).replace(/ ?bit\/s/, '')));
@@ -1704,7 +1710,7 @@ export function createProbesUI(ctx) {
           seg = [];
         };
         for (const q of s.points) {
-          const tt = Date.parse(q.t) + s.bucketMs / 2;
+          const tt = qAt(q, s.bucketMs);
           if (q.min === null || q.min === undefined || q.max === null || q.max === undefined) { flushB(); prevT = null; continue; }
           if (prevT !== null && tt - prevT > gap) flushB();
           seg.push({ x: xs(tt), min: q.min, max: q.max });
@@ -1729,7 +1735,7 @@ export function createProbesUI(ctx) {
         let prevDt = 0;
         for (const q of s.points) {
           const v = q[l.key];
-          const tt = Date.parse(q.t) + s.bucketMs / 2;
+          const tt = qAt(q, s.bucketMs);
           if (v === null || v === undefined) { flush(); prevT = null; continue; }
           if (prevT !== null && tt - prevT > Math.max(gap, prevDt * 2.5)) { flush(); prevDt = 0; } else if (prevT !== null) prevDt = tt - prevT;
           seg.push({ x: xs(tt), v, q });
@@ -1739,7 +1745,7 @@ export function createProbesUI(ctx) {
 
         if (d) kids.push(S('path', { d, class: `probe-line${areas ? ' thin' : ''} ${l.cls}` }));
         // Punkte an jeder Messung (z. B. Speedtest), mit Linien verbunden
-        if (dots || sparse(s.points, iw, t0, t1)) for (const q of s.points) { const v = q[l.key]; if (v !== null && v !== undefined) kids.push(S('circle', { cx: xs(Date.parse(q.t) + s.bucketMs / 2), cy: y(v), r: 2.6, class: `probe-pt ${l.cls}` })); }
+        if (dots || sparse(s.points, iw, t0, t1)) for (const q of s.points) { const v = q[l.key]; if (v !== null && v !== undefined) kids.push(S('circle', { cx: xs(qAt(q, s.bucketMs)), cy: y(v), r: 2.6, class: `probe-pt ${l.cls}` })); }
       }
       // Flächen unter alle Linien legen (Reihenfolge der Linien: größte Schicht zuerst, also hinten)
       if (areaKids.length) { const first = kids.findIndex(k => k.getAttribute?.('class')?.startsWith('probe-line')); kids.splice(first < 0 ? kids.length : first, 0, ...areaKids); }
@@ -1973,7 +1979,7 @@ export function createProbesUI(ctx) {
           };
           for (const q of s.points) {
             const v = val(q, l);
-            const tt = Date.parse(q.t) + s.bucketMs / 2;
+            const tt = qAt(q, s.bucketMs);
             if (v === null) { flush(); prevT = null; continue; }
             if (prevT !== null && tt - prevT > gap) flush();
             seg.push({ x: xs(tt), y: yf(v) });
@@ -2039,7 +2045,7 @@ export function createProbesUI(ctx) {
   };
   const barTime = (q, slot, bucketMs) => {
     const tt = Date.parse(q.t);
-    return slot > bucketMs ? Math.round((tt + bucketMs / 2) / slot) * slot : tt + bucketMs / 2;
+    return slot > bucketMs ? Math.round((tt + bucketMs / 2) / slot) * slot : qAt(q, bucketMs);
   };
   function traceChart(s, x, sh = hopShades(s)) {
     const pts = s.points.filter(q => (q.hp || []).length);
@@ -2316,7 +2322,7 @@ export function createProbesUI(ctx) {
       let prevT = null;
       let prevDt = 0;
       for (const q of s.points) {
-        const tt = Date.parse(q.t) + s.bucketMs / 2;
+        const tt = qAt(q, s.bucketMs);
         const broken = !q.ph || (prevT !== null && tt - prevT > Math.max(gap, prevDt * 2.5));
         if (broken) { if (run.length) runs.push(run); run = []; prevDt = 0; } else if (prevT !== null) prevDt = tt - prevT;
         if (q.ph) { run.push({ x: xs(tt), ph: q.ph }); prevT = tt; } else prevT = null;
