@@ -329,11 +329,15 @@ Misst Download, Upload und Latenz ohne Last gegen speed.cloudflare.com (oder ein
 
 ## Vorlagen, Kopieren, Testpakete
 
-- **Aus Vorlage …** (unter Tests): Beispiel-Tests zum Klonen, geordnet wie im OSI-Modell – oben L7 (DNS, Netzdienste, Web, Internet, SNMP, API), darunter L4 (Port-Checks), unten L3 (Ping, Traceroute). Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. „← Zurück zu den Vorlagen“ führt aus dem Test-Dialog zurück zur Auswahl.
-- **Kopieren …:** jeder eigene Test lässt sich im Dialog klonen – die gespeicherten Zugangsdaten gehen dabei mit.
+- **Liste der Tests:** Suchfeld (Name, Ziel, Probe, Standort, Vorlage), Filter nach **Art** (Chips mit Anzahl, mehrere wählbar) und nach Zustand (alle, eingeschaltet, ausgeschaltet) – der Filter bleibt gemerkt. Spalten lassen sich sortieren. **Läuft auf** zeigt bis zu drei Zuweisungen; bei mehr oder bei Standorten/Gruppen öffnet der Link die ganze Liste samt der Probes, auf denen der Test damit wirklich läuft. **Herkunft** zeigt die Vorlage bzw. das Original einer Kopie. **Eingeschaltet** schaltet direkt in der Liste um, das Kopier-Symbol am Zeilenende klont den Test.
+- **Aus Vorlage …** (unter Tests): Beispiel-Tests zum Klonen, mit Reitern je Kategorie (DNS, Netzdienste, Web, Internet und Cloud, SNMP, API, Port-Check, Erreichbarkeit) und einer Suche. Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. „← Zurück zu den Vorlagen“ führt aus dem Test-Dialog zurück zur Auswahl.
+- **Test-Dialog:** in Bereiche gegliedert – Allgemein, Messung, Grenzwerte und Alarm, Baseline und Aufbewahrung, Läuft auf; die Leiste oben springt zum Bereich. Die Auswahl unter „Läuft auf“ zeigt nur Probes, Standorte und Gruppen des gewählten Mandanten (und globale) und hat je ein Suchfeld.
+- **Kopieren …:** jeder eigene Test lässt sich klonen (Kopier-Symbol in der Liste oder im Dialog) – die gespeicherten Zugangsdaten gehen dabei mit.
+- **Vergleichen und angleichen:** zwei oder mehr Tests **derselben Art** ankreuzen › „Vergleichen …“. Die Einstellungen stehen nebeneinander, Unterschiede sind hervorgehoben („nur Unterschiede“). Einen Test als Vorlage wählen, die Zeilen ankreuzen und „Angleichen …“ – die gewählten Einstellungen gehen auf die anderen Tests über. **Individuelle Werte** (Ziel, Server, Adresse, Name der Abfrage, Benutzer, Interfaces) werden gezeigt, aber nie übertragen; Zugangsdaten weder gezeigt noch übertragen; Name, Zuweisung und Eingeschaltet bleiben je Test.
 - **Testpakete** (*Probes › Testpakete*): mehrere Tests als Paket – z. B. „Standard-Standort“ mit Ping zum Gateway, DNS ns1/ns2, NTP und DHCP. Das Paket weist du in einem Schritt Probes, Standorten oder Standortgruppen zu; alle seine Tests laufen dann dort. Eine geänderte Zuweisung gilt sofort für alle Tests des Pakets.
   - Tests kommen als **Kopie** ins Paket: unter Tests ankreuzen › „Als Testpaket speichern“ bzw. „Zu Paket hinzufügen“, oder im Paket „Tests hinzufügen …“ und „Neuer Test im Paket …“.
   - „herauslösen“ macht aus einem Paket-Test wieder einen einzelnen Test (gleiche Zuweisung).
+  - Tests im Paket ankreuzen (oben alle) und gemeinsam **ein- oder ausschalten**, **herauslösen** oder **löschen**. „Tests hinzufügen …“ hat Suche und Art-Filter (gemerkt). „Zuweisen und bearbeiten …“ zeigt die Tests des Pakets.
   - Löschen: nur das Paket (Tests bleiben als einzelne Tests) oder „Mit Tests löschen“ (samt Messwerten).
 - **Platzhalter** für Werte, die an jedem Standort anders sind: `{gateway}` (Gateway der Probe), `{dns1}` und `{dns2}` (DNS-Server der Probe). Jede Probe setzt ihre eigenen Werte ein – „Ping auf `{gateway}`“ pingt an jedem Standort das dortige Gateway. Im Test-Dialog stehen unter **Ziel** bzw. **DNS-Server** Knöpfe zur Schnellwahl („Gateway der Probe“, „DNS-Server der Probe“, „2. DNS-Server der Probe“); eine eingetippte Adresse überschreibt das. Auf der Seite einer Probe steht dann der eingesetzte Wert, z. B. „192.168.5.1 (Gateway der Probe)“. Die Werte kommen aus der **Position im Netz** der Probe (Gateway laut Standardroute, DNS-Server aus `/etc/resolv.conf`). Die Vorlagen „Ping Gateway“, „Ping DNS-Server der Probe“ und „DNS-Server der Probe“ nutzen sie schon.
 
@@ -382,7 +386,7 @@ Für **Azure** misst man üblicherweise gegen Blob-Storage einer Region (TCP 443
 
 ### Eigene Diagramme und Summen
 
-*Probes › Diagramme* zeigt beliebige Messreihen zusammen: Probe, Test und – bei SNMP – Interface mit eingehend, ausgehend, ein + aus oder Auslastung, bei API/SNMP auch eigene Werte. Zwei Einheiten bekommen je eine Achse. Reihen mit gleichem Summen-Namen und gleicher Einheit werden addiert – so ergeben die ISP-Interfaces zweier Geräte eine gemeinsame Kurve (Summe nur zu Zeitpunkten, an denen alle Reihen einen Wert haben). Interface-Werte gibt es für die Aufbewahrung der Einzelwerte (Standard 14 Tage).
+*Probes › Diagramme* zeigt beliebige Messreihen zusammen: Probe, Test und – bei SNMP – Interface mit eingehend, ausgehend, ein + aus oder Auslastung, bei API/SNMP auch eigene Werte. Zwei Einheiten bekommen je eine Achse. **Summen:** unter den Messreihen „Summe bilden …“, Namen vergeben (z. B. „Internet gesamt“) und die Reihen ankreuzen – die Summe steht dann als Formel da („Σ Internet gesamt = 1 + 2“), mit „Bearbeiten“ und „Auflösen“. Addiert werden nur Reihen gleicher Einheit – so ergeben die ISP-Interfaces zweier Geräte eine gemeinsame Kurve (Summe nur zu Zeitpunkten, an denen alle Reihen einen Wert haben). Interface-Werte gibt es für die Aufbewahrung der Einzelwerte (Standard 14 Tage).
 
 ## Grenzwerte und Alarme
 
@@ -393,7 +397,7 @@ Jedes Ergebnis bekommt beim Eintreffen eine **Stufe**: in Ordnung, Warnung oder 
 - **Verlust:** bei Ping und Probe zu Probe der Paketverlust, beim Port-Check die fehlgeschlagenen Verbindungen (Standard: Warnung ab 1 %, Fehler ab 20 %).
 - **Zertifikat:** läuft es in weniger als 14 Tagen ab, gibt es eine Warnung (HTTP, LDAP, SMTP).
 - **API- und SNMP-Werte:** Grenzwerte je Wert im Test; bei SNMP zusätzlich die Interface-Auslastung (Standard 80 % / 95 %).
-- **Linien im Diagramm:** je Test (oder im Grenzwert-Profil) wählbar – automatisch, Warnung, Fehler, beide oder keine. „Automatisch“ zeigt die Warnung, wenn sie in der Nähe der Werte liegt. Ausdrücklich gewählte Linien stehen immer im Bild, auch weit über den Werten. Beim SNMP-Durchsatz gibt es je Richtung eine eigene Linie (Prozent der eingetragenen Bandbreite, sonst der Port-Geschwindigkeit); „automatisch“ zeigt sie dort nur mit eingetragener Bandbreite.
+- **Linien im Diagramm:** je Test (oder im Grenzwert-Profil) wählbar – Standard ist **keine**; sonst automatisch, Warnung, Fehler oder beide. „Automatisch“ zeigt die Warnung, wenn sie in der Nähe der Werte liegt. Ausdrücklich gewählte Linien stehen immer im Bild, auch weit über den Werten. Beim SNMP-Durchsatz gibt es je Richtung eine eigene Linie (Prozent der eingetragenen Bandbreite, sonst der Port-Geschwindigkeit); „automatisch“ zeigt sie dort nur mit eingetragener Bandbreite.
 - **Baseline:** zusätzlich die Abweichung vom Normalwert dieser Stunde (siehe nächster Abschnitt). Es gilt die schlechtere Stufe.
 
 **Alarm-Dauer** und **Entwarn-Dauer** (in Minuten):

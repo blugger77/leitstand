@@ -329,11 +329,15 @@ Measures download, upload and idle latency against speed.cloudflare.com (or your
 
 ## Templates, copying, test packages
 
-- **From template …** (under Tests): example tests to clone, ordered like the OSI model – L7 at the top (DNS, network services, web, internet, SNMP, API), L4 below (port checks), L3 at the bottom (ping, traceroute). Pick a template, adjust addresses and credentials, save. "← Back to templates" returns from the test dialog to the selection.
-- **Copy …:** every test of your own can be cloned in the dialog – stored credentials are carried over.
+- **List of tests:** search field (name, target, probe, site, template), filter by **kind** (chips with counts, several selectable) and by state (all, on, off) – the filter is remembered. Columns can be sorted. **Runs on** shows up to three assignments; with more, or with sites/groups, the link opens the full list including the probes the test really runs on. **Origin** shows the template or the original of a copy. **On** switches directly in the list, the copy icon at the end of the row clones the test.
+- **From template …** (under Tests): example tests to clone, with tabs per category (DNS, network services, web, internet and cloud, SNMP, API, port check, reachability) and a search. Pick a template, adjust addresses and credentials, save. "← Back to templates" returns from the test dialog to the selection.
+- **Test dialog:** split into sections – general, measurement, thresholds and alert, baseline and retention, runs on; the bar at the top jumps to a section. The selection under "Runs on" only shows probes, sites and groups of the chosen tenant (and global ones), each with a search field.
+- **Copy …:** every test of your own can be cloned (copy icon in the list or in the dialog) – stored credentials are carried over.
+- **Compare and align:** tick two or more tests **of the same kind** › "Compare …". The settings stand side by side, differences are highlighted ("differences only"). Pick one test as the reference, tick the rows and "Align …" – the chosen settings go to the other tests. **Individual values** (target, server, address, query name, user, interfaces) are shown but never copied; credentials are neither shown nor copied; name, assignment and on/off stay per test.
 - **Test packages** (*Probes › Test packages*): several tests as a package – e.g. "Standard site" with ping to the gateway, DNS ns1/ns2, NTP and DHCP. You assign the package to probes, sites or site groups in one step; all its tests then run there. A changed assignment applies immediately to all tests of the package.
   - Tests go into the package as **copies**: tick them under Tests › "Save as test package" or "Add to package", or in the package "Add tests …" and "New test in package …".
   - "take out" turns a package test back into a single test (same assignment).
+  - Tick tests in the package (all at the top) and **turn them on or off**, **take them out** or **delete** them together. "Add tests …" has a search and a kind filter (remembered). "Assign and edit …" lists the package's tests.
   - Delete: only the package (tests remain as single tests) or "Delete with tests" (including measurements).
 - **Placeholders** for values that differ per site: `{gateway}` (the probe's gateway), `{dns1}` and `{dns2}` (the probe's DNS servers). Each probe fills in its own values – "ping `{gateway}`" pings the local gateway at every site. In the test dialog, **Target** and **DNS server** have quick-select buttons ("Gateway of the probe", "DNS server of the probe", "2nd DNS server of the probe"); an address you type overrides them. On a probe's page the filled-in value is shown, e.g. "192.168.5.1 (Gateway of the probe)". The values come from the probe's **position in the network** (gateway from the default route, DNS servers from `/etc/resolv.conf`). The templates "Ping gateway", "Ping DNS server of the probe" and "DNS server of the probe" already use them.
 
@@ -382,7 +386,7 @@ For **Azure** one usually measures against blob storage in a region (TCP 443 or 
 
 ### Your own charts and sums
 
-*Probes › Charts* shows any series together: probe, test and – for SNMP – interface with in, out, in + out or utilisation, for API/SNMP also your own values. Two units get one axis each. Series with the same sum name and unit are added – so the ISP interfaces of two devices give one combined curve (sum only at times when all series have a value). Interface values are available for the retention of single values (default 14 days).
+*Probes › Charts* shows any series together: probe, test and – for SNMP – interface with in, out, in + out or utilisation, for API/SNMP also your own values. Two units get one axis each. **Sums:** below the series "Build sum …", give it a name (e.g. "internet total") and tick the series – the sum then shows as a formula ("Σ internet total = 1 + 2"), with "Edit" and "Dissolve". Only series of the same unit are added – so the ISP interfaces of two devices give one combined curve (sum only at times when all series have a value). Interface values are available for the retention of single values (default 14 days).
 
 ## Thresholds and alerts
 
@@ -393,7 +397,7 @@ Every result gets a **level** as it arrives: fine, warning or error.
 - **Loss:** for ping and probe to probe the packet loss, for the port check the failed connections (default: warning from 1 %, error from 20 %).
 - **Certificate:** expiring in less than 14 days gives a warning (HTTP, LDAP, SMTP).
 - **API and SNMP values:** thresholds per value in the test; for SNMP also the interface utilisation (default 80 % / 95 %).
-- **Lines in the chart:** selectable per test (or in the threshold profile) – automatic, warning, error, both or none. "Automatic" shows the warning if it is close to the values. Explicitly chosen lines are always in view, even far above the values. In SNMP throughput there is a separate line per direction (percent of the entered bandwidth, otherwise the port speed); "automatic" only shows them there with an entered bandwidth.
+- **Lines in the chart:** selectable per test (or in the threshold profile) – the default is **none**; otherwise automatic, warning, error or both. "Automatic" shows the warning if it is close to the values. Explicitly chosen lines are always in view, even far above the values. In SNMP throughput there is a separate line per direction (percent of the entered bandwidth, otherwise the port speed); "automatic" only shows them there with an entered bandwidth.
 - **Baseline:** additionally the deviation from the normal value for this hour (see next section). The worse level applies.
 
 **Alert duration** and **clear duration** (in minutes):

@@ -1706,17 +1706,17 @@ export function createProbesUI(ctx) {
   // Grenzwert-Linien je Richtung: SNMP rechnet die Prozent-Grenzwerte in bit/s um (Bandbreite laut Eintrag, sonst Port)
   function ioTh(x, cap, explicitCap) {
     const o = thOpts(x);
-    const m = x.effective?.lines || 'auto';
+    const m = x.effective?.lines || 'none';
     // „auto“: nur mit eingetragener Bandbreite – gegen 1-Gbit-Ports wären die Linien weit über den Werten
     if (m === 'none' || (m === 'auto' && !explicitCap) || !cap) return {};
     const w = (o.warn ?? 80) / 100 * cap;
     const c = (o.crit ?? 95) / 100 * cap;
     return { warn: o.warnLine ? w : undefined, crit: o.critLine ? c : undefined };
   }
-  // Grenzwert-Linien eines Tests: „auto“ = Warnung, wenn sie in der Nähe der Werte liegt; sonst wie im Test gewählt
+  // Grenzwert-Linien eines Tests: Standard keine; „auto“ = Warnung, wenn sie in der Nähe der Werte liegt; sonst wie gewählt
   function thOpts(x) {
     const e = x.effective || {};
-    const m = e.lines || 'auto';
+    const m = e.lines || 'none';
     return { warn: e.warn ?? x.thresholds?.warn, crit: e.crit, below: e.dir === 'below', warnLine: m === 'auto' || m === 'warn' || m === 'both', critLine: m === 'crit' || m === 'both', thForce: m !== 'auto' };
   }
   const lineChart = (s, x, overlay = null) => {
@@ -1996,36 +1996,291 @@ export function createProbesUI(ctx) {
   // Tests: Auswahl (Kästchen) → als Testpaket speichern; Tests eines Pakets mit Kennzeichen
   const testPick = new Set();
   const pkgName = id => (data.packages || []).find(q => q.id === id)?.name || '?';
+  // Liste „Tests“: Suche, Art- und Zustands-Filter (gemerkt), sortierbare Spalten
+  const TF_KEY = 'leitstand.ipam.probes.testFilter';
+  const testFilter = (() => { try { const v = JSON.parse(localStorage.getItem(TF_KEY) || '{}'); return { q: '', kinds: Array.isArray(v.kinds) ? v.kinds : [], state: v.state || 'all', sort: v.sort || 'kind', dir: v.dir === -1 ? -1 : 1 }; } catch { return { q: '', kinds: [], state: 'all', sort: 'kind', dir: 1 }; } })();
+  const saveTestFilter = () => { try { localStorage.setItem(TF_KEY, JSON.stringify({ kinds: testFilter.kinds, state: testFilter.state, sort: testFilter.sort, dir: testFilter.dir })); } catch { /* egal */ } };
+  // Probes, auf denen ein Test wirklich läuft: direkt, über ihren Standort oder eine Standortgruppe, oder „alle“ (des Mandanten)
+  function runsOn(x) {
+    const tg = x.target || {};
+    const locs = new Set(tg.locations || []);
+    for (const gid of tg.groups || []) for (const l of data.groups.find(g => g.id === gid)?.location_ids || []) locs.add(l);
+    return data.probes.filter(p => (tg.all && (!x.tenant_id || (p.tenant_id ?? null) === x.tenant_id)) || (tg.probes || []).includes(p.id) || (p.location_id && locs.has(p.location_id)));
+  }
+  // Zuweisungen als Einträge: Probe, Standort, Standortgruppe
+  function assignItems(x) {
+    const tg = x.target || {};
+    if (tg.all) return [{ icon: 'mdi-select-all', label: t('alle Probes') }];
+    return [...(tg.probes || []).map(id => ({ icon: 'mdi-access-point', label: data.probes.find(p => p.id === id)?.name || '?' })),
+      ...(tg.locations || []).map(id => ({ icon: 'mdi-map-marker-outline', label: locName(id) })),
+      ...(tg.groups || []).map(id => ({ icon: 'mdi-folder-outline', label: data.groups.find(g => g.id === id)?.name || '?' }))];
+  }
+  function assignDialog(x) {
+    const tg = x.target || {};
+    const pkg = x.package_id ? (data.packages || []).find(q => q.id === x.package_id) : null;
+    const runs = runsOn(x);
+    const sec = (title, items) => (items.length ? h('div', {}, h('div', { class: 'section-title' }, title), h('div', { class: 'probe-assign-list' }, items)) : null);
+    const item = (ic, label, extra) => h('div', { class: 'probe-assign-item' }, icon(ic, '', 'sm'), h('span', {}, label), extra || null);
+    const body = h('div', { class: 'dns-form' },
+      pkg ? h('div', { class: 'dhcp-msg' }, t('Gehört zum Testpaket „{0}“ – die Zuweisung kommt vom Paket.', pkg.name)) : null,
+      tg.all ? h('div', {}, t('Allen Probes (des Mandanten) zugewiesen.')) : null,
+      sec(t('Probes'), (tg.probes || []).map(id => item('mdi-access-point', data.probes.find(p => p.id === id)?.name || '?'))),
+      sec(t('Standorte'), (tg.locations || []).map(id => item('mdi-map-marker-outline', locName(id), h('span', { class: 'muted small' }, t('{0} Probes', data.probes.filter(p => p.location_id === id).length))))),
+      sec(t('Standortgruppen'), (tg.groups || []).map(id => { const g = data.groups.find(q => q.id === id); return item('mdi-folder-outline', g?.name || '?', h('span', { class: 'muted small' }, g ? g.location_ids.map(locName).join(', ') : '')); })),
+      h('div', { class: 'section-title' }, t('Läuft damit auf {0} Probes', runs.length)),
+      runs.length ? h('div', { class: 'probe-assign-list' }, runs.map(p => h('div', { class: 'probe-assign-item' }, dot(p), h('span', {}, p.name), locName(p.location_id) ? h('span', { class: 'muted small' }, locName(p.location_id)) : null))) : h('div', { class: 'muted small' }, t('auf keiner Probe')));
+    modal(t('Läuft auf – {0}', x.name), body, t('Bearbeiten …'), mm => { mm.close(); testDialog(x); });
+  }
+  const originText = x => {
+    const o = x.origin || {};
+    if (o.type === 'tpl') return h('span', { class: 'probe-origin', title: t('aus der Vorlage „{0}“ angelegt', o.name) }, icon('mdi-content-duplicate', '', 'xs'), o.name);
+    if (o.type === 'copy') { const src = tests().find(q => q.id === o.id); return h('span', { class: 'probe-origin', title: t('Kopie von „{0}“', src?.name || o.name) }, icon('mdi-content-copy', '', 'xs'), t('Kopie von {0}', src?.name || o.name)); }
+    return h('span', { class: 'muted' }, '–');
+  };
+  const copyTest = x => testDialog(null, null, { ...x, id: undefined, name: t('{0} (Kopie)', x.name), copy_from: x.id, origin: undefined });
   function testsView() {
     const list = tests();
     for (const id of [...testPick]) if (!list.some(x => x.id === id)) testPick.delete(id);
     const bar = h('div', { class: 'probe-pick-bar' });
-    const paintBar = () => put(bar, testPick.size ? [h('span', { class: 'small' }, t('{0} ausgewählt', testPick.size)),
-      h('button', { class: 'btn small-btn', onclick: () => packageDialog(null, [...testPick]) }, t('Als Testpaket speichern …')),
-      (data.packages || []).length ? h('button', { class: 'btn small-btn', onclick: () => addToPackageDialog([...testPick]) }, t('Zu Paket hinzufügen …')) : null,
-      h('button', { class: 'link-btn small', onclick: () => { testPick.clear(); paint(); } }, t('Auswahl aufheben'))] : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie als Testpaket zu speichern – das Paket weist du dann in einem Schritt Probes, Standorten oder Gruppen zu.')));
+    const picked = () => list.filter(x => testPick.has(x.id));
+    const paintBar = () => {
+      const ps = picked();
+      const sameKind = ps.length >= 2 && ps.every(x => x.kind === ps[0].kind);
+      put(bar, testPick.size ? [h('span', { class: 'small' }, t('{0} ausgewählt', testPick.size)),
+        h('button', { class: 'btn small-btn', disabled: !sameKind, title: sameKind ? t('Einstellungen nebeneinander, Unterschiede hervorgehoben – angleichen ohne Ziel und Zugangsdaten') : t('mindestens zwei Tests derselben Art ankreuzen'), onclick: () => compareDialog(ps) }, t('Vergleichen …')),
+        h('button', { class: 'btn small-btn', onclick: () => packageDialog(null, [...testPick]) }, t('Als Testpaket speichern …')),
+        (data.packages || []).length ? h('button', { class: 'btn small-btn', onclick: () => addToPackageDialog([...testPick]) }, t('Zu Paket hinzufügen …')) : null,
+        h('button', { class: 'link-btn small', onclick: () => { testPick.clear(); paint(); } }, t('Auswahl aufheben'))]
+        : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie zu vergleichen und anzugleichen oder als Testpaket zu speichern.')));
+    };
     paintBar();
     const cb = x => h('input', { type: 'checkbox', checked: testPick.has(x.id), onclick: e => e.stopPropagation(), onchange: e => { if (e.target.checked) testPick.add(x.id); else testPick.delete(x.id); paintBar(); } });
-    const wrap = h('div', { class: 'ipam-detail' },
+    const search = input(testFilter.q, { type: 'search', class: 'dhcp-search probe-test-search', placeholder: t('Suchen: Name, Ziel, Probe, Standort, Vorlage …') });
+    const chips = h('div', { class: 'filter-chips probe-kind-chips' });
+    const stateSeg = h('div', { class: 'seg small-seg' });
+    const count = h('span', { class: 'muted small' });
+    const holder = h('div', {});
+    const hay = x => [x.name, KIND()[x.kind], targetText(x), assignText(x), x.description, x.origin?.name, tenantNameOf(x.tenant_id), x.package_id ? pkgName(x.package_id) : '', runsOn(x).map(p => p.name).join(' ')].join(' ').toLowerCase();
+    const SORTS = {
+      name: x => x.name.toLowerCase(), kind: x => `${KIND()[x.kind]} ${x.name.toLowerCase()}`, target: x => targetText(x).toLowerCase(), interval: x => x.interval,
+      runs: x => runsOn(x).length, origin: x => `${x.origin?.type || 'z'} ${(x.origin?.name || '').toLowerCase()}`, enabled: x => (x.enabled ? 0 : 1)
+    };
+    const th = (key, label, cls = '') => h('th', { class: `${cls} sortable${testFilter.sort === key ? ' on' : ''}`, onclick: () => { if (testFilter.sort === key) testFilter.dir = -testFilter.dir; else { testFilter.sort = key; testFilter.dir = 1; } saveTestFilter(); renderTable(); } },
+      label, testFilter.sort === key ? h('span', { class: 'sort-mark' }, testFilter.dir > 0 ? ' ▴' : ' ▾') : null);
+    const runsCell = x => {
+      const items = assignItems(x);
+      const runs = runsOn(x).length;
+      if (!items.length) return h('span', { class: 'muted' }, t('keiner Probe zugewiesen'));
+      const shown = items.length > 3 ? items.slice(0, 3) : items;
+      return h('div', { class: `probe-runs${x.package_id ? ' muted' : ''}` },
+        x.package_id ? h('span', { class: 'chip tiny probe-pkg-chip', title: t('Testpaket') }, icon('mdi-package-variant-closed', '', 'xs'), pkgName(x.package_id)) : null,
+        shown.map(it => h('span', { class: 'probe-run-item' }, icon(it.icon, '', 'xs'), it.label)),
+        // Link nur, wenn er etwas verrät: weitere Einträge oder Standort/Gruppe/alle (dann die Zahl der Probes)
+        items.length > 3 || items.some(it => it.icon !== 'mdi-access-point') ? h('button', { class: 'link-btn small', title: t('Zuweisung und Probes anzeigen'), onclick: e => { e.stopPropagation(); assignDialog(x); } },
+          items.length > 3 ? t('+{0} weitere', items.length - 3) : runs === 1 ? t('1 Probe') : t('{0} Probes', runs)) : null);
+    };
+    const toggle = x => h('button', { class: `probe-onoff${x.enabled ? ' on' : ''}`, title: x.enabled ? t('eingeschaltet – klicken zum Ausschalten') : t('ausgeschaltet – klicken zum Einschalten'),
+      onclick: e => { e.stopPropagation(); run(() => api('PUT', `${API}/probe-tests/${x.id}`, { enabled: !x.enabled }), x.enabled ? t('Ausgeschaltet') : t('Eingeschaltet'), refresh); } },
+    h('span', { class: 'probe-onoff-knob' }), h('span', {}, x.enabled ? t('ein') : t('aus')));
+    const renderTable = () => {
+      const q = testFilter.q.trim().toLowerCase();
+      const byKind = list.filter(x => (testFilter.state === 'all' || (testFilter.state === 'on') === !!x.enabled) && (!q || hay(x).includes(q)));
+      const rows = byKind.filter(x => !testFilter.kinds.length || testFilter.kinds.includes(x.kind));
+      const key = SORTS[testFilter.sort] || SORTS.kind;
+      rows.sort((a, b) => { const va = key(a); const vb = key(b); return (va < vb ? -1 : va > vb ? 1 : 0) * testFilter.dir; });
+      // Art-Filter: nur Arten, die es gibt, mit Anzahl passend zu Suche und Zustand
+      const kinds = Object.keys(KIND()).filter(k => list.some(x => x.kind === k));
+      put(chips, kinds.map(k => {
+        const n = byKind.filter(x => x.kind === k).length;
+        const on = testFilter.kinds.includes(k);
+        return h('button', { class: `chip${on ? ' on' : ''}${n ? '' : ' muted'}`, onclick: () => { testFilter.kinds = on ? testFilter.kinds.filter(v => v !== k) : [...testFilter.kinds, k]; saveTestFilter(); renderTable(); } },
+          icon(KIND_ICON[k], '', 'xs'), ` ${KIND()[k]} `, h('span', { class: 'muted' }, String(n)));
+      }), testFilter.kinds.length ? h('button', { class: 'link-btn small', onclick: () => { testFilter.kinds = []; saveTestFilter(); renderTable(); } }, t('alle Arten')) : null);
+      put(stateSeg, [['all', t('alle')], ['on', t('eingeschaltet')], ['off', t('ausgeschaltet')]].map(([v, l]) => h('button', { class: testFilter.state === v ? 'on' : '', onclick: () => { testFilter.state = v; saveTestFilter(); renderTable(); } }, l)));
+      count.textContent = rows.length === list.length ? t('{0} Tests', list.length) : t('{0} von {1} Tests', rows.length, list.length);
+      put(holder, rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list' },
+        h('thead', {}, h('tr', {}, h('th', { class: 'pick' }), th('name', t('Test')), th('kind', t('Art')), th('target', t('Ziel')), th('interval', t('Abstand')), th('runs', t('Läuft auf')), h('th', {}, t('Grenzwerte')), th('origin', t('Herkunft')), th('enabled', t('Eingeschaltet')), h('th', { class: 'num' }))),
+        h('tbody', {}, rows.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
+          h('td', { class: 'pick' }, cb(x)),
+          h('td', {}, h('span', { class: 'probe-tl-name' }, x.name), tenantChip(x.tenant_id)),
+          h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
+          h('td', { class: 'mono small probe-tl-target' }, targetText(x)),
+          h('td', { class: 'nowrap' }, everyText(x.interval)),
+          h('td', { class: 'small' }, runsCell(x)),
+          h('td', { class: 'small muted probe-tl-th' }, thresholdText(x)),
+          h('td', { class: 'small probe-tl-origin' }, originText(x)),
+          h('td', {}, toggle(x)),
+          h('td', { class: 'num nowrap' }, h('button', { class: 'icon-btn', title: t('Kopieren …'), onclick: e => { e.stopPropagation(); copyTest(x); } }, icon('mdi-content-copy', '', 'sm'))))))))
+        : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zum Filter.')));
+    };
+    search.addEventListener('input', () => { testFilter.q = search.value; renderTable(); });
+    renderTable();
+    return h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-clipboard-pulse-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Tests')), h('span', { class: 'dt-name' }, t('was die Probes messen'))),
         h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => templatePicker() }, t('Aus Vorlage …')), h('button', { class: 'btn small-btn', onclick: () => testDialog() }, t('Test anlegen …')))),
       helpBox(h('p', {}, t('Ein Test läuft auf allen Probes, denen er zugewiesen ist – direkt, über ihren Standort oder über eine Standortgruppe. Die Probe misst selbst und hält die Ergebnisse vor, bis der Leitstand sie hat.'))),
-      list.length ? bar : null,
-      list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
-        h('thead', {}, h('tr', {}, h('th', { class: 'pick' }), h('th', {}, t('Test')), h('th', {}, t('Art')), h('th', {}, t('Ziel')), h('th', {}, t('Abstand')), h('th', {}, t('Läuft auf')), h('th', {}, t('Grenzwerte')))),
-        h('tbody', {}, list.map(x => h('tr', { class: `row${x.enabled ? '' : ' muted'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
-          h('td', { class: 'pick' }, cb(x)),
-          h('td', {}, x.name, tenantChip(x.tenant_id), x.enabled ? null : h('span', { class: 'chip tiny' }, t('aus')), x.package_id ? h('span', { class: 'chip tiny probe-pkg-chip', title: t('Testpaket') }, icon('mdi-package-variant-closed', '', 'xs'), pkgName(x.package_id)) : null),
-          h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
-          h('td', { class: 'mono small' }, targetText(x)),
-          h('td', { class: 'nowrap' }, everyText(x.interval)),
-          h('td', { class: 'small' }, x.package_id ? h('span', { class: 'muted' }, t('über Paket: {0}', assignText(x))) : assignText(x)),
-          h('td', { class: 'small muted' }, thresholdText(x))))))) : h('div', { class: 'ipam-empty muted' }, t('Noch kein Test.')));
-    return wrap;
+      list.length ? [h('div', { class: 'probe-tl-tools' }, search, stateSeg, h('span', { class: 'tb-space' }), count), chips, bar, holder] : h('div', { class: 'ipam-empty muted' }, t('Noch kein Test.')));
+  }
+
+  // ---------- Tests vergleichen und angleichen ----------
+  // individuelle Werte (Ziel, Server, Adresse, Benutzer, Interfaces …) werden gezeigt, aber nie übertragen; Zugangsdaten gar nicht
+  const CMP_OWN = new Set(['p.target', 'p.host', 'p.server', 'p.url', 'p.name', 'p.peer_id', 'p.address', 'p.user', 'p.bind_dn', 'p.interfaces', 'p.if_labels', 'p.if_bw']);
+  const CMP_SKIP = /^p\.(has_|secret|password|community|auth_pass|priv_pass|hostkey_reset)/;
+  const CMP_LABEL = () => ({
+    interval: t('Abstand'), store: t('Aufbewahrung'),
+    'p.target': t('Ziel'), 'p.host': t('Host'), 'p.server': t('Server'), 'p.url': t('Adresse'), 'p.name': t('Name (Abfrage)'), 'p.peer_id': t('Gegenstelle'), 'p.address': t('eigene Adresse'), 'p.user': t('Benutzer'), 'p.bind_dn': t('Anmelden als (Bind-DN)'),
+    'p.interfaces': t('Interfaces'), 'p.if_labels': t('Interface-Namen'), 'p.if_bw': t('Bandbreite je Interface'),
+    'p.count': t('Pakete / Versuche je Messung'), 'p.interval': t('Abstand der Pakete (s)'), 'p.size': t('Paketgröße (Byte)'), 'p.family': t('Adressfamilie'), 'p.type': t('Typ'), 'p.uncached': t('Ohne Cache messen'),
+    'p.tcp': t('Über TCP statt UDP'), 'p.expect': t('Erwartete Antwort'), 'p.layers': t('Schichten mitmessen'), 'p.expect_status': t('Erwarteter Status'), 'p.contains': t('Muss enthalten'), 'p.verify_tls': t('Zertifikat prüfen'),
+    'p.follow': t('Weiterleitungen folgen'), 'p.max_hops': t('Höchstens Hops'), 'p.port': t('Port'), 'p.version': t('SNMP-Version'), 'p.auth_proto': t('Authentifizierung'), 'p.priv_proto': t('Verschlüsselung'),
+    'p.profile_id': t('Geräteprofil / Vorlage'), 'p.no_interfaces': t('Ohne Interfaces'), 'p.values': t('Eigene Werte'), 'p.via': t('Weg zur Gegenstelle'), 'p.down_mb': t('Download (MB)'), 'p.up_mb': t('Upload (MB)'),
+    'p.down_url': t('Download-Adresse'), 'p.up_url': t('Upload-Adresse'), 'p.method': t('Methode'), 'p.format': t('Format'), 'p.auth': t('Anmeldung'), 'p.auth_name': t('Name des Schlüssels'), 'p.auth_prefix': t('Vor den Schlüssel setzen'),
+    'p.headers': t('Kopfzeilen'), 'p.body': t('Inhalt der Anfrage'), 'p.timeout': t('Zeitlimit (s)'), 'p.max_offset': t('Höchste Abweichung (ms)'), 'p.interface': t('Netzwerkkarte'), 'p.expect_server': t('Erwarteter DHCP-Server'),
+    'p.random_mac': t('Zufällige MAC-Adresse'), 'p.tls': t('Verschlüsselung'), 'p.base': t('Suchbasis'), 'p.scope': t('Bereich'), 'p.filter': t('Filter'), 'p.min_entries': t('Mindestens Treffer'), 'p.proto': t('Protokoll'),
+    'p.payload': t('Inhalt des UDP-Pakets'), 'p.expect_reply': t('Antwort verlangen'), 'p.prompt': t('Eingabeaufforderung (Muster)'), 'p.command': t('Befehl nach der Anmeldung'),
+    'th.warn': t('Warnung ab'), 'th.crit': t('Fehler ab'), 'th.loss_warn': t('Verlust: Warnung ab (%)'), 'th.loss_crit': t('Verlust: Fehler ab (%)'), 'th.profile_id': t('Grenzwert-Profil'), 'th.dir': t('Richtung'),
+    'th.lines': t('Linien im Diagramm'), 'th.breach_s': t('Alarm nach'), 'th.clear_s': t('Entwarnung nach'), 'th.bl.on': t('Baseline prüfen'), 'th.bl.source': t('Baseline: Normalwert von'), 'th.bl.period': t('Baseline: Zeitraum'),
+    'th.bl.method': t('Baseline: Abweichung messen als'), 'th.bl.weekdays': t('Baseline: Wochentage getrennt'), 'th.bl.warn': t('Baseline: Warnung ab'), 'th.bl.crit': t('Baseline: Fehler ab')
+  });
+  const cmpFlat = x => {
+    const out = { interval: x.interval, store: x.store || 'all' };
+    for (const [k, v] of Object.entries(x.params || {})) if (!CMP_SKIP.test(`p.${k}`)) out[`p.${k}`] = v;
+    for (const [k, v] of Object.entries(x.thresholds || {})) {
+      // ausgeschaltete Baseline zählt wie keine – ihre übrigen Einstellungen wirken ja nicht
+      if (k === 'bl') { if (v && typeof v === 'object' && v.on) for (const [bk, bv] of Object.entries(v)) out[`th.bl.${bk}`] = bv; } else out[`th.${k}`] = v;
+    }
+    return out;
+  };
+  const cmpEmpty = v => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+  const cmpSame = (a, b) => (cmpEmpty(a) && cmpEmpty(b)) || JSON.stringify(a) === JSON.stringify(b);
+  const cmpText = (key, v) => {
+    if (cmpEmpty(v)) return '–';
+    if (typeof v === 'boolean') return v ? t('ja') : t('nein');
+    if (key === 'interval') return everyText(v);
+    if (key === 'store') return v === 'hourly' ? t('nur Stundenwerte') : t('Einzelwerte');
+    if (key === 'th.breach_s' || key === 'th.clear_s') return t('{0} min', fmt(v / 60, 1));
+    if (key === 'p.peer_id') return data.probes.find(q => q.id === Number(v))?.name || String(v);
+    if (key === 'th.profile_id') return (data.thresholdProfiles || []).find(q => q.id === Number(v))?.name || String(v);
+    if (key === 'p.profile_id') return kit.profilesNow().find(q => q.id === Number(v))?.name || String(v);
+    if (key === 'th.bl.source') return v === 'self' ? t('diese Probe selbst') : data.probes.find(q => q.id === Number(v))?.name || String(v);
+    if (key === 'th.bl.period') return v === 'snapshot' ? t('fester Schnappschuss') : t('mitlaufend (14 Tage)');
+    if (key === 'th.bl.method') return v === 'pct' ? t('Prozent') : t('Streuung');
+    if (key === 'th.dir') return v === 'below' ? t('Alarm, wenn Wert darunter') : t('Alarm, wenn Wert darüber');
+    if (key === 'th.lines') return { auto: t('automatisch'), warn: t('Warnung'), crit: t('Fehler'), both: t('Warnung und Fehler'), none: t('keine') }[v] || String(v);
+    if (key === 'p.values') return t('{0} Werte', v.length);
+    if (key === 'p.headers') return v.map(q => q.name).join(', ');
+    if (typeof v === 'object') return JSON.stringify(v);
+    return String(v);
+  };
+  function compareDialog(list) {
+    let refId = list[0].id;
+    let onlyDiff = true;
+    const sync = new Set();
+    const box = h('div', {});
+    const L = CMP_LABEL();
+    const flats = new Map(list.map(x => [x.id, cmpFlat(x)]));
+    const keys = [...new Set(list.flatMap(x => Object.keys(flats.get(x.id))))];
+    const order = k => (k === 'interval' || k === 'store' ? 0 : k.startsWith('p.') ? 1 : k.startsWith('th.bl.') ? 3 : 2);
+    keys.sort((a, b) => order(a) - order(b) || Object.keys(L).indexOf(a) - Object.keys(L).indexOf(b));
+    const differs = k => list.some(x => !cmpSame(flats.get(x.id)[k], flats.get(list[0].id)[k]));
+    for (const k of keys) if (!CMP_OWN.has(k) && differs(k)) sync.add(k);
+    const paintCmp = () => {
+      const ref = flats.get(refId);
+      const shared = keys.filter(k => !CMP_OWN.has(k) && (!onlyDiff || differs(k)));
+      const own = keys.filter(k => CMP_OWN.has(k));
+      const nDiff = keys.filter(k => !CMP_OWN.has(k) && differs(k)).length;
+      const head = h('tr', {}, h('th', { class: 'pick' }), h('th', {}, t('Einstellung')), list.map(x => h('th', { class: `probe-cmp-col${x.id === refId ? ' ref' : ''}` },
+        h('label', { class: 'probe-cmp-ref', title: t('als Vorlage zum Angleichen verwenden') }, h('input', { type: 'radio', name: 'cmp-ref', checked: x.id === refId, onchange: () => { refId = x.id; paintCmp(); } }), h('span', {}, x.name)),
+        x.id === refId ? h('div', { class: 'muted small' }, t('Vorlage')) : null)));
+      const row = (k, ownRow) => h('tr', { class: `${differs(k) ? 'is-diff' : ''}${ownRow ? ' own' : ''}` },
+        h('td', { class: 'pick' }, ownRow ? null : h('input', { type: 'checkbox', checked: sync.has(k), disabled: !differs(k), onchange: e => { if (e.target.checked) sync.add(k); else sync.delete(k); paintCmp(); } })),
+        h('td', {}, L[k] || k.replace(/^(p|th)\./, '')),
+        list.map(x => { const v = flats.get(x.id)[k]; return h('td', { class: `mono small${x.id === refId ? ' ref' : ''}${!ownRow && !cmpSame(v, ref[k]) ? ' probe-cmp-diff' : ''}`, title: typeof v === 'object' && v ? JSON.stringify(v) : '' }, cmpText(k, v)); }));
+      const picked = [...sync].filter(k => differs(k));
+      const others = list.filter(x => x.id !== refId);
+      put(box,
+        h('div', { class: 'probe-tl-tools' }, h('span', { class: 'small' }, nDiff ? t('{0} Einstellungen unterscheiden sich', nDiff) : t('Alle gemeinsamen Einstellungen sind gleich.')), h('span', { class: 'tb-space' }),
+          h('label', { class: 'check-row small' }, h('input', { type: 'checkbox', checked: onlyDiff, onchange: e => { onlyDiff = e.target.checked; paintCmp(); } }), h('span', {}, t('nur Unterschiede')))),
+        h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-cmpt' }, h('thead', {}, head),
+          h('tbody', {}, shared.length ? shared.map(k => row(k, false)) : h('tr', {}, h('td', { colspan: list.length + 2, class: 'muted small' }, t('keine Unterschiede'))),
+            h('tr', { class: 'probe-cmp-sep' }, h('td', { colspan: list.length + 2 }, t('Individuell – wird nie angeglichen'))),
+            own.map(k => row(k, true))))),
+        h('div', { class: 'muted small' }, t('Zugangsdaten (Kennwörter, Schlüssel, Community) werden weder angezeigt noch übertragen. Zuweisung, Name und Eingeschaltet bleiben bei jedem Test, wie sie sind.')),
+        h('div', { class: 'probe-cmp-apply' },
+          h('span', { class: 'small' }, picked.length ? t('{0} Einstellungen von „{1}“ auf {2} Tests übertragen', picked.length, list.find(x => x.id === refId).name, others.length) : t('Zeilen ankreuzen, die angeglichen werden sollen')),
+          h('button', { class: 'btn primary', disabled: !picked.length, onclick: () => applySync(picked) }, t('Angleichen …'))));
+    };
+    const applySync = async picked => {
+      const ref = list.find(x => x.id === refId);
+      const rf = flats.get(refId);
+      const others = list.filter(x => x.id !== refId);
+      const ok = await confirmDialog({ title: t('Tests angleichen'), confirmText: t('Angleichen'), danger: false, message: t('{0} Einstellungen von „{1}“ auf {2} Tests übertragen: {3}?', picked.length, ref.name, others.length, picked.map(k => L[k] || k).join(', ')) });
+      if (!ok) return;
+      await run(async () => {
+        for (const x of others) {
+          const params = Object.fromEntries(Object.entries(x.params || {}).filter(([k]) => !/^has_/.test(k)));
+          const thresholds = JSON.parse(JSON.stringify(x.thresholds || {}));
+          const b = {};
+          for (const k of picked) {
+            const v = rf[k];
+            if (k === 'interval' || k === 'store') b[k] = v;
+            else if (k.startsWith('p.')) { if (v === undefined) delete params[k.slice(2)]; else params[k.slice(2)] = v; }
+            else if (k.startsWith('th.bl.')) { thresholds.bl = { ...(thresholds.bl || {}) }; if (v === undefined) delete thresholds.bl[k.slice(6)]; else thresholds.bl[k.slice(6)] = v; }
+            else if (v === undefined) delete thresholds[k.slice(3)]; else thresholds[k.slice(3)] = v;
+          }
+          await api('PUT', `${API}/probe-tests/${x.id}`, { ...b, params, thresholds });
+        }
+      }, t('Angeglichen'), async () => {
+        await refresh();
+        m.close();
+        const fresh = list.map(x => tests().find(q => q.id === x.id)).filter(Boolean);
+        if (fresh.length >= 2) compareDialog(fresh);
+      });
+    };
+    paintCmp();
+    const m = openModal({ title: t('Tests vergleichen – {0}', KIND()[list[0].kind]), body: h('div', { class: 'dns-form' }, box), wide: 'xl' });
   }
 
   // ---------- Testpakete ----------
+  // Tests eines Pakets: ankreuzen (oben alle) und gemeinsam ein-/ausschalten, herauslösen oder löschen
+  const pkgPick = new Map();
+  function pkgTestTable(pk, ts) {
+    const set = pkgPick.get(pk.id) || new Set();
+    pkgPick.set(pk.id, set);
+    for (const id of [...set]) if (!ts.some(x => x.id === id)) set.delete(id);
+    const box = h('div', {});
+    const bulk = async (fn, confirmTitle, confirmMsg) => {
+      const ids = [...set];
+      if (confirmMsg && !(await confirmDialog({ title: confirmTitle, message: confirmMsg }))) return;
+      await run(async () => { for (const id of ids) await fn(id); }, t('Erledigt'), async () => { set.clear(); await refresh(); });
+    };
+    const onoff = x => h('button', { class: `probe-onoff${x.enabled ? ' on' : ''}`, title: x.enabled ? t('eingeschaltet – klicken zum Ausschalten') : t('ausgeschaltet – klicken zum Einschalten'),
+      onclick: e => { e.stopPropagation(); run(() => api('PUT', `${API}/probe-tests/${x.id}`, { enabled: !x.enabled }), x.enabled ? t('Ausgeschaltet') : t('Eingeschaltet'), refresh); } },
+    h('span', { class: 'probe-onoff-knob' }), h('span', {}, x.enabled ? t('ein') : t('aus')));
+    const paintP = () => {
+      const names = ts.filter(x => set.has(x.id)).map(x => x.name).join(', ');
+      put(box,
+        h('div', { class: 'probe-pick-bar' }, set.size ? [h('span', { class: 'small' }, t('{0} ausgewählt', set.size)),
+          h('button', { class: 'btn small-btn', onclick: () => bulk(id => api('PUT', `${API}/probe-tests/${id}`, { enabled: true })) }, t('Einschalten')),
+          h('button', { class: 'btn small-btn', onclick: () => bulk(id => api('PUT', `${API}/probe-tests/${id}`, { enabled: false })) }, t('Ausschalten')),
+          h('button', { class: 'btn small-btn', title: t('läuft als einzelner Test weiter (gleiche Zuweisung)'), onclick: () => bulk(id => api('POST', `${API}/probe-tests/${id}/detach`), t('Aus dem Paket lösen'), t('{0} Tests aus „{1}“ lösen? Sie laufen als einzelne Tests mit derselben Zuweisung weiter: {2}', set.size, pk.name, names)) }, t('Herauslösen …')),
+          h('button', { class: 'btn small-btn danger', onclick: () => bulk(id => api('DELETE', `${API}/probe-tests/${id}`), t('Tests löschen'), t('{0} Tests mit allen Messwerten löschen: {1}?', set.size, names)) }, t('Löschen …')),
+          h('button', { class: 'link-btn small', onclick: () => { set.clear(); paintP(); } }, t('Auswahl aufheben'))]
+          : h('span', { class: 'muted small' }, t('Tests ankreuzen, um sie gemeinsam ein- oder auszuschalten, aus dem Paket zu lösen oder zu löschen.'))),
+        h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list' },
+          h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, h('input', { type: 'checkbox', title: t('alle wählen'), checked: ts.every(x => set.has(x.id)), onchange: e => { for (const x of ts) { if (e.target.checked) set.add(x.id); else set.delete(x.id); } paintP(); } })),
+            h('th', {}, t('Test')), h('th', {}, t('Ziel')), h('th', {}, t('Abstand')), h('th', {}, t('Grenzwerte')), h('th', {}, t('Eingeschaltet')), h('th', { class: 'num' }))),
+          h('tbody', {}, ts.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
+            h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: set.has(x.id), onclick: e => e.stopPropagation(), onchange: e => { if (e.target.checked) set.add(x.id); else set.delete(x.id); paintP(); } })),
+            h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name))),
+            h('td', { class: 'mono small probe-tl-target' }, targetText(x)), h('td', { class: 'nowrap small' }, everyText(x.interval)), h('td', { class: 'small muted probe-tl-th' }, thresholdText(x)),
+            h('td', {}, onoff(x)),
+            h('td', { class: 'num nowrap' }, h('button', { class: 'link-btn small', title: t('läuft als einzelner Test weiter (gleiche Zuweisung)'), onclick: e => { e.stopPropagation(); run(() => api('POST', `${API}/probe-tests/${x.id}/detach`), t('Aus dem Paket gelöst'), refresh); } }, t('herauslösen')))))))));
+    };
+    paintP();
+    return box;
+  }
   function packagesView() {
     const list = data.packages || [];
     const byId = new Map(tests().map(x => [x.id, x]));
@@ -2045,11 +2300,7 @@ export function createProbesUI(ctx) {
             h('button', { class: 'btn small-btn', onclick: () => testDialog(null, null, { kind: 'ping', params: { target: '{gateway}' }, name: t('Ping Gateway'), package_id: pk.id }) }, t('Neuer Test im Paket …'))),
           pk.description ? h('div', { class: 'muted small' }, pk.description) : null,
           h('div', { class: 'small' }, h('span', { class: 'muted' }, t('Läuft auf: ')), assignText(pk)),
-          ts.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
-            h('tbody', {}, ts.map(x => h('tr', { class: `row${x.enabled ? '' : ' muted'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
-              h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name))),
-              h('td', { class: 'mono small' }, targetText(x)), h('td', { class: 'nowrap small' }, everyText(x.interval)), h('td', { class: 'small muted' }, thresholdText(x)),
-              h('td', { class: 'num' }, h('button', { class: 'link-btn small', title: t('läuft als einzelner Test weiter (gleiche Zuweisung)'), onclick: e => { e.stopPropagation(); run(() => api('POST', `${API}/probe-tests/${x.id}/detach`), t('Aus dem Paket gelöst'), refresh); } }, t('herauslösen')))))))) : h('div', { class: 'muted small' }, t('Noch keine Tests im Paket.')));
+          ts.length ? pkgTestTable(pk, ts) : h('div', { class: 'muted small' }, t('Noch keine Tests im Paket.')));
       })) : h('div', { class: 'ipam-empty muted' }, t('Noch kein Testpaket.')));
   }
   function packageDialog(pk = null, copyIds = []) {
@@ -2057,14 +2308,20 @@ export function createProbesUI(ctx) {
     const desc = input(pk?.description || '', { placeholder: t('optional') });
     const tenant = selectEl(tenantOptions(), String(pk?.tenant_id ?? (ctx.viewTenant?.() || '')));
     if (pk) tenant.disabled = true;
-    const tp = targetPicker(pk?.target || {});
+    const tp = targetPicker(pk?.target || {}, tenant);
     const copies = copyIds.map(id => tests().find(x => x.id === id)).filter(Boolean);
     const body = h('div', { class: 'dns-form' },
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)),
       field(t('Beschreibung'), desc),
       copies.length ? h('div', { class: 'small' }, h('span', { class: 'muted' }, t('Kommt als Kopie ins Paket: ')), copies.map(x => x.name).join(', ')) : null,
       h('div', { class: 'section-title' }, t('Paket zuweisen – alle Tests des Pakets laufen auf')), tp.el,
-      pk ? h('div', { class: 'muted small' }, t('Gilt sofort für alle {0} Tests des Pakets.', pk.tests.length)) : null);
+      pk ? h('div', { class: 'muted small' }, t('Gilt sofort für alle {0} Tests des Pakets.', pk.tests.length)) : null,
+      pk ? h('div', { class: 'section-title' }, t('Tests im Paket ({0})', pk.tests.length)) : null,
+      pk ? (() => {
+        const ts = pk.tests.map(id => tests().find(q => q.id === id)).filter(Boolean);
+        return ts.length ? h('div', { class: 'probe-assign-list' }, ts.map(x => h('div', { class: `probe-assign-item${x.enabled ? '' : ' muted'}` }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name), h('span', { class: 'muted small mono' }, targetText(x)), x.enabled ? null : h('span', { class: 'chip tiny' }, t('aus')))))
+          : h('div', { class: 'muted small' }, t('Noch keine Tests im Paket.'));
+      })() : null);
     const extra = pk ? [h('button', { class: 'btn danger', onclick: async () => {
       const choice = await confirmDialog({ title: t('Testpaket löschen'), message: t('„{0}“ löschen? Die Tests des Pakets bleiben als einzelne Tests mit ihrer Zuweisung erhalten.', pk.name) });
       if (!choice) return;
@@ -2077,16 +2334,45 @@ export function createProbesUI(ctx) {
     } }, t('Mit Tests löschen …'))] : [];
     const m = modal(pk ? t('Testpaket bearbeiten') : t('Testpaket anlegen'), body, t('Speichern'), mm => run(
       () => api(pk ? 'PUT' : 'POST', pk ? `${API}/probe-packages/${pk.id}` : `${API}/probe-packages`, { name: name.value, description: desc.value, tenant_id: tenant.value || null, target: tp.get(), copy_tests: copyIds }),
-      t('Gespeichert'), async () => { mm.close(); testPick.clear(); await refresh(); if (!pk) setSection('packages'); }), { extra });
+      t('Gespeichert'), async () => { mm.close(); testPick.clear(); await refresh(); if (!pk) setSection('packages'); }), { extra, wide: true });
   }
-  // Tests ins Paket kopieren (Auswahl aus allen Tests, die nicht schon im Paket sind)
+  // Tests ins Paket kopieren (Auswahl aus allen Tests, die nicht schon im Paket sind) – Suche und Art-Filter werden gemerkt
+  const AF_KEY = 'leitstand.ipam.probes.addFilter';
+  const addFilter = (() => { try { const v = JSON.parse(localStorage.getItem(AF_KEY) || '{}'); return { q: String(v.q || ''), kinds: Array.isArray(v.kinds) ? v.kinds : [] }; } catch { return { q: '', kinds: [] }; } })();
+  const saveAddFilter = () => { try { localStorage.setItem(AF_KEY, JSON.stringify(addFilter)); } catch { /* egal */ } };
   function addTestsDialog(pk) {
     const cands = tests().filter(x => x.package_id !== pk.id && (!pk.tenant_id || x.tenant_id === pk.tenant_id || !x.tenant_id));
     const set = new Set();
+    const search = input(addFilter.q, { type: 'search', class: 'dhcp-search', placeholder: t('Suchen: Name, Ziel, Art …') });
+    const chips = h('div', { class: 'filter-chips probe-kind-chips' });
+    const listBox = h('div', {});
+    const info = h('span', { class: 'muted small' });
+    const hit = x => { const q = addFilter.q.trim().toLowerCase(); return !q || `${x.name} ${targetText(x)} ${KIND()[x.kind]}`.toLowerCase().includes(q); };
+    const toggleId = (id, on) => { if (on) set.add(id); else set.delete(id); paintA(); };
+    const paintA = () => {
+      const kinds = Object.keys(KIND()).filter(k => cands.some(x => x.kind === k));
+      put(chips, kinds.map(k => {
+        const on = addFilter.kinds.includes(k);
+        const n = cands.filter(x => x.kind === k && hit(x)).length;
+        return h('button', { class: `chip${on ? ' on' : ''}${n ? '' : ' muted'}`, onclick: () => { addFilter.kinds = on ? addFilter.kinds.filter(v => v !== k) : [...addFilter.kinds, k]; saveAddFilter(); paintA(); } }, icon(KIND_ICON[k], '', 'xs'), ` ${KIND()[k]} `, h('span', { class: 'muted' }, String(n)));
+      }), addFilter.kinds.length ? h('button', { class: 'link-btn small', onclick: () => { addFilter.kinds = []; saveAddFilter(); paintA(); } }, t('alle Arten')) : null);
+      const vis = cands.filter(x => (!addFilter.kinds.length || addFilter.kinds.includes(x.kind)) && hit(x));
+      info.textContent = t('{0} von {1} Tests · {2} gewählt', vis.length, cands.length, set.size);
+      put(listBox, vis.length ? h('div', { class: 'ipam-table-wrap probe-add-list' }, h('table', { class: 'ipam-table' },
+        h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, h('input', { type: 'checkbox', title: t('alle sichtbaren wählen'), checked: vis.every(x => set.has(x.id)), onchange: e => { for (const x of vis) { if (e.target.checked) set.add(x.id); else set.delete(x.id); } paintA(); } })),
+          h('th', {}, t('Test')), h('th', {}, t('Art')), h('th', {}, t('Ziel')), h('th', {}, t('Abstand')))),
+        h('tbody', {}, vis.map(x => h('tr', { class: 'row', onclick: () => toggleId(x.id, !set.has(x.id)) },
+          h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: set.has(x.id), onclick: e => e.stopPropagation(), onchange: e => toggleId(x.id, e.target.checked) })),
+          h('td', {}, x.name, x.package_id ? h('span', { class: 'chip tiny probe-pkg-chip' }, icon('mdi-package-variant-closed', '', 'xs'), pkgName(x.package_id)) : null),
+          h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
+          h('td', { class: 'mono small' }, targetText(x)), h('td', { class: 'nowrap small' }, everyText(x.interval)))))))
+        : h('div', { class: 'ipam-empty muted' }, cands.length ? t('Kein Test passt zum Filter.') : t('Keine weiteren Tests.')));
+    };
+    search.addEventListener('input', () => { addFilter.q = search.value; saveAddFilter(); paintA(); });
+    paintA();
     const body = h('div', { class: 'dns-form' }, h('div', { class: 'muted small' }, t('Die gewählten Tests kommen als Kopie ins Paket (mit Zugangsdaten und Grenzwerten); die Originale bleiben, wie sie sind.')),
-      cands.length ? h('div', { class: 'cfg-list probe-pick tall' }, cands.map(x => h('label', { class: 'cfg-row' }, h('input', { type: 'checkbox', onchange: e => (e.target.checked ? set.add(x.id) : set.delete(x.id)) }),
-        h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name), h('span', { class: 'muted small mono' }, targetText(x)))))) : h('div', { class: 'muted' }, t('Keine weiteren Tests.')));
-    modal(t('Tests zu „{0}“ hinzufügen', pk.name), body, t('Hinzufügen'), mm => run(() => api('PUT', `${API}/probe-packages/${pk.id}`, { copy_tests: [...set] }), t('Hinzugefügt'), () => { mm.close(); refresh(); }));
+      h('div', { class: 'probe-tl-tools' }, search, h('span', { class: 'tb-space' }), info), chips, listBox);
+    modal(t('Tests zu „{0}“ hinzufügen', pk.name), body, t('Hinzufügen'), mm => run(() => api('PUT', `${API}/probe-packages/${pk.id}`, { copy_tests: [...set] }), t('Hinzugefügt'), () => { mm.close(); refresh(); }), { wide: true });
   }
   function addToPackageDialog(ids) {
     const sel = selectEl((data.packages || []).map(q => [String(q.id), q.name]), '');
@@ -2100,20 +2386,44 @@ export function createProbesUI(ctx) {
     { key: 'l7', title: t('L7 – Anwendung'), sub: t('prüft den Dienst selbst – und die Schichten darunter mit') },
     { key: 'l4', title: t('L4 – Transport'), sub: t('Port-Check TCP oder UDP, dazu Ping (L3)') },
     { key: 'l3', title: t('L3 – Netzwerk'), sub: t('Erreichbarkeit per IP, Laufzeit, Verlust, Weg') }];
+  // Reiter je Kategorie (in OSI-Reihenfolge: oben L7 … unten L3), dazu „Alle“ und eine Suche; gewählter Reiter bleibt gemerkt
+  let tplTab = 'all';
   function templatePicker() {
     const list = TEST_TEMPLATES();
     let m = null;
-    const card = q => h('button', { class: 'probe-tpl', onclick: () => { m.close(); testDialog(null, null, q); } },
-      h('span', { class: 'probe-tname' }, icon(KIND_ICON[q.kind], '', 'sm'), h('strong', {}, q.name)), h('span', { class: 'muted small' }, q.desc));
-    const body = h('div', { class: 'dns-form' },
-      helpBox(h('p', {}, t('Beispiele zum Klonen: Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Eigene Tests lassen sich im Test-Dialog mit „Kopieren …“ ebenso als Vorlage nutzen.'))),
-      ...OSI_TPL().map(L => {
-        const items = list.filter(q => osiOf(q.kind) === L.key);
-        const groupsT = [...new Set(items.map(q => q.group))];
-        return h('div', { class: `probe-osi-tpl ${L.key}` }, h('div', { class: 'probe-osi-tpl-head' }, h('span', { class: 'probe-osi-title' }, L.title), h('span', { class: 'muted small' }, ` · ${L.sub}`)),
-          ...groupsT.map(g => h('div', {}, groupsT.length > 1 ? h('div', { class: 'section-title' }, g) : null, h('div', { class: 'probe-tpls' }, items.filter(q => q.group === g).map(card)))));
+    let q = '';
+    const osiRankT = k => OSI_TPL().findIndex(L => L.key === osiOf(k));
+    const groupsT = [...new Set(list.slice().sort((a, b) => osiRankT(a.kind) - osiRankT(b.kind)).map(x => x.group))];
+    if (tplTab !== 'all' && !groupsT.includes(tplTab)) tplTab = 'all';
+    const tabs = h('div', { class: 'probe-tpl-tabs' });
+    const grid = h('div', {});
+    const search = input('', { type: 'search', class: 'dhcp-search', placeholder: t('Vorlage suchen …') });
+    const card = x => h('button', { class: 'probe-tpl', onclick: () => { m.close(); testDialog(null, null, x); } },
+      h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('strong', {}, x.name)),
+      h('span', { class: 'muted small' }, x.desc),
+      h('span', { class: 'probe-tpl-meta small' }, h('span', { class: `chip tiny probe-osi-chip ${osiOf(x.kind)}` }, osiOf(x.kind).toUpperCase()), h('span', {}, KIND()[x.kind]), h('span', { class: 'muted' }, everyText(x.interval || 60))));
+    const paintT = () => {
+      const needle = q.trim().toLowerCase();
+      const hit = x => !needle || `${x.name} ${x.desc} ${x.group} ${KIND()[x.kind]}`.toLowerCase().includes(needle);
+      put(tabs, [['all', t('Alle')], ...groupsT.map(g => [g, g])].map(([v, l]) => {
+        const n = list.filter(x => (v === 'all' || x.group === v) && hit(x)).length;
+        return h('button', { class: `probe-tpl-tab${tplTab === v ? ' on' : ''}${n ? '' : ' empty'}`, onclick: () => { tplTab = v; paintT(); } }, l, h('span', { class: 'muted small' }, ` ${n}`));
       }));
-    m = openModal({ title: t('Test aus Vorlage'), body, wide: true });
+      const items = list.filter(x => (tplTab === 'all' || x.group === tplTab) && hit(x));
+      // „Alle“: nach Kategorie gegliedert; ein Reiter: nur seine Vorlagen
+      const shownGroups = tplTab === 'all' ? groupsT.filter(g => items.some(x => x.group === g)) : [tplTab];
+      put(grid, items.length ? shownGroups.map(g => h('div', { class: 'probe-tpl-group' },
+        tplTab === 'all' ? h('div', { class: 'section-title' }, g) : null,
+        h('div', { class: 'probe-tpls' }, items.filter(x => x.group === g).map(card))))
+        : h('div', { class: 'ipam-empty muted' }, t('Keine Vorlage passt zur Suche.')));
+    };
+    search.addEventListener('input', () => { q = search.value; paintT(); });
+    paintT();
+    const body = h('div', { class: 'dns-form probe-tpl-picker' },
+      h('div', { class: 'probe-tl-tools' }, h('span', { class: 'muted small' }, t('Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Eigene Tests kopierst du in der Liste mit dem Kopier-Symbol.')), h('span', { class: 'tb-space' }), search),
+      tabs, grid);
+    m = openModal({ title: t('Test aus Vorlage'), body, wide: 'xl' });
+    requestAnimationFrame(() => search.focus());
   }
   function thresholdText(x) {
     const th = x.thresholds || {};
@@ -2158,22 +2468,48 @@ export function createProbesUI(ctx) {
     paint();
     return h('div', { class: 'probe-ph-field' }, el, chips);
   }
-  // Zuweisung: alle Probes, einzelne Probes, Standorte, Standortgruppen
-  function targetPicker(tg) {
-    const all = h('input', { type: 'checkbox', checked: !!tg.all });
-    const pick = (items, sel) => {
-      const set = new Set(sel || []);
-      const el = h('div', { class: 'cfg-list probe-pick' }, items.length ? items.map(([id, label]) => h('label', { class: 'cfg-row' }, h('input', { type: 'checkbox', checked: set.has(id), onchange: e => (e.target.checked ? set.add(id) : set.delete(id)) }), h('span', {}, label))) : h('span', { class: 'muted small' }, t('keine')));
-      return { el, set };
+  // Auswahlliste mit Suchfeld, gefiltert nach Mandant: global (ohne Mandant) sieht alles, ein Mandant seine eigenen und globale Einträge
+  const tenantFits = (itemTid, tid) => !tid || !itemTid || Number(itemTid) === Number(tid);
+  function pickList(all, sel, { tall = false } = {}) {
+    const set = new Set(sel || []);
+    let tid = null;
+    let q = '';
+    const search = input('', { type: 'search', class: 'probe-pick-search', placeholder: t('filtern …') });
+    const list = h('div', { class: `cfg-list probe-pick${tall ? ' tall' : ''}` });
+    const foot = h('div', { class: 'muted small probe-pick-foot' });
+    const visible = () => all.filter(([, , itTid]) => tenantFits(itTid, tid));
+    const paint = () => {
+      const needle = q.trim().toLowerCase();
+      const vis = visible();
+      const shown = vis.filter(([, label]) => !needle || label.toLowerCase().includes(needle));
+      put(list, shown.length ? shown.map(([id, label]) => h('label', { class: 'cfg-row' }, h('input', { type: 'checkbox', checked: set.has(id), onchange: e => { if (e.target.checked) set.add(id); else set.delete(id); paintFoot(); } }), h('span', {}, label)))
+        : h('span', { class: 'muted small' }, vis.length ? t('keine Treffer') : t('keine')));
+      paintFoot();
     };
-    const pProbes = pick(data.probes.map(p => [p.id, p.name]), tg.probes);
+    const paintFoot = () => { const n = [...set].length; foot.textContent = n ? t('{0} gewählt', n) : ''; };
+    search.addEventListener('input', () => { q = search.value; paint(); });
+    paint();
+    return {
+      el: h('div', { class: 'probe-pick-wrap' }, search, list, foot),
+      set,
+      // Mandant gewechselt: Einträge anderer Mandanten verschwinden – auch aus der Auswahl
+      setTenant: v => { tid = v ? Number(v) : null; const ok = new Set(visible().map(([id]) => id)); for (const id of [...set]) if (!ok.has(id)) set.delete(id); paint(); }
+    };
+  }
+  // Zuweisung: alle Probes, einzelne Probes, Standorte, Standortgruppen – nur die des gewählten Mandanten
+  function targetPicker(tg, tenantEl = null) {
+    const all = h('input', { type: 'checkbox', checked: !!tg.all });
+    const pProbes = pickList(data.probes.map(p => [p.id, p.name, p.tenant_id]), tg.probes);
     const usedLocs = [...new Set(data.probes.map(p => p.location_id).filter(Boolean))];
-    const pLocs = pick([...model().locations.values()].filter(l => usedLocs.includes(l.id) || (tg.locations || []).includes(l.id)).map(l => [l.id, locName(l.id)]), tg.locations);
-    const pGroups = pick(data.groups.map(g => [g.id, g.name]), tg.groups);
+    const pLocs = pickList([...model().locations.values()].filter(l => usedLocs.includes(l.id) || (tg.locations || []).includes(l.id)).map(l => [l.id, locName(l.id), l.tenant_id]), tg.locations);
+    const pGroups = pickList(data.groups.map(g => [g.id, g.name, g.tenant_id]), tg.groups);
+    const applyTenant = () => { for (const pl of [pProbes, pLocs, pGroups]) pl.setTenant(tenantEl?.value || null); };
+    if (tenantEl) { tenantEl.addEventListener('change', applyTenant); applyTenant(); }
     const el = h('div', {}, h('label', { class: 'check-row' }, all, h('span', {}, t('Allen Probes (des Mandanten)'))),
-      h('div', { class: 'dns-three' }, field(t('Probes'), pProbes.el), field(t('Standorte'), pLocs.el), field(t('Standortgruppen'), pGroups.el)));
+      h('div', { class: 'probe-target-grid' }, field(t('Probes'), pProbes.el), field(t('Standorte'), pLocs.el), field(t('Standortgruppen'), pGroups.el)));
     return { el, get: () => ({ all: all.checked, probes: [...pProbes.set], locations: [...pLocs.set], groups: [...pGroups.set] }) };
   }
+
   function testDialog(x = null, preset = null, tpl = null) {
     const isNew = !x;
     // Vorlage oder Kopie: Felder vorbefüllen, gespeichert wird ein neuer Test
@@ -2199,7 +2535,7 @@ export function createProbesUI(ctx) {
     const thProf = selectEl([['', t('ohne Profil – nur die Werte hier')], ...(data.thresholdProfiles || []).map(q => [String(q.id), q.name])], String(thr.profile_id ?? ''));
     const dir = selectEl([['', t('wie im Profil bzw. üblich')], ['above', t('Alarm, wenn Wert darüber')], ['below', t('Alarm, wenn Wert darunter (z. B. Speedtest)')]], thr.dir || '');
     const breach = input(thr.breach_s !== undefined ? String(thr.breach_s / 60) : '', { type: 'number', min: 0, step: 0.5, class: 'dns-num' });
-    const thLinesSel = selectEl([['', t('automatisch (Warnung, wenn in der Nähe der Werte)')], ['warn', t('Warnung')], ['crit', t('Fehler')], ['both', t('Warnung und Fehler')], ['none', t('keine')]], thr.lines || '');
+    const thLinesSel = selectEl([['', t('Standard: keine (bzw. wie im Grenzwert-Profil)')], ['auto', t('automatisch (Warnung, wenn in der Nähe der Werte)')], ['warn', t('Warnung')], ['crit', t('Fehler')], ['both', t('Warnung und Fehler')], ['none', t('keine')]], thr.lines || '');
     const clear = input(thr.clear_s !== undefined ? String(thr.clear_s / 60) : '', { type: 'number', min: 0, step: 0.5, class: 'dns-num' });
     const hourlyOnly = h('input', { type: 'checkbox', checked: src?.store === 'hourly' });
     const blf = baselineFields(thr.bl, { inherit: true });
@@ -2353,6 +2689,9 @@ export function createProbesUI(ctx) {
     for (const el of [f.dmb, f.umb, interval]) el.addEventListener('input', paintVolume);
     const chk = (i, label, help) => h('label', { class: 'check-row' }, i, h('span', {}, label, help ? h('div', { class: 'muted small' }, help) : null));
     const kindBox = h('div', {});
+    const thBox = h('div', {});
+    const blBox = h('div', {});
+    const blTitle = h('span', {}, t('Baseline und Aufbewahrung'));
     const layersChk = () => chk(f.layers, t('Schichten mitmessen'), t('zusätzlich Gateway und Ziel per Ping (L3) und den TCP-Verbindungsaufbau (L4) – zeigt, an welcher Schicht es hängt'));
     const paintKind = () => {
       const k = kind.value;
@@ -2450,7 +2789,8 @@ export function createProbesUI(ctx) {
           h('div', { class: 'section-title' }, t('Antwort ansehen')), apiPanel,
           h('div', { class: 'section-title' }, t('Werte')), apiVals.el,
           helpBox(h('p', {}, t('Pfade: Punkt für Unterobjekte (data.cpu), [0] für einen Eintrag, [*] für alle, [?status=online] bzw. [?status!=online] zum Filtern. XML wie JSON: Attribute mit @, Text mit #text. „Zusammenfassen“ macht aus mehreren Treffern einen Wert.')))] : null,
-        h('div', { class: 'section-title' }, t('Grenzwerte und Alarm')),
+        null);
+      put(thBox,
         h('div', { class: 'ipam-two' }, field(t('Grenzwert-Profil'), thProf, t('unter „Grenzwert-Profile“ anlegen und für viele Tests verwenden')), k === 'api' ? h('div', {}) : field(t('Richtung'), dir)),
         profHint,
         k === 'api' ? null : field(t('Linien im Diagramm'), thLinesSel, k === 'snmp' ? t('gestrichelt im Durchsatz je Richtung: Prozent der eingetragenen Bandbreite (sonst der Port-Geschwindigkeit). Automatisch nur mit eingetragener Bandbreite.') : t('gestrichelt im Verlauf; ausdrücklich gewählte Linien stehen immer im Bild, auch wenn sie weit über den Werten liegen')),
@@ -2461,7 +2801,9 @@ export function createProbesUI(ctx) {
         k === 'api' ? h('div', { class: 'muted small' }, t('Warnung und Fehler legst du bei API-Tests je Wert fest (oben); hier gelten Alarm- und Entwarn-Dauer.')) : null,
         h('div', { class: 'ipam-two' }, field(t('Alarm nach (Minuten)'), breach, t('so lange muss der Grenzwert durchgehend verletzt sein, bevor ein Alarm entsteht – 0 = sofort')),
           field(t('Entwarnung nach (Minuten)'), clear, t('so lange muss alles wieder in Ordnung sein, bevor der Alarm endet – 0 = sofort'))),
-        k === 'api' || k === 'snmp' ? null : h('div', { class: 'section-title' }, t('Baseline')),
+        null);
+      blTitle.textContent = k === 'api' || k === 'snmp' ? t('Aufbewahrung') : t('Baseline und Aufbewahrung');
+      put(blBox,
         k === 'api' || k === 'snmp' ? null : blf.el,
         chk(hourlyOnly, t('Nur Stundenwerte aufbewahren'), t('spart Platz: Einzelwerte nur 2 Stunden, danach Stundenwerte (Min, Ø, Max) für Kennzahlen und Prognose – bis 400 Tage')));
       paintProf();
@@ -2476,15 +2818,37 @@ export function createProbesUI(ctx) {
     // Zuweisung
     const pkgId = x?.package_id ?? src?.package_id ?? null;
     const pkg = pkgId ? (data.packages || []).find(q => q.id === pkgId) : null;
-    const tp = targetPicker(src?.target || preset || {});
-    const body = h('div', { class: 'dns-form' },
-      h('div', { class: 'ipam-two' }, field(t('Art'), kind), field(t('Name'), name)),
-      h('div', { class: 'ipam-two' }, field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval, t('Ping/DNS/HTTP/API/NTP/LDAP/RADIUS/Probe zu Probe ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)'))),
-      kindBox,
-      h('div', { class: 'section-title' }, t('Läuft auf')),
-      pkg ? h('div', { class: 'dhcp-msg' }, t('Gehört zum Testpaket „{0}“ – läuft dort, wohin das Paket zugewiesen ist: {1}', pkg.name, assignText(pkg))) : tp.el,
-      field(t('Beschreibung'), desc),
-      chk(enabled, t('Eingeschaltet')));
+    const tp = targetPicker(src?.target || preset || {}, tenant);
+    // Bereiche mit Sprungleiste oben: Allgemein · Messung · Grenzwerte · Baseline/Aufbewahrung · Läuft auf
+    const org = x?.origin || (tpl?.group ? { type: 'tpl', name: tpl.name } : src?.copy_from ? { type: 'copy', name: tests().find(q => q.id === src.copy_from)?.name } : null);
+    const secs = [];
+    const sec = (id, ic, title, ...kids) => {
+      const el = h('section', { class: 'probe-tsec', 'data-sec': id }, h('div', { class: 'probe-tsec-head' }, icon(ic, '', 'sm'), typeof title === 'string' ? h('span', {}, title) : title), h('div', { class: 'probe-tsec-body' }, ...kids));
+      secs.push([id, ic, el]);
+      return el;
+    };
+    const kindTitle = h('span', {});
+    const paintKindTitle = () => { kindTitle.textContent = t('Messung – {0}', KIND()[kind.value]); };
+    kind.addEventListener('change', paintKindTitle);
+    paintKindTitle();
+    const sections = [
+      sec('general', 'mdi-card-text-outline', t('Allgemein'),
+        h('div', { class: 'probe-tgrid' }, h('div', { class: 'span2' }, field(t('Art'), kind)), h('div', { class: 'span2' }, field(t('Name'), name)),
+          field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval), h('div', { class: 'span2 probe-tsec-check' }, chk(enabled, t('Eingeschaltet'), t('ausgeschaltet bleibt der Test mit allen Messwerten erhalten, die Probes messen ihn aber nicht')))),
+        h('div', { class: 'muted small' }, t('Ping/DNS/HTTP/API/NTP/LDAP/RADIUS/Probe zu Probe ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)')),
+        field(t('Beschreibung'), desc),
+        org?.name ? h('div', { class: 'small probe-tsec-origin' }, h('span', { class: 'muted' }, t('Herkunft: ')), org.type === 'tpl' ? t('Vorlage „{0}“', org.name) : t('Kopie von „{0}“', org.name)) : null),
+      sec('measure', KIND_ICON[kind.value] || 'mdi-tune', kindTitle, kindBox),
+      sec('thresholds', 'mdi-alert-outline', t('Grenzwerte und Alarm'), thBox),
+      sec('baseline', 'mdi-chart-bell-curve', blTitle, blBox),
+      sec('runs', 'mdi-access-point-network', t('Läuft auf'),
+        pkg ? h('div', { class: 'dhcp-msg' }, t('Gehört zum Testpaket „{0}“ – läuft dort, wohin das Paket zugewiesen ist: {1}', pkg.name, assignText(pkg))) : tp.el)];
+    const SEC_LABEL = { general: t('Allgemein'), measure: t('Messung'), thresholds: t('Grenzwerte'), baseline: t('Baseline'), runs: t('Läuft auf') };
+    const nav = h('div', { class: 'probe-tsec-nav' }, secs.map(([id, ic, el]) => h('button', { type: 'button', class: 'chip', onclick: () => {
+      const bodyEl = el.closest('.modal-body');
+      if (bodyEl) bodyEl.scrollTo({ top: el.offsetTop - nav.offsetHeight - 8, behavior: 'smooth' });
+    } }, icon(ic, '', 'xs'), ` ${SEC_LABEL[id]}`)));
+    const body = h('div', { class: 'dns-form probe-tdlg' }, nav, ...sections);
     const collect = () => {
       const k = kind.value;
       const params = k === 'ping' ? { target: f.target.value, count: f.count.value, interval: f.pint.value, size: f.size.value, family: f.family.value }
@@ -2507,7 +2871,8 @@ export function createProbesUI(ctx) {
         target: pkg ? undefined : tp.get(), package_id: isNew && pkg ? pkg.id : undefined,
         thresholds: { warn: warn.value, crit: crit.value, loss_warn: lossW.value, loss_crit: lossC.value, profile_id: thProf.value || null, dir: dir.value || undefined, lines: thLinesSel.value || undefined,
           breach_s: breach.value === '' ? undefined : Math.round(Number(breach.value) * 60), clear_s: clear.value === '' ? undefined : Math.round(Number(clear.value) * 60), bl: k === 'api' || k === 'snmp' ? undefined : blf.get() },
-        store: hourlyOnly.checked ? 'hourly' : 'all'
+        store: hourlyOnly.checked ? 'hourly' : 'all',
+        origin: isNew && tpl?.group ? { type: 'tpl', name: tpl.name } : undefined
       };
     };
     // aus „Aus Vorlage …“ gekommen: zurück zur Auswahl
@@ -2516,7 +2881,7 @@ export function createProbesUI(ctx) {
       m.close();
       run(() => api('DELETE', `${API}/probe-tests/${x.id}`), t('Gelöscht'), refresh);
     } }, t('Löschen …'))];
-    const m = modal(isNew ? (src?.copy_from ? t('Test kopieren') : tpl ? t('Test aus Vorlage') : t('Test anlegen')) : t('Test bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-tests` : `${API}/probe-tests/${x.id}`, collect()), t('Gespeichert – die Probes übernehmen ihn mit der nächsten Meldung'), async () => { mm.close(); await refresh(); }), { wide: true, extra });
+    const m = modal(isNew ? (src?.copy_from ? t('Test kopieren') : tpl ? t('Test aus Vorlage') : t('Test anlegen')) : t('Test bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-tests` : `${API}/probe-tests/${x.id}`, collect()), t('Gespeichert – die Probes übernehmen ihn mit der nächsten Meldung'), async () => { mm.close(); await refresh(); }), { wide: 'xl', extra });
   }
 
   // ---------- Eigene Diagramme: mehrere Messreihen, zwei Achsen, Summen ----------
@@ -2619,6 +2984,8 @@ export function createProbesUI(ctx) {
       r.iface = selectEl([['', '–']], '');
       r.value = selectEl([['', '–']], '');
       r.group = input(sv.group || '', { placeholder: t('z. B. ISP ein') });
+      r.badge = h('span', { class: 'chip tiny probe-ch-no' });
+      r.sumChip = h('span', {});
       r.label = input(sv.label || '', { placeholder: t('leer = automatisch') });
       let tests = [];
       const fillDeps = () => {
@@ -2641,16 +3008,62 @@ export function createProbesUI(ctx) {
         if (sv.test_id && tests.some(q => q.id === sv.test_id)) r.test.value = String(sv.test_id);
         fillDeps();
       };
-      r.probe.addEventListener('change', () => { sv = {}; r.sv = sv; loadTests(); });
-      r.test.addEventListener('change', fillDeps);
-      r.metric.addEventListener('change', fillDeps);
+      r.probe.addEventListener('change', () => { sv = {}; r.sv = sv; loadTests().then(paintSums); });
+      r.test.addEventListener('change', () => { fillDeps(); paintSums(); });
+      r.metric.addEventListener('change', () => { fillDeps(); paintSums(); });
+      for (const el of [r.iface, r.value]) el.addEventListener('change', paintSums);
+      r.label.addEventListener('input', paintSums);
       r.get = () => ({ probe_id: Number(r.probe.value) || null, test_id: Number(r.test.value) || null, metric: r.metric.value, iface: r.iface.value, value: r.value.value === '' ? undefined : Number(r.value.value), group: r.group.value, label: r.label.value });
-      const del = h('button', { class: 'icon-btn', title: t('Entfernen'), onclick: () => { rows.splice(rows.indexOf(r), 1); r.el.remove(); } }, icon('mdi-close', '', 'sm'));
-      r.el = h('div', { class: 'pv-row' }, h('div', { class: 'probe-ch-line' }, r.probe, r.test, r.metric, r.iface, r.value, del),
-        h('div', { class: 'ipam-two' }, field(t('Summe'), r.group, t('Reihen mit gleichem Namen (und gleicher Einheit) werden addiert')), field(t('Bezeichnung'), r.label)));
+      const del = h('button', { class: 'icon-btn', title: t('Entfernen'), onclick: () => { rows.splice(rows.indexOf(r), 1); r.el.remove(); paintSums(); } }, icon('mdi-close', '', 'sm'));
+      r.el = h('div', { class: 'pv-row' }, h('div', { class: 'probe-ch-line' }, r.badge, r.probe, r.test, r.metric, r.iface, r.value, del),
+        h('div', { class: 'probe-ch-sub' }, field(t('Bezeichnung'), r.label), r.sumChip));
       rows.push(r);
       list.append(r.el);
-      loadTests();
+      loadTests().then(paintSums);
+      paintSums();
+    }
+    // Name einer Reihe für die Summen: eigene Bezeichnung oder Probe · Test · Wert
+    const selText = sel => (sel.hidden || !sel.value ? '' : sel.selectedOptions[0]?.textContent || '');
+    const rowName = r => r.label.value.trim() || [selText(r.probe), (selText(r.test) || '').replace(/ \([^)]*\)$/, ''), selText(r.metric), selText(r.iface), selText(r.value)].filter(Boolean).join(' · ') || t('Reihe {0}', rows.indexOf(r) + 1);
+    // Bereich „Summen“: Reihen ankreuzen und Namen vergeben – intern tragen die Reihen den Namen ihrer Summe
+    const sumsBox = h('div', {});
+    let sumForm = null;
+    function paintSums() {
+      rows.forEach((r, i) => {
+        r.badge.textContent = String(i + 1);
+        const g = r.group.value.trim();
+        put(r.sumChip, g ? h('span', { class: 'chip tiny probe-ch-sum', title: t('gehört zur Summe „{0}“', g) }, 'Σ ', g) : null);
+      });
+      const groups = [...new Set(rows.map(r => r.group.value.trim()).filter(Boolean))];
+      const line = g => {
+        const members = rows.filter(r => r.group.value.trim() === g);
+        return h('div', { class: 'probe-sum-line' }, h('span', { class: 'probe-sum-name' }, 'Σ ', g), h('span', { class: 'muted' }, '='),
+          h('span', { class: 'probe-sum-terms' }, members.map((r, i) => [i ? h('span', { class: 'muted' }, ' + ') : null, h('span', { class: 'chip tiny probe-ch-no' }, String(rows.indexOf(r) + 1)), ` ${rowName(r)}`])),
+          members.length < 2 ? h('span', { class: 'warn-text small' }, t('braucht mindestens zwei Reihen')) : null,
+          h('span', { class: 'tb-space' }),
+          h('button', { class: 'link-btn small', onclick: () => openSumForm(g) }, t('Bearbeiten')),
+          h('button', { class: 'link-btn small', onclick: () => { for (const r of members) r.group.value = ''; paintSums(); } }, t('Auflösen')));
+      };
+      put(sumsBox, groups.length ? groups.map(line) : h('div', { class: 'muted small' }, t('Noch keine Summe. Mit „Summe bilden …“ addierst du zwei oder mehr Reihen gleicher Einheit, z. B. den Verkehr mehrerer Leitungen.')), sumForm);
+    }
+    function openSumForm(edit = null) {
+      const nameIn = input(edit || '', { placeholder: t('z. B. Internet gesamt') });
+      const pick = new Set(rows.filter(r => edit && r.group.value.trim() === edit));
+      const save = () => {
+        const n = nameIn.value.trim();
+        if (!n) { toast(t('Name der Summe fehlt'), 'error'); return; }
+        if (pick.size < 2) { toast(t('Mindestens zwei Reihen ankreuzen'), 'error'); return; }
+        for (const r of rows) { if (pick.has(r)) r.group.value = n; else if (edit && r.group.value.trim() === edit) r.group.value = ''; }
+        sumForm = null; paintSums();
+      };
+      sumForm = h('div', { class: 'probe-sum-form' },
+        h('div', { class: 'ipam-two' }, field(t('Name der Summe'), nameIn), h('div', {})),
+        h('div', { class: 'small muted' }, t('Diese Reihen addieren:')),
+        h('div', { class: 'probe-sum-pick' }, rows.map((r, i) => h('label', { class: 'check-row' }, h('input', { type: 'checkbox', checked: pick.has(r), onchange: e => (e.target.checked ? pick.add(r) : pick.delete(r)) }),
+          h('span', {}, h('span', { class: 'chip tiny probe-ch-no' }, String(i + 1)), ` ${rowName(r)}`, r.group.value.trim() && r.group.value.trim() !== edit ? h('span', { class: 'muted small' }, ` · ${t('bisher in „{0}“', r.group.value.trim())}`) : null)))),
+        h('div', { class: 'dns-row' }, h('button', { class: 'btn small-btn primary', onclick: save }, edit ? t('Übernehmen') : t('Summe anlegen')), h('button', { class: 'btn small-btn', onclick: () => { sumForm = null; paintSums(); } }, t('Abbrechen'))));
+      paintSums();
+      nameIn.focus();
     }
     for (const sv of c?.series || []) addRow(sv);
     if (!rows.length) addRow({});
@@ -2662,9 +3075,11 @@ export function createProbesUI(ctx) {
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)),
       field(t('Beschreibung'), desc),
       h('div', { class: 'section-title' }, t('Messreihen')), list,
-      h('div', { class: 'dns-row' }, h('button', { class: 'btn small-btn', onclick: () => addRow({}) }, t('Messreihe hinzufügen')), previewBtn),
+      h('div', { class: 'dns-row' }, h('button', { class: 'btn small-btn', onclick: () => addRow({}) }, t('Messreihe hinzufügen'))),
+      h('div', { class: 'section-title' }, t('Summen')), sumsBox,
+      h('div', { class: 'dns-row' }, h('button', { class: 'btn small-btn', onclick: () => (rows.length < 2 ? toast(t('Für eine Summe braucht es mindestens zwei Messreihen'), 'error') : openSumForm()) }, t('Summe bilden …'))),
       h('label', { class: 'check-row' }, onlySums, h('span', {}, t('Bei Summen nur die Summe zeigen'), h('div', { class: 'muted small' }, t('die einzelnen Reihen einer Summe ausblenden')))),
-      preview);
+      h('div', { class: 'dns-row' }, previewBtn), preview);
     const extra = isNew ? [] : [h('button', { class: 'btn danger', onclick: async () => {
       if (!(await confirmDialog({ title: t('Diagramm löschen'), message: t('„{0}“ löschen?', c.name) }))) return;
       m.close();
@@ -2740,7 +3155,7 @@ export function createProbesUI(ctx) {
     const desc = input(q?.description || '', { placeholder: t('optional') });
     const warn = num(q?.warn, ''); const crit = num(q?.crit, '');
     const dir = selectEl([['', t('üblich (Speedtest: darunter, sonst darüber)')], ['above', t('Alarm, wenn Wert darüber')], ['below', t('Alarm, wenn Wert darunter')]], q?.dir || '');
-    const plines = selectEl([['', t('automatisch (Warnung, wenn in der Nähe der Werte)')], ['warn', t('Warnung')], ['crit', t('Fehler')], ['both', t('Warnung und Fehler')], ['none', t('keine')]], q?.lines || '');
+    const plines = selectEl([['', t('keine (Standard)')], ['auto', t('automatisch (Warnung, wenn in der Nähe der Werte)')], ['warn', t('Warnung')], ['crit', t('Fehler')], ['both', t('Warnung und Fehler')]], q?.lines === 'none' ? '' : q?.lines || '');
     const lw = num(q?.loss_warn, '1'); const lc = num(q?.loss_crit, '20');
     const blf = baselineFields(q?.bl);
     const br = num(q?.breach_s !== undefined ? q.breach_s / 60 : '', '0'); const cl = num(q?.clear_s !== undefined ? q.clear_s / 60 : '', '0');
@@ -2850,9 +3265,12 @@ export function createProbesUI(ctx) {
   function groupDialog(g = null) {
     const name = input(g?.name || '');
     const tenant = selectEl(tenantOptions(), String(g?.tenant_id ?? ''));
-    const set = new Set(g?.location_ids || []);
-    const locs = h('div', { class: 'cfg-list probe-pick tall' }, [...model().locations.values()].sort((a, b) => a.name.localeCompare(b.name)).map(l => h('label', { class: 'cfg-row' },
-      h('input', { type: 'checkbox', checked: set.has(l.id), onchange: e => (e.target.checked ? set.add(l.id) : set.delete(l.id)) }), h('span', {}, locName(l.id)))));
+    // nur Standorte des gewählten Mandanten (und globale); mit Suchfeld
+    const pl = pickList([...model().locations.values()].sort((a, b) => a.name.localeCompare(b.name)).map(l => [l.id, locName(l.id), l.tenant_id]), g?.location_ids || [], { tall: true });
+    const set = pl.set;
+    const locs = pl.el;
+    tenant.addEventListener('change', () => pl.setTenant(tenant.value || null));
+    pl.setTenant(tenant.value || null);
     const extra = g ? [h('button', { class: 'btn danger', onclick: async () => {
       if (!(await confirmDialog({ title: t('Gruppe löschen'), message: t('„{0}“ löschen? Standorte und Probes bleiben.', g.name) }))) return;
       m.close();

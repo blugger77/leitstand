@@ -210,6 +210,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   if (!db.prepare('PRAGMA table_info(probe_results)').all().some(c => c.name === 'excluded')) db.exec('ALTER TABLE probe_results ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0');
   // store: 'all' = Einzelwerte aufbewahren, 'hourly' = nur Stundenwerte (Einzelwerte nur 2 Stunden)
   if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'store')) db.exec("ALTER TABLE probe_tests ADD COLUMN store TEXT NOT NULL DEFAULT 'all'");
+  // Herkunft beim Anlegen: aus Vorlage („Ping Internet“) oder Kopie eines Tests – nur zur Anzeige
+  if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'origin')) db.exec("ALTER TABLE probe_tests ADD COLUMN origin TEXT NOT NULL DEFAULT '{}'");
 
   // Schichten (DNS/HTTP): Zeiten Gateway/L3/L4 und je Schicht erreicht ja/nein (NULL = nicht gemessen)
   const addCols = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, d] of Object.entries(cols)) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); };
@@ -594,7 +596,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const pubTest = t => ({
     id: t.id, tenant_id: t.tenant_id ?? null, name: t.name, kind: t.kind, params: maskParams(t.kind, json(t.params, {})), interval: t.interval_s,
     target: json(t.target, {}), thresholds: json(t.thresholds, {}), effective: effTh(t), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at, store: t.store || 'all',
-    package_id: t.package_id ?? null
+    package_id: t.package_id ?? null, origin: json(t.origin, {})
   });
   const tests = acc => db.prepare('SELECT * FROM probe_tests ORDER BY kind, lower(name)').all().filter(t => allowed(acc, 'view', t.tenant_id)).map(pubTest);
   // Platzhalter, die jede Probe selbst füllt: ihr Gateway und ihre DNS-Server (für Testpakete an vielen Standorten)
@@ -814,7 +816,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     for (const k of ['breach_s', 'clear_s']) { const v = num(th[k]); if (v !== null && v >= 0) out[k] = Math.min(7 * 86400, Math.round(v)); }
     if (th.dir === 'above' || th.dir === 'below') out.dir = th.dir;
     // Grenzwert-Linien im Diagramm: auto (Warnung, wenn in der Nähe der Werte), warn, crit, both, none
-    if (['warn', 'crit', 'both', 'none'].includes(th.lines)) out.lines = th.lines;
+    if (['auto', 'warn', 'crit', 'both', 'none'].includes(th.lines)) out.lines = th.lines;
     // Baseline: gegen den Normalwert dieser Stunde prüfen (eigene Probe oder Referenz-Probe)
     if (th.bl && typeof th.bl === 'object') {
       const b = th.bl;
@@ -902,12 +904,15 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const store = ['all', 'hourly'].includes(b.store) ? b.store : cur?.store || 'all';
     const enabled = 'enabled' in b ? (b.enabled ? 1 : 0) : cur ? cur.enabled : 1;
     const desc = String(b.description ?? cur?.description ?? '').slice(0, 500);
+    // Herkunft nur beim Anlegen festhalten; Kopie: Name des Originals zum Zeitpunkt der Kopie
+    const origin = cur ? null : from ? { type: 'copy', id: from.id, name: from.name }
+      : b.origin?.type === 'tpl' && b.origin.name ? { type: 'tpl', name: String(b.origin.name).slice(0, 100) } : {};
     if (cur) {
       db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ? WHERE id = ?')
         .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, cur.id);
     } else {
-      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, package_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, pkgId).lastInsertRowid);
+      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, package_id, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, pkgId, JSON.stringify(origin)).lastInsertRowid);
     }
     note(cur ? 'Probe-Test geändert' : 'Probe-Test angelegt', name, tid);
     return pubTest(testRow(id));
