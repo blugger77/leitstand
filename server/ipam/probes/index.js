@@ -1572,6 +1572,21 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     return 'ok';
   };
 
+  // Warum ein Test mit Antwort nicht „in Ordnung“ ist: Wert einer Abfrage, Auslastung, Interface aus, Zertifikat, fremder DHCP-Server, Grenzwert, Verlust oder Baseline
+  function stateReason(t, l, lv, probeId, data) {
+    const vp = valueProblem(t, l);
+    if (vp) return vp;
+    const th = effTh(t);
+    const r = x => +Number(x).toFixed(1);
+    if (t.kind === 'snmp' && !json(t.params, {}).no_interfaces) {
+      const lim = lv === 'bad' ? th.crit ?? 95 : th.warn ?? 80;
+      if (l.value !== null && l.value >= lim) return T('Auslastung {0} % (Grenze {1} %)', r(l.value), lim);
+      if (data.down > 0) return T('{0} Interfaces ausgefallen', data.down);
+    }
+    if ((t.kind === 'http' || t.kind === 'ldap' || t.kind === 'smtp') && l.a2 !== null && l.a2 !== undefined && l.a2 < 14) return T('Zertifikat läuft in {0} Tagen ab', Math.max(0, Math.floor(l.a2)));
+    if (t.kind === 'dhcp' && data.warn) return String(data.warn).slice(0, 200);
+    return thresholdText(t, l, lv, probeId);
+  }
   // Kurzer Text, welcher Grenzwert verletzt ist (für Alarme ohne Fehlermeldung)
   function thresholdText(t, last, lv, probeId) {
     const th = effTh(t);
@@ -1583,7 +1598,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     if ((t.kind === 'ping' || t.kind === 'smoke' || t.kind === 'p2p' || t.kind === 'tcp') && last.a1 !== null && last.a1 >= (lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1)) return T('Verlust {0} % (Grenze {1} %)', r(last.a1), lv === 'bad' ? th.loss_crit ?? 20 : th.loss_warn ?? 1);
     const x = lv === 'bad' ? th.crit : th.warn;
     if (last.value === null || x === undefined) return '';
-    return T('Wert {0} {1} Grenze {2}', r(last.value), th.dir === 'below' ? '≤' : '≥', r(x));
+    const u = UNIT_OF[t.kind] ? ` ${UNIT_OF[t.kind]}` : '';
+    return T('Wert {0} {1} Grenze {2}', `${r(last.value)}${u}`, th.dir === 'below' ? '≤' : '≥', `${r(x)}${u}`);
   }
   // ---------- Baseline: Normalwert je Stunde des Tages (wahlweise je Wochentag) ----------
   // Aus den Einzelwerten eines Zeitraums: Median, 95-%-Perzentil und normale Streuung (MAD × 1,4826) je Stunde.
@@ -1878,7 +1894,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const cfgs = (t.kind === 'api' || t.kind === 'snmp') ? mergedParams(t.kind, json(t.params, {})).values || [] : [];
         const raw = levelOf(t, l, p.id);
         const as = alertStateOf(p.id, t.id);
-        return { ...pubTest(t), baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data: labelIfs(t, data) } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
+        // Grund für den Zustand (Grenzwert, Verlust, Baseline, Wert einer API/SNMP-Abfrage oder Fehler) und die wirksamen Grenzwerte
+        const reason = !l || raw === 'ok' || raw === 'none' ? '' : !l.ok ? String(data.error || '').slice(0, 200) : stateReason(t, l, raw, p.id, data);
+        const eth = effTh(t);
+        return { ...pubTest(t), reason, th_eff: { warn: eth.warn, crit: eth.crit, loss_warn: eth.loss_warn, loss_crit: eth.loss_crit, dir: eth.dir }, baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, a2: l.a2, data: labelIfs(t, data) } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
           value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
       })
     };

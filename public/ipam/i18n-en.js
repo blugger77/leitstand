@@ -4891,5 +4891,15 @@ export default {
   'Ausführlich': 'Detailed',
   'Kompakt': 'Compact',
   'Gemeldet': 'Reported',
-  'Uhr': 'Clock'
+  'Uhr': 'Clock',
+  'Grenze überschritten': 'Limit exceeded',
+  'Grenzwerte: Warnung / Fehler': 'Thresholds: warning / error',
+  'Alarm seit {0}': 'Alarm since {0}',
+  'wird geprüft seit {0}': 'being checked since {0}',
+  'Auslastung {0} % (Grenze {1} %)': 'Utilisation {0} % (limit {1} %)',
+  '{0} Interfaces ausgefallen': '{0} interfaces down',
+  'Zertifikat läuft in {0} Tagen ab': 'Certificate expires in {0} days',
+  'Alarm offen': 'Alarm open',
+  'Alarm erst, wenn der Zustand die eingestellte Zeit anhält („Alarm nach“)': 'Alarm only once the state lasts for the set time (“alarm after”)',
+  'wird geprüft': 'being checked'
 };

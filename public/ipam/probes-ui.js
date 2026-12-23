@@ -639,6 +639,7 @@ export function createProbesUI(ctx) {
         level: (a, b) => LVO[a.level] - LVO[b.level],
         name: (a, b) => a.name.localeCompare(b.name, locale()),
         target: (a, b) => String(targetText(a)).localeCompare(String(targetText(b)), locale()),
+        interval: (a, b) => (a.interval || 0) - (b.interval || 0),
         value: (a, b) => (a.last?.value ?? -Infinity) - (b.last?.value ?? -Infinity),
         details: (a, b) => extraText(a.kind, a.last).localeCompare(extraText(b.kind, b.last), locale()),
         at: (a, b) => (a.last?.at || '').localeCompare(b.last?.at || '')
@@ -655,20 +656,43 @@ export function createProbesUI(ctx) {
           class: `sortable${testSort.key === key ? ' on' : ''} ${cls}`, title: t('Sortieren'),
           onclick: () => { testSort = testSort.key === key ? { key, dir: -testSort.dir } : { key, dir: key === 'at' || key === 'value' ? -1 : 1 }; renderTable(); }
         }, label, testSort.key === key ? h('span', { class: 'sort-arrow' }, testSort.dir > 0 ? ' ▲' : ' ▼') : null);
+        // Status: Zustand als Badge, darunter warum (Grenze, Verlust, Baseline, Fehler) bzw. bei „in Ordnung“ die wirksamen Grenzen; Alarm/Prüfung
+        const statusCell = x => {
+          const RANK = { none: 0, ok: 1, warn: 2, bad: 3 };
+          const cur = x.raw_level || x.level || 'none'; // aktuelle Messung
+          const lv = RANK[x.level || 'none'] > RANK[cur] ? x.level : cur; // schlechter von Messung und Alarmzustand
+          const eth = x.th_eff || {};
+          const main = x.kind === 'speed' ? mbpsText : x.kind === 'snmp' ? pctText : msText;
+          const pre = x.kind === 'speed' || eth.dir === 'below' ? '< ' : '';
+          const noIf = x.kind === 'snmp' && x.params?.no_interfaces;
+          const limits = x.kind === 'api' || noIf ? [] : [eth.warn ?? (x.kind === 'snmp' ? 80 : null), eth.crit ?? (x.kind === 'snmp' ? 95 : null)].map((v, i) => (v === null || v === undefined ? null : h('span', { class: 'probe-thc-v' }, lvDot(i ? 'bad' : 'warn'), `${pre}${main(v)}`))).filter(Boolean);
+          const as = x.alert;
+          // Grund: bei Ausfall steht der Fehler schon unter „Details“; sonst die Grenzwert-, Verlust- oder Baseline-Verletzung, bei offenem Alarm dessen Meldung
+          const why = lv === 'ok' || lv === 'none' || !x.last?.ok ? null : cur !== 'ok' ? x.reason : as?.alert?.message || '';
+          const label = lv === 'none' ? t('noch kein Wert') : lv === 'ok' ? t('in Ordnung') : !x.last?.ok ? t('Fehler') : cur === 'ok' ? t('Alarm offen') : lv === 'bad' ? t('Grenze überschritten') : t('Warnung');
+          return h('div', { class: 'probe-st' },
+            h('span', { class: `probe-st-badge ${lv}` }, label),
+            why ? h('div', { class: 'probe-st-why small', title: why }, why)
+              : lv === 'ok' && limits.length ? h('div', { class: 'probe-st-why small muted probe-thc-line', title: t('Grenzwerte: Warnung / Fehler') }, limits) : null,
+            as?.alert ? h('div', { class: 'small warn-text' }, t('Alarm seit {0}', ago(as.alert.started_at)))
+              : as?.pending || (cur !== 'ok' && cur !== 'none' && x.level !== cur) ? h('div', { class: 'small muted', title: t('Alarm erst, wenn der Zustand die eingestellte Zeit anhält („Alarm nach“)') }, as?.pending_since ? t('wird geprüft seit {0}', ago(as.pending_since)) : t('wird geprüft')) : null);
+        };
         const rowsOf = items => items.flatMap(x => {
             const open = openTests.has(x.id);
             const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openTests.delete(x.id); else openTests.add(x.id); renderTable(); } },
               h('td', { class: 'pick' }, lvDot(x.level)),
-              h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name)), h('div', { class: 'muted small' }, `${KIND()[x.kind]} · ${t('alle {0}', everyText(x.interval))}`)),
+              h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, x.name)), h('div', { class: 'muted small' }, KIND()[x.kind])),
               h('td', { class: 'mono small' }, targetText(x, pr)),
+              h('td', { class: 'nowrap small' }, everyText(x.interval)),
               h('td', { class: 'num mono' }, valueText(x.kind, x.last ? { ...x.last, levels: x.value_levels } : null)),
               h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}`, title: x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '' },
                 agentTooOld(x.kind, pr.agent) ? h('span', { class: 'warn-text' }, t('braucht Agent {0} – die Probe hat {1}; „Agent aktualisieren“ oben', NEED_AGENT[x.kind], pr.agent || '?')) : null,
                 extraText(x.kind, x.last), x.kind === 'dns' && x.last?.data?.error && dnsHint(x.last.data) ? h('span', { class: 'muted' }, ' ⓘ') : null),
+              h('td', {}, statusCell(x)),
               h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
               h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
             if (!open) return [tr];
-            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 7 },
+            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 9 },
               alertLine(x), boxMode[x.id] === 'kpi' ? kpiBox(pr, x) : seriesBox(pr, x, d.tests),
               // unten: Schließen, damit man nach dem Lesen nicht zurück nach oben muss
               h('div', { class: 'probe-detail-foot' }, h('button', { class: 'link-btn small', title: t('Verlauf schließen'), onclick: e => { e.stopPropagation(); openTests.delete(x.id); renderTable(); } }, t('▴ {0} schließen', x.name)))))];
@@ -679,10 +703,10 @@ export function createProbesUI(ctx) {
           return h('div', { class: 'probe-osi-head' }, h('span', { class: 'probe-osi-title' }, g.title), h('span', { class: 'muted small' }, g.sub),
             h('span', { class: 'probe-osi-count small' }, bad ? h('span', { class: 'warn-text' }, t('{0} Fehler', bad)) : null, warn ? h('span', { class: 'muted' }, t('{0} Warnungen', warn)) : null, h('span', { class: 'muted' }, t('{0} Tests', items.length))));
         };
-        const thead = () => h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('target', t('Ziel')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num')));
+        const thead = () => h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('target', t('Ziel')), th('interval', t('Abstand')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), th('level', t('Status')), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num')));
         // feste Spaltenbreiten: die Tabellen der Schichten stehen genau untereinander
-        const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-tgt', 'c-val', 'c-det', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
-        const table = items => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests fixed' }, cols(), thead(), h('tbody', {}, rowsOf(items))));
+        const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-tgt', 'c-iv', 'c-val', 'c-det', 'c-st', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
+        const table = items => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests probe-fixed' }, cols(), thead(), h('tbody', {}, rowsOf(items))));
         // je Schicht ein eigener Block mit Abstand – oben L7, unten L3
         // „eine Liste“: ebenfalls nach Schicht geordnet (L7 oben … L3 unten), innerhalb der Schicht nach der gewählten Spalte
         const osiRank = kind => { const i = OSI().findIndex(g => g.kinds.includes(kind)); return i < 0 ? 99 : i; };
@@ -1057,9 +1081,9 @@ export function createProbesUI(ctx) {
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
         const f = fcp.find(q => tt >= Date.parse(q.t) && tt < Date.parse(q.t) + len);
-        if (f) return { title: periodLabel(f.t, k.period), sub: t('Prognose'), rows: [{ sw: 'fc', shape: 'line', label: t('erwartet'), value: fmtV(f.v), note: `(${fmtV(f.lo)}–${fmtV(f.hi)})` }] };
+        if (f) return { at: Date.parse(f.t) + len / 2, title: periodLabel(f.t, k.period), sub: t('Prognose'), rows: [{ sw: 'fc', shape: 'line', label: t('erwartet'), value: fmtV(f.v), note: `(${fmtV(f.lo)}–${fmtV(f.hi)})` }] };
         const b = k.buckets.find(q => tt >= Date.parse(q.t) && tt < Date.parse(q.t) + len);
-        return b ? { title: periodLabel(b.t, k.period), rows: [{ sw: 'bar', label: t('Wert'), value: fmtV(b.v) }], foot: t('{0} Messungen', b.n) } : '';
+        return b ? { at: Date.parse(b.t) + len / 2, title: periodLabel(b.t, k.period), rows: [{ sw: 'bar', label: t('Wert'), value: fmtV(b.v) }], foot: t('{0} Messungen', b.n) } : '';
       } });
     };
     requestAnimationFrame(draw);
@@ -1313,15 +1337,19 @@ export function createProbesUI(ctx) {
   function attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe, tipTop = 24, onExclude = null }) {
     const xs = tt => pad.l + ((tt - t0) / (t1 - t0)) * iw;
     const line = S('line', { x1: 0, x2: 0, y1: pad.t, y2: H - pad.b, class: `probe-cursor${cursor.pinned ? ' pinned' : ''}`, visibility: 'hidden' });
-    svg.append(line);
+    const dotsG = S('g', { class: 'probe-cursor-dots' });
+    svg.append(line, dotsG);
+    // Die Linie rastet auf der nächsten echten Messung ein (spec.at), nicht auf der Mausposition – so steht dort, wann gemessen wurde
     const show = tt => {
+      dotsG.replaceChildren();
       if (tt === null || tt < t0 || tt > t1) { line.setAttribute('visibility', 'hidden'); tip.hidden = true; return; }
-      const x = xs(tt);
+      const spec = describe(tt);
+      const x = xs(spec && spec.at !== undefined && spec.at !== null ? Math.min(t1, Math.max(t0, spec.at)) : tt);
       line.setAttribute('x1', x); line.setAttribute('x2', x);
       line.setAttribute('class', `probe-cursor${cursor.pinned ? ' pinned' : ''}`);
       line.setAttribute('visibility', 'visible');
-      const spec = describe(tt);
       if (!spec) { tip.hidden = true; return; }
+      for (const mk of spec.marks || []) if (Number.isFinite(mk.y)) dotsG.append(S('circle', { cx: x, cy: mk.y, r: 3.5, class: `probe-cursor-dot ${mk.cls || ''}` }));
       showTip(h, tip, spec, { x, top: tipTop, width: W });
     };
     const chart = { box, show };
@@ -1342,6 +1370,12 @@ export function createProbesUI(ctx) {
     return best && best.d <= bucketMs * 2 ? best.q : null;
   };
   const tipTime = tt => new Date(tt).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const hhmm = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+  // Zeit eines Punkts: Abschnitte bis 1 min als Zeitpunkt, größere (mehrere Messungen zusammengefasst) als Zeitraum
+  const ptTitle = (q, bucketMs) => { const a = Date.parse(q.t); return bucketMs > 60000 ? `${tipTime(a)}–${hhmm(a + bucketMs)}` : tipTime(a); };
+  const ptAt = (q, bucketMs) => Date.parse(q.t) + bucketMs / 2;
+  // Punkte an jeder Messung, wenn sie weit genug auseinanderliegen (sonst bleibt es eine ruhige Linie)
+  const sparse = (points, iw, t0, t1) => { if (points.length < 2) return points.length === 1; const dt = (Date.parse(points[points.length - 1].t) - Date.parse(points[0].t)) / (points.length - 1); return (dt / (t1 - t0)) * iw >= 9; };
 
   function seriesChart(s, { lines, fmt = msText, band = false, warn, crit, below = false, fails = true, overlay = null, title = null, forecast = false, warnLine = true, critLine = false, thForce = false, areas = false, dots = false }) {
     const box = h('div', { class: 'dhcp-days-box probe-chart' });
@@ -1469,7 +1503,7 @@ export function createProbesUI(ctx) {
 
         if (d) kids.push(S('path', { d, class: `probe-line${areas ? ' thin' : ''} ${l.cls}` }));
         // Punkte an jeder Messung (z. B. Speedtest), mit Linien verbunden
-        if (dots) for (const q of s.points) { const v = q[l.key]; if (v !== null && v !== undefined) kids.push(S('circle', { cx: xs(Date.parse(q.t) + s.bucketMs / 2), cy: y(v), r: 2.6, class: `probe-pt ${l.cls}` })); }
+        if (dots || sparse(s.points, iw, t0, t1)) for (const q of s.points) { const v = q[l.key]; if (v !== null && v !== undefined) kids.push(S('circle', { cx: xs(Date.parse(q.t) + s.bucketMs / 2), cy: y(v), r: 2.6, class: `probe-pt ${l.cls}` })); }
       }
       // Flächen unter alle Linien legen (Reihenfolge der Linien: größte Schicht zuerst, also hinten)
       if (areaKids.length) { const first = kids.findIndex(k => k.getAttribute?.('class')?.startsWith('probe-line')); kids.splice(first < 0 ? kids.length : first, 0, ...areaKids); }
@@ -1489,7 +1523,8 @@ export function createProbesUI(ctx) {
         if (ov && overlay.mode === 'bps') rows.push({ sw: 'ov-in', shape: 'line', label: t('{0} ein', overlay.label), value: bpsText(ov.in) }, { sw: 'ov-out', shape: 'line', label: t('{0} aus', overlay.label), value: bpsText(ov.out) });
         else if (ov && ov.util !== null && ov.util !== undefined) rows.push({ sw: 'util', label: overlay.label, value: pctText(ov.util) });
         if (q && blRow(q, fmt)) rows.push(blRow(q, fmt));
-        return { title: title ? `${title} – ${tipTime(tt)}` : tipTime(tt), rows: q ? rows : [{ label: t('kein Wert'), value: '', muted: true }],
+        return { at: q ? ptAt(q, s.bucketMs) : undefined, marks: q ? lines.map(l => ({ y: q[l.key] === null || q[l.key] === undefined ? NaN : y(q[l.key]), cls: l.cls })) : [],
+          title: title ? `${title} – ${q ? ptTitle(q, s.bucketMs) : tipTime(tt)}` : q ? ptTitle(q, s.bucketMs) : tipTime(tt), rows: q ? rows : [{ label: t('kein Wert'), value: '', muted: true }],
           foot: q && q.ok !== undefined && q.ok !== null && fails ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : '' };
       } });
     };
@@ -1561,9 +1596,9 @@ export function createProbesUI(ctx) {
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, describe: tt => {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
-        if (q.ok === 0) return { title: tipTime(tt), rows: [{ sw: 'fail', label: t('keine Antwort'), value: pctText(q.a1 ?? 100) }] };
+        if (q.ok === 0) return { at: ptAt(q, s.bucketMs), title: ptTitle(q, s.bucketMs), rows: [{ sw: 'fail', label: t('keine Antwort'), value: pctText(q.a1 ?? 100) }] };
         const v = qOf(q);
-        return { title: tipTime(tt), rows: [
+        return { at: ptAt(q, s.bucketMs), marks: [{ y: v[3] === null || v[3] === undefined ? NaN : y(v[3]), cls: `smoke-med ${smokeCls(q.a1)}` }], title: ptTitle(q, s.bucketMs), rows: [
           { sw: `smoke-med ${smokeCls(q.a1)}`, shape: 'line', label: t('Median'), value: msText(v[3]) },
           v[1] !== null && v[1] !== undefined ? { sw: 'smoke-sw', label: t('10–90 %'), value: `${msText(v[1])} – ${msText(v[5])}` } : null,
           { sw: 'smoke-sw', label: t('Min – Max'), value: `${msText(v[0])} – ${msText(v[6])}` },
@@ -1715,7 +1750,8 @@ export function createProbesUI(ctx) {
         const q = nearest(s.points, tt, slot);
         if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
         const rows = [up, down].filter(Boolean).map(l => ({ sw: l.cls, shape: bars ? 'box' : 'line', label: l.label, value: val(q, l) === null ? '–' : fmt(val(q, l)), note: l.note ? l.note(q) : '' }));
-        return { title: tipTime(Date.parse(q.t)), rows, foot: q.ok !== undefined && q.ok !== null && q.ok < 1 ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : q.n > 1 ? t('{0} Messungen', q.n) : '' };
+        return { at: bars ? barTime(q, slot, s.bucketMs) : ptAt(q, s.bucketMs), marks: bars ? [] : [[up, yU], [down, yD]].filter(([l]) => l).map(([l, yf]) => ({ y: val(q, l) === null ? NaN : yf(val(q, l)), cls: l.cls })),
+          title: ptTitle(q, s.bucketMs), rows, foot: q.ok !== undefined && q.ok !== null && q.ok < 1 ? t('{0} von {1} erfolgreich', Math.round(q.ok * q.n), q.n) : q.n > 1 ? t('{0} Messungen', q.n) : '' };
       } });
     };
     requestAnimationFrame(draw);
@@ -1963,7 +1999,7 @@ export function createProbesUI(ctx) {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
         // wie die Streifen: oben L7, unten Gateway
-        return { title: tipTime(tt), sub: t('erreicht im Abschnitt'), rows: rows.map(r => {
+        return { at: ptAt(q, s.bucketMs), title: ptTitle(q, s.bucketMs), sub: t('erreicht im Abschnitt'), rows: rows.map(r => {
           const v = q[r.k];
           const ms = q[layerMs[r.k]];
           return { sw: v === null || v === undefined ? null : `lv-${rateCls(v)}`, label: `${r.label} · ${r.sub}`, value: v === null || v === undefined ? '–' : pctText(v * 100), note: ms !== null && ms !== undefined ? `· ${msText(ms)}` : '' };
@@ -2084,7 +2120,7 @@ export function createProbesUI(ctx) {
         const q = nearest(s.points, tt, s.bucketMs);
         if (!q?.ph) return { title: tipTime(tt), rows: [{ label: t('kein Wert'), value: '', muted: true }] };
         // wie gestapelt: oberster Anteil zuerst
-        return { title: tipTime(tt), rows: parts.filter(([k]) => !((k === 'tls' || k === 'whole' || ((k === 'net' || k === 'server') && q.ph.whole && !q.ph.net)) && !q.ph[k])).map(([k, label, cls]) => ({ sw: cls, label, value: msText(q.ph[k]) })).reverse(),
+        return { at: ptAt(q, s.bucketMs), marks: [{ y: y(tot(q)), cls: 'total' }], title: ptTitle(q, s.bucketMs), rows: parts.filter(([k]) => !((k === 'tls' || k === 'whole' || ((k === 'net' || k === 'server') && q.ph.whole && !q.ph.net)) && !q.ph[k])).map(([k, label, cls]) => ({ sw: cls, label, value: msText(q.ph[k]) })).reverse(),
           total: { label: t('zusammen'), value: msText(tot(q)) }, foot: q.bl !== undefined && q.bl !== null ? t('Baseline (normal) {0} · 95 % {1}', msText(q.bl), msText(q.bl95)) : '' };
       } });
     };
@@ -2156,7 +2192,7 @@ export function createProbesUI(ctx) {
       kids.unshift(S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, fill: 'transparent' }));
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return { title: tipTime(tt), rows: [{ sw: key === 'a1' && fmtV === pctText ? 'bar-warn' : 'bar', label: title, value: q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–' }] }; } });
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 4, describe: tt => { const q = nearest(s.points, tt, s.bucketMs); return { at: q ? ptAt(q, s.bucketMs) : undefined, title: q ? ptTitle(q, s.bucketMs) : tipTime(tt), rows: [{ sw: key === 'a1' && fmtV === pctText ? 'bar-warn' : 'bar', label: title, value: q && q[key] !== null && q[key] !== undefined ? fmtV(q[key]) : '–' }] }; } });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
@@ -2278,9 +2314,10 @@ export function createProbesUI(ctx) {
     const hay = x => [x.name, KIND()[x.kind], targetText(x), assignText(x), x.description, x.origin?.name, tenantNameOf(x.tenant_id), pkgsOfTest(x).map(q => q.name).join(' '), runsOn(x).map(p => p.name).join(' ')].join(' ').toLowerCase();
     const SORTS = {
       name: x => x.name.toLowerCase(), kind: x => `${KIND()[x.kind]} ${x.name.toLowerCase()}`, target: x => targetText(x).toLowerCase(), interval: x => x.interval,
+      thw: x => thVals(x).wn ?? Infinity, thc: x => thVals(x).cn ?? Infinity, thlw: x => thVals(x).lwn ?? Infinity, thlc: x => thVals(x).lcn ?? Infinity, thx: x => thVals(x).extraKey || '~',
       runs: x => runsOn(x).length, origin: x => `${x.origin?.type || 'z'} ${(x.origin?.name || '').toLowerCase()}`, enabled: x => (x.enabled ? 0 : 1)
     };
-    const th = (key, label, cls = '') => h('th', { class: `${cls} sortable${testFilter.sort === key ? ' on' : ''}`, onclick: () => { if (testFilter.sort === key) testFilter.dir = -testFilter.dir; else { testFilter.sort = key; testFilter.dir = 1; } saveTestFilter(); renderTable(); } },
+    const th = (key, label, cls = '', attrs = {}) => h('th', { ...attrs, class: `${cls} sortable${testFilter.sort === key ? ' on' : ''}`, onclick: () => { if (testFilter.sort === key) testFilter.dir = -testFilter.dir; else { testFilter.sort = key; testFilter.dir = 1; } saveTestFilter(); renderTable(); } },
       label, testFilter.sort === key ? h('span', { class: 'sort-mark' }, testFilter.dir > 0 ? ' ▴' : ' ▾') : null);
     const runsCell = x => {
       const items = assignItems(x);
@@ -2315,9 +2352,11 @@ export function createProbesUI(ctx) {
           icon(KIND_ICON[k], '', 'xs'), ` ${KIND()[k]} `, h('span', { class: 'muted' }, String(n)));
       }), testFilter.kinds.length ? h('button', { class: 'link-btn small', onclick: () => { testFilter.kinds = []; saveTestFilter(); renderTable(); } }, t('alle Arten')) : null);
       put(stateSeg, [['all', t('alle')], ['on', t('eingeschaltet')], ['off', t('ausgeschaltet')], ['none', t('ohne Zuweisung')]].map(([v, l]) => h('button', { class: testFilter.state === v ? 'on' : '', onclick: () => { testFilter.state = v; saveTestFilter(); renderTable(); } }, l)));
+      const anyExtra = rows.some(x => thVals(x).extra.length);
       count.textContent = rows.length === list.length ? t('{0} Tests', list.length) : t('{0} von {1} Tests', rows.length, list.length);
       put(holder, rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list' },
-        h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, h('input', { type: 'checkbox', title: t('alle angezeigten auswählen'), checked: rows.length > 0 && rows.every(x => testPick.has(x.id)), onchange: e => { for (const x of rows) { if (e.target.checked) testPick.add(x.id); else testPick.delete(x.id); } renderTable(); paintBar(); } })), th('name', t('Test')), th('kind', t('Art')), th('target', t('Ziel')), th('interval', t('Abstand')), th('runs', t('Läuft auf')), h('th', {}, t('Grenzwerte')), th('origin', t('Herkunft')), th('enabled', t('Eingeschaltet')), h('th', { class: 'num' }))),
+        h('thead', {}, h('tr', {}, h('th', { class: 'pick', rowspan: 2 }, h('input', { type: 'checkbox', title: t('alle angezeigten auswählen'), checked: rows.length > 0 && rows.every(x => testPick.has(x.id)), onchange: e => { for (const x of rows) { if (e.target.checked) testPick.add(x.id); else testPick.delete(x.id); } renderTable(); paintBar(); } })), th('name', t('Test'), '', { rowspan: 2 }), th('kind', t('Art'), '', { rowspan: 2 }), th('target', t('Ziel'), '', { rowspan: 2 }), th('interval', t('Abstand'), '', { rowspan: 2 }), th('runs', t('Läuft auf'), '', { rowspan: 2 }), h('th', { colspan: anyExtra ? 5 : 4, class: 'probe-thg' }, t('Grenzwerte')), th('origin', t('Herkunft'), '', { rowspan: 2 }), th('enabled', t('Eingeschaltet'), '', { rowspan: 2 }), h('th', { class: 'num', rowspan: 2 })),
+          h('tr', { class: 'probe-thsub' }, th('thw', h('span', {}, lvDot('warn'), ` ${t('Warnung')}`), 'num probe-thg-first'), th('thc', h('span', {}, lvDot('bad'), ` ${t('Fehler')}`), 'num'), th('thlw', h('span', {}, lvDot('warn'), ` ${t('Verlust')}`), 'num'), th('thlc', h('span', {}, lvDot('bad'), ` ${t('Verlust')}`), `num${anyExtra ? '' : ' probe-thg-last'}`), anyExtra ? th('thx', t('Profil'), 'probe-thg-last') : null)),
         h('tbody', {}, rows.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
           h('td', { class: 'pick' }, cb(x)),
           h('td', {}, h('span', { class: 'probe-tl-name' }, x.name), tenantChip(x.tenant_id)),
@@ -2325,7 +2364,8 @@ export function createProbesUI(ctx) {
           h('td', { class: 'mono small probe-tl-target' }, targetText(x)),
           h('td', { class: 'nowrap' }, everyText(x.interval)),
           h('td', { class: 'small' }, runsCell(x)),
-          h('td', { class: 'small probe-tl-th' }, thresholdCell(x)),
+          ...(() => { const v = thVals(x); const cell = (val, cls = '') => h('td', { class: `num nowrap small probe-thv${cls}` }, val ?? h('span', { class: 'muted' }, '–'));
+            return [cell(v.w, ' probe-thg-first'), cell(v.c), cell(v.lw), cell(v.lc, anyExtra ? '' : ' probe-thg-last'), anyExtra ? h('td', { class: 'small nowrap probe-thg-last' }, v.extra.length ? h('span', { class: 'probe-thc-line' }, v.extra) : h('span', { class: 'muted' }, '–')) : null]; })(),
           h('td', { class: 'small probe-tl-origin' }, originText(x)),
           h('td', {}, toggle(x)),
           h('td', { class: 'num nowrap' }, h('div', { class: 'probe-row-acts' }, h('button', { class: 'icon-btn', title: t('Ergebnisse auf allen Probes'), onclick: e => { e.stopPropagation(); setSection(`t:${x.id}`); } }, icon('mdi-chart-box-outline', '', 'sm')),
@@ -2849,6 +2889,24 @@ export function createProbesUI(ctx) {
       tabs, subs, grid);
     m = openModal({ title: t('Test aus Vorlage'), body, wide: 'xl' });
     requestAnimationFrame(() => search.focus());
+  }
+  // Grenzwerte als Einzelwerte für die Unterspalten der Testliste (gleiche Werte stehen untereinander)
+  function thVals(x) {
+    const th = x.thresholds || {};
+    const main = x.kind === 'speed' ? mbpsText : x.kind === 'snmp' ? pctText : msText;
+    let w; let c;
+    if (x.kind === 'snmp') { if (!x.params?.no_interfaces) { w = th.warn ?? 80; c = th.crit ?? 95; } } else if (x.kind !== 'api') { w = th.warn; c = th.crit; }
+    const pre = x.kind === 'speed' || th.dir === 'below' ? '< ' : '';
+    const loss = LOSS_KINDS.has(x.kind);
+    const prof = th.profile_id ? (data.thresholdProfiles || []).find(q => q.id === Number(th.profile_id)) : null;
+    const nv = (x.params?.values || []).filter(v => v.warn !== undefined || v.crit !== undefined || v.ok).length + (kit.profilesNow().find(q => q.id === x.params?.profile_id)?.values || []).filter(v => v.warn !== undefined || v.crit !== undefined || v.ok).length;
+    return {
+      w: w === undefined ? null : `${pre}${main(w)}`, c: c === undefined ? null : `${pre}${main(c)}`, wn: w, cn: c,
+      lw: loss ? pctText(th.loss_warn ?? 1) : null, lc: loss ? pctText(th.loss_crit ?? 20) : null, lwn: loss ? th.loss_warn ?? 1 : undefined, lcn: loss ? th.loss_crit ?? 20 : undefined,
+      extra: [prof ? h('span', { class: 'chip tiny', title: t('Grenzwert-Profil') }, prof.name) : null, th.bl?.on ? h('span', { class: 'chip tiny', title: t('Baseline prüfen') }, t('Baseline')) : null,
+        (x.kind === 'api' || x.kind === 'snmp') && nv ? h('span', { class: 'muted' }, t('{0} Werte', nv)) : null].filter(Boolean),
+      extraKey: `${prof?.name || ''}${th.bl?.on ? ' bl' : ''}${nv ? ` ${nv}` : ''}`
+    };
   }
   // Grenzwerte als kleine, umbruchfreie Zeilen: je Messgröße Warnung (gelb) und Fehler (rot)
   function thresholdCell(x) {
@@ -3375,10 +3433,19 @@ export function createProbesUI(ctx) {
           prev = tt;
         }
         if (d) kids.push(S('path', { d, class: `probe-mline c${i % 8}${x.sum ? ' sum' : ''}` }));
+        if (sparse(x.points, iw, t0, t1)) for (const q of x.points) kids.push(S('circle', { cx: xs(ptAt(q, cd.bucketMs)), cy: y(q.v), r: 2.2, class: `probe-mpt c${i % 8}` }));
       });
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
-      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => ({ title: tipTime(tt), rows: series.map((x, i) => { const q = nearest(x.points, tt, cd.bucketMs); return { sw: `c${i % 8}`, shape: 'line', label: x.label, value: q ? unitFmt(x.unit)(q.v) : '–', v: q ? q.v : -Infinity, strong: !!x.sum }; }).sort((a, b) => b.v - a.v) }) });
+      attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, describe: tt => {
+        // je Reihe die nächste Messung; die Linie rastet auf der insgesamt nächsten ein
+        const hits = series.map((x, i) => ({ x, i, q: nearest(x.points, tt, cd.bucketMs) }));
+        const best = hits.filter(r => r.q).sort((a, b) => Math.abs(ptAt(a.q, cd.bucketMs) - tt) - Math.abs(ptAt(b.q, cd.bucketMs) - tt))[0];
+        const at = best ? ptAt(best.q, cd.bucketMs) : undefined;
+        return { at, title: best ? ptTitle(best.q, cd.bucketMs) : tipTime(tt),
+          marks: hits.filter(r => r.q && ptAt(r.q, cd.bucketMs) === at).map(r => ({ y: (r.x.unit === right ? yr : yl)(r.q.v), cls: `c${r.i % 8}` })),
+          rows: hits.map(({ x, i, q }) => ({ sw: `c${i % 8}`, shape: 'line', label: x.label, value: q ? unitFmt(x.unit)(q.v) : '–', v: q ? q.v : -Infinity, strong: !!x.sum })).sort((a, b) => b.v - a.v) };
+      } });
     };
     requestAnimationFrame(draw);
     new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);

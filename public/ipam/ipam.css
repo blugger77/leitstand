@@ -1989,15 +1989,17 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-osi-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; }
 .probe-osi-head .probe-osi-count { margin-left: auto; float: none; display: inline-flex; gap: 10px; }
 .probe-osi-title { font-size: 14px; font-weight: 600; }
-.probe-tests.fixed { table-layout: fixed; width: 100%; }
-.probe-tests.fixed col.c-lv { width: 36px; }
-.probe-tests.fixed col.c-name { width: 21%; }
-.probe-tests.fixed col.c-tgt { width: 20%; }
-.probe-tests.fixed col.c-val { width: 120px; }
-.probe-tests.fixed col.c-spark { width: 150px; }
-.probe-tests.fixed col.c-at { width: 100px; }
-.probe-tests.fixed td { overflow: hidden; text-overflow: ellipsis; }
-.probe-tests.fixed td.small, .probe-tests.fixed td.mono { word-break: break-word; }
+.probe-tests.probe-fixed { table-layout: fixed; width: 100%; }
+.probe-tests.probe-fixed col.c-lv { width: 36px; }
+.probe-tests.probe-fixed col.c-name { width: 21%; }
+.probe-tests.probe-fixed col.c-tgt { width: 20%; }
+.probe-tests.probe-fixed col.c-iv { width: 80px; }
+.probe-tests.probe-fixed col.c-val { width: 120px; }
+.probe-tests.probe-fixed col.c-st { width: 210px; }
+.probe-tests.probe-fixed col.c-spark { width: 150px; }
+.probe-tests.probe-fixed col.c-at { width: 100px; }
+.probe-tests.probe-fixed td { overflow: hidden; text-overflow: ellipsis; }
+.probe-tests.probe-fixed td.small, .probe-tests.probe-fixed td.mono { word-break: break-word; }
 .probe-osi-block .ipam-table-wrap { overflow-x: hidden; }
 .probe-osi-blocks { grid-template-columns: minmax(0, 1fr); } .probe-osi-block { min-width: 0; }
 .ipam-detail .probe-osi-block .ipam-table-wrap { width: auto; min-width: 0; }
@@ -2390,3 +2392,30 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-thc-line { display: flex; gap: 6px; white-space: nowrap; }
 .probe-thc-v { display: inline-flex; align-items: center; gap: 5px; }
 .probe-test-list .probe-tl-th, .probe-pkg-tbl td.probe-tl-th { white-space: nowrap; max-width: none; min-width: 0; }
+/* Maus-Linie rastet auf Messungen ein: Ring am Messpunkt */
+.probe-cursor-dots { pointer-events: none; }
+.probe-cursor-dot { fill: rgb(28, 32, 40); stroke: var(--text); stroke-width: 2; opacity: 0.95; }
+.probe-mpt { opacity: 0.9; }
+.probe-cursor-dot.c0 { stroke: #8fb3c9; } .probe-mpt.c0 { fill: #8fb3c9; }
+.probe-cursor-dot.c1 { stroke: #c9a96e; } .probe-mpt.c1 { fill: #c9a96e; }
+.probe-cursor-dot.c2 { stroke: #8fbf9a; } .probe-mpt.c2 { fill: #8fbf9a; }
+.probe-cursor-dot.c3 { stroke: #c48f86; } .probe-mpt.c3 { fill: #c48f86; }
+.probe-cursor-dot.c4 { stroke: #a99bc9; } .probe-mpt.c4 { fill: #a99bc9; }
+.probe-cursor-dot.c5 { stroke: #7fb8b0; } .probe-mpt.c5 { fill: #7fb8b0; }
+.probe-cursor-dot.c6 { stroke: #c9b98f; } .probe-mpt.c6 { fill: #c9b98f; }
+.probe-cursor-dot.c7 { stroke: #b0b0b0; } .probe-mpt.c7 { fill: #b0b0b0; }
+/* Testliste: Grenzwerte in Unterspalten */
+.probe-test-list th.probe-thg { text-align: center; border-bottom: 1px solid var(--line); }
+.probe-test-list tr.probe-thsub th { font-size: 0.92em; }
+.probe-test-list .probe-thg-first { border-left: 1px solid var(--line); }
+.probe-test-list .probe-thg-last { border-right: 1px solid var(--line); }
+.probe-test-list td.probe-thv { font-variant-numeric: tabular-nums; }
+.ipam-detail .ipam-table-wrap:has(> .probe-tests.probe-fixed) { width: 100%; }
+/* Status-Spalte der Tests auf einer Probe */
+.probe-st { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; min-width: 0; }
+.probe-st-badge { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.probe-st-badge.ok { background: color-mix(in srgb, #8fbf9a 16%, transparent); color: #a9cfb2; }
+.probe-st-badge.warn { background: color-mix(in srgb, #d9c08f 18%, transparent); color: #e0cb9f; }
+.probe-st-badge.bad { background: color-mix(in srgb, #c98484 20%, transparent); color: #e0a7a7; }
+.probe-st-badge.none { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+.probe-st-why { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
