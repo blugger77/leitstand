@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { zf, zAbbr } from './tz.js';
 
 // VLAN- und ASN-Verwaltung im Netzplan.
 // Bekommt die gemeinsamen Bausteine von ipam.js (Tabelle, Dialoge, Aktionen), damit alles gleich aussieht und
@@ -1091,16 +1092,73 @@ export function createRegistryUI(ctx) {
     return h('td', {}, s);
   };
 
+  // Zeitzonen-Feld: IANA-Eingabe mit Vorschlagsliste, Uhrzeit-Vorschau und „Aus Adresse ermitteln“
+  function tzPicker(cur, getAddr) {
+    const zones = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return ['UTC', 'Europe/Vienna', 'Europe/Berlin', 'America/New_York']; } })();
+    const valid = z => { if (!z) return true; try { new Intl.DateTimeFormat('en', { timeZone: z }); return true; } catch { return false; } };
+    const list = h('datalist', { id: `tzlist-${Math.random().toString(36).slice(2, 8)}` }, ['UTC', ...zones].map(z => h('option', { value: z })));
+    const inp = input(cur || '', { class: 'mono', placeholder: t('leer = Zeitzone des Leitstands'), list: list.id, autocomplete: 'off' });
+    const now = h('span', { class: 'muted small' });
+    const found = h('div', { class: 'tz-found' });
+    const showNow = () => {
+      const z = inp.value.trim();
+      inp.classList.toggle('invalid', !valid(z));
+      now.textContent = !z ? t('Es gilt die Zeitzone des Leitstands.') : valid(z) ? t('Dort ist es jetzt {0}', `${zf(Date.now(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }, z)} ${zAbbr(Date.now(), z)}`) : t('Unbekannte Zeitzone – bitte aus der Liste wählen');
+    };
+    inp.addEventListener('input', showNow);
+    const pick = z => { inp.value = z; inp.dispatchEvent(new Event('input', { bubbles: true })); };
+    const btn = h('button', { type: 'button', class: 'btn small-btn', onclick: async () => {
+      const a = getAddr().trim();
+      if (!a) { found.replaceChildren(h('span', { class: 'warn-text small' }, t('Bitte zuerst eine Adresse eintragen'))); return; }
+      btn.disabled = true; found.replaceChildren(h('span', { class: 'muted small' }, t('Suche …')));
+      try {
+        const r = await api('GET', `${API}/geo/timezone?q=${encodeURIComponent(a)}`);
+        const c = r.candidates || [];
+        const zs = [...new Set(c.map(x => x.tz))];
+        if (!c.length) found.replaceChildren(h('span', { class: 'warn-text small' }, t('Zu dieser Adresse nichts gefunden – genauer schreiben (z. B. mit Ort und Land) oder Zeitzone von Hand wählen.')));
+        else if (zs.length === 1) {
+          pick(zs[0]);
+          found.replaceChildren(h('span', { class: 'small' }, t('Gefunden: {0}', c[0].label), c.length > 1 ? h('span', { class: 'muted' }, ` · ${t('{0} Treffer, alle in {1}', c.length, zs[0])}`) : ''));
+        } else {
+          found.replaceChildren(h('div', { class: 'muted small' }, t('Mehrere Treffer in verschiedenen Zeitzonen – bitte wählen:')),
+            ...c.map(x => h('button', { type: 'button', class: 'tz-cand', onclick: () => { pick(x.tz); found.replaceChildren(h('span', { class: 'small' }, t('Gefunden: {0}', x.label))); } },
+              h('span', { class: 'mono' }, x.tz), h('span', { class: 'muted small' }, x.label))));
+        }
+        if (c.length) found.append(h('div', { class: 'muted small' }, t('Quelle: {0} (© OpenStreetMap-Mitwirkende)', r.source)));
+      } catch (e) { found.replaceChildren(h('span', { class: 'warn-text small' }, e.message || String(e))); }
+      btn.disabled = false;
+    } }, t('Aus Adresse ermitteln'));
+    showNow();
+    const el = h('div', { class: 'tz-picker' },
+      h('div', { class: 'tz-row' }, inp, btn), list, now, found,
+      h('div', { class: 'muted small' }, t('Zum Ermitteln wird nur die Adresse an den Adressdienst geschickt (Standard: OpenStreetMap Nominatim); die Zeitzone dazu bestimmt der Leitstand selbst.')));
+    return { el, inp, value: () => inp.value.trim(), valid: () => valid(inp.value.trim()) };
+  }
+
+  // Kleiner Dialog nur für Adresse und Zeitzone (Klick auf die Zeitzonen-Zelle)
+  function tzDialog(loc) {
+    const addr = input(loc.address || '', { placeholder: t('Straße, Ort, Land') });
+    const tz = tzPicker(loc.timezone, () => addr.value);
+    modal(t('Zeitzone für „{0}“', loc.name), h('div', {},
+      field(t('Adresse'), addr),
+      field(t('Zeitzone'), tz.el, t('Probes an diesem Standort zeigen ihre Verläufe in dieser Ortszeit'))),
+    t('Speichern'), m => {
+      if (!tz.valid()) { toast(t('Unbekannte Zeitzone – bitte aus der Liste wählen'), 'error'); return; }
+      const body = { timezone: tz.value() };
+      if (addr.value !== (loc.address || '')) body.address = addr.value;
+      return act(() => api('PUT', `${API}/locations/${loc.id}`, body), t('Standort gespeichert'), () => { m.close(); return null; });
+    });
+    setTimeout(() => addr.value ? tz.inp.focus() : addr.focus(), 50);
+  }
+
   function locationDialog(loc = null) {
     const name = input(loc?.name, { placeholder: t('z. B. Madrid Zentrale') });
     const code = input(loc?.code || '', { class: 'mono', placeholder: t('z. B. MAD') });
     const addr = input(loc?.address || '', { placeholder: t('Straße, Ort') });
     const contact = input(loc?.contact || '', { placeholder: t('Name, Telefon, E-Mail') });
     const desc = h('textarea', { rows: 2 }, loc?.description || '');
-    // Zeitzone (IANA) mit Vorschlagsliste – leer = Zeitzone des Leitstands
-    const zones = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return ['UTC', 'Europe/Vienna', 'Europe/Berlin', 'America/New_York']; } })();
-    const tzList = h('datalist', { id: `tzlist-${Math.random().toString(36).slice(2, 8)}` }, ['UTC', ...zones].map(z => h('option', { value: z })));
-    const tz = input(loc?.timezone || '', { class: 'mono', placeholder: t('leer = Zeitzone des Leitstands'), list: tzList.id, autocomplete: 'off' });
+    // Zeitzone (IANA) – leer = Zeitzone des Leitstands; auf Wunsch aus der Adresse ermittelt
+    const tz = tzPicker(loc?.timezone, () => addr.value);
     const refs = {};
     const fill = () => {
       for (const [key, s] of Object.entries(refs)) {
@@ -1118,18 +1176,18 @@ export function createRegistryUI(ctx) {
     const status = selectEl(Object.entries(REG_STATUS), loc?.status || 'active');
     const values = () => withTenant({
       name: name.value, code: code.value, address: addr.value, contact: contact.value, description: desc.value, status: status.value,
-      vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null, timezone: tz.value.trim()
+      vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null, timezone: tz.value()
     }, tf);
     modal(loc ? t('Standort bearbeiten') : t('Standort anlegen'), h('div', {},
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Kürzel'), code, t('Erscheint im Baum'))),
       field(t('Adresse'), addr), field(t('Kontakt'), contact),
-      field(t('Zeitzone'), tz, t('z. B. Europe/Vienna oder America/New_York – Probes an diesem Standort zeigen ihre Verläufe in dieser Ortszeit')), tzList,
+      field(t('Zeitzone'), tz.el, t('z. B. Europe/Vienna oder America/New_York – Probes an diesem Standort zeigen ihre Verläufe in dieser Ortszeit')),
       tf.el, field(t('Beschreibung'), desc),
       h('div', { class: 'section-title' }, t('Gilt für alle Netze dieses Standorts')),
       h('div', { class: 'ipam-two' }, field(t('VLAN-Gruppe'), group), field('ASN', asn)),
       h('div', { class: 'ipam-two' }, field(t('AD-Site'), site), field(t('Status'), status)),
       h('p', { class: 'muted small' }, t('Netze bekommen VLAN-Gruppe, ASN und AD-Site vom Standort, solange sie selbst nichts anderes eingetragen haben.'))),
-    t('Speichern'), m => act(() => (loc ? api('PUT', `${API}/locations/${loc.id}`, values()) : api('POST', `${API}/locations`, values())),
+    t('Speichern'), m => !tz.valid() ? toast(t('Unbekannte Zeitzone – bitte aus der Liste wählen'), 'error') : act(() => (loc ? api('PUT', `${API}/locations/${loc.id}`, values()) : api('POST', `${API}/locations`, values())),
       loc ? t('Standort gespeichert') : t('Standort angelegt'), () => { m.close(); return null; }), { wide: true });
     setTimeout(() => name.focus(), 50);
   }
@@ -1142,6 +1200,7 @@ export function createRegistryUI(ctx) {
       rowClass: x => `net st-${REG_STATUS_CLASS[x.status] || 'free'}`,
       rowMenu: x => [
         { label: t('Bearbeiten …'), icon: 'mdi-pencil-outline', run: () => locationDialog(x) },
+        { label: t('Zeitzone …'), icon: 'mdi-earth', run: () => tzDialog(x) },
         { label: t('Löschen …'), icon: 'mdi-trash-can-outline', danger: true, run: async () => { if (await confirmDialog({ message: t('Standort „{0}“ löschen? Zugeordnete Netze verlieren den Standort (Rückgängig möglich).', x.name) })) act(() => api('POST', `${API}/locations/bulk-delete`, { ids: [x.id] }), t('Standort gelöscht')); } }
       ],
       cols: [
@@ -1149,7 +1208,7 @@ export function createRegistryUI(ctx) {
         { head: t('Kürzel'), col: 'code', cell: x => editCell(x, 'code', 'locations') },
         { head: t('Adresse'), col: 'laddr', cell: x => editCell(x, 'address', 'locations') },
         { head: t('Kontakt'), col: 'contact', cell: x => editCell(x, 'contact', 'locations') },
-        { head: t('Zeitzone'), col: 'ltz', cell: x => h('td', { class: x.timezone ? 'mono small' : 'muted small' }, x.timezone || t('Leitstand')) },
+        { head: t('Zeitzone'), col: 'ltz', cell: x => h('td', { class: `tz-cell ${x.timezone ? 'mono small' : 'muted small'}`, title: t('Zeitzone einstellen …'), onclick: e => { e.stopPropagation(); tzDialog(x); } }, x.timezone || t('Leitstand'), h('span', { class: 'tz-edit' }, icon('mdi-pencil-outline', '', 'sm'))) },
         { head: t('VLAN-Gruppe'), col: 'vgrp', cell: x => refSelectCell(x, 'vlan_group_id', 'locations') },
         { head: 'ASN', col: 'asn', cell: x => refSelectCell(x, 'asn_id', 'locations') },
         { head: t('AD-Site'), col: 'site', cell: x => refSelectCell(x, 'ad_site_id', 'locations') },

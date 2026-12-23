@@ -15,6 +15,7 @@ import { createDhcp, DHCP_SCHEMA } from './dhcp/index.js';
 import { createDns, DNS_SCHEMA, DNS_COLUMNS } from './dns/index.js';
 import { createDevices, DEVICE_SCHEMA, DEVICE_COLUMNS } from './devices.js';
 import { createProbes } from './probes/index.js';
+import { createGeo } from './geo.js';
 import { translate, langOf, T } from './i18n.js';
 import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 import { parseCidr, parseAddr } from '../../public/ipcore.js';
@@ -198,6 +199,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   dhcp.start();
   dns.start();
   const acl = createAccess(db);
+  const geo = createGeo({ fail: store.internal.fail, T, logger, isUserError: e => store.isUserError(e) });
   const probes = createProbes({ db, logger, accounting, acl, AccessError, fail: store.internal.fail, isUserError: e => store.isUserError(e), secrets });
   journal.setScoper(id => { const sc = acl.scopesOfBatch(id); accounting?.addScopes(sc); return sc; });
   const router = express.Router();
@@ -809,6 +811,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const visible = db.prepare('SELECT id, tenant_id FROM spaces WHERE is_template = 0').all().filter(sp => acl.canRead(acc, sp.tenant_id ?? null)).map(sp => sp.id);
     res.send(store.exportCsv(null, what, visible));
   });
+
+  // Zeitzone aus Adresse (Standorte) – fragt den Adressdienst, schreibt nichts
+  router.get('/geo/timezone', slow(async req => { accOf(req); return geo.timezoneOf(req.query.q, langOf(req) === 'en' ? 'en' : 'de'); }));
 
   // ---------- Probes (Messpunkte an Standorten) ----------
   // Rechte prüft das Modul selbst (view/tests/admin je Mandant); nicht im Rückgängig-Journal (wie DNS-Zonen)

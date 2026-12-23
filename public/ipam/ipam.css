@@ -2585,3 +2585,16 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 /* Zeitzone in der Zeitauswahl */
 .probe-tr-zone { font-size: .78em; color: var(--muted); padding: 1px 5px; border-radius: 5px; background: rgba(255, 255, 255, .06); }
 .probe-tr-grid.zones { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* Zeitzone am Standort: Eingabe + „Aus Adresse ermitteln“ */
+.tz-picker { display: flex; flex-direction: column; gap: 6px; }
+.tz-row { display: flex; gap: 8px; align-items: center; }
+.tz-row input { flex: 1; min-width: 0; }
+.tz-row input.invalid { border-color: var(--danger, #c0605a); }
+.tz-found { display: flex; flex-direction: column; gap: 4px; }
+.tz-found:empty { display: none; }
+.tz-cand { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border, rgba(255,255,255,.12)); background: rgba(255,255,255,.03); color: inherit; cursor: pointer; }
+.tz-cand:hover { background: rgba(255,255,255,.07); }
+td.tz-cell { cursor: pointer; white-space: nowrap; }
+td.tz-cell .tz-edit { margin-left: 6px; opacity: 0; transition: opacity .15s; vertical-align: middle; }
+td.tz-cell:hover .tz-edit { opacity: .7; }

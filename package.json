@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@mdi/svg": "^7.4.47",
+    "@photostructure/tz-lookup": "^11.8.0",
     "express": "^4.21.2",
     "qrcode": "^1.5.4",
     "sortablejs": "^1.15.6",
