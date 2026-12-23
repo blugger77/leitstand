@@ -2524,3 +2524,8 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 .probe-sw.mm.lay-gw { background: var(--lay-gw); } .probe-sw.mm.lay-l3 { background: var(--lay-l3); } .probe-sw.mm.lay-l4 { background: var(--lay-l4); } .probe-sw.mm.lay-l7 { background: var(--lay-l7); }
 .probe-series-kpis { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
 .probe-tr-pop > .muted.small:empty { display: none; }
+/* Tagesgrenzen in den Verläufen: Linie um Mitternacht, Wochentag oben über jedem Tag */
+.probe-chart .dhcp-days-svg .probe-daysep { stroke: var(--muted); stroke-width: 1; opacity: .55; stroke-dasharray: 1 0; pointer-events: none; }
+.probe-chart .dhcp-days-svg .probe-daylbl { fill: var(--muted); font-size: 10px; letter-spacing: .04em; opacity: .8; pointer-events: none; }
+.dhcp-days-svg .probe-daysep { stroke: var(--muted); opacity: .5; pointer-events: none; }
+.dhcp-days-svg .probe-daylbl { fill: var(--muted); font-size: 10px; opacity: .8; pointer-events: none; }

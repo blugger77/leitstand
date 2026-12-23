@@ -1444,12 +1444,36 @@ export function createProbesUI(ctx) {
     }
     const majors = new Set(out.map(tk => Math.round(tk.x)));
     for (let tt = align(t0, minor); tt <= t1; tt += minor) { const x = xOf(tt); if (!majors.has(Math.round(x))) out.minor.push(x); }
+    // Tagesgrenzen (Mitternacht Ortszeit) und je Tag der Wochentag – sobald der Zeitraum über einen Tageswechsel reicht
+    out.days = [];
+    out.dayLabels = [];
+    const pxDay = pxOf(1440 * MIN);
+    if (pxDay >= 6) {
+      const d0 = new Date(t0); d0.setHours(0, 0, 0, 0);
+      const mids = [];
+      for (const d = new Date(d0); d.getTime() <= t1; d.setDate(d.getDate() + 1)) mids.push(d.getTime());
+      for (const m of mids) if (m > t0 && m < t1) out.days.push(xOf(m));
+      if (out.days.length) {
+        for (const m of mids) {
+          const n = new Date(m); n.setDate(n.getDate() + 1);
+          const a = Math.max(t0, m); const b = Math.min(t1, n.getTime());
+          const wpx = pxOf(b - a);
+          if (wpx < 40) continue;
+          const d = new Date(m);
+          const dt = d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' });
+          const label = wpx >= 150 ? `${d.toLocaleDateString(locale(), { weekday: 'long' })}, ${dt}` : wpx >= 70 ? `${d.toLocaleDateString(locale(), { weekday: 'short' }).replace(/\.$/, '')} ${dt}` : d.toLocaleDateString(locale(), { weekday: 'short' }).replace(/\.$/, '');
+          out.dayLabels.push({ x: xOf(a + (b - a) / 2), label });
+        }
+      }
+    }
     return out;
   }
   // senkrechte Hilfslinien (fein und je Beschriftung) unter die Kurven
   function timeGrid(kids, ticks, top, bottom, axis = true) {
     for (const x of ticks.minor || []) kids.push(S('line', { x1: x, x2: x, y1: top, y2: bottom, class: 'grid v fine' }));
     for (const tk of ticks) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: top, y2: bottom, class: `grid v${tk.day ? ' day' : ''}` }));
+    for (const x of ticks.days || []) kids.push(S('line', { x1: x, x2: x, y1: top, y2: bottom, class: 'probe-daysep' }));
+    for (const dl of ticks.dayLabels || []) kids.push(S('text', { x: dl.x, y: top + 11, class: 'probe-daylbl', 'text-anchor': 'middle' }, dl.label));
     if (!axis) return;
     // Achsenstriche unter dem Diagramm: lang = Beschriftung, mittel = z. B. halbe Stunde, kurz = z. B. 5 Minuten
     for (const m of ticks.marks || []) kids.push(S('line', { x1: m.x, x2: m.x, y1: bottom, y2: bottom + (m.size === 'm' ? 4 : 2), class: `axis-tick ${m.size}` }));
