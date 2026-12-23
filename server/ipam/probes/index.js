@@ -185,7 +185,7 @@ export const PROBE_SCHEMA = `
 `;
 
 export const PROBE_KINDS = ['ping', 'smoke', 'dns', 'trace', 'http', 'snmp', 'p2p', 'speed', 'api', 'ntp', 'dhcp', 'ldap', 'radius', 'smtp', 'tcp', 'ssh'];
-const MIN_INTERVAL = { ping: 30, smoke: 60, dns: 30, http: 30, trace: 300, snmp: 60, p2p: 30, speed: 600, api: 30, ntp: 30, dhcp: 60, ldap: 30, radius: 30, smtp: 60, tcp: 30, ssh: 60 };
+const MIN_INTERVAL = { ping: 15, smoke: 60, dns: 15, http: 15, trace: 300, snmp: 60, p2p: 15, speed: 600, api: 15, ntp: 15, dhcp: 60, ldap: 30, radius: 30, smtp: 60, tcp: 15, ssh: 60 };
 const SNMP_AUTH = ['MD5', 'SHA', 'SHA-256', 'SHA-512'];
 const SNMP_PRIV = ['AES', 'DES'];
 const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'PTR', 'SOA', 'SRV', 'TXT', 'CAA'];
@@ -337,6 +337,17 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       agentLatest: agentInfo().version, agentOld: !!(p.agent && agentInfo().version && cmpVersion(p.agent, agentInfo().version) < 0),
       ...updateState(p)
     };
+  }
+  // Ältester vorhandener Messwert (Einzel- oder Stundenwert) über alle Tests – so weit lässt sich in der Zeit zurück.
+  // Zehn Minuten gemerkt, die Abfrage läuft über die ganzen Tabellen.
+  let dataFromCache = { at: 0, v: null };
+  function dataFrom() {
+    if (Date.now() - dataFromCache.at < 600000) return dataFromCache.v;
+    const h = db.prepare('SELECT MIN(hour) AS m FROM probe_hourly').get()?.m;
+    const r = db.prepare('SELECT MIN(at) AS m FROM probe_results').get()?.m;
+    const c = [h ? Date.parse(`${h}:00:00Z`) : NaN, r ? Date.parse(r) : NaN].filter(Number.isFinite);
+    dataFromCache = { at: Date.now(), v: c.length ? new Date(Math.min(...c)).toISOString() : null };
+    return dataFromCache.v;
   }
   function list(acc) {
     return db.prepare('SELECT * FROM probes ORDER BY lower(name)').all().filter(p => allowed(acc, 'view', p.tenant_id)).map(publicProbe);
@@ -2060,7 +2071,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const raw = settings().raw_days;
     const from = Math.max(W.from, Date.now() - raw * 86400000);
     const hh = Math.max(0, (W.to - from) / 3600000);
-    const bucketMs = W.h <= 6 ? 60000 : W.h <= 24 ? 5 * 60000 : W.h <= 48 ? 15 * 60000 : W.h <= 24 * 7 ? 3600000 : 3 * 3600000;
+    const bucketMs = bucketFor(W, t.interval_s);
     const m = new Map();
     const labels = ifLabelMap(t);
     const bws = ifBwMap(t);
@@ -2135,7 +2146,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   function valueSeries(p, t, W, idx) {
     const from = Math.max(W.from, Date.now() - settings().raw_days * 86400000);
     const hh = W.h;
-    const bucketMs = hh <= 6 ? 60000 : hh <= 24 ? 5 * 60000 : hh <= 48 ? 15 * 60000 : hh <= 24 * 7 ? 3600000 : 3 * 3600000;
+    const bucketMs = bucketFor(W, t.interval_s);
     const m = new Map();
     for (const r of db.prepare('SELECT at, ok, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at').iterate(p.id, t.id, new Date(from).toISOString(), new Date(W.to).toISOString())) {
       const v = (json(r.data, {}).values || [])[idx];
@@ -2144,9 +2155,11 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       b.n++; b.ok += r.ok && v && !v.error ? 1 : 0;
       if (v && typeof v.value === 'number') b.vs.push(v.value);
     }
-    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: b.ok / b.n, avg: b.vs.length ? b.vs.reduce((x, y) => x + y, 0) / b.vs.length : null, min: b.vs.length ? Math.min(...b.vs) : null, max: b.vs.length ? Math.max(...b.vs) : null }));
+    const allV = [...m.values()].flatMap(b => b.vs);
+    const stats = rangeStats(allV, [...m.values()].reduce((a, b) => a + b.n, 0), [...m.values()].reduce((a, b) => a + b.ok, 0), { src: 'raw' });
+    const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, b]) => ({ t: new Date(k).toISOString(), n: b.n, ok: b.ok / b.n, avg: b.vs.length ? b.vs.reduce((x, y) => x + y, 0) / b.vs.length : null, min: b.vs.length ? Math.min(...b.vs) : null, max: b.vs.length ? Math.max(...b.vs) : null, p95: b.vs.length ? quant(b.vs.slice().sort((x, y) => x - y), 0.95) : null }));
     const cfg = (mergedParams(t.kind, json(t.params, {})).values || [])[idx] || null;
-    return { hours: hh, bucketMs, value: cfg ? { index: idx, label: cfg.label, unit: cfg.unit, warn: cfg.warn, crit: cfg.crit, dir: cfg.dir, kind: cfg.kind } : null, points, test: pubTest(t), limited: from > W.from + 60000, ...winOut(W) };
+    return { hours: hh, bucketMs, stats, value: cfg ? { index: idx, label: cfg.label, unit: cfg.unit, warn: cfg.warn, crit: cfg.crit, dir: cfg.dir, kind: cfg.kind } : null, points, test: pubTest(t), limited: from > W.from + 60000, ...winOut(W) };
   }
   // Zeitanteile einer Messung (für das gestapelte Diagramm): Teile ergeben zusammen die Gesamtzeit
   const PHASE_KINDS = new Set(['http', 'dns', 'ldap', 'smtp', 'radius', 'ntp', 'ssh']);
@@ -2204,6 +2217,16 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     }
     return { baseline: { kind: b.kind, from: b.from, to: b.to, n: b.n, method: b.cfg.method, src: b.src, weekdays: b.weekdays, band } };
   }
+  const quant = (a, q) => { if (!a.length) return null; const i = (a.length - 1) * q; const lo = Math.floor(i); const hi = Math.ceil(i); return a[lo] + (a[hi] - a[lo]) * (i - lo); };
+  // Abschnitt eines Verlaufs: so fein wie der Messabstand, höchstens ~400 Abschnitte im Zeitraum, auf dem Raster der Uhr
+  // (09:00, 09:05 …). Ab 15 s – bei Tests mit 15 oder 30 s Abstand sieht man in kurzen Zeiträumen jede Messung.
+  const NICE_MS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map(x => x * 1000);
+  const bucketFor = (W, intervalS, minMs = 0) => { const want = Math.max(minMs, (Number(intervalS) || 60) * 1000, (W.to - W.from) / 400); return NICE_MS.find(x => x >= want) || NICE_MS[NICE_MS.length - 1]; };
+  // Kennzahlen eines Zeitraums aus allen einzelnen Werten (nicht aus den schon gemittelten Abschnitten)
+  const rangeStats = (vals, n, okN, extra = {}) => {
+    const a = vals.slice().sort((x, y) => x - y);
+    return { n, ok: n ? okN / n : null, vn: a.length, avg: a.length ? a.reduce((x, y) => x + y, 0) / a.length : null, min: a.length ? a[0] : null, max: a.length ? a[a.length - 1] : null, p95: a.length ? quant(a, 0.95) : null, ...extra };
+  };
   // Zeitraum: „letzte N Stunden“ oder fest von/bis (z. B. heute, ein bestimmter Tag, eine Woche) – bis höchstens jetzt
   function winOf(hours, from, to) {
     const now = Date.now();
@@ -2214,34 +2237,31 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       const a = Math.max(f, b - 400 * 86400000);
       if (a < b) return { from: a, to: b, h: Math.max(1 / 60, (b - a) / 3600000), fixed: true, reqTo: e };
     }
-    const h = Math.min(Math.max(Number(hours) || 24, 1), 24 * 400);
+    const h = Math.min(Math.max(Number(hours) || 24, 0.25), 24 * 400);
     return { from: now - h * 3600000, to: now, h, fixed: false };
   }
   const winOut = W => ({ from: new Date(W.from).toISOString(), to: new Date(W.to).toISOString(), fixed: W.fixed, ...(W.reqTo ? { to_req: new Date(W.reqTo).toISOString() } : {}) });
   // Smoke-Ping: je Abschnitt alle einzelnen Laufzeiten zusammen – daraus Perzentile (der „Rauch“), Median und Verlust.
   // Abschnitt: mindestens ein Messabstand, sonst etwa 300 Abschnitte über den Zeitraum
   const SMOKE_Q = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1];
-  const quant = (a, q) => { if (!a.length) return null; const i = (a.length - 1) * q; const lo = Math.floor(i); const hi = Math.ceil(i); return a[lo] + (a[hi] - a[lo]) * (i - lo); };
   function smokePoints(p, t, W) {
-    const NICE = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map(x => x * 1000);
-    // Abschnitt: so fein wie der jetzige Abstand, höchstens ~400 Abschnitte im Zeitraum; Raster der Uhr (09:00, 09:05 …)
-    const want = Math.max(t.interval_s * 1000, (W.to - W.from) / 400);
-    const bucketMs = NICE.find(x => x >= want) || NICE[NICE.length - 1];
+    const bucketMs = bucketFor(W, t.interval_s);
     const rows = db.prepare('SELECT at, ok, value, a1, data FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at')
       .all(p.id, t.id, new Date(W.from).toISOString(), new Date(W.to).toISOString());
     const m = new Map();
+    const all = []; let okN = 0; let sent = 0; let recv = 0;
     for (const r of rows) {
       const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
       const e = m.get(k) || m.set(k, { n: 0, ok: 0, rtts: [], sent: 0, recv: 0 }).get(k);
       const d = json(r.data, {});
-      e.n++; e.ok += r.ok;
-      if (Array.isArray(d.rtts)) for (const v of d.rtts) if (typeof v === 'number') e.rtts.push(v);
-      e.sent += Number(d.sent) || 0; e.recv += Number(d.recv) || 0;
+      e.n++; e.ok += r.ok; okN += r.ok;
+      if (Array.isArray(d.rtts)) for (const v of d.rtts) if (typeof v === 'number') { e.rtts.push(v); all.push(v); }
+      e.sent += Number(d.sent) || 0; e.recv += Number(d.recv) || 0; sent += Number(d.sent) || 0; recv += Number(d.recv) || 0;
     }
     const points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => {
       const a = e.rtts.sort((x, y) => x - y);
       const q = SMOKE_Q.map(x => quant(a, x));
-      return { t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: q[3], min: q[0], max: q[6], a1: e.sent ? Math.round((1000 * (e.sent - e.recv)) / e.sent) / 10 : null, a2: null, q, pings: a.length };
+      return { t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: q[3], min: q[0], max: q[6], p95: quant(a, 0.95), a1: e.sent ? Math.round((1000 * (e.sent - e.recv)) / e.sent) / 10 : null, a2: null, q, pings: a.length };
     });
     // Breite je Abschnitt: bis zum nächsten Abschnitt, wenn dazwischen keine Lücke ist – so füllen ältere Messungen mit
     // größerem Abstand (z. B. 5 min vor einer Umstellung auf 1 min) ihre Zeit, statt schmale Streifen mit Lücken zu zeigen
@@ -2253,7 +2273,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       q.w = dt && dt <= limit ? dt : Math.max(bucketMs, prevDt && prevDt <= limit ? Math.min(prevDt, t.interval_s * 1000 * 5) : bucketMs);
       if (dt) prevDt = dt;
     });
-    return { bucketMs, points };
+    return { bucketMs, points, stats: rangeStats(all, rows.length, okN, { a1: sent ? Math.round((1000 * (sent - recv)) / sent) / 10 : null, src: 'raw', pkts: all.length }) };
   }
   function series(acc, probeId, testId, hours, iface, valueIdx, from, to) {
     const p = probeRow(probeId);
@@ -2267,22 +2287,26 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const until = new Date(W.to).toISOString();
     let bucketMs;
     let points;
+    let stats = null;
     // „Nur Stundenwerte“: Einzelwerte gibt es nur 2 Stunden – der Verlauf kommt dann immer aus den Stundenwerten.
     // Einzelwerte nur, solange sie für den ganzen Zeitraum noch da sind
     const rawOk = W.from >= Date.now() - settings().raw_days * 86400000 + 60000;
     if (t.kind === 'smoke' && t.store !== 'hourly' && rawOk) {
-      ({ bucketMs, points } = smokePoints(p, t, W));
+      ({ bucketMs, points, stats } = smokePoints(p, t, W));
     } else if (h <= 48 && t.store !== 'hourly' && rawOk) {
-      bucketMs = h <= 6 ? 60000 : h <= 24 ? 5 * 60000 : 15 * 60000;
+      bucketMs = bucketFor(W, t.interval_s);
       const withPh = PHASE_KINDS.has(t.kind);
       const withHops = t.kind === 'trace';
       const withMinMax = t.kind === 'ping' || t.kind === 'p2p';
       const rows = db.prepare(`SELECT at, ok, value, a1, a2, g_ms, l3_ms, l4_ms, g_ok, l3_ok, l4_ok${withPh || withHops || withMinMax ? ', data' : ''} FROM probe_results WHERE probe_id = ? AND test_id = ? AND excluded = 0 AND at >= ? AND at <= ? ORDER BY at`).all(p.id, t.id, since.toISOString(), until);
       const m = new Map();
+      const allV = []; const allA1 = []; let okN = 0; let pminAll; let pmaxAll;
       for (const r of rows) {
         const k = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
         const e = m.get(k) || m.set(k, { n: 0, ok: 0, vs: [], a1: [], a2: [], L: LKEYS.map(() => [0, 0]), M: MKEYS.map(() => []) }).get(k);
-        e.n++; e.ok += r.ok;
+        e.n++; e.ok += r.ok; okN += r.ok;
+        if (r.value !== null) allV.push(r.value);
+        if (r.a1 !== null) allA1.push(r.a1);
         LKEYS.forEach((c, i) => { if (r[c] !== null && r[c] !== undefined) { e.L[i][0]++; e.L[i][1] += r[c]; } });
         MKEYS.forEach((c, i) => { if (r[c] !== null && r[c] !== undefined) e.M[i].push(r[c]); });
         if (withPh && r.ok) {
@@ -2292,8 +2316,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         // Ping: kleinste und größte Antwortzeit der einzelnen Pakete (nicht nur der Durchschnitt je Messung)
         if (withMinMax && r.ok) {
           const d = json(r.data, {});
-          if (typeof d.min === 'number') e.pmin = e.pmin === undefined ? d.min : Math.min(e.pmin, d.min);
-          if (typeof d.max === 'number') e.pmax = e.pmax === undefined ? d.max : Math.max(e.pmax, d.max);
+          if (typeof d.min === 'number') { e.pmin = e.pmin === undefined ? d.min : Math.min(e.pmin, d.min); pminAll = pminAll === undefined ? d.min : Math.min(pminAll, d.min); }
+          if (typeof d.max === 'number') { e.pmax = e.pmax === undefined ? d.max : Math.max(e.pmax, d.max); pmaxAll = pmaxAll === undefined ? d.max : Math.max(pmaxAll, d.max); }
         }
         // Traceroute: je Hop (nach Position) Laufzeit und Verlust mitteln, IP aus der letzten Messung im Abschnitt
         if (withHops) {
@@ -2316,12 +2340,13 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         if (r.a2 !== null) e.a2.push(r.a2);
       }
       const avg = l => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null);
-      points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: avg(e.vs), min: e.vs.length ? Math.min(...e.vs) : null, max: e.vs.length ? Math.max(...e.vs) : null, a1: avg(e.a1), a2: avg(e.a2), ...layerPoint(e.L.map(([n, k]) => [n, k]), e.M.map(l => [l.length, l.reduce((a, b) => a + b, 0)])),
+      stats = rangeStats(allV, rows.length, okN, { a1: avg(allA1), a1max: allA1.length ? Math.max(...allA1) : null, pmin: pminAll ?? null, pmax: pmaxAll ?? null, src: 'raw' });
+      points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), n: e.n, ok: e.ok / e.n, avg: avg(e.vs), min: e.vs.length ? Math.min(...e.vs) : null, max: e.vs.length ? Math.max(...e.vs) : null, p95: e.vs.length > 1 ? quant(e.vs.slice().sort((x, y) => x - y), 0.95) : e.vs.length ? e.vs[0] : null, a1: avg(e.a1), a2: avg(e.a2), ...layerPoint(e.L.map(([n, k]) => [n, k]), e.M.map(l => [l.length, l.reduce((a, b) => a + b, 0)])),
         ...(e.phn ? { ph: Object.fromEntries(Object.entries(e.ph).map(([k, v]) => [k, v / e.phn])) } : {}),
         ...(e.pmin !== undefined ? { pmin: e.pmin } : {}), ...(e.pmax !== undefined ? { pmax: e.pmax } : {}),
         ...(e.hn ? { hp: e.H.slice(0, e.hlen).map(x => ({ ip: x.ip, rtt: x.rn ? Math.round((x.rs / x.rn) * 100) / 100 : null, loss: x.ln ? Math.round((x.ls / x.ln) * 10) / 10 : null })) } : {}) }));
     } else {
-      bucketMs = h <= 24 * 14 ? 3600000 : 6 * 3600000;
+      bucketMs = bucketFor(W, t.interval_s, 3600000);
       const rows = db.prepare('SELECT * FROM probe_hourly WHERE probe_id = ? AND test_id = ? AND hour >= ? AND hour <= ? ORDER BY hour').all(p.id, t.id, since.toISOString().slice(0, 13), until.slice(0, 13));
       const m = new Map();
       for (const r of rows) {
@@ -2333,6 +2358,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         if (r.v_max !== null) e.max = e.max === null ? r.v_max : Math.max(e.max, r.v_max);
       }
       points = [...m].sort((a, b) => a[0] - b[0]).map(([k, e]) => ({ t: new Date(k).toISOString(), n: e.n, ok: e.n ? e.ok / e.n : null, avg: e.vn ? e.vs / e.vn : null, min: e.min, max: e.max, a1: e.a1n ? e.a1s / e.a1n : null, a2: e.a2n ? e.a2s / e.a2n : null, ...layerPoint(e.L, e.M) }));
+      // Kennzahlen aus den Stundenwerten: Ø, Min und Max sind genau, das 95-%-Perzentil lässt sich daraus nicht bilden
+      let n = 0; let ok = 0; let vn = 0; let vs = 0; let a1n = 0; let a1s = 0; let mn = null; let mx = null;
+      for (const r of rows) { n += r.n; ok += r.ok_n; vn += r.v_n; vs += r.v_sum; a1n += r.a1_n; a1s += r.a1_sum; if (r.v_min !== null) mn = mn === null ? r.v_min : Math.min(mn, r.v_min); if (r.v_max !== null) mx = mx === null ? r.v_max : Math.max(mx, r.v_max); }
+      stats = { n, ok: n ? ok / n : null, vn, avg: vn ? vs / vn : null, min: mn, max: mx, p95: null, a1: a1n ? a1s / a1n : null, src: 'hourly' };
     }
     const last = db.prepare('SELECT * FROM probe_last WHERE probe_id = ? AND test_id = ?').get(p.id, t.id);
     // Traceroute: letzte unterschiedliche Wege (Pfadwechsel)
@@ -2346,7 +2375,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       }
       paths = paths.slice(-10);
     }
-    return { hours: h, bucketMs, test: pubTest(t), points, last: last ? { at: last.at, ok: !!last.ok, value: last.value, a1: last.a1, a2: last.a2, data: labelIfs(t, json(last.data, {})) } : null, level: levelOf(t, last, p.id), paths, ...winOut(W), ...baselineBand(t, p.id, points, bucketMs, h, W) };
+    return { hours: h, bucketMs, stats, test: pubTest(t), points, last: last ? { at: last.at, ok: !!last.ok, value: last.value, a1: last.a1, a2: last.a2, data: labelIfs(t, json(last.data, {})) } : null, level: levelOf(t, last, p.id), paths, ...winOut(W), ...baselineBand(t, p.id, points, bucketMs, h, W) };
   }
   // ---------- Eigene Diagramme ----------
   // Messreihe: Probe + Test, bei SNMP ein Interface (ein/aus/Summe/Auslastung) oder ein eigener Wert, sonst der Hauptwert
@@ -2396,7 +2425,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const r = draft ? null : db.prepare('SELECT * FROM probe_charts WHERE id = ?').get(Number(id)) || fail(T('Diagramm nicht gefunden'));
     if (r) need(acc, 'view', r.tenant_id);
     const d = draft?.__built ? draft.__built : draft ? cleanChart(draft, draft.tenant_id ? Number(draft.tenant_id) : null) : json(r.data, {});
-    const h = Math.min(Math.max(Number(hours) || 24, 1), 24 * 400);
+    const h = Math.min(Math.max(Number(hours) || 24, 0.25), 24 * 400);
     const got = [];
     for (const x of d.series || []) {
       let sr;
@@ -2411,7 +2440,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       got.push({ x, label, unit, bucketMs: sr.bucketMs, points: sr.points.map(q => ({ t: Date.parse(q.t), v: pick(q) })).filter(q => q.v !== null && q.v !== undefined), limited: !!sr.limited });
     }
     // gemeinsames Raster: das gröbste der Reihen
-    const B = Math.max(60000, ...got.filter(g => g.bucketMs).map(g => g.bucketMs));
+    const B = Math.max(15000, ...got.filter(g => g.bucketMs).map(g => g.bucketMs));
     const rebucket = pts => {
       const m = new Map();
       for (const q of pts) { const k = Math.floor(q.t / B) * B; const e = m.get(k) || m.set(k, { s: 0, n: 0 }).get(k); e.s += q.v; e.n++; }
@@ -2690,7 +2719,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setInterval(() => { try { cleanup(); } catch (err) { logger.warn?.('Probes aufräumen:', err.message); } }, 3600000).unref?.();
 
   return {
-    settings, putSettings, list, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
+    settings, putSettings, list, dataFrom, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll

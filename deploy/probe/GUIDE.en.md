@@ -114,7 +114,7 @@ Each test sits in the **highest OSI layer it checks** – it checks the layers b
 | L3 | Traceroute | path to the target (mtr), loss and time per hop | path changes are shown; interval from 5 minutes |
 | L3 | Probe to probe | round trip, loss, jitter, reordered packets between two probes (UDP) | the peer only answers signed packets of other probes |
 
-**Interval:** how often a test runs – ping, DNS, HTTP, API, NTP, LDAP, RADIUS, port check and probe to probe from 30 s, SNMP, DHCP, SMTP and SSH from 60 s, traceroute from 300 s, speed test from 600 s (10 minutes; from agent 1.5.1 – older agents measure at most every 15 minutes).
+**Interval:** how often a test runs – ping, DNS, HTTP, API, NTP, port check and probe to probe from 15 s (from agent 1.5.9, older agents measure at most every 30 s), LDAP and RADIUS from 30 s, SNMP, DHCP, SMTP and SSH from 60 s, traceroute from 300 s, speed test from 600 s (10 minutes; from agent 1.5.1 – older agents measure at most every 15 minutes).
 
 **Timing of measurements (from agent 1.5.2):** the probe measures on the clock grid – every 5 minutes means at :00, :05, :10 …, every 30 seconds at :00 and :30. Each test gets a fixed small offset (at most 4 % of the interval, never more than 10 seconds) so that not all tests start in the same second; a probe still runs at most 8 tests at the same time. What is stored is the **start** of the measurement (previously the end – a traceroute or speed test was up to a minute off). If a test runs longer than its interval, the next slot is skipped instead of shifting. Bars in the charts therefore sit exactly on the times (:00, :05 …).
 
@@ -544,7 +544,7 @@ The hourly values are not computed at the end of the hour: **every incoming meas
 
 KPIs, forecast over long ranges and "7 days"/"30 days" in the history always come from the hourly values; 6 h and 24 h from the single values (except with "hourly values only").
 
-**Space:** probe: 1 CPU, 512 MB, 4 GB disk are enough for many tests. Leitstand: a test every 30 s produces 2,880 single values a day; with 14 days of retention that is about 40,000 rows per test and probe, the hourly values only 24 rows a day.
+**Space:** probe: 1 CPU, 512 MB, 4 GB disk are enough for many tests. Leitstand: a test every 30 s produces 2,880 single values a day (every 15 s twice as many); with 14 days of retention that is about 40,000 rows per test and probe, the hourly values only 24 rows a day.
 
 ## Making it reachable from outside (sites elsewhere)
 

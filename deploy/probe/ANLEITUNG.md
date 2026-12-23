@@ -114,7 +114,7 @@ Jeder Test steht in der **höchsten OSI-Schicht, die er prüft** – er prüft d
 | L3 | Traceroute | Weg ins Ziel (mtr), Verlust und Zeit je Hop | Wegwechsel werden angezeigt; Abstand ab 5 Minuten |
 | L3 | Probe zu Probe | Laufzeit, Verlust, Jitter, vertauschte Pakete zwischen zwei Probes (UDP) | die Gegenstelle antwortet nur auf signierte Pakete anderer Probes |
 
-**Abstand:** wie oft gemessen wird – Ping, DNS, HTTP, API, NTP, LDAP, RADIUS, Port-Check und Probe zu Probe ab 30 s, SNMP, DHCP, SMTP und SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 Minuten; ab Agent 1.5.1 – ältere Agents messen höchstens alle 15 Minuten).
+**Abstand:** wie oft gemessen wird – Ping, DNS, HTTP, API, NTP, Port-Check und Probe zu Probe ab 15 s (ab Agent 1.5.9, ältere Agents messen höchstens alle 30 s), LDAP und RADIUS ab 30 s, SNMP, DHCP, SMTP und SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 Minuten; ab Agent 1.5.1 – ältere Agents messen höchstens alle 15 Minuten).
 
 **Zeitpunkt der Messungen (ab Agent 1.5.2):** Die Probe misst auf dem Raster der Uhr – alle 5 Minuten also um :00, :05, :10 …, alle 30 Sekunden um :00 und :30. Jeder Test bekommt dabei einen festen kleinen Versatz (höchstens 4 % des Abstands, nie mehr als 10 Sekunden), damit nicht alle Tests in derselben Sekunde starten; auf einer Probe laufen trotzdem höchstens 8 Tests gleichzeitig. Gespeichert wird der **Start** der Messung (früher das Ende – ein Traceroute oder Speedtest lag dadurch bis zu einer Minute daneben). Läuft ein Test länger als sein Abstand, entfällt der nächste Termin, statt sich zu verschieben. In den Diagrammen sitzen Balken deshalb genau auf den Zeitpunkten (:00, :05 …).
 
@@ -544,7 +544,7 @@ Die Stundenwerte werden nicht erst am Ende der Stunde berechnet: **jede eintreff
 
 Kennzahlen, Prognose über lange Zeiträume und „7 Tage“/„30 Tage“ im Verlauf kommen immer aus den Stundenwerten; 6 h und 24 h aus den Einzelwerten (außer bei „Nur Stundenwerte“).
 
-**Speicherbedarf:** Probe: 1 CPU, 512 MB, 4 GB Platte reichen für viele Tests. Leitstand: ein Test alle 30 s erzeugt 2.880 Einzelwerte am Tag; bei 14 Tagen Aufbewahrung sind das rund 40.000 Zeilen je Test und Probe, die Stundenwerte dagegen nur 24 Zeilen am Tag.
+**Speicherbedarf:** Probe: 1 CPU, 512 MB, 4 GB Platte reichen für viele Tests. Leitstand: ein Test alle 30 s erzeugt 2.880 Einzelwerte am Tag (alle 15 s doppelt so viele); bei 14 Tagen Aufbewahrung sind das rund 40.000 Zeilen je Test und Probe, die Stundenwerte dagegen nur 24 Zeilen am Tag.
 
 ## Von außen erreichbar machen (Standorte außerhalb)
 

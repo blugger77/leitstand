@@ -39,15 +39,15 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.5.8'
+VERSION = '1.5.9'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
 DB_FILE = os.path.join(DATA_DIR, 'probe.db')
 AGENT_FILE = os.path.abspath(__file__)
 
-MIN_INTERVAL = {'smoke': 60, 'ping': 30, 'dns': 30, 'http': 30, 'trace': 300, 'snmp': 60, 'p2p': 30, 'speed': 600, 'api': 30,
-                'ntp': 30, 'dhcp': 60, 'ldap': 30, 'radius': 30, 'smtp': 60, 'tcp': 30, 'ssh': 60}
+MIN_INTERVAL = {'smoke': 60, 'ping': 15, 'dns': 15, 'http': 15, 'trace': 300, 'snmp': 60, 'p2p': 15, 'speed': 600, 'api': 15,
+                'ntp': 15, 'dhcp': 60, 'ldap': 30, 'radius': 30, 'smtp': 60, 'tcp': 15, 'ssh': 60}
 BATCH = 2000                  # Ergebnisse je Übertragung
 MAX_DB_MB = 300               # darüber werden die ältesten Ergebnisse verworfen (auch unbestätigte)
 LOCK = threading.Lock()
