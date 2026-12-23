@@ -847,6 +847,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/probe-boards', read(req => probes.saveBoard(accOf(req), null, body(req))));
   router.put('/probe-boards/:id', read(req => probes.saveBoard(accOf(req), req.params.id, body(req))));
   router.delete('/probe-boards/:id', read(req => probes.removeBoard(accOf(req), req.params.id)));
+  router.get('/probe-results', read(req => probes.testResults(accOf(req), req.query.tests, req.query.hours, req.query.from, req.query.to)));
   router.get('/probe-boards/:id/data', read(req => probes.boardData(accOf(req), req.params.id, req.query.scope, req.query.hours, req.query.from, req.query.to)));
   router.get('/probe-thresholds', read(req => probes.thProfiles(accOf(req))));
   router.post('/probe-thresholds', read(req => probes.saveThProfile(accOf(req), null, body(req))));

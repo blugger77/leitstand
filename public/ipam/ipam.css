@@ -2326,3 +2326,33 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-del-row.used { border-left-color: #d9c08f; }
 .probe-del-row .probe-del-name .mdi-alert-outline { color: #d9c08f; }
 .probe-del-row .probe-del-name .mdi-check { color: var(--muted, #888); }
+
+/* Mehrere Tests gemeinsam bearbeiten */
+.probe-bulk { display: flex; flex-direction: column; gap: 6px; }
+.probe-bulk-names { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.probe-bulk-sec { margin-top: 12px; padding-bottom: 4px; font-size: 0.8em; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); }
+.probe-bulk-row { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; align-items: start; padding: 6px 10px; border-radius: 8px; border-left: 3px solid transparent; }
+.probe-bulk-label { padding-top: 7px; }
+.probe-bulk-line { display: flex; gap: 6px; align-items: center; }
+.probe-bulk-line > input, .probe-bulk-line > select { flex: 1; min-width: 0; max-width: 420px; }
+.probe-bulk-info { margin-top: 3px; color: var(--muted); }
+.probe-bulk-row.multi { background: color-mix(in srgb, #c98484 10%, transparent); border-left-color: #c98484; }
+.probe-bulk-row.multi .probe-bulk-label, .probe-bulk-multi { color: #d79a9a; }
+.probe-bulk-row.multi input::placeholder { color: #d79a9a; opacity: .85; }
+.probe-bulk-row.edited { background: color-mix(in srgb, var(--accent) 9%, transparent); border-left-color: var(--accent); }
+.probe-bulk-revert[hidden] { display: none; }
+.probe-bulk-foot { margin-top: 12px; }
+@media (max-width: 760px) { .probe-bulk-row { grid-template-columns: 1fr; gap: 4px; } .probe-bulk-label { padding-top: 0; } }
+
+/* Ergebnisse eines Tests über alle Probes */
+.probe-res-sum { display: flex; flex-wrap: wrap; gap: 14px; margin: 14px 0 6px; }
+.probe-res-cnt { display: inline-flex; align-items: center; gap: 6px; }
+.probe-res-tbl td, .probe-res-tbl th { white-space: nowrap; }
+.probe-tpl-tabs.sub { position: static; margin-top: -8px; background: none; border-bottom: 0; }
+.probe-tpl-tabs.sub .probe-tpl-tab { padding: 5px 10px; font-size: 0.92em; }
+.probe-tpl-tabs[hidden] { display: none; }
+.probe-tpl-section { margin-bottom: 18px; }
+.probe-tpl-section > .section-title { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.probe-tpl-gtitle { color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.75em; margin: 6px 0 6px; }
+.probe-tpl-use { color: var(--text); opacity: 0.85; }
+.probe-tpl-use strong { font-weight: 600; }

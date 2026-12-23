@@ -2384,6 +2384,48 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     return ps;
   }
   const parseScope = v => { const m = /^(loc|grp):(\d+)$/.exec(String(v || '')); return m ? { kind: m[1], id: Number(m[2]) } : { kind: 'all' }; };
+  // Ergebnisse eines oder mehrerer Tests über alle Probes, auf denen sie laufen: je Probe Zustand, letzter Wert, Kennzahlen im Zeitraum, dazu ein gemeinsames Diagramm
+  function testResults(acc, idsQ, hours, from, to) {
+    const ids = [...new Set(String(idsQ || '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 40);
+    if (!ids.length) fail(T('Kein Test gewählt'));
+    const ts = ids.map(id => testRow(id)).filter(t => allowed(acc, 'view', t.tenant_id));
+    if (!ts.length) fail(T('Test nicht gefunden'));
+    const ps = db.prepare('SELECT * FROM probes ORDER BY lower(name)').all().filter(p => allowed(acc, 'view', p.tenant_id));
+    const runs = new Map(ps.map(p => [p.id, new Set(testsFor(p).map(t => t.id))]));
+    const W = winOf(hours, from, to);
+    const rows = [];
+    const chartSeries = [];
+    for (const t of ts) {
+      const rs = ps.filter(p => runs.get(p.id).has(t.id));
+      for (const p of rs) {
+        const l = db.prepare('SELECT * FROM probe_last WHERE probe_id = ? AND test_id = ?').get(p.id, t.id);
+        const lv0 = levelOf(t, l, p.id);
+        const as = alertStateOf(p.id, t.id);
+        let stats = null; let unit = '';
+        try {
+          const sr = series(acc, p.id, t.id, hours, undefined, undefined, from, to);
+          unit = unitOfMetric(t, 'avg', sr);
+          let n = 0, okN = 0, vs = 0, vw = 0, mn = null, mx = null, an = 0, as1 = 0;
+          for (const q of sr.points || []) {
+            const k = q.n || 1;
+            n += k; okN += (q.ok ?? 0) * k;
+            if (q.avg !== null && q.avg !== undefined) { vs += q.avg * k; vw += k; }
+            if (q.min !== null && q.min !== undefined) mn = mn === null ? q.min : Math.min(mn, q.min);
+            if (q.max !== null && q.max !== undefined) mx = mx === null ? q.max : Math.max(mx, q.max);
+            if (q.a1 !== null && q.a1 !== undefined) { an += k; as1 += q.a1 * k; }
+          }
+          stats = n ? { n, ok: okN / n, avg: vw ? vs / vw : null, min: mn, max: mx, a1: an ? as1 / an : null } : null;
+        } catch { /* keine Werte */ }
+        const d = l ? json(l.data, {}) : {};
+        rows.push({ test_id: t.id, probe_id: p.id, probe: p.name, location_id: p.location_id, online: !!publicProbe(p).online, unit,
+          level: as && lv0 !== 'none' ? as.level : lv0, last: l ? { at: l.at, ok: !!l.ok, value: l.value, a1: l.a1, error: d.error ? String(d.error).slice(0, 200) : '' } : null, stats });
+        chartSeries.push({ probe_id: p.id, test_id: t.id, metric: 'avg', label: ts.length > 1 ? `${raw(t.name)} · ${p.name}` : p.name, group: '' });
+      }
+    }
+    const chart = chartSeries.length ? chartData(acc, null, hours, { __built: { series: chartSeries.slice(0, 24), only_sums: false } }, from, to) : null;
+    if (chart) chart.series = chart.series.filter(sr => sr.error || sr.points.length);
+    return { tests: ts.map(pubTest), rows, chart, truncated: chartSeries.length > 24, ...winOut(W) };
+  }
   function boardData(acc, id, scopeQ, hours, from, to) {
     const r = db.prepare('SELECT * FROM probe_boards WHERE id = ?').get(Number(id)) || fail(T('Dashboard nicht gefunden'));
     need(acc, 'view', r.tenant_id);
@@ -2531,7 +2573,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   return {
     settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
-    profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
+    profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll
   };
 }

@@ -44,12 +44,12 @@ const TEST_TEMPLATES = () => [
   { group: t('Erreichbarkeit'), kind: 'smoke', name: t('Smoke-Ping Internet'), desc: t('20 Pings alle 5 Minuten zu Cloudflare – Streuung und Verlust wie bei SmokePing'), interval: 300, params: { target: '1.1.1.1', count: 20, interval: 1, size: 56 }, thresholds: { warn: 40, crit: 100, loss_warn: 1, loss_crit: 20 } },
   { group: t('Erreichbarkeit'), kind: 'smoke', name: t('Smoke-Ping Gateway'), desc: t('20 Pings alle 5 Minuten zum Gateway der Probe – zeigt Schwankungen im eigenen Netz'), interval: 300, params: { target: '{gateway}', count: 20, interval: 1, size: 56 }, thresholds: { warn: 5, crit: 20, loss_warn: 1, loss_crit: 20 } },
   { group: t('Erreichbarkeit'), kind: 'trace', name: t('Weg ins Internet'), desc: t('Traceroute zu 1.1.1.1 – zeigt Wegwechsel'), interval: 900, params: { target: '1.1.1.1', max_hops: 30, count: 3 } },
-  { group: 'DNS', kind: 'dns', name: t('DNS-Server der Probe'), desc: t('Antwortzeit des DNS-Servers, den die Probe selbst verwendet – an jedem Standort der eigene'), interval: 60, params: { name: 'example.com', server: '{dns1}', type: 'A' }, thresholds: { warn: 50, crit: 200 } },
-  { group: 'DNS', kind: 'dns', name: t('DNS ns1 – Antwortzeit'), desc: t('Antwortzeit des eigenen Resolvers (meist aus dem Cache)'), interval: 60, params: { name: 'example.com', server: '192.168.5.53', type: 'A' }, thresholds: { warn: 20, crit: 200 } },
-  { group: 'DNS', kind: 'dns', name: t('DNS ns1 – echte Auflösung'), desc: t('Ohne Cache: zufällige Namen, ns1 muss bis ins Internet auflösen'), interval: 300, params: { name: 'example.com', server: '192.168.5.53', type: 'A', uncached: true }, thresholds: { warn: 150, crit: 1000 } },
-  { group: 'DNS', kind: 'dns', name: t('DNS eigene Zone auf ns2'), desc: t('ns2 liefert die eigene Zone aus (SOA)'), interval: 300, params: { name: 'my.home', server: '192.168.5.54', type: 'SOA' } },
-  { group: 'DNS', kind: 'dns', name: t('DNS Filter wirkt'), desc: t('Eine gesperrte Domain muss NXDOMAIN liefern – Namen anpassen'), interval: 900, params: { name: 'doubleclick.net', server: '192.168.5.53', type: 'A', expect: 'NXDOMAIN' } },
-  { group: 'DNS', kind: 'dns', name: t('DNS öffentlich (Vergleich)'), desc: t('Gleiche Frage an Cloudflare – Vergleich zum eigenen Resolver'), interval: 300, params: { name: 'example.com', server: '1.1.1.1', type: 'A' }, thresholds: { warn: 50, crit: 300 } },
+  { group: 'DNS', kind: 'dns', name: t('DNS-Server der Probe'), desc: t('Fragt den ersten DNS-Server aus der Einrichtung der Probe ({dns1}) nach example.com. Jede Probe prüft damit automatisch ihren eigenen Resolver – ohne feste Adresse.'), use: t('Ein Test für alle Standorte: Ist der DNS-Server, den die Geräte dort wirklich nutzen, schnell und erreichbar?'), interval: 60, params: { name: 'example.com', server: '{dns1}', type: 'A' }, thresholds: { warn: 50, crit: 200 } },
+  { group: 'DNS', kind: 'dns', name: t('DNS ns1 – Antwortzeit'), desc: t('Fragt ns1 fest nach example.com. Die Antwort kommt fast immer aus dem Cache, gemessen wird also vor allem, wie schnell ns1 selbst antwortet – nicht das Internet.'), use: t('Zeigt Ausfälle oder Überlastung von ns1. Niedrige Grenzwerte (20 ms), weil eine Antwort aus dem Cache nur wenige Millisekunden dauert.'), interval: 60, params: { name: 'example.com', server: '192.168.5.53', type: 'A' }, thresholds: { warn: 20, crit: 200 } },
+  { group: 'DNS', kind: 'dns', name: t('DNS ns1 – echte Auflösung'), desc: t('Fragt ns1 bei jeder Messung nach einem zufälligen Namen, der in keinem Cache steht. ns1 muss ihn bis zu den Root- und Domain-Servern im Internet auflösen.'), use: t('Prüft die ganze Kette nach außen (Weiterleitung, Internetzugang, Upstream). Langsamer als „Antwortzeit“, daher höhere Grenzwerte und nur alle 5 Minuten.'), interval: 300, params: { name: 'example.com', server: '192.168.5.53', type: 'A', uncached: true }, thresholds: { warn: 150, crit: 1000 } },
+  { group: 'DNS', kind: 'dns', name: t('DNS eigene Zone auf ns2'), desc: t('Fragt ns2 nach dem SOA-Eintrag der eigenen Zone my.home. Die Antwort kommt aus der Zone selbst, nicht aus dem Cache und nicht aus dem Internet.'), use: t('Prüft, ob ns2 die interne Zone (noch) ausliefert – z. B. nach einem Zonentransfer oder Neustart. Unabhängig vom Internet.'), interval: 300, params: { name: 'my.home', server: '192.168.5.54', type: 'SOA' } },
+  { group: 'DNS', kind: 'dns', name: t('DNS Filter wirkt'), desc: t('Fragt ns1 nach einer Werbe-Domain, die der Filter sperrt. Gut ist der Test nur, wenn die Antwort NXDOMAIN (Name gibt es nicht) lautet.'), use: t('Merkt, wenn der DNS-Filter (Blockliste) aufhört zu wirken. Den Namen auf eine Domain aus der eigenen Sperrliste ändern.'), interval: 900, params: { name: 'doubleclick.net', server: '192.168.5.53', type: 'A', expect: 'NXDOMAIN' } },
+  { group: 'DNS', kind: 'dns', name: t('DNS öffentlich (Vergleich)'), desc: t('Fragt Cloudflare (1.1.1.1) direkt nach example.com, am eigenen DNS-Server vorbei.'), use: t('Vergleichswert: Ist nur der eigene Resolver langsam oder gestört, oder das Internet? Zusammen mit „ns1 – Antwortzeit“ in ein Diagramm legen.'), interval: 300, params: { name: 'example.com', server: '1.1.1.1', type: 'A' }, thresholds: { warn: 50, crit: 300 } },
   { group: t('Netzdienste'), kind: 'ntp', name: t('Zeitserver NTP1'), desc: t('Antwortzeit, Zeitabweichung und Stratum'), interval: 60, params: { server: 'ntp1.my.home', max_offset: 500 } },
   { group: t('Netzdienste'), kind: 'ntp', name: t('Zeitserver NTP2'), desc: t('zweiter Zeitserver zum Vergleich'), interval: 60, params: { server: 'ntp2.my.home', max_offset: 500 } },
   { group: t('Netzdienste'), kind: 'dhcp', name: t('DHCP antwortet'), desc: t('DHCPOFFER im Netz der Probe; meldet fremde DHCP-Server'), interval: 300, params: { expect_server: '192.168.5.1' } },
@@ -65,7 +65,7 @@ const TEST_TEMPLATES = () => [
   { group: t('Internet und Cloud'), kind: 'http', name: t('Microsoft Erreichbarkeit'), desc: t('connecttest – die Prüfung, die Windows für „Internet da?“ nutzt'), interval: 120, params: { url: 'http://www.msftconnecttest.com/connecttest.txt', contains: 'Microsoft Connect Test', follow: false } },
   { group: t('Internet und Cloud'), kind: 'http', name: t('Microsoft 365 Anmeldung'), desc: t('Anmeldeseite von Entra ID (login.microsoftonline.com)'), interval: 300, params: { url: 'https://login.microsoftonline.com/', expect_status: '200, 302', follow: false, verify_tls: true } },
   { group: t('Internet und Cloud'), kind: 'ntp', name: t('NTP-Pool Österreich'), desc: t('öffentlicher Zeitserver aus at.pool.ntp.org – Vergleich zu den eigenen'), interval: 300, params: { server: 'at.pool.ntp.org', max_offset: 500 } },
-  { group: t('Internet und Cloud'), kind: 'dns', name: t('DNS Quad9 (Vergleich)'), desc: t('öffentlicher Resolver 9.9.9.9 – Vergleich zu Cloudflare und dem eigenen'), interval: 300, params: { name: 'example.com', server: '9.9.9.9', type: 'A' } },
+  { group: t('Internet und Cloud'), kind: 'dns', name: t('DNS Quad9 (Vergleich)'), desc: t('Fragt Quad9 (9.9.9.9) direkt nach example.com, am eigenen DNS-Server vorbei.'), use: t('Zweiter öffentlicher Vergleichswert neben Cloudflare – zeigt, ob ein Problem nur einen Anbieter betrifft.'), interval: 300, params: { name: 'example.com', server: '9.9.9.9', type: 'A' } },
   { group: t('Internet'), kind: 'speed', name: t('Speedtest stündlich'), desc: t('25 MB Download, 10 MB Upload gegen Cloudflare'), interval: 3600, params: { down_mb: 25, up_mb: 10 }, thresholds: { warn: 50, crit: 20 } },
   { group: 'SNMP', kind: 'snmp', name: t('OPNsense Interfaces und CPU'), desc: t('Interfaces plus CPU, Last, Speicher (Plugin os-net-snmp)'), interval: 60, params: { host: '192.168.5.1', port: 161, version: '2c', profile_key: 'snmp-netsnmp' } },
   { group: 'SNMP', kind: 'snmp', name: t('Cisco Switch'), desc: t('Interfaces plus CPU und Speicher'), interval: 60, params: { host: '192.168.5.2', port: 161, version: '2c', profile_key: 'snmp-cisco' } },
@@ -2215,6 +2215,8 @@ export function createProbesUI(ctx) {
       const sameKind = ps.length >= 2 && ps.every(x => x.kind === ps[0].kind);
       put(bar, testPick.size ? [h('span', { class: 'small' }, t('{0} ausgewählt', testPick.size)),
         h('button', { class: 'btn small-btn', disabled: !sameKind, title: sameKind ? t('Einstellungen nebeneinander, Unterschiede hervorgehoben – angleichen ohne Ziel und Zugangsdaten') : t('mindestens zwei Tests derselben Art ankreuzen'), onclick: () => compareDialog(ps) }, t('Vergleichen …')),
+        h('button', { class: 'btn small-btn', title: t('Ergebnisse der gewählten Tests auf allen Probes nebeneinander'), onclick: () => setSection(`t:${ps.map(x => x.id).join(',')}`) }, t('Ergebnisse')),
+        h('button', { class: 'btn small-btn', disabled: ps.length < 2, title: ps.length < 2 ? t('mindestens zwei Tests ankreuzen') : t('Einstellungen bei allen gewählten Tests auf einmal ändern – unterschiedliche Werte werden markiert'), onclick: () => bulkEditDialog(ps) }, t('Bearbeiten …')),
         h('button', { class: 'btn small-btn', onclick: () => packageDialog(null, [...testPick]) }, t('Als Testpaket speichern …')),
         (data.packages || []).length ? h('button', { class: 'btn small-btn', onclick: () => addToPackageDialog([...testPick]) }, t('Zu Paket hinzufügen …')) : null,
         h('button', { class: 'btn small-btn danger', onclick: () => deleteTestsDialog(picked(), () => testPick.clear()) }, t('Löschen …')),
@@ -2281,7 +2283,8 @@ export function createProbesUI(ctx) {
           h('td', { class: 'small muted probe-tl-th' }, thresholdText(x)),
           h('td', { class: 'small probe-tl-origin' }, originText(x)),
           h('td', {}, toggle(x)),
-          h('td', { class: 'num nowrap' }, h('button', { class: 'icon-btn', title: t('Kopieren …'), onclick: e => { e.stopPropagation(); copyTest(x); } }, icon('mdi-content-copy', '', 'sm'))))))))
+          h('td', { class: 'num nowrap' }, h('button', { class: 'icon-btn', title: t('Ergebnisse auf allen Probes'), onclick: e => { e.stopPropagation(); setSection(`t:${x.id}`); } }, icon('mdi-chart-box-outline', '', 'sm')),
+            h('button', { class: 'icon-btn', title: t('Kopieren …'), onclick: e => { e.stopPropagation(); copyTest(x); } }, icon('mdi-content-copy', '', 'sm'))))))))
         : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zum Filter.')));
     };
     search.addEventListener('input', () => { testFilter.q = search.value; renderTable(); });
@@ -2344,6 +2347,191 @@ export function createProbesUI(ctx) {
     if (typeof v === 'object') return JSON.stringify(v);
     return String(v);
   };
+  // ---------- Ergebnisse eines oder mehrerer Tests über alle Probes ----------
+  const LOSS_KINDS = new Set(['ping', 'smoke', 'p2p', 'tcp']);
+  let resSort = { key: 'level', dir: 1 };
+  function resultsView(ids) {
+    const sel = ids.map(id => tests().find(x => x.id === id)).filter(Boolean);
+    const back = h('button', { class: 'btn small-btn', onclick: () => setSection('tests') }, `← ${t('Tests')}`);
+    if (!sel.length) return h('div', { class: 'ipam-detail' }, h('div', { class: 'ipam-dhead' }, back), h('div', { class: 'ipam-empty muted' }, t('Test nicht gefunden.')));
+    const one = sel.length === 1;
+    const title = one ? sel[0].name : t('{0} Tests', sel.length);
+    const chartBox = h('div', {}, h('div', { class: 'muted small' }, t('Lade …')));
+    const tableBox = h('div', {});
+    const withLoss = sel.some(x => LOSS_KINDS.has(x.kind));
+    const fmtV = (v, unit) => (v === null || v === undefined ? '–' : unitFmt(unit)(v));
+    const LV_ORDER = { bad: 0, warn: 1, ok: 2, none: 3 };
+    const testOf = id => sel.find(x => x.id === id);
+    const openAt = r => { section = `p:${r.probe_id}`; openTests.load(); openTests.add(r.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
+    const renderRows = d => {
+      const SORT = {
+        level: r => `${LV_ORDER[r.level] ?? 9} ${r.probe.toLowerCase()}`, probe: r => r.probe.toLowerCase(), test: r => (testOf(r.test_id)?.name || '').toLowerCase(),
+        loc: r => locName(r.location_id).toLowerCase(), last: r => r.last?.value ?? -Infinity, avg: r => r.stats?.avg ?? -Infinity, min: r => r.stats?.min ?? -Infinity,
+        max: r => r.stats?.max ?? -Infinity, loss: r => r.stats?.a1 ?? -Infinity, ok: r => r.stats?.ok ?? -Infinity, at: r => r.last?.at || ''
+      };
+      const f = SORT[resSort.key] || SORT.level;
+      const rows = [...d.rows].sort((a, b) => { const x = f(a), y = f(b); return (x < y ? -1 : x > y ? 1 : 0) * resSort.dir; });
+      const th = (key, label, cls = '') => h('th', { class: `${cls} sortable${resSort.key === key ? ' on' : ''}`, onclick: () => { resSort = { key, dir: resSort.key === key ? -resSort.dir : 1 }; renderRows(d); } }, label, resSort.key === key ? h('span', { class: 'sort-mark' }, resSort.dir > 0 ? ' ▴' : ' ▾') : null);
+      const cnt = { bad: 0, warn: 0, ok: 0, none: 0 };
+      for (const r of d.rows) cnt[r.level] = (cnt[r.level] || 0) + 1;
+      put(tableBox, d.rows.length ? [
+        h('div', { class: 'probe-res-sum small' }, [['ok', t('in Ordnung')], ['warn', t('Warnung')], ['bad', t('Fehler')], ['none', t('noch kein Wert')]].filter(([k]) => cnt[k]).map(([k, l]) => h('span', { class: 'probe-res-cnt' }, lvDot(k), ` ${cnt[k]} ${l}`))),
+        h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-res-tbl' },
+          h('thead', {}, h('tr', {}, th('level', ''), th('probe', t('Probe')), one ? null : th('test', t('Test')), th('loc', t('Standort')), th('last', t('Letzter Wert'), 'num'),
+            th('avg', t('Ø im Zeitraum'), 'num'), th('min', t('Min'), 'num'), th('max', t('Max'), 'num'), withLoss ? th('loss', t('Verlust'), 'num') : null, th('ok', t('Erfolgreich'), 'num'), th('at', t('Letzte Messung')))),
+          h('tbody', {}, rows.map(r => h('tr', { class: 'row', title: t('Test auf dieser Probe öffnen'), onclick: () => openAt(r) },
+            h('td', {}, lvDot(r.level)),
+            h('td', { class: 'nowrap' }, h('span', { class: `dns-dot ${r.online ? 'ok' : 'err'}`, title: r.online ? t('meldet sich') : t('meldet sich nicht') }), ` ${r.probe}`),
+            one ? null : h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[testOf(r.test_id)?.kind], '', 'xs'), h('span', {}, testOf(r.test_id)?.name || '?'))),
+            h('td', { class: 'small muted' }, r.location_id ? locName(r.location_id) : '–'),
+            h('td', { class: 'num nowrap', title: r.last?.error || '' }, !r.last ? '–' : r.last.ok ? fmtV(r.last.value, r.unit) : h('span', { class: 'kv-error' }, t('Fehler'))),
+            h('td', { class: 'num nowrap' }, fmtV(r.stats?.avg, r.unit)),
+            h('td', { class: 'num nowrap muted' }, fmtV(r.stats?.min, r.unit)),
+            h('td', { class: 'num nowrap muted' }, fmtV(r.stats?.max, r.unit)),
+            withLoss ? h('td', { class: 'num nowrap' }, LOSS_KINDS.has(testOf(r.test_id)?.kind) ? pctText(r.stats?.a1) : '–') : null,
+            h('td', { class: 'num nowrap' }, r.stats ? pctText(r.stats.ok * 100) : '–'),
+            h('td', { class: 'small muted nowrap' }, r.last ? ago(r.last.at) : '–'))))))
+      ] : h('div', { class: 'ipam-empty muted' }, one ? t('Der Test läuft auf keiner Probe.') : t('Die Tests laufen auf keiner Probe.')));
+    };
+    loadInto(tableBox, `${API}/probe-results?tests=${sel.map(x => x.id).join(',')}&${rq()}`, d => {
+      renderRows(d);
+      put(chartBox, d.chart && d.chart.series.length ? [multiChart(d.chart), d.truncated ? h('div', { class: 'muted small' }, t('Im Diagramm die ersten 24 Reihen – die Tabelle zeigt alle.')) : null] : h('div', { class: 'muted small' }, t('Noch keine Werte im Zeitraum.')));
+    }, err => { put(tableBox, h('div', { class: 'kv-error' }, err.message)); put(chartBox, null); });
+    return h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon(one ? KIND_ICON[sel[0].kind] : 'mdi-chart-box-outline', '', 'sm'), h('span', { class: 'dt-net' }, title), h('span', { class: 'dt-name' }, t('Ergebnisse auf allen Probes'))),
+        h('div', { class: 'net-chips' }, rangeSeg(), back, one ? h('button', { class: 'btn small-btn', onclick: () => testDialog(sel[0]) }, t('Test bearbeiten …')) : null)),
+      one ? null : h('div', { class: 'probe-bulk-names small' }, sel.map(x => h('span', { class: 'chip tiny' }, icon(KIND_ICON[x.kind], '', 'xs'), ` ${x.name}`))),
+      h('div', { class: 'probe-series probe-mchart' }, chartBox),
+      tableBox);
+  }
+  // ---------- Mehrere Tests gemeinsam bearbeiten ----------
+  // nur Einstellungen, die alle gewählten Tests haben; unterschiedliche Werte rot mit „mehrere Werte“, jede Änderung mit Zurücksetzen
+  const BULK_MIXED_TH = new Set(['th.breach_s', 'th.clear_s', 'th.lines']); // ohne Einheit – auch bei verschiedenen Arten sinnvoll
+  const BULK_ENUM = () => ({
+    store: [['all', t('Einzelwerte')], ['hourly', t('nur Stundenwerte')]],
+    'th.lines': [['auto', t('automatisch')], ['none', t('keine')], ['warn', t('Warnung')], ['crit', t('Fehler')], ['both', t('Warnung und Fehler')]],
+    'th.dir': [['above', t('Alarm, wenn Wert darüber')], ['below', t('Alarm, wenn Wert darunter')]],
+    'th.bl.period': [['rolling', t('mitlaufend (14 Tage)')], ['snapshot', t('fester Schnappschuss')]],
+    'th.bl.method': [['sigma', t('Streuung')], ['pct', t('Prozent')]],
+    'p.family': [['', t('automatisch')], ['4', 'IPv4'], ['6', 'IPv6']]
+  });
+  // Grenzwerte, die eine Art immer anbietet – auch wenn noch kein Test sie gesetzt hat
+  const BULK_TH = k => [...(k === 'api' || k === 'snmp' ? [] : ['th.warn', 'th.crit']), ...(['ping', 'smoke', 'p2p', 'tcp'].includes(k) ? ['th.loss_warn', 'th.loss_crit'] : []), 'th.breach_s', 'th.clear_s', 'th.lines'];
+  const bulkFlat = x => {
+    const f = cmpFlat(x);
+    f.enabled = !!x.enabled;
+    f['th.bl.on'] = !!x.thresholds?.bl?.on;
+    if (x.description !== undefined) f.description = x.description || '';
+    return f;
+  };
+  function bulkEditDialog(list) {
+    const L = { ...CMP_LABEL(), enabled: t('Eingeschaltet'), description: t('Beschreibung'), interval: t('Abstand (s)'), 'th.breach_s': t('Alarm nach (min)'), 'th.clear_s': t('Entwarnung nach (min)') };
+    const EN = BULK_ENUM();
+    const flats = new Map(list.map(x => [x.id, bulkFlat(x)]));
+    const kinds = [...new Set(list.map(x => x.kind))];
+    const mixed = kinds.length > 1;
+    // Schlüssel je Art aus allen Tests dieser Art (auch nicht gewählten) – so fehlen keine optionalen Einstellungen
+    const perKind = kinds.map(k => new Set(['interval', 'store', 'enabled', 'description', 'th.bl.on', ...BULK_TH(k), ...tests().filter(x => x.kind === k).flatMap(x => Object.keys(bulkFlat(x)))]));
+    let keys = [...perKind[0]].filter(k => perKind.every(ks => ks.has(k)) && !CMP_OWN.has(k) && !CMP_SKIP.test(k));
+    if (mixed) keys = keys.filter(k => !k.startsWith('th.') || BULK_MIXED_TH.has(k));
+    // Baseline-Feinheiten nur, wenn sie bei allen eingeschaltet ist
+    if (!list.every(x => x.thresholds?.bl?.on)) keys = keys.filter(k => !k.startsWith('th.bl.') || k === 'th.bl.on');
+    const sample = k => { for (const x of tests()) { const v = bulkFlat(x)[k]; if (x.kind === list[0].kind || mixed) if (!cmpEmpty(v)) return v; } return undefined; };
+    const typeOf = k => (k === 'enabled' || k === 'th.bl.on' ? 'bool' : EN[k] ? 'enum' : k === 'interval' || k === 'th.breach_s' || k === 'th.clear_s' ? 'num' : (() => { const v = sample(k); return typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? 'num' : v && typeof v === 'object' ? 'complex' : 'text'; })());
+    const complex = keys.filter(k => typeOf(k) === 'complex');
+    keys = keys.filter(k => typeOf(k) !== 'complex');
+    const order = k => (['enabled', 'interval', 'store', 'description'].includes(k) ? 0 : k.startsWith('p.') ? 1 : k.startsWith('th.bl.') ? 3 : 2);
+    const LK = Object.keys(L);
+    keys.sort((a, b) => order(a) - order(b) || LK.indexOf(a) - LK.indexOf(b));
+    const vals = k => list.map(x => flats.get(x.id)[k]);
+    const differs = k => vals(k).some(v => !cmpSame(v, vals(k)[0]));
+    const edits = new Map(); // key → neuer Wert (undefined = leeren)
+    // Anzeige/Eingabe: Minuten für Alarm/Entwarnung, sonst Rohwert
+    const toUi = (k, v) => (cmpEmpty(v) ? '' : (k === 'th.breach_s' || k === 'th.clear_s') ? String(fmt(v / 60, 1)).replace(',', '.') : String(v));
+    const fromUi = (k, s) => {
+      const ty = typeOf(k);
+      if (ty === 'bool') return s === 'true';
+      if (s === '') return undefined;
+      if (ty === 'num') { const n = Number(String(s).replace(',', '.')); return (k === 'th.breach_s' || k === 'th.clear_s') ? Math.round(n * 60) : n; }
+      return s;
+    };
+    const valText = (k, v) => cmpText(k, v);
+    const rows = new Map();
+    const countEl = h('span', { class: 'small' });
+    const paintCount = () => {
+      const n = [...edits.keys()].length;
+      countEl.textContent = n ? t('{0} Einstellungen geändert – gilt für alle {1} Tests', n, list.length) : t('Noch nichts geändert');
+      saveBtn.disabled = !n;
+    };
+    const row = k => {
+      const ty = typeOf(k);
+      const multi = differs(k);
+      const first = vals(k)[0];
+      const wrap = h('div', { class: 'probe-bulk-ctl' });
+      const revert = h('button', { class: 'btn small-btn probe-bulk-revert', title: multi ? t('zurücksetzen – jeder Test behält seinen eigenen Wert') : t('zurücksetzen auf den bisherigen Wert'), onclick: () => { edits.delete(k); paintRow(); paintCount(); } }, icon('mdi-undo-variant', '', 'xs'), ` ${t('Zurücksetzen')}`);
+      let ctl;
+      const changed = () => { edits.set(k, fromUi(k, ctl.value)); paintRow(); paintCount(); };
+      if (ty === 'bool') ctl = selectEl([...(multi ? [['', t('mehrere Werte')]] : []), ['true', t('ja')], ['false', t('nein')]], multi ? '' : String(!!first));
+      else if (ty === 'enum') ctl = selectEl([...(multi ? [['', t('mehrere Werte')]] : []), ...EN[k]], multi ? '' : String(first ?? EN[k][0][0]));
+      else ctl = input(multi ? '' : toUi(k, first), { type: ty === 'num' ? 'number' : 'text', step: 'any', placeholder: multi ? t('mehrere Werte') : '' });
+      ctl.addEventListener(ty === 'bool' || ty === 'enum' ? 'change' : 'input', () => { if ((ty === 'bool' || ty === 'enum') && ctl.value === '') { edits.delete(k); paintRow(); paintCount(); return; } changed(); });
+      const info = h('div', { class: 'probe-bulk-info small' });
+      const tr = h('div', { class: 'probe-bulk-row' }, h('label', { class: 'probe-bulk-label' }, L[k] || k.replace(/^(p|th)\./, '')), h('div', {}, h('div', { class: 'probe-bulk-line' }, ctl, revert), info));
+      const paintRow = () => {
+        const ed = edits.has(k);
+        tr.classList.toggle('multi', multi && !ed);
+        tr.classList.toggle('edited', ed);
+        revert.hidden = !ed;
+        if (!ed) {
+          if (ty === 'bool' || ty === 'enum') ctl.value = multi ? '' : String(ty === 'bool' ? !!first : first ?? EN[k][0][0]);
+          else ctl.value = multi ? '' : toUi(k, first);
+        }
+        // unterschiedliche Werte je Test aufzählen
+        const groups = new Map();
+        list.forEach(x => { const v = flats.get(x.id)[k]; const key = cmpEmpty(v) ? '–' : JSON.stringify(v); (groups.get(key) || groups.set(key, { v, names: [] }).get(key)).names.push(x.name); });
+        put(info, multi ? [h('span', { class: ed ? 'muted' : 'probe-bulk-multi' }, ed ? t('vorher mehrere Werte: ') : t('mehrere Werte: ')),
+          ...[...groups.values()].map((g, i) => h('span', { class: 'probe-bulk-val', title: g.names.join(', ') }, i ? ' · ' : '', valText(k, g.v), h('span', { class: 'muted' }, ` (${g.names.length})`)))]
+          : ed ? h('span', { class: 'muted' }, t('vorher: {0}', valText(k, first))) : null);
+      };
+      paintRow();
+      rows.set(k, tr);
+      return tr;
+    };
+    const section = (title, ks) => (ks.length ? [h('div', { class: 'probe-bulk-sec' }, title), ...ks.map(row)] : []);
+    const g0 = keys.filter(k => order(k) === 0), g1 = keys.filter(k => order(k) === 1), g2 = keys.filter(k => order(k) === 2), g3 = keys.filter(k => order(k) === 3);
+    const nMulti = keys.filter(differs).length;
+    const body = h('div', { class: 'dns-form probe-bulk' },
+      h('div', { class: 'muted small' }, mixed ? t('{0} Tests verschiedener Arten ({1}) – angeboten werden nur Einstellungen, die alle gemeinsam haben.', list.length, kinds.map(k => KIND()[k]).join(', ')) : t('{0} Tests der Art {1}.', list.length, KIND()[kinds[0]]),
+        ' ', nMulti ? t('{0} Einstellungen haben unterschiedliche Werte (rot) – leer lassen, dann behält jeder Test seinen Wert.', nMulti) : t('Alle angebotenen Einstellungen sind gleich.')),
+      h('div', { class: 'probe-bulk-names small' }, list.map(x => h('span', { class: 'chip tiny' }, x.name))),
+      ...section(t('Allgemein'), g0), ...section(t('Test'), g1), ...section(t('Grenzwerte'), g2), ...section(t('Baseline'), g3),
+      h('div', { class: 'muted small probe-bulk-foot' }, [t('Nicht gemeinsam bearbeitbar: Name, Ziel und andere individuelle Werte, Zuweisung, Testpakete und Zugangsdaten.'),
+        complex.length ? ` ${t('Nur einzeln: {0}.', complex.map(k => L[k] || k.replace(/^(p|th)\./, '')).join(', '))}` : ''].join('')));
+    const save = async mm => {
+      const ch = [...edits.entries()];
+      const ok = await confirmDialog({ title: t('Tests gemeinsam ändern'), confirmText: t('Übernehmen'), danger: false, message: t('{0} Einstellungen bei {1} Tests ändern: {2}?', ch.length, list.length, ch.map(([k, v]) => `${L[k] || k} → ${valText(k, v)}`).join(', ')) });
+      if (!ok) return;
+      await run(async () => {
+        for (const x of list) {
+          const params = Object.fromEntries(Object.entries(x.params || {}).filter(([k]) => !/^has_/.test(k)));
+          const thresholds = JSON.parse(JSON.stringify(x.thresholds || {}));
+          const b = {};
+          for (const [k, v] of ch) {
+            if (['interval', 'store', 'enabled', 'description'].includes(k)) b[k] = k === 'description' ? (v ?? '') : v;
+            else if (k === 'th.bl.on') thresholds.bl = { ...(thresholds.bl || {}), on: v };
+            else if (k.startsWith('p.')) { if (v === undefined) delete params[k.slice(2)]; else params[k.slice(2)] = v; }
+            else if (k.startsWith('th.bl.')) { thresholds.bl = { ...(thresholds.bl || {}) }; if (v === undefined) delete thresholds.bl[k.slice(6)]; else thresholds.bl[k.slice(6)] = v; }
+            else if (v === undefined) delete thresholds[k.slice(3)]; else thresholds[k.slice(3)] = v;
+          }
+          await api('PUT', `${API}/probe-tests/${x.id}`, { ...b, params, thresholds });
+        }
+      }, t('{0} Tests geändert – die Probes übernehmen sie mit der nächsten Meldung', list.length), async () => { mm.close(); await refresh(); });
+    };
+    const m = modal(t('{0} Tests gemeinsam bearbeiten', list.length), body, t('Übernehmen …'), save, { wide: 'xl', extra: [countEl] });
+    const saveBtn = [...m.overlay.querySelectorAll('.modal-foot .btn.primary')].pop();
+    paintCount();
+  }
   function compareDialog(list) {
     let refId = list[0].id;
     let onlyDiff = true;
@@ -2560,46 +2748,60 @@ export function createProbesUI(ctx) {
 
   // Vorlagen: nach Gruppen, Klick öffnet den Test-Dialog vorbefüllt (Adressen und Zugangsdaten anpassen)
   // Vorlagen nach OSI-Schicht wie im Modell: oben L7, unten L3 – ein Test steht in der höchsten Schicht, die er prüft
-  const OSI_TPL = () => [
-    { key: 'l7', title: t('L7 – Anwendung'), sub: t('prüft den Dienst selbst – und die Schichten darunter mit') },
-    { key: 'l4', title: t('L4 – Transport'), sub: t('Port-Check TCP oder UDP, dazu Ping (L3)') },
-    { key: 'l3', title: t('L3 – Netzwerk'), sub: t('Erreichbarkeit per IP, Laufzeit, Verlust, Weg') }];
-  // Reiter je Kategorie (in OSI-Reihenfolge: oben L7 … unten L3), dazu „Alle“ und eine Suche; gewählter Reiter bleibt gemerkt
+  // Reiter nach OSI-Schicht (L3 → L4 → L7), L7 unterteilt in Infrastruktur und alle anderen; Gliederung darunter nach Kategorie
+  const INFRA_KINDS = new Set(['dns', 'ntp', 'dhcp', 'ldap', 'radius', 'ssh', 'smtp']);
+  const CLOUD_GROUPS = () => new Set([t('Internet und Cloud'), t('Internet')]);
+  const tplLayer = x => (x.kind === 'api' || x.kind === 'snmp' ? 'api' : CLOUD_GROUPS().has(x.group) ? 'cloud' : osiOf(x.kind) === 'l7' ? (INFRA_KINDS.has(x.kind) ? 'l7i' : 'l7o') : osiOf(x.kind));
+  const TPL_TABS = () => [
+    { key: 'l3', title: t('L3 Netzwerk'), sub: t('Erreichbarkeit per IP, Laufzeit, Verlust, Weg') },
+    { key: 'l4', title: t('L4 Transport'), sub: t('Port-Check TCP oder UDP, dazu Ping (L3)') },
+    { key: 'l7', title: t('L7 Anwendung'), sub: t('prüft den Dienst selbst – und die Schichten darunter mit') },
+    { key: 'cloud', title: t('Internet und Cloud'), sub: t('öffentliche Dienste, Cloud-Regionen, Speedtest') },
+    { key: 'api', title: t('Schnittstellen'), sub: t('Werte über SNMP oder die API eines Systems abfragen') }];
+  const TPL_SUBS = () => [{ key: 'l7i', title: t('Infrastruktur'), sub: t('DNS, Zeit, DHCP, Anmeldung, Mail') }, { key: 'l7o', title: t('Web und Dienste'), sub: t('Webseiten und eigene Dienste') }];
   let tplTab = 'all';
+  let tplSub = 'all';
   function templatePicker() {
     const list = TEST_TEMPLATES();
     let m = null;
     let q = '';
-    const osiRankT = k => OSI_TPL().findIndex(L => L.key === osiOf(k));
-    const groupsT = [...new Set(list.slice().sort((a, b) => osiRankT(a.kind) - osiRankT(b.kind)).map(x => x.group))];
-    if (tplTab !== 'all' && !groupsT.includes(tplTab)) tplTab = 'all';
+    if (!['all', 'l3', 'l4', 'l7', 'cloud', 'api'].includes(tplTab)) tplTab = 'all';
     const tabs = h('div', { class: 'probe-tpl-tabs' });
+    const subs = h('div', { class: 'probe-tpl-tabs sub' });
     const grid = h('div', {});
     const search = input('', { type: 'search', class: 'dhcp-search', placeholder: t('Vorlage suchen …') });
     const card = x => h('button', { class: 'probe-tpl', onclick: () => { m.close(); testDialog(null, null, x); } },
       h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('strong', {}, x.name)),
       h('span', { class: 'muted small' }, x.desc),
+      x.use ? h('span', { class: 'small probe-tpl-use' }, h('strong', {}, `${t('Wofür')}: `), x.use) : null,
       h('span', { class: 'probe-tpl-meta small' }, h('span', { class: `chip tiny probe-osi-chip ${osiOf(x.kind)}` }, osiOf(x.kind).toUpperCase()), h('span', {}, KIND()[x.kind]), h('span', { class: 'muted' }, everyText(x.interval || 60))));
+    const inTab = (x, tab, sub) => tab === 'all' || (tab === 'l7' ? tplLayer(x).startsWith('l7') && (sub === 'all' || tplLayer(x) === sub) : tplLayer(x) === tab);
+    // Abschnitte: L3, L4, L7 Infrastruktur, L7 alle anderen – darin nach Kategorie
+    const SECTIONS = () => [['l3', t('L3 Netzwerk')], ['l4', t('L4 Transport')], ['l7i', `${t('L7 Anwendung')} · ${t('Infrastruktur')}`], ['l7o', `${t('L7 Anwendung')} · ${t('Web und Dienste')}`], ['cloud', t('Internet und Cloud')], ['api', t('Schnittstellen')]];
     const paintT = () => {
       const needle = q.trim().toLowerCase();
-      const hit = x => !needle || `${x.name} ${x.desc} ${x.group} ${KIND()[x.kind]}`.toLowerCase().includes(needle);
-      put(tabs, [['all', t('Alle')], ...groupsT.map(g => [g, g])].map(([v, l]) => {
-        const n = list.filter(x => (v === 'all' || x.group === v) && hit(x)).length;
-        return h('button', { class: `probe-tpl-tab${tplTab === v ? ' on' : ''}${n ? '' : ' empty'}`, onclick: () => { tplTab = v; paintT(); } }, l, h('span', { class: 'muted small' }, ` ${n}`));
+      const hit = x => !needle || `${x.name} ${x.desc} ${x.use || ''} ${x.group} ${KIND()[x.kind]}`.toLowerCase().includes(needle);
+      put(tabs, [{ key: 'all', title: t('Alle') }, ...TPL_TABS()].map(T0 => {
+        const n = list.filter(x => inTab(x, T0.key, 'all') && hit(x)).length;
+        return h('button', { class: `probe-tpl-tab${tplTab === T0.key ? ' on' : ''}${n ? '' : ' empty'}`, title: T0.sub || '', onclick: () => { tplTab = T0.key; paintT(); } }, T0.title, h('span', { class: 'muted small' }, ` ${n}`));
       }));
-      const items = list.filter(x => (tplTab === 'all' || x.group === tplTab) && hit(x));
-      // „Alle“: nach Kategorie gegliedert; ein Reiter: nur seine Vorlagen
-      const shownGroups = tplTab === 'all' ? groupsT.filter(g => items.some(x => x.group === g)) : [tplTab];
-      put(grid, items.length ? shownGroups.map(g => h('div', { class: 'probe-tpl-group' },
-        tplTab === 'all' ? h('div', { class: 'section-title' }, g) : null,
-        h('div', { class: 'probe-tpls' }, items.filter(x => x.group === g).map(card))))
+      subs.hidden = tplTab !== 'l7';
+      if (tplTab === 'l7') put(subs, [{ key: 'all', title: t('Alle') }, ...TPL_SUBS()].map(S => {
+        const n = list.filter(x => inTab(x, 'l7', S.key) && hit(x)).length;
+        return h('button', { class: `probe-tpl-tab${tplSub === S.key ? ' on' : ''}${n ? '' : ' empty'}`, title: S.sub || '', onclick: () => { tplSub = S.key; paintT(); } }, S.title, h('span', { class: 'muted small' }, ` ${n}`));
+      }));
+      const items = list.filter(x => inTab(x, tplTab, tplSub) && hit(x));
+      const byGroup = (arr, sec) => [...new Set(arr.map(x => x.group))].map((g, i, all) => h('div', { class: 'probe-tpl-group' }, all.length > 1 || g !== sec ? h('div', { class: 'probe-tpl-gtitle small' }, g) : null, h('div', { class: 'probe-tpls' }, arr.filter(x => x.group === g).map(card))));
+      put(grid, items.length ? SECTIONS().filter(([k]) => items.some(x => tplLayer(x) === k)).map(([k, title]) => h('div', { class: 'probe-tpl-section' },
+        h('div', { class: 'section-title' }, k.startsWith('l') ? h('span', { class: `chip tiny probe-osi-chip ${k.slice(0, 2)}` }, k.slice(0, 2).toUpperCase()) : null, ` ${title}`),
+        byGroup(items.filter(x => tplLayer(x) === k), title)))
         : h('div', { class: 'ipam-empty muted' }, t('Keine Vorlage passt zur Suche.')));
     };
     search.addEventListener('input', () => { q = search.value; paintT(); });
     paintT();
     const body = h('div', { class: 'dns-form probe-tpl-picker' },
       h('div', { class: 'probe-tl-tools' }, h('span', { class: 'muted small' }, t('Vorlage wählen, Adressen und Zugangsdaten anpassen, speichern. Eigene Tests kopierst du in der Liste mit dem Kopier-Symbol.')), h('span', { class: 'tb-space' }), search),
-      tabs, grid);
+      tabs, subs, grid);
     m = openModal({ title: t('Test aus Vorlage'), body, wide: 'xl' });
     requestAnimationFrame(() => search.focus());
   }
@@ -3824,7 +4026,7 @@ export function createProbesUI(ctx) {
     if (!container?.isConnected) return;
     const ps = probes();
     if (section.startsWith('p:') && !ps.some(p => `p:${p.id}` === section)) section = 'dash';
-    const item = (id, label, sub, iconName, extra = null) => h('div', { class: `ipam-row k-space${section === id ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(id) },
+    const item = (id, label, sub, iconName, extra = null) => h('div', { class: `ipam-row k-space${section === id || (id === 'tests' && section.startsWith('t:')) ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(id) },
       h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), sub !== null && sub !== undefined ? h('span', { class: 'ipam-sub' }, String(sub)) : null, extra);
     const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
     const side = h('div', { class: 'ipam-side' },
@@ -3854,6 +4056,7 @@ export function createProbesUI(ctx) {
     let main;
     if (section.startsWith('p:')) main = probeView(ps.find(p => `p:${p.id}` === section));
     else if (section === 'tests') main = testsView();
+    else if (section.startsWith('t:')) main = resultsView(section.slice(2).split(',').map(Number));
     else if (section === 'groups') main = groupsView();
     else if (section === 'profiles') main = profilesView();
     else if (section === 'thresholds') main = thresholdsView();
