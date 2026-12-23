@@ -5036,7 +5036,6 @@ export default {
   '„Bis“ muss nach „Von“ liegen': '“To” must be after “From”',
   'Die letzten …': 'The last …',
   'Eigene Dauer': 'Custom duration',
-  'Von – bis': 'From – to',
   'Tag / Woche': 'Day / week',
   'Messwerte gibt es ab {0}.': 'Measurements exist from {0}.',
   'Noch keine Messwerte.': 'No measurements yet.',
@@ -5144,5 +5143,13 @@ export default {
   'z. B. Europe/Vienna oder America/New_York – Probes an diesem Standort zeigen ihre Verläufe in dieser Ortszeit': 'e.g. Europe/Vienna or America/New_York – probes at this location show their histories in this local time',
   'Leitstand': 'Leitstand',
   'Zeitzone „{0}“ unbekannt – z. B. Europe/Vienna oder America/New_York': 'Time zone “{0}” unknown – e.g. Europe/Vienna or America/New_York',
-  'Zeitzone': 'Time zone'
+  'Zeitzone': 'Time zone',
+  'Standort · {0}': 'Location · {0}',
+  'Standort – hier Browser-Zeit': 'Location – browser time here',
+  'mehrere Probes – es gibt keine einzelne Ortszeit, gezeigt wird die Zeit des Browsers': 'several probes – there is no single local time, the browser time is shown',
+  'Browser · {0}': 'Browser · {0}',
+  'koordinierte Weltzeit – gleich für alle, z. B. zum Abgleich mit Logs': 'coordinated universal time – the same for everyone, e.g. to match logs',
+  'Von – bis ({0})': 'From – to ({0})',
+  'bei dir': 'your time',
+  'vor Ort': 'on site'
 };

@@ -2582,3 +2582,6 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 .probe-clip { display: flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; }
 .probe-clip-t { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .probe-clip .probe-more { flex: none; font-family: inherit; }
+/* Zeitzone in der Zeitauswahl */
+.probe-tr-zone { font-size: .78em; color: var(--muted); padding: 1px 5px; border-radius: 5px; background: rgba(255, 255, 255, .06); }
+.probe-tr-grid.zones { grid-template-columns: repeat(3, minmax(0, 1fr)); }

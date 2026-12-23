@@ -3,6 +3,7 @@ import { ensureBarFade } from './barfade.js';
 import { createValuesKit, valueText as valText } from './probes-values.js';
 import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
 import { showTip } from './chart-tip.js';
+import { zf, zAbbr, zOff, zp, zt, zMidnight, zSameDay, zName, zCity, toLocal, fromLocal, viewTz, tzMode, setTzMode, setSiteTz, siteTz, browserTz } from './tz.js';
 
 // Probes im Netzplan: Messpunkte an Standorten. Dashboard (Zustand aller Probes, Probleme, Standorte),
 // je Probe Position im Netz, Zustand und Tests mit Verlauf, Tests anlegen/zuweisen, Standortgruppen, Einrichtung.
@@ -140,19 +141,22 @@ export function createProbesUI(ctx) {
   };
   // feste Zeiträume in Ortszeit: heute, gestern, die Tage davor (bis 9 Tage zurück), diese und letzte Woche (ab Montag)
   function fixedRanges() {
-    const day = new Date(); day.setHours(0, 0, 0, 0);
-    const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-    const iso = d => d.toISOString();
-    const wd = d => d.toLocaleDateString(locale(), { weekday: 'long', day: '2-digit', month: '2-digit' });
-    const out = [{ key: 'today', label: t('Heute'), from: iso(day), to: iso(add(day, 1)) }, { key: 'd1', label: `${t('Gestern')} · ${wd(add(day, -1))}`, from: iso(add(day, -1)), to: iso(day) }];
-    for (let n = 2; n <= 9; n++) out.push({ key: `d${n}`, label: wd(add(day, -n)), from: iso(add(day, -n)), to: iso(add(day, -n + 1)) });
-    const mon = add(day, -((day.getDay() + 6) % 7));
-    out.push({ key: 'w0', label: t('Diese Woche (ab {0})', mon.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })), from: iso(mon), to: iso(add(mon, 7)) },
-      { key: 'w1', label: t('Letzte Woche ({0}–{1})', add(mon, -7).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' }), add(mon, -1).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' })), from: iso(add(mon, -7)), to: iso(mon) });
+    // in der Zone der Anzeige: „heute“ in New York beginnt um Mitternacht New Yorker Zeit
+    const now = zp(Date.now());
+    const day = n => zt(now.y, now.mo, now.d + n);
+    const iso = v => new Date(v).toISOString();
+    const wd = v => zf(v, { weekday: 'long', day: '2-digit', month: '2-digit' });
+    const dm = v => zf(v, { day: '2-digit', month: '2-digit' });
+    const out = [{ key: 'today', label: t('Heute'), from: iso(day(0)), to: iso(day(1)) }, { key: 'd1', label: `${t('Gestern')} · ${wd(day(-1))}`, from: iso(day(-1)), to: iso(day(0)) }];
+    for (let n = 2; n <= 9; n++) out.push({ key: `d${n}`, label: wd(day(-n)), from: iso(day(-n)), to: iso(day(-n + 1)) });
+    const back = (now.wd + 6) % 7;
+    const mon = n => zt(now.y, now.mo, now.d - back + n);
+    out.push({ key: 'w0', label: t('Diese Woche (ab {0})', dm(mon(0))), from: iso(mon(0)), to: iso(mon(7)) },
+      { key: 'w1', label: t('Letzte Woche ({0}–{1})', dm(mon(-7)), dm(mon(-1))), from: iso(mon(-7)), to: iso(mon(0)) });
     // Monate (dieser und die 11 davor) und Jahre (dieses und die 9 davor)
-    const mStart = n => new Date(day.getFullYear(), day.getMonth() - n, 1);
-    for (let n = 0; n < 12; n++) out.push({ key: `m${n}`, label: mStart(n).toLocaleDateString(locale(), { month: 'long', year: 'numeric' }), from: iso(mStart(n)), to: iso(mStart(n - 1)) });
-    for (let n = 0; n < 10; n++) { const y = day.getFullYear() - n; out.push({ key: `y${n}`, label: String(y), from: iso(new Date(y, 0, 1)), to: iso(new Date(y + 1, 0, 1)) }); }
+    const mStart = n => zt(now.y, now.mo - n, 1);
+    for (let n = 0; n < 12; n++) out.push({ key: `m${n}`, label: zf(mStart(n), { month: 'long', year: 'numeric' }), from: iso(mStart(n)), to: iso(mStart(n - 1)) });
+    for (let n = 0; n < 10; n++) { const y = now.y - n; out.push({ key: `y${n}`, label: String(y), from: iso(zt(y, 0, 1)), to: iso(zt(y + 1, 0, 1)) }); }
     return out;
   }
   // gewählter fester Zeitraum nach Tageswechsel neu berechnen (heute bleibt heute)
@@ -631,7 +635,7 @@ export function createProbesUI(ctx) {
       const clockEl = h('span', { class: 'mono' }, '–');
       const tick = () => {
         if (!ck || skew === undefined || skew === null) return;
-        clockEl.textContent = new Date(Date.now() + skew).toLocaleString(locale(), { timeZone: probeTz, weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        clockEl.textContent = `${zf(Date.now() + skew, { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }, probeTz || viewTz())} ${zAbbr(Date.now(), probeTz || viewTz())}`;
       };
       tick();
       const clockTimer = setInterval(() => { if (!clockEl.isConnected) { clearInterval(clockTimer); return; } tick(); }, 1000);
@@ -816,7 +820,7 @@ export function createProbesUI(ctx) {
       const testRows = d.tests.length ? [tools, holder, h('div', { class: 'muted small' }, t('Tipp: Im Verlauf zeigt die Maus eine Zeitlinie in allen offenen Diagrammen gleichzeitig; Klick hält sie fest, erneuter Klick löst sie.'))]
         : h('div', { class: 'ipam-empty muted' }, t('Dieser Probe ist noch kein Test zugewiesen.'), ' ', h('button', { class: 'link-btn', onclick: () => testDialog(null, { probes: [pr.id] }) }, t('Test anlegen …')));
       put(wrap, wrap.firstChild,
-        !pr.enrolled ? h('div', { class: 'dhcp-msg warn' }, pr.enroll_pending ? t('Noch nicht eingerichtet – Einrichtungscode gültig bis {0}.', new Date(pr.enroll_exp).toLocaleString(locale())) : t('Noch nicht eingerichtet und kein gültiger Code.'), ' ',
+        !pr.enrolled ? h('div', { class: 'dhcp-msg warn' }, pr.enroll_pending ? t('Noch nicht eingerichtet – Einrichtungscode gültig bis {0}.', zf(pr.enroll_exp)) : t('Noch nicht eingerichtet und kein gültiger Code.'), ' ',
           data.canAdmin ? h('button', { class: 'link-btn', onclick: () => reEnrollDialog(pr) }, t('Einrichtungsbefehl anzeigen')) : null) : null,
         topBox,
         h('div', { class: 'dash-sec' }, t('Tests auf dieser Probe')),
@@ -842,14 +846,15 @@ export function createProbesUI(ctx) {
   const availHours = () => { const df = dataFromMs(); return df === null ? Infinity : Math.max(0, (Date.now() - df) / HOUR); };
   const curSpan = () => { const now = Date.now(); return typeof range === 'number' ? [now - range * HOUR, now] : [Date.parse(range.from), Math.min(now, Date.parse(range.to))]; };
   const isoOf = ms => new Date(ms).toISOString();
-  const localDT = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  // Von/Bis-Felder in der Zone der Anzeige
+  const localDT = ms => new Date(toLocal(ms)).toISOString().slice(0, 16);
+  const parseLocalDT = v => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/); return m ? zt(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : NaN; };
   const hoursText = hh => (hh < 1 ? `${Math.round(hh * 60)} min` : hh < 48 ? `${fmt(Math.round(hh * 10) / 10)} h` : t('{0} Tage', Math.round(hh / 24)));
   const spanText = (a, b) => {
-    const d1 = new Date(a); const d2 = new Date(b);
-    const dt = d => d.toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    return d1.toDateString() === d2.toDateString() ? `${dt(d1)}–${d2.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}` : `${dt(d1)} – ${dt(d2)}`;
+    const dt = v => zf(v, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    return zSameDay(a, b) ? `${dt(a)}–${zf(b, { hour: '2-digit', minute: '2-digit' })}` : `${dt(a)} – ${dt(b)}`;
   };
-  const rangeLabel = () => (typeof range === 'object' ? range.label || spanText(Date.parse(range.from), Date.parse(range.to)) : PRESETS().find(([v]) => v === range)?.[1] || hoursText(range));
+  const rangeLabel = () => (typeof range === 'object' ? (range.key === 'custom' ? spanText(Date.parse(range.from), Date.parse(range.to)) : range.label) : PRESETS().find(([v]) => v === range)?.[1] || hoursText(range));
   // Zeitraum setzen: nicht vor den ältesten Messwert; ein freier Zeitraum, der bis jetzt reicht, läuft wieder mit („Live“)
   function setRange(r, { push = true } = {}) {
     const now = Date.now();
@@ -908,7 +913,7 @@ export function createProbesUI(ctx) {
     // nur Zeiträume, für die es Messwerte gibt – der längste ist „alles seit …“
     const presets = PRESETS().filter(([v]) => v <= avail + 0.05);
     const allBtn = df !== null && avail > 0.25 ? h('button', { class: `probe-tr-p all${typeof range === 'number' && Math.abs(range - avail) < 0.1 ? ' on' : ''}`, title: t('vom ältesten Messwert bis jetzt'), onclick: () => pick(avail) },
-      t('alles seit {0}', new Date(df).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: '2-digit' }))) : null;
+      t('alles seit {0}', zf(df, { day: '2-digit', month: '2-digit', year: '2-digit' }))) : null;
     const rel = input('', { placeholder: t('z. B. 90m, 4h, 3d, 2w') });
     const relMsg = h('div', { class: 'muted small' });
     const doRel = () => {
@@ -922,27 +927,33 @@ export function createProbesUI(ctx) {
     const toIn = dtIn(b);
     const absMsg = h('div', { class: 'muted small' });
     const doAbs = () => {
-      const fa = Date.parse(fromIn.value); const fb = Date.parse(toIn.value);
+      const fa = parseLocalDT(fromIn.value); const fb = parseLocalDT(toIn.value);
       if (!Number.isFinite(fa) || !Number.isFinite(fb) || fb <= fa) { absMsg.textContent = t('„Bis“ muss nach „Von“ liegen'); absMsg.classList.add('warn-text'); return; }
-      pick({ key: 'custom', from: isoOf(new Date(fromIn.value).getTime()), to: isoOf(new Date(toIn.value).getTime()) });
+      pick({ key: 'custom', from: isoOf(fa), to: isoOf(fb) });
     };
     for (const el of [fromIn, toIn]) el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doAbs(); } });
     refreshRange();
     const fixed = fixedRanges().filter(o => df === null || Date.parse(o.to) > df);
     const fixedBtn = o => h('button', { class: `probe-tr-p${typeof range === 'object' && range.key === o.key ? ' on' : ''}`, onclick: () => pick(o) }, o.label);
+    // Zeitzone der Anzeige: Standort (Ortszeit der Probe), Browser oder UTC
+    const site = siteTz();
+    const zoneOpts = [['site', site ? t('Standort · {0}', zCity(site)) : t('Standort – hier Browser-Zeit'), site ? zName(site) : t('mehrere Probes – es gibt keine einzelne Ortszeit, gezeigt wird die Zeit des Browsers')],
+      ['browser', t('Browser · {0}', zCity(browserTz)), zName(browserTz)], ['utc', 'UTC', t('koordinierte Weltzeit – gleich für alle, z. B. zum Abgleich mit Logs')]];
     pop.append(...[
+      h('div', { class: 'probe-tr-sec' }, t('Zeitzone')),
+      h('div', { class: 'probe-tr-grid zones' }, zoneOpts.map(([v, l, tip]) => h('button', { class: `probe-tr-p${tzMode() === v ? ' on' : ''}`, title: tip, onclick: () => { close(); setTzMode(v); refreshRange(); paint(); } }, l))),
       h('div', { class: 'probe-tr-sec' }, t('Die letzten …')),
       h('div', { class: 'probe-tr-grid' }, presets.map(([v, l]) => h('button', { class: `probe-tr-p${range === v ? ' on' : ''}`, onclick: () => pick(v) }, l)), allBtn),
       h('div', { class: 'probe-tr-sec' }, t('Eigene Dauer')),
       h('div', { class: 'probe-tr-row' }, rel, h('button', { class: 'btn small-btn', onclick: doRel }, t('Anzeigen'))), relMsg,
-      h('div', { class: 'probe-tr-sec' }, t('Von – bis')),
+      h('div', { class: 'probe-tr-sec' }, t('Von – bis ({0})', zAbbr())),
       h('div', { class: 'probe-tr-row dt' }, fromIn, h('span', { class: 'muted' }, '–'), toIn), h('div', { class: 'probe-tr-row end' }, h('button', { class: 'btn small-btn', onclick: doAbs }, t('Anzeigen'))), absMsg,
       fixed.some(o => o.key === 'today' || /^[dw]/.test(o.key)) ? [h('div', { class: 'probe-tr-sec' }, t('Tag / Woche')),
         h('div', { class: 'probe-tr-grid days' }, fixed.filter(o => o.key === 'today' || o.key.startsWith('d')).map(fixedBtn)),
         h('div', { class: 'probe-tr-grid days' }, fixed.filter(o => o.key.startsWith('w')).map(fixedBtn))] : null,
       fixed.some(o => o.key.startsWith('m')) ? [h('div', { class: 'probe-tr-sec' }, t('Monat')), h('div', { class: 'probe-tr-grid months' }, fixed.filter(o => o.key.startsWith('m')).map(fixedBtn))] : null,
       fixed.some(o => o.key.startsWith('y')) ? [h('div', { class: 'probe-tr-sec' }, t('Jahr')), h('div', { class: 'probe-tr-grid' }, fixed.filter(o => o.key.startsWith('y')).map(fixedBtn))] : null,
-      h('div', { class: 'muted small probe-tr-foot' }, [df !== null ? t('Messwerte gibt es ab {0}.', new Date(df).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })) : t('Noch keine Messwerte.'),
+      h('div', { class: 'muted small probe-tr-foot' }, [df !== null ? t('Messwerte gibt es ab {0}.', zf(df, { dateStyle: 'short', timeStyle: 'short' })) : t('Noch keine Messwerte.'),
         t('Im Diagramm einen Bereich mit der Maus aufziehen zoomt hinein.')].join(' '))].flat().filter(Boolean));
     document.body.append(pop);
     const r = anchor.getBoundingClientRect();
@@ -958,7 +969,7 @@ export function createProbesUI(ctx) {
     const atStart = df !== null && a <= df + 60000;
     const ib = (ic, title, on, dis) => h('button', { class: 'icon-btn probe-tr-btn', title, disabled: !!dis, onclick: e => { e.stopPropagation(); on(); } }, icon(ic, '', 'xs'));
     const main = h('button', { class: `probe-tr-main${live ? '' : ' fixed'}`, title: t('Zeitraum wählen'), onclick: e => { e.stopPropagation(); rangePop(main); } },
-      icon('mdi-clock-outline', '', 'xs'), h('span', {}, live ? t('letzte {0}', rangeLabel()) : rangeLabel()), icon('mdi-chevron-down', '', 'xs'));
+      icon('mdi-clock-outline', '', 'xs'), h('span', {}, live ? t('letzte {0}', rangeLabel()) : rangeLabel()), h('span', { class: 'probe-tr-zone', title: zName() }, zAbbr()), icon('mdi-chevron-down', '', 'xs'));
     return h('div', { class: 'probe-tr' },
       ib('mdi-chevron-left', atStart ? t('früher gibt es keine Messwerte') : t('früher (eine Fensterbreite)'), () => shiftRange(-1), atStart),
       main,
@@ -1133,7 +1144,7 @@ export function createProbesUI(ctx) {
             h('div', { class: 'dns-rank-list' }, s.paths.map((pa, i) => {
               const before = s.paths[i - 1]?.hops || null;
               const first = before ? pa.hops.findIndex((ip, j) => ip !== before[j]) : -1;
-              return h('div', { class: 'probe-path-row small' }, h('span', { class: 'muted nowrap' }, new Date(pa.at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
+              return h('div', { class: 'probe-path-row small' }, h('span', { class: 'muted nowrap' }, zf(pa.at, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
                 h('span', { class: 'mono probe-path' }, pa.hops.flatMap((ip, j) => [j ? h('span', { class: 'muted' }, ' › ') : null,
                   ((el) => { (pathSpans.get(ip) || pathSpans.set(ip, []).get(ip)).push(el); return el; })(h('span', { 'data-hop': j, onmouseenter: () => hopFocus(j), onmouseleave: () => hopFocus(null), class: !before || ip === before[j] ? '' : 'path-new', title: !before ? '' : ip === before[j] ? t('wie beim Weg davor') : j === first ? t('hier weicht der Weg ab') : t('anders als beim Weg davor') }, hopSw(sh, j, ip), ip))]),
                   before && before.length > pa.hops.length ? h('span', { class: 'path-new', title: t('Weg ist kürzer als davor') }, t(' (−{0} Hops)', before.length - pa.hops.length)) : null));
@@ -1185,7 +1196,7 @@ export function createProbesUI(ctx) {
       const c = info.config;
       const a = info.active;
       const sn = info.snapshot;
-      const when = v => new Date(v).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' });
+      const when = v => zf(v, { dateStyle: 'short', timeStyle: 'short' });
       const srcName = id => data.probes.find(q => q.id === id)?.name || '?';
       const paintRange = () => { from.disabled = to.disabled = range.value !== 'custom'; wd.disabled = range.value === 'day'; };
       range.onchange = paintRange; paintRange();
@@ -1233,13 +1244,13 @@ export function createProbesUI(ctx) {
     const head = h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }), valSel,
       seg([['hour', t('Stunde')], ['day', t('Tag')], ['week', t('Woche')]], 'period'), seg([['max', 'Max'], ['avg', 'Ø'], ['min', 'Min']], 'stat'), rangeSeg(x));
     put(box, head, h('div', { class: 'muted small' }, t('Lade …')));
-    const url = `${API}/probes/${p.id}/kpi/${x.id}?period=${st.period}&stat=${st.stat}&tz=${new Date().getTimezoneOffset()}${st.value !== null ? `&value=${st.value}` : ''}`;
+    const url = `${API}/probes/${p.id}/kpi/${x.id}?period=${st.period}&stat=${st.stat}&tz=${-Math.round(zOff(Date.now()) / 60000)}${st.value !== null ? `&value=${st.value}` : ''}`;
     const fmtV = v => (st.value !== null ? valText(v, x.value_cfg?.[st.value]?.unit) : x.kind === 'snmp' ? pctText(v) : x.kind === 'speed' ? mbpsText(v) : msText(v));
     loadInto(box, url, k => {
       const pl = { hour: t('Stunde'), day: t('Tag'), week: t('Woche') }[k.period];
       const statL = { max: t('Maximum'), avg: t('Durchschnitt'), min: t('Minimum') }[k.stat];
       const fc = k.forecast;
-      const etaT = v => (v === 'now' ? t('schon erreicht') : v ? new Date(v).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' }) : t('nicht in Sicht'));
+      const etaT = v => (v === 'now' ? t('schon erreicht') : v ? zf(v, { day: '2-digit', month: '2-digit', year: 'numeric' }) : t('nicht in Sicht'));
       const kids = [
         h('div', { class: 'dhcp-kpis probe-series-kpis' },
           kpi(t('{0} je {1}', statL, pl), fmtV(k.summary.max), t('höchster Wert in {0} Perioden', k.summary.periods)),
@@ -1262,10 +1273,9 @@ export function createProbesUI(ctx) {
   // ab so vielen Perioden sind Kennzahlen und Trend aussagekräftig
   const KPI_ENOUGH = { hour: 24, day: 7, week: 4 };
   const periodLabel = (iso, period) => {
-    const d = new Date(iso);
-    if (period === 'hour') return d.toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    if (period === 'day') return d.toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
-    return t('Woche ab {0}', d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' }));
+    if (period === 'hour') return `${zf(iso, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${zAbbr(iso)}`;
+    if (period === 'day') return zf(iso, { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+    return t('Woche ab {0}', zf(iso, { day: '2-digit', month: '2-digit', year: 'numeric' }));
   };
   // Balken je Periode (Farbe = Stufe), Grenzwerte als Linien, Prognose gestrichelt mit Band
   function kpiChart(k, fmtV) {
@@ -1473,85 +1483,84 @@ export function createProbesUI(ctx) {
     let minor = step >= 10080 * MIN ? 1440 * MIN : step >= 1440 * MIN ? (step === 1440 * MIN ? 360 * MIN : 1440 * MIN) : step >= 360 * MIN ? 60 * MIN : step >= 120 * MIN ? 30 * MIN : step >= 60 * MIN ? 15 * MIN : step / 5 >= MIN ? step / 5 : MIN;
     // tief hineingezoomt: feine Linie je Minute, noch tiefer je 30 bzw. 15 Sekunden
     { const fine = [MIN / 4, MIN / 2, MIN].find(st => st < step && st <= minor && pxOf(st) >= 14); if (fine) minor = fine; }
-    const tz = new Date().getTimezoneOffset() * MIN;
-    // auf Ortszeit ausrichten (Mitternacht, volle 3/6/12 Stunden), Wochen ab Montag
-    const align = (tt, st) => {
-      if (st === 10080 * MIN) { const d = new Date(tt); d.setHours(0, 0, 0, 0); const back = (d.getDay() + 6) % 7; d.setDate(d.getDate() - back); let x = d.getTime(); while (x < tt) x += st; return x; }
-      return Math.ceil((tt - tz) / st) * st + tz;
+    // Raster in der Wandzeit der Anzeige (Mitternacht, volle 3/6/12 Stunden, Wochen ab Montag) – mit Sommerzeit
+    const MON = 4 * 1440 * MIN; // 5. 1. 1970 war ein Montag
+    const seq = st => {
+      const out = [];
+      const base = st === 10080 * MIN ? MON : 0;
+      for (let l = Math.ceil((toLocal(t0) - base) / st) * st + base; ; l += st) { const r = fromLocal(l); if (r > t1) break; if (r >= t0) out.push(r); }
+      return out;
     };
     const xOf = tt => padL + ((tt - t0) / span) * iw;
+    const short = (v, o) => zf(v, o).replace(/\.$/, '');
     // ab gut zwei Monaten: Achse nach Kalendermonaten, oben Monats- oder Jahresnamen über der obersten Linie
     if (span > 60 * 1440 * MIN) {
       const months = [];
-      const d = new Date(t0); d.setDate(1); d.setHours(0, 0, 0, 0);
-      if (d.getTime() < t0) d.setMonth(d.getMonth() + 1);
-      for (; d.getTime() <= t1; d.setMonth(d.getMonth() + 1)) months.push(new Date(d));
+      const p0 = zp(t0);
+      for (let i = 0; ; i++) { const m = zt(p0.y, p0.mo + i, 1); if (m > t1) break; if (m >= t0) months.push(m); }
       const pxM = pxOf(30.44 * 1440 * MIN);
       const k = [1, 2, 3, 6, 12].find(v => pxM * v >= 70) || 12;
-      const mo = months.filter(m => m.getMonth() % k === 0).map(m => ({ x: xOf(m.getTime()), day: m.getMonth() === 0,
-        label: m.getMonth() === 0 || k === 12 ? String(m.getFullYear()) : m.toLocaleDateString(locale(), { month: 'short' }).replace(/\.$/, '') }));
-      mo.minor = months.filter(m => m.getMonth() % k).map(m => xOf(m.getTime()));
+      const mo = months.filter(m => zp(m).mo % k === 0).map(m => ({ x: xOf(m), day: zp(m).mo === 0,
+        label: zp(m).mo === 0 || k === 12 ? String(zp(m).y) : short(m, { month: 'short' }) }));
+      mo.minor = months.filter(m => zp(m).mo % k).map(m => xOf(m));
       mo.marks = [];
       // oben: Monate (wenn genug Platz), sonst Jahre
       const byMonth = pxM >= 40;
-      const bounds = byMonth ? months : months.filter(m => m.getMonth() === 0);
-      mo.days = bounds.map(m => xOf(m.getTime())).filter(x => x > padL + 0.5);
+      const bounds = byMonth ? months : months.filter(m => zp(m).mo === 0);
+      mo.days = bounds.map(m => xOf(m)).filter(x => x > padL + 0.5);
       mo.dayLabels = [];
-      const cuts = [t0, ...bounds.map(m => m.getTime()).filter(v => v > t0), t1];
+      const cuts = [t0, ...bounds.filter(v => v > t0), t1];
       for (let i = 0; i < cuts.length - 1; i++) {
         const a = cuts[i]; const b = cuts[i + 1];
         const wpx = pxOf(b - a);
         if (wpx < 30) continue;
-        const m = new Date(a);
-        const label = byMonth ? m.toLocaleDateString(locale(), wpx >= 110 ? { month: 'long', year: 'numeric' } : { month: 'short' }).replace(/\.$/, '') : String(m.getFullYear());
+        const label = byMonth ? short(a, wpx >= 110 ? { month: 'long', year: 'numeric' } : { month: 'short' }) : String(zp(a).y);
         mo.dayLabels.push({ x: xOf(a + (b - a) / 2), label });
       }
       return mo;
     }
     const out = [];
     const day = step >= 1440 * MIN;
-    for (let tt = align(t0, step); tt <= t1; tt += step) {
-      const d = new Date(tt);
-      const midnight = d.getHours() === 0 && d.getMinutes() === 0;
-      const dateTxt = d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' });
-      const wd = d.toLocaleDateString(locale(), { weekday: 'short' }).replace(/\.$/, '');
-      const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+    for (const tt of seq(step)) {
+      const p = zp(tt);
+      const midnight = p.h === 0 && p.mi === 0;
+      const dateTxt = zf(tt, { day: '2-digit', month: '2-digit' });
+      const wd = short(tt, { weekday: 'short' });
+      const hm = zf(tt, { hour: '2-digit', minute: '2-digit' });
       const label = day || midnight ? (long ? `${wd} ${dateTxt}` : dateTxt) : long ? `${dateTxt} ${hm}` : hm;
       out.push({ x: xOf(tt), label, day: day || midnight, hm });
     }
     out.minor = [];
     // Striche unten an der Achse: kurz (z. B. 5 min), mittel (z. B. halbe Stunde), lang an jeder Beschriftung
-    const px = st => (iw * st) / span;
-    const small = [0.25, 0.5, 1, 5, 15, 60, 360, 1440].map(m => m * MIN).find(st => st < step && px(st) >= (st < MIN ? 7 : 4));
-    const mid = [1, 5, 30, 60, 180, 720, 1440].map(m => m * MIN).find(st => st < step && (!small || st > small) && px(st) >= 12 && step % st === 0);
+    const small = [0.25, 0.5, 1, 5, 15, 60, 360, 1440].map(m => m * MIN).find(st => st < step && pxOf(st) >= (st < MIN ? 7 : 4));
+    const mid = [1, 5, 30, 60, 180, 720, 1440].map(m => m * MIN).find(st => st < step && (!small || st > small) && pxOf(st) >= 12 && step % st === 0);
     out.marks = [];
     const seen = new Set(out.map(tk => Math.round(tk.x * 2)));
     for (const [st, size] of [[mid, 'm'], [small, 's']]) {
       if (!st) continue;
-      for (let tt = align(t0, st); tt <= t1; tt += st) { const x = xOf(tt); const k = Math.round(x * 2); if (seen.has(k)) continue; seen.add(k); out.marks.push({ x, size }); }
+      for (const tt of seq(st)) { const x = xOf(tt); const k = Math.round(x * 2); if (seen.has(k)) continue; seen.add(k); out.marks.push({ x, size }); }
     }
     const majors = new Set(out.map(tk => Math.round(tk.x)));
-    for (let tt = align(t0, minor); tt <= t1; tt += minor) { const x = xOf(tt); if (!majors.has(Math.round(x))) out.minor.push(x); }
-    // Tagesgrenzen (Mitternacht Ortszeit) und je Tag der Wochentag – sobald der Zeitraum über einen Tageswechsel reicht
+    for (const tt of seq(minor)) { const x = xOf(tt); if (!majors.has(Math.round(x))) out.minor.push(x); }
+    // Tagesgrenzen (Mitternacht in der Zone der Anzeige) und je Tag der Wochentag – sobald der Zeitraum über einen Tageswechsel reicht
     out.days = [];
     out.dayLabels = [];
     const pxDay = pxOf(1440 * MIN);
     if (pxDay >= 6) {
-      const d0 = new Date(t0); d0.setHours(0, 0, 0, 0);
+      const p0 = zp(t0);
       const mids = [];
-      for (const d = new Date(d0); d.getTime() <= t1; d.setDate(d.getDate() + 1)) mids.push(d.getTime());
+      for (let i = 0; ; i++) { const m = zt(p0.y, p0.mo, p0.d + i); if (m > t1) break; mids.push(m); }
       for (const m of mids) if (m > t0 && m < t1) out.days.push(xOf(m));
       if (out.days.length) {
-        for (const m of mids) {
-          const n = new Date(m); n.setDate(n.getDate() + 1);
-          const a = Math.max(t0, m); const b = Math.min(t1, n.getTime());
+        mids.forEach((m, i) => {
+          const next = mids[i + 1] ?? zt(zp(m).y, zp(m).mo, zp(m).d + 1);
+          const a = Math.max(t0, m); const b = Math.min(t1, next);
           const wpx = pxOf(b - a);
-          if (wpx < 40) continue;
-          const d = new Date(m);
-          const dt = d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' });
-          const label = wpx >= 150 ? `${d.toLocaleDateString(locale(), { weekday: 'long' })}, ${dt}` : wpx >= 70 ? `${d.toLocaleDateString(locale(), { weekday: 'short' }).replace(/\.$/, '')} ${dt}` : d.toLocaleDateString(locale(), { weekday: 'short' }).replace(/\.$/, '');
+          if (wpx < 40) return;
+          const dt = zf(m, { day: '2-digit', month: '2-digit' });
+          const label = wpx >= 150 ? `${zf(m, { weekday: 'long' })}, ${dt}` : wpx >= 70 ? `${short(m, { weekday: 'short' })} ${dt}` : short(m, { weekday: 'short' });
           out.dayLabels.push({ x: xOf(a + (b - a) / 2), label });
-        }
+        });
       }
     }
     // stehen die Tage oben, unten nur noch die Uhrzeit (bei Strichen je Tag gar nichts – sonst doppelt)
@@ -1605,9 +1614,9 @@ export function createProbesUI(ctx) {
       if (!q) return;
       const a = Date.parse(q.t);
       const b = a + s.bucketMs;
-      const fmtT = ms => new Date(ms).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const fmtT = ms => zf(ms, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       popMenu(e, [
-        { note: `${fmtT(a)} – ${new Date(a).toDateString() === new Date(b).toDateString() ? new Date(b).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : fmtT(b)} · ${t('{0} Messungen', q.n)}${q.avg !== null && q.avg !== undefined ? ` · Ø ${msText(q.avg)}` : ''}` },
+        { note: `${fmtT(a)} – ${zSameDay(a, b) ? zf(b, { hour: '2-digit', minute: '2-digit' }) : fmtT(b)} · ${t('{0} Messungen', q.n)}${q.avg !== null && q.avg !== undefined ? ` · Ø ${msText(q.avg)}` : ''}` },
         { label: t('Als Messfehler ausblenden'), run: () => run(() => api('POST', `${API}/probes/${p.id}/outliers/${x.id}`, { from: new Date(a).toISOString(), to: new Date(b).toISOString(), exclude: true }),
           r => t('{0} Messungen ausgeblendet', r.changed), () => { cache.clear(); paint(); }) },
         { label: t('Ausreißer im Zeitraum …'), run: () => outlierDialog(p, x) }]);
@@ -1617,7 +1626,7 @@ export function createProbesUI(ctx) {
   function outlierDialog(p, x) {
     const body = h('div', { class: 'dns-form' }, h('div', { class: 'muted' }, t('Lade …')));
     const m = modal(t('Messfehler und Ausreißer – {0}', x.name), body, t('Schließen'), mm => mm.close(), { wide: true });
-    const fmtT = at => new Date(at).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const fmtT = at => zf(at, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const fmtV = v => (x.kind === 'speed' ? mbpsText(v) : msText(v));
     const load2 = () => api('GET', `${API}/probes/${p.id}/outliers/${x.id}?${rq()}`).then(r => {
       const picks = new Set(r.suggest.map(q => q.at));
@@ -1662,6 +1671,13 @@ export function createProbesUI(ctx) {
       line.setAttribute('visibility', 'visible');
       gate.setAttribute('visibility', 'hidden');
       if (!spec) { tip.hidden = true; return; }
+      // andere Uhrzeit dazu: bei Standort-Zeit die des Browsers („bei dir“), sonst die vor Ort
+      const alt = viewTz() !== browserTz ? [browserTz, t('bei dir')] : siteTz() && siteTz() !== browserTz ? [siteTz(), t('vor Ort')] : null;
+      if (alt && spec.at !== undefined && spec.at !== null) {
+        const at2 = Math.min(t1, Math.max(t0, spec.at));
+        const s2 = `${alt[1]} ${zf(at2, { weekday: 'short', hour: '2-digit', minute: '2-digit' }, alt[0])} ${zAbbr(at2, alt[0])}`;
+        spec.foot = spec.foot ? `${spec.foot} · ${s2}` : s2;
+      }
       let xa = null; let xb = null;
       if (cursor.pinned && gateOn && spec.span) {
         // gleich weit nach links und rechts um die Mittellinie: so breit wie der Abschnitt, mindestens etwas Luft
@@ -1774,20 +1790,23 @@ export function createProbesUI(ctx) {
     for (const q of points) { const dd = Math.abs(qAt(q, bucketMs) - tt); if (!best || dd < best.d) best = { d: dd, q }; }
     return best && best.d <= bucketMs * 2 ? best.q : null;
   };
-  const tipTime = tt => new Date(tt).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-  const hhmm = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+  // Zeitangaben in Tooltips tragen ihre Zone (MEZ, UTC, GMT-5 …)
+  const tipTime = tt => `${zf(tt, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${zAbbr(tt)}`;
+  const hhmm = ms => zf(ms, { hour: '2-digit', minute: '2-digit' });
   // Zeit eines Punkts: Abschnitte bis 1 min als Zeitpunkt, größere (mehrere Messungen zusammengefasst) als Zeitraum
-  const tipTimeS = tt => new Date(tt).toLocaleString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const hhmmss = ms => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const tipTimeS = tt => `${zf(tt, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })} ${zAbbr(tt)}`;
+  const hhmmss = ms => zf(ms, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   // mehrere Messungen im Abschnitt: als Zeitraum (unter einer Minute mit Sekunden), eine einzelne Messung als Zeitpunkt
   const ptTitle = (q, bucketMs) => {
     const a = Date.parse(q.t);
-    if (bucketMs >= 28 * 86400000) return new Date(a).toLocaleDateString(locale(), { month: 'long', year: 'numeric' });
-    if (bucketMs >= 7 * 86400000) return t('Woche ab {0}', new Date(a).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }));
-    if (bucketMs >= 86400000) return new Date(a).toLocaleDateString(locale(), { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+    if (bucketMs >= 28 * 86400000) return zf(a, { month: 'long', year: 'numeric' });
+    if (bucketMs >= 7 * 86400000) return t('Woche ab {0}', zf(a, { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }));
+    if (bucketMs >= 86400000) return zf(a, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
     const fine = bucketMs < 60000;
-    if ((q.n || 1) <= 1 && q.tm) { const m = Date.parse(q.tm); return new Date(m).getSeconds() ? tipTimeS(m) : tipTime(m); }
-    return bucketMs > 60000 || (q.n || 1) > 1 ? `${fine ? tipTimeS(a) : tipTime(a)}–${fine ? hhmmss(a + bucketMs) : hhmm(a + bucketMs)}` : fine ? tipTimeS(a) : tipTime(a);
+    if ((q.n || 1) <= 1 && q.tm) { const m = Date.parse(q.tm); return zp(m).s ? tipTimeS(m) : tipTime(m); }
+    // Zeitraum: Zone einmal am Ende („Mi., 23.12., 20:40–20:45 MEZ“)
+    const base = { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', ...(fine ? { second: '2-digit' } : {}) };
+    return bucketMs > 60000 || (q.n || 1) > 1 ? `${zf(a, base)}–${fine ? hhmmss(a + bucketMs) : hhmm(a + bucketMs)} ${zAbbr(a)}` : fine ? tipTimeS(a) : tipTime(a);
   };
   const ptAt = (q, bucketMs) => qAt(q, bucketMs);
   // Abschnitt eines Punkts (für das „Tor“ der festgehaltenen Zeitlinie)
@@ -4551,7 +4570,7 @@ export function createProbesUI(ctx) {
     loadInto(wrap, `${API}/probe-alerts?days=${alertDays}`, list => {
       const rows = list.filter(a => (!alertOnlyActive || !a.ended_at) && visibleTenant(data.probes.find(p => p.id === a.probe_id)?.tenant_id ?? null));
       const active = rows.filter(a => !a.ended_at);
-      const fmtAt = v => new Date(v).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const fmtAt = v => zf(v, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       const open = a => { section = `p:${a.probe_id}`; openTests.load(); openTests.add(a.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
       put(wrap, wrap.firstChild, wrap.children[1],
         h('div', { class: 'dhcp-kpis' },
@@ -4767,7 +4786,7 @@ export function createProbesUI(ctx) {
     where.addEventListener('change', draw);
     draw();
     return h('div', { class: 'dns-form' },
-      helpBox(h('p', {}, t('Als root ausführen. Der Code gilt bis {0} und nur für eine Einrichtung; danach hat die Probe ihren eigenen Schlüssel.', new Date(enroll.expires).toLocaleString(locale()))),
+      helpBox(h('p', {}, t('Als root ausführen. Der Code gilt bis {0} und nur für eine Einrichtung; danach hat die Probe ihren eigenen Schlüssel.', zf(enroll.expires))),
         pubUrl ? null : h('p', { class: 'muted' }, t('Für Standorte außerhalb: unter Einrichtung die öffentliche Adresse eintragen.'))),
       field(t('Wo steht die Probe?'), where, t('Die Probe meldet sich künftig über diese Adresse beim Leitstand.')),
       h('label', { class: 'check-row' }, insecure, h('span', {}, t('Leitstand hat ein selbst signiertes Zertifikat'), h('div', { class: 'muted small' }, t('Die Probe merkt sich beim Einrichten den Fingerabdruck und nimmt danach nur noch genau dieses Zertifikat an.')))),
@@ -4963,7 +4982,7 @@ export function createProbesUI(ctx) {
           h('div', { class: 'dns-row' }, busyBtn(t('Speichern'), () => run(() => api('PUT', `${API}/probes/settings`, { public_url: pub.value, position_url: posUrl.value, sync_s: sync.value, retention_days: keep.value, raw_days: raw.value, daily_years: daily.value, timezone: lstz.value.trim(), p2p_port: p2p.value, auto_update: auto.checked }), t('Gespeichert'), refresh), 'btn primary'))),
         pending.length ? h('div', { class: 'section-title' }, t('Noch nicht eingerichtet')) : null,
         pending.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' }, h('tbody', {}, pending.map(p => h('tr', {},
-          h('td', {}, p.name), h('td', { class: 'small muted' }, p.enroll_pending ? t('Code gültig bis {0}', new Date(p.enroll_exp).toLocaleString(locale())) : t('kein gültiger Code')),
+          h('td', {}, p.name), h('td', { class: 'small muted' }, p.enroll_pending ? t('Code gültig bis {0}', zf(p.enroll_exp)) : t('kein gültiger Code')),
           h('td', {}, h('button', { class: 'link-btn', onclick: () => reEnrollDialog(p) }, t('Einrichtungsbefehl …')))))))) : null);
     }).catch(err => put(wrap, wrap.firstChild, h('div', { class: 'kv-error' }, err.message)));
     return wrap;
@@ -5030,6 +5049,9 @@ export function createProbesUI(ctx) {
     if (!container?.isConnected) return;
     const ps = probes();
     if (section.startsWith('p:') && !ps.some(p => `p:${p.id}` === section)) section = 'dash';
+    // Zone der Anzeige: bei einer Probe die ihres Standorts, sonst (mehrere Probes) die des Browsers
+    setSiteTz(section.startsWith('p:') ? ps.find(p => `p:${p.id}` === section)?.tz || data.tz : null);
+    refreshRange();
     const item = (id, label, sub, iconName, extra = null) => h('div', { class: `ipam-row k-space${section === id || (id === 'tests' && section.startsWith('t:')) ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(id) },
       h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), sub !== null && sub !== undefined ? h('span', { class: 'ipam-sub' }, String(sub)) : null, extra);
     const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
