@@ -1989,19 +1989,20 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-osi-head { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; }
 .probe-osi-head .probe-osi-count { margin-left: auto; float: none; display: inline-flex; gap: 10px; }
 .probe-osi-title { font-size: 14px; font-weight: 600; }
-.probe-tests.probe-fixed { table-layout: fixed; width: 100%; }
+.probe-tests.probe-fixed { table-layout: fixed; width: 100%; min-width: 1770px; }
 .probe-tests.probe-fixed col.c-lv { width: 36px; }
-.probe-tests.probe-fixed col.c-name { width: 15%; }
-.probe-tests.probe-fixed col.c-kind { width: 120px; }
-.probe-tests.probe-fixed col.c-tgt { width: 16%; }
-.probe-tests.probe-fixed col.c-iv { width: 80px; }
-.probe-tests.probe-fixed col.c-val { width: 120px; }
-.probe-tests.probe-fixed col.c-st { width: 210px; }
-.probe-tests.probe-fixed col.c-spark { width: 150px; }
-.probe-tests.probe-fixed col.c-at { width: 100px; }
+.probe-tests.probe-fixed col.c-name { width: 12%; }
+.probe-tests.probe-fixed col.c-kind { width: 112px; }
+.probe-tests.probe-fixed col.c-tgt { width: 12%; }
+.probe-tests.probe-fixed col.c-thv { width: 92px; }
+.probe-tests.probe-fixed col.c-iv { width: 72px; }
+.probe-tests.probe-fixed col.c-val { width: 108px; }
+.probe-tests.probe-fixed col.c-st { width: 180px; }
+.probe-tests.probe-fixed col.c-spark { width: 124px; }
+.probe-tests.probe-fixed col.c-at { width: 92px; }
 .probe-tests.probe-fixed td { overflow: hidden; text-overflow: ellipsis; }
 .probe-tests.probe-fixed td.small, .probe-tests.probe-fixed td.mono { word-break: break-word; }
-.probe-osi-block .ipam-table-wrap { overflow-x: hidden; }
+.probe-osi-block .ipam-table-wrap { overflow-x: auto; }
 .probe-osi-blocks { grid-template-columns: minmax(0, 1fr); } .probe-osi-block { min-width: 0; }
 .ipam-detail .probe-osi-block .ipam-table-wrap { width: auto; min-width: 0; }
 /* Farben je OSI-Schicht – überall gleich (Linien, gestapelte Anteile, Marken in Tooltips und Legenden)
@@ -2410,7 +2411,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-test-list .probe-thg-first { border-left: 1px solid var(--line); }
 .probe-test-list .probe-thg-last { border-right: 1px solid var(--line); }
 .probe-test-list td.probe-thv { font-variant-numeric: tabular-nums; }
-.ipam-detail .ipam-table-wrap:has(> .probe-tests.probe-fixed) { width: 100%; }
+.ipam-detail .ipam-table-wrap:has(> .probe-tests.probe-fixed) { width: 100%; overflow-x: auto; }
 /* Status-Spalte der Tests auf einer Probe */
 .probe-st { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; min-width: 0; }
 .probe-st-badge { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -2438,3 +2439,28 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-area-head:hover { color: var(--text); }
 .probe-side-plat { display: inline-flex; color: var(--muted); opacity: 0.8; margin: 0 2px; }
 .probe-plat { display: inline-flex; align-items: center; gap: 4px; }
+/* Verwaltung der Einsatzbereiche */
+.probe-area-tbl td, .probe-area-probes td { vertical-align: middle; }
+.probe-area-probes select, .probe-area-probes input.probe-area-plat { min-width: 200px; max-width: 320px; }
+/* Testliste: feste Spalten, damit die Schicht-Tabellen untereinander stehen */
+.ipam-detail .ipam-table-wrap:has(> .probe-tl-fixed) { width: 100%; overflow-x: auto; }
+.probe-test-list.probe-tl-fixed { table-layout: fixed; width: 100%; min-width: 1500px; }
+.probe-tl-fixed col.c-pick { width: 36px; }
+.probe-tl-fixed col.c-name { width: 17%; }
+.probe-tl-fixed col.c-kind { width: 136px; }
+.probe-tl-fixed col.c-target { width: 15%; }
+.probe-tl-fixed col.c-iv { width: 84px; }
+.probe-tl-fixed col.c-runs { width: 14%; }
+.probe-tl-fixed col.c-thv { width: 100px; }
+.probe-tl-fixed col.c-thx { width: 110px; }
+.probe-tl-fixed col.c-origin { width: 150px; }
+.probe-tl-fixed col.c-on { width: 110px; }
+.probe-tl-fixed col.c-act { width: 84px; }
+.probe-tl-fixed td { overflow: hidden; text-overflow: ellipsis; }
+.probe-area-tbl { table-layout: fixed; width: 100%; }
+.ipam-detail .ipam-table-wrap:has(> .probe-area-tbl) { width: 100%; }
+
+.probe-tests th.probe-thg { text-align: center; border-bottom: 1px solid var(--line); }
+.probe-tests .probe-thg-first { border-left: 1px solid var(--line); }
+.probe-tests .probe-thg-last { border-right: 1px solid var(--line); }
+.probe-tests tr.probe-thsub th { font-size: 0.92em; }

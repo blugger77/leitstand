@@ -518,7 +518,7 @@ export function createProbesUI(ctx) {
   function statusHelp() {
     const badge = (lv, label) => h('span', { class: `probe-st-badge ${lv}` }, label);
     const rows = [
-      [badge('ok', 'OK'), t('Die letzte Messung liegt innerhalb der Grenzwerte.'), h('span', { class: 'probe-thc-line' }, t('die geltenden Grenzen:'), h('span', { class: 'probe-thc-v' }, lvDot('warn'), t('Warnung')), h('span', { class: 'probe-thc-v' }, lvDot('bad'), t('Fehler')))],
+      [badge('ok', 'OK'), t('Die letzte Messung liegt innerhalb der Grenzwerte.'), t('nichts – die geltenden Grenzen stehen in den Spalten „Grenzwerte“')],
       [badge('warn', t('Warnung')), t('Die Warnschwelle ist erreicht, der Dienst antwortet.'), t('der Grund, z. B. Zeit, Verlust, Abweichung von der Baseline, Auslastung oder ein bald ablaufendes Zertifikat')],
       [badge('bad', t('Grenze überschritten')), t('Die Fehlerschwelle ist erreicht, der Dienst antwortet aber.'), t('der Grund, z. B. „Wert 120 ms ≥ Grenze 100 ms“')],
       [badge('bad', t('Fehler')), t('Keine Antwort oder der Test ist fehlgeschlagen.'), t('nichts – die Fehlermeldung steht unter „Details“')],
@@ -690,19 +690,13 @@ export function createProbesUI(ctx) {
         const statusCell = x => {
           const cur = x.raw_level || x.level || 'none'; // aktuelle Messung
           const lv = shownLv(x);
-          const eth = x.th_eff || {};
-          const main = x.kind === 'speed' ? mbpsText : x.kind === 'snmp' ? pctText : msText;
-          const pre = x.kind === 'speed' || eth.dir === 'below' ? '< ' : '';
-          const noIf = x.kind === 'snmp' && x.params?.no_interfaces;
-          const limits = x.kind === 'api' || noIf ? [] : [eth.warn ?? (x.kind === 'snmp' ? 80 : null), eth.crit ?? (x.kind === 'snmp' ? 95 : null)].map((v, i) => (v === null || v === undefined ? null : h('span', { class: 'probe-thc-v' }, lvDot(i ? 'bad' : 'warn'), `${pre}${main(v)}`))).filter(Boolean);
           const as = x.alert;
           // Grund: bei Ausfall steht der Fehler schon unter „Details“; sonst die Grenzwert-, Verlust- oder Baseline-Verletzung, bei offenem Alarm dessen Meldung
           const why = lv === 'ok' || lv === 'none' || !x.last?.ok ? null : cur !== 'ok' ? x.reason : as?.alert?.message || '';
           const label = lv === 'none' ? t('noch kein Wert') : lv === 'ok' ? 'OK' : !x.last?.ok ? t('Fehler') : cur === 'ok' ? t('Alarm offen') : lv === 'bad' ? t('Grenze überschritten') : t('Warnung');
           return h('div', { class: 'probe-st' },
             h('span', { class: `probe-st-badge ${lv}` }, label),
-            why ? h('div', { class: 'probe-st-why small', title: why }, why)
-              : lv === 'ok' && limits.length ? h('div', { class: 'probe-st-why small muted probe-thc-line', title: t('Grenzwerte: Warnung / Fehler') }, limits) : null,
+            why ? h('div', { class: 'probe-st-why small', title: why }, why) : null,
             as?.alert ? h('div', { class: 'small warn-text' }, t('Alarm seit {0}', ago(as.alert.started_at)))
               : as?.pending || (cur !== 'ok' && cur !== 'none' && x.level !== cur) ? h('div', { class: 'small muted', title: t('Alarm erst, wenn der Zustand die eingestellte Zeit anhält („Alarm nach“)') }, as?.pending_since ? t('wird geprüft seit {0}', ago(as.pending_since)) : t('wird geprüft')) : null);
         };
@@ -718,11 +712,12 @@ export function createProbesUI(ctx) {
               h('td', { class: `small${x.level === 'bad' ? ' warn-text' : ' muted'}`, title: x.kind === 'dns' && x.last?.data?.error ? dnsHint(x.last.data) : '' },
                 agentTooOld(x.kind, pr.agent) ? h('span', { class: 'warn-text' }, t('braucht Agent {0} – die Probe hat {1}; „Agent aktualisieren“ oben', NEED_AGENT[x.kind], pr.agent || '?')) : null,
                 extraText(x.kind, x.last), x.kind === 'dns' && x.last?.data?.error && dnsHint(x.last.data) ? h('span', { class: 'muted' }, ' ⓘ') : null),
+              ...thCells(x),
               h('td', {}, statusCell(x)),
               h('td', {}, spark(x.spark, x.kind === 'snmp' && !x.spark.some(q => q.avg !== null) ? 'a1' : 'avg')),
               h('td', { class: 'num muted small nowrap' }, x.last ? ago(x.last.at) : '–'));
             if (!open) return [tr];
-            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 10 },
+            return [tr, h('tr', { class: 'probe-detail-row' }, h('td', { colspan: 14 },
               alertLine(x), boxMode[x.id] === 'kpi' ? kpiBox(pr, x) : seriesBox(pr, x, d.tests),
               // unten: Schließen, damit man nach dem Lesen nicht zurück nach oben muss
               h('div', { class: 'probe-detail-foot' }, h('button', { class: 'link-btn small', title: t('Verlauf schließen'), onclick: e => { e.stopPropagation(); openTests.delete(x.id); renderTable(); } }, t('▴ {0} schließen', x.name)))))];
@@ -733,9 +728,24 @@ export function createProbesUI(ctx) {
           return h('div', { class: 'probe-osi-head' }, h('span', { class: 'probe-osi-title' }, g.title), h('span', { class: 'muted small' }, g.sub),
             h('span', { class: 'probe-osi-count small' }, bad ? h('span', { class: 'warn-text' }, t('{0} Fehler', bad)) : null, warn ? h('span', { class: 'muted' }, t('{0} Warnungen', warn)) : null, h('span', { class: 'muted' }, t('{0} Tests', items.length))));
         };
-        const thead = () => h('thead', {}, h('tr', {}, th('level', '', 'pick'), th('name', t('Test')), th('kind', t('Art')), th('target', t('Ziel')), th('interval', t('Abstand')), th('value', t('Letzter Wert'), 'num'), th('details', t('Details')), th('level', h('span', { class: 'probe-th-help' }, t('Status'), h('button', { class: 'icon-btn probe-help-q', title: t('Was bedeuten die Zustände?'), onclick: e => { e.stopPropagation(); statusHelp(); } }, icon('mdi-help-circle-outline', '', 'xs')))), h('th', {}, t('Letzte 24 h')), th('at', t('Zuletzt'), 'num')));
+        const R2 = el => { el.rowSpan = 2; return el; };
+        const thead = () => h('thead', {}, h('tr', {}, R2(th('level', '', 'pick')), R2(th('name', t('Test'))), R2(th('kind', t('Art'))), R2(th('target', t('Ziel'))), R2(th('interval', t('Abstand'))), R2(th('value', t('Letzter Wert'), 'num')), R2(th('details', t('Details'))),
+            h('th', { colspan: 4, class: 'probe-thg' }, t('Grenzwerte')),
+            R2(th('level', h('span', { class: 'probe-th-help' }, t('Status'), h('button', { class: 'icon-btn probe-help-q', title: t('Was bedeuten die Zustände?'), onclick: e => { e.stopPropagation(); statusHelp(); } }, icon('mdi-help-circle-outline', '', 'xs'))))), R2(h('th', {}, t('Letzte 24 h'))), R2(th('at', t('Zuletzt'), 'num'))),
+          h('tr', { class: 'probe-thsub' }, h('th', { class: 'num probe-thg-first' }, lvDot('warn'), ` ${t('Warnung')}`), h('th', { class: 'num' }, lvDot('bad'), ` ${t('Fehler')}`), h('th', { class: 'num' }, lvDot('warn'), ` ${t('Verlust')}`), h('th', { class: 'num probe-thg-last' }, lvDot('bad'), ` ${t('Verlust')}`)));
+        // wirksame Grenzwerte dieser Probe (eigene oder aus dem Grenzwert-Profil)
+        const thCells = x => {
+          const eth = x.th_eff || {};
+          const main = x.kind === 'speed' ? mbpsText : x.kind === 'snmp' ? pctText : msText;
+          const pre = x.kind === 'speed' || eth.dir === 'below' ? '< ' : '';
+          const noMain = x.kind === 'api' || (x.kind === 'snmp' && x.params?.no_interfaces);
+          const w = noMain ? null : eth.warn ?? (x.kind === 'snmp' ? 80 : null); const c = noMain ? null : eth.crit ?? (x.kind === 'snmp' ? 95 : null);
+          const loss = LOSS_KINDS.has(x.kind);
+          const cell = (v, f, cls = '') => h('td', { class: `num nowrap small probe-thv${cls}` }, v === null || v === undefined ? h('span', { class: 'muted' }, '–') : f(v));
+          return [cell(w, v => `${pre}${main(v)}`, ' probe-thg-first'), cell(c, v => `${pre}${main(v)}`), cell(loss ? eth.loss_warn ?? 1 : null, pctText), cell(loss ? eth.loss_crit ?? 20 : null, pctText, ' probe-thg-last')];
+        };
         // feste Spaltenbreiten: die Tabellen der Schichten stehen genau untereinander
-        const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-kind', 'c-tgt', 'c-iv', 'c-val', 'c-det', 'c-st', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
+        const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-kind', 'c-tgt', 'c-iv', 'c-val', 'c-det', 'c-thv', 'c-thv', 'c-thv', 'c-thv', 'c-st', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
         const table = items => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests probe-fixed' }, cols(), thead(), h('tbody', {}, rowsOf(items))));
         // je Schicht ein eigener Block mit Abstand – oben L7, unten L3
         // „eine Liste“: ebenfalls nach Schicht geordnet (L7 oben … L3 unten), innerhalb der Schicht nach der gewählten Spalte
@@ -2399,7 +2409,9 @@ export function createProbesUI(ctx) {
       put(stateSeg, [['all', t('alle')], ['on', t('eingeschaltet')], ['off', t('ausgeschaltet')], ['none', t('ohne Zuweisung')]].map(([v, l]) => h('button', { class: testFilter.state === v ? 'on' : '', onclick: () => { testFilter.state = v; saveTestFilter(); renderTable(); } }, l)));
       const anyExtra = rows.some(x => thVals(x).extra.length);
       count.textContent = rows.length === list.length ? t('{0} Tests', list.length) : t('{0} von {1} Tests', rows.length, list.length);
-      put(holder, rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list' },
+      // fester Spaltenaufbau: alle Schicht-Tabellen stehen genau untereinander
+      const colsT = () => h('colgroup', {}, ['c-pick', 'c-name', 'c-kind', 'c-target', 'c-iv', 'c-runs', 'c-thv', 'c-thv', 'c-thv', 'c-thv', ...(anyExtra ? ['c-thx'] : []), 'c-origin', 'c-on', 'c-act'].map(c => h('col', { class: c })));
+      const tableOf = rows => h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-tl-fixed' }, colsT(),
         h('thead', {}, h('tr', {}, h('th', { class: 'pick', rowspan: 2 }, h('input', { type: 'checkbox', title: t('alle angezeigten auswählen'), checked: rows.length > 0 && rows.every(x => testPick.has(x.id)), onchange: e => { for (const x of rows) { if (e.target.checked) testPick.add(x.id); else testPick.delete(x.id); } renderTable(); paintBar(); } })), th('name', t('Test'), '', { rowspan: 2 }), th('kind', t('Art'), '', { rowspan: 2 }), th('target', t('Ziel'), '', { rowspan: 2 }), th('interval', t('Abstand'), '', { rowspan: 2 }), th('runs', t('Läuft auf'), '', { rowspan: 2 }), h('th', { colspan: anyExtra ? 5 : 4, class: 'probe-thg' }, t('Grenzwerte')), th('origin', t('Herkunft'), '', { rowspan: 2 }), th('enabled', t('Eingeschaltet'), '', { rowspan: 2 }), h('th', { class: 'num', rowspan: 2 })),
           h('tr', { class: 'probe-thsub' }, th('thw', h('span', {}, lvDot('warn'), ` ${t('Warnung')}`), 'num probe-thg-first'), th('thc', h('span', {}, lvDot('bad'), ` ${t('Fehler')}`), 'num'), th('thlw', h('span', {}, lvDot('warn'), ` ${t('Verlust')}`), 'num'), th('thlc', h('span', {}, lvDot('bad'), ` ${t('Verlust')}`), `num${anyExtra ? '' : ' probe-thg-last'}`), anyExtra ? th('thx', t('Profil'), 'probe-thg-last') : null)),
         h('tbody', {}, rows.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
@@ -2414,7 +2426,13 @@ export function createProbesUI(ctx) {
           h('td', { class: 'small probe-tl-origin' }, originText(x)),
           h('td', {}, toggle(x)),
           h('td', { class: 'num nowrap' }, h('div', { class: 'probe-row-acts' }, h('button', { class: 'icon-btn', title: t('Ergebnisse auf allen Probes'), onclick: e => { e.stopPropagation(); setSection(`t:${x.id}`); } }, icon('mdi-chart-box-outline', '', 'sm')),
-            h('button', { class: 'icon-btn', title: t('Kopieren …'), onclick: e => { e.stopPropagation(); copyTest(x); } }, icon('mdi-content-copy', '', 'sm')))))))))
+            h('button', { class: 'icon-btn', title: t('Kopieren …'), onclick: e => { e.stopPropagation(); copyTest(x); } }, icon('mdi-content-copy', '', 'sm')))))))));
+      // nach Schicht (wie bei den Probes, gleiche Einstellung) oder eine Liste
+      const osiHead = (g, items) => h('div', { class: 'probe-osi-head' }, h('span', { class: 'probe-osi-title' }, g.title), h('span', { class: 'muted small' }, g.sub),
+        h('span', { class: 'probe-osi-count small' }, items.some(x => !x.enabled) ? h('span', { class: 'muted' }, t('{0} aus', items.filter(x => !x.enabled).length)) : null, h('span', { class: 'muted' }, t('{0} Tests', items.length))));
+      put(holder, rows.length ? (osiGroups
+        ? h('div', { class: 'probe-osi-blocks' }, OSI().map(g => { const items = rows.filter(x => g.kinds.includes(x.kind)); return items.length ? h('div', { class: `probe-osi-block ${g.key}` }, osiHead(g, items), tableOf(items)) : null; }).filter(Boolean))
+        : tableOf(rows))
         : h('div', { class: 'ipam-empty muted' }, t('Kein Test passt zum Filter.')));
     };
     search.addEventListener('input', () => { testFilter.q = search.value; renderTable(); });
@@ -2424,7 +2442,9 @@ export function createProbesUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon('mdi-clipboard-pulse-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Tests')), h('span', { class: 'dt-name' }, t('was die Probes messen'))),
         h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => templatePicker() }, t('Aus Vorlage …')), h('button', { class: 'btn small-btn', onclick: () => testDialog() }, t('Test anlegen …')))),
       helpBox(h('p', {}, t('Ein Test läuft auf allen Probes, denen er zugewiesen ist – direkt, über ihren Standort oder über eine Standortgruppe. Die Probe misst selbst und hält die Ergebnisse vor, bis der Leitstand sie hat.'))),
-      list.length ? [h('div', { class: 'probe-tl-tools' }, search, stateSeg, h('span', { class: 'tb-space' }), count), chips, bar, holder] : h('div', { class: 'ipam-empty muted' }, t('Noch kein Test.')));
+      list.length ? [h('div', { class: 'probe-tl-tools' }, search, stateSeg,
+        h('div', { class: 'seg small-seg' }, [[true, t('nach Schicht')], [false, t('eine Liste')]].map(([v, l]) => h('button', { class: osiGroups === v ? 'on' : '', onclick: () => { osiGroups = v; try { localStorage.setItem(OSI_KEY, v ? '1' : '0'); } catch { /* egal */ } paint(); } }, l))),
+        h('span', { class: 'tb-space' }), count), chips, bar, holder] : h('div', { class: 'ipam-empty muted' }, t('Noch kein Test.')));
   }
 
   // ---------- Tests vergleichen und angleichen ----------
@@ -4130,7 +4150,7 @@ export function createProbesUI(ctx) {
   }
   const platformOf = p => { const own = (p.platform || '').trim(); const det = detectedPlatform(p); const label = own || det; return { label, own: !!own, det, icon: platformIcon(label) }; };
   const AREA_SUGGEST = ['Core', 'Edge'];
-  const areasInUse = () => [...new Set(data.probes.map(p => (p.area || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, locale()));
+  const areasInUse = () => [...new Set([...(data.areas || []).map(a => a.name), ...data.probes.map(p => (p.area || '').trim()).filter(Boolean)])];
   function probeDialog(p) {
     const name = input(p.name);
     const tenant = selectEl(tenantOptions(), String(p.tenant_id ?? ''));
@@ -4162,6 +4182,87 @@ export function createProbesUI(ctx) {
     t('Code erzeugen'), mm => run(() => api('POST', `${API}/probes/${p.id}/enroll`, { revoke: revoke.checked }), null, async r => { mm.close(); await refresh(); showEnroll(p, r); }));
   }
 
+  // ---------- Einsatzbereiche: Gliederung der Probes (z. B. Core/Edge) verwalten ----------
+  const areaPick = new Set();
+  function areasView() {
+    const ars = data.areas || [];
+    const wrap = h('div', { class: 'ipam-detail' });
+    const reload = async () => { await refresh(); };
+    const areaDialog = a => {
+      const name = input(a?.name || '', { placeholder: t('z. B. Core oder Edge') });
+      const desc = input(a?.description || '', { placeholder: t('z. B. große Probes im Rechenzentrum') });
+      modal(a ? t('Einsatzbereich bearbeiten') : t('Einsatzbereich anlegen'), h('div', { class: 'dns-form' },
+        field(t('Name'), name, a && a.probes ? t('Umbenennen ändert den Bereich bei allen {0} Probes mit.', a.probes) : ''),
+        field(t('Beschreibung'), desc, t('erscheint beim Darüberfahren in der Seitenleiste'))),
+      t('Speichern'), mm => run(() => api(a ? 'PUT' : 'POST', `${API}/probe-areas${a ? `/${a.id}` : ''}`, { name: name.value, description: desc.value }), t('Gespeichert'), async () => { mm.close(); await reload(); }));
+      requestAnimationFrame(() => name.focus());
+    };
+    const delArea = async a => {
+      if (!(await confirmDialog({ title: t('Einsatzbereich löschen'), message: a.probes ? t('„{0}“ löschen? Die {1} Probes darin stehen danach unter „ohne Einsatzbereich“ – sonst ändert sich an ihnen nichts.', a.name, a.probes) : t('„{0}“ löschen?', a.name) }))) return;
+      run(() => api('DELETE', `${API}/probe-areas/${a.id}`), t('Gelöscht'), reload);
+    };
+    const move = (i, d) => { const ids = ars.map(a => a.id); [ids[i], ids[i + d]] = [ids[i + d], ids[i]]; run(() => api('POST', `${API}/probe-areas/order`, { ids }), null, reload); };
+    const areaTable = ars.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-area-tbl' },
+      h('colgroup', {}, [110, null, null, 90, 90].map(w => h('col', w ? { style: { width: `${w}px` } } : {}))),
+      h('thead', {}, h('tr', {}, h('th', { class: 'num' }, t('Reihenfolge')), h('th', {}, t('Einsatzbereich')), h('th', {}, t('Beschreibung')), h('th', { class: 'num' }, t('Probes')), h('th', { class: 'num' }))),
+      h('tbody', {}, ars.map((a, i) => h('tr', { class: 'row', onclick: () => areaDialog(a) },
+        h('td', { class: 'num nowrap' }, h('div', { class: 'probe-row-acts' },
+          h('button', { class: 'icon-btn', title: t('nach oben'), disabled: i === 0, onclick: e => { e.stopPropagation(); move(i, -1); } }, icon('mdi-chevron-up', '', 'sm')),
+          h('button', { class: 'icon-btn', title: t('nach unten'), disabled: i === ars.length - 1, onclick: e => { e.stopPropagation(); move(i, 1); } }, icon('mdi-chevron-down', '', 'sm')))),
+        h('td', {}, h('strong', {}, a.name)),
+        h('td', { class: 'muted small' }, a.description || '–'),
+        h('td', { class: 'num' }, String(a.probes)),
+        h('td', { class: 'num nowrap' }, h('div', { class: 'probe-row-acts' },
+          h('button', { class: 'icon-btn', title: t('Bearbeiten'), onclick: e => { e.stopPropagation(); areaDialog(a); } }, icon('mdi-pencil-outline', '', 'sm')),
+          h('button', { class: 'icon-btn', title: t('Löschen …'), onclick: e => { e.stopPropagation(); delArea(a); } }, icon('mdi-delete-outline', '', 'sm')))))))))
+      : h('div', { class: 'ipam-empty muted' }, t('Noch keine Einsatzbereiche – lege z. B. „Core“ und „Edge“ an.'));
+    // Probes: Einsatzbereich und Typ direkt ändern, mehrere gemeinsam zuweisen
+    const ps = data.probes;
+    for (const id of [...areaPick]) if (!ps.some(p => p.id === id)) areaPick.delete(id);
+    const areaOpts = () => [['', t('ohne Einsatzbereich')], ...ars.map(a => [a.name, a.name])];
+    const bar = h('div', { class: 'probe-pick-bar' });
+    const tableBox = h('div', {});
+    const bulk = async (body, msg) => run(() => api('POST', `${API}/probes/bulk`, { ids: [...areaPick], ...body }), msg, async () => { areaPick.clear(); await reload(); });
+    const paintBar = () => {
+      const n = areaPick.size;
+      const sel = selectEl([['', t('Einsatzbereich wählen …')], ...areaOpts().map(([v, l]) => [v === '' ? '__none' : v, l])], '');
+      sel.addEventListener('change', () => { if (!sel.value) return; bulk({ area: sel.value === '__none' ? '' : sel.value }, t('{0} Probes zugewiesen', n)); });
+      put(bar, n ? [h('span', { class: 'small' }, t('{0} ausgewählt', n)), sel,
+        h('button', { class: 'btn small-btn', onclick: () => {
+          const plat = input('', { placeholder: t('z. B. LXC Proxmox, Raspberry Pi 4') });
+          modal(t('Typ für {0} Probes', n), h('div', { class: 'dns-form' }, field(t('Typ'), plat, t('leer lassen, dann gilt wieder der vom Agent erkannte Typ'))),
+            t('Übernehmen'), mm => { mm.close(); bulk({ platform: plat.value }, t('{0} Probes geändert', n)); });
+        } }, t('Typ setzen …')),
+        h('button', { class: 'link-btn small', onclick: () => { areaPick.clear(); paintBar(); paintTable(); } }, t('Auswahl aufheben'))]
+        : h('span', { class: 'muted small' }, t('Probes ankreuzen, um sie gemeinsam einem Einsatzbereich zuzuweisen oder ihren Typ zu setzen.')));
+    };
+    const paintTable = () => put(tableBox, h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-area-probes' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, h('input', { type: 'checkbox', title: t('alle wählen'), checked: ps.length > 0 && ps.every(p => areaPick.has(p.id)), onchange: e => { for (const p of ps) { if (e.target.checked) areaPick.add(p.id); else areaPick.delete(p.id); } paintBar(); paintTable(); } })),
+        h('th', {}, t('Probe')), h('th', {}, t('Standort')), h('th', {}, t('Einsatzbereich')), h('th', {}, t('Typ')))),
+      h('tbody', {}, ps.map(p => {
+        const sel = selectEl(areaOpts(), p.area || '');
+        sel.addEventListener('change', () => run(() => api('PUT', `${API}/probes/${p.id}`, { area: sel.value }), t('Gespeichert'), reload));
+        const det = detectedPlatform(p);
+        const plat = input(p.platform || '', { placeholder: det ? t('erkannt: {0}', det) : t('vom Agent ab 1.5.8'), class: 'probe-area-plat' });
+        plat.addEventListener('change', () => run(() => api('PUT', `${API}/probes/${p.id}`, { platform: plat.value }), t('Gespeichert'), reload));
+        const pf = platformOf(p);
+        return h('tr', {},
+          h('td', { class: 'pick' }, h('input', { type: 'checkbox', checked: areaPick.has(p.id), onchange: e => { if (e.target.checked) areaPick.add(p.id); else areaPick.delete(p.id); paintBar(); } })),
+          h('td', { class: 'nowrap' }, dot(p), ' ', h('span', { class: 'probe-side-plat', title: pf.label }, icon(pf.icon, '', 'xs')), ` ${p.name}`),
+          h('td', { class: 'small muted' }, p.location_id ? locName(p.location_id) : '–'),
+          h('td', {}, sel),
+          h('td', {}, plat));
+      })))));
+    paintBar(); paintTable();
+    put(wrap,
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-file-tree-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Einsatzbereiche')), h('span', { class: 'dt-name' }, t('Gliederung der Probes in der Seitenleiste'))),
+        h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn primary', onclick: () => areaDialog(null) }, t('Einsatzbereich anlegen …')))),
+      helpBox(h('p', {}, t('Einsatzbereiche gliedern die Probes in der Seitenleiste, z. B. „Core“ für große Probes im Rechenzentrum und „Edge“ für kleine Probes draußen. Die Reihenfolge hier gilt auch in der Seitenleiste. Am Messen ändert ein Bereich nichts.'))),
+      h('div', { class: 'section-title' }, t('Einsatzbereiche')), areaTable,
+      h('div', { class: 'section-title' }, t('Probes zuordnen')), bar, tableBox);
+    return wrap;
+  }
   function setupView() {
     const wrap = h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
@@ -4236,13 +4337,19 @@ export function createProbesUI(ctx) {
           h('span', { class: 'caret none' }), dot(p), h('span', { class: 'probe-side-plat', title: platformOf(p).label || '' }, icon(platformOf(p).icon, '', 'xs')), h('span', { class: 'ipam-label' }, p.name), h('span', { class: 'dhcp-side-name probe-side-loc', title: locName(p.location_id) }, sideLoc(p.location_id)),
           p.updating ? h('span', { class: `mode-badge${p.update_stuck ? ' warn' : ''}`, title: p.update_stuck ? t('Update läuft nicht an') : t('Agent wird aktualisiert …') }, p.update_stuck ? '!' : h('span', { class: 'probe-spin' }))
             : p.agentOld ? h('span', { class: 'mode-badge muted', title: t('Agent-Update verfügbar') }, '↑') : null);
-    const areas = [...new Set(ps.map(p => (p.area || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, locale()));
+    // Reihenfolge wie unter „Einsatzbereiche“ festgelegt; leere Bereiche ohne sichtbare Probes erscheinen nicht
+    const order = (data.areas || []).map(a => a.name.toLowerCase());
+    const areas = [...new Set(ps.map(p => (p.area || '').trim()).filter(Boolean))].sort((a, b) => {
+      const i = order.indexOf(a.toLowerCase()), j = order.indexOf(b.toLowerCase());
+      return (i < 0 ? 1e6 : i) - (j < 0 ? 1e6 : j) || a.localeCompare(b, locale());
+    });
     if (!areas.length) return ps.map(rowOf);
     const closed = new Set(lsGet(AREAS_CLOSED_KEY, []));
     const head = (key, label, list) => {
       const open = !closed.has(key);
       const off = list.filter(p => p.enrolled && !p.disabled && !p.online).length;
-      return h('div', { class: `ipam-row probe-area-head${list.some(p => `p:${p.id}` === section) && !open ? ' sel' : ''}`, style: { '--d': 1 }, title: open ? t('zuklappen') : t('aufklappen'),
+      const desc = (data.areas || []).find(a => a.name.toLowerCase() === key.toLowerCase())?.description;
+      return h('div', { class: `ipam-row probe-area-head${list.some(p => `p:${p.id}` === section) && !open ? ' sel' : ''}`, style: { '--d': 1 }, title: [desc, open ? t('zuklappen') : t('aufklappen')].filter(Boolean).join(' – '),
         onclick: () => { if (open) closed.add(key); else closed.delete(key); lsSet(AREAS_CLOSED_KEY, [...closed]); paint(); } },
         h('span', { class: `caret${open ? ' open' : ''}` }, open ? '▾' : '▸'), h('span', { class: 'ipam-label' }, label),
         off ? h('span', { class: 'mode-badge warn', title: t('{0} Probes melden sich nicht', off) }, String(off)) : null,
@@ -4279,6 +4386,7 @@ export function createProbesUI(ctx) {
         item('profiles', t('Geräteprofile'), kit.profilesNow().length || null, 'mdi-file-cog-outline'),
         item('thresholds', t('Grenzwert-Profile'), (data.thresholdProfiles || []).length || null, 'mdi-tune-variant'),
         group(t('Verwaltung')),
+        data.canAdmin ? item('areas', t('Einsatzbereiche'), String((data.areas || []).length), 'mdi-file-tree-outline') : null,
         data.canAdmin ? item('setup', t('Einrichtung'), null, 'mdi-cog-outline') : null,
         item('guide', t('Anleitung'), null, 'mdi-book-open-variant')),
       h('div', { class: 'muted small reg-hint' }, t('Probes melden sich selbst beim Leitstand und puffern ihre Messungen, wenn er nicht erreichbar ist.')));
@@ -4294,6 +4402,7 @@ export function createProbesUI(ctx) {
     else if (section === 'charts') main = chartsView();
     else if (section === 'packages') main = packagesView();
     else if (section === 'setup') main = setupView();
+    else if (section === 'areas') main = areasView();
     else if (section === 'guide') main = guideView();
     else main = dashboardView();
     // Ansicht halten: Position sofort wieder setzen, und solange Diagramme noch laden, Platz freihalten –

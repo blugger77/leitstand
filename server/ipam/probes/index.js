@@ -226,6 +226,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const addCols = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, d] of Object.entries(cols)) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); };
   // Bereich (z. B. Edge/Core) für die Gliederung in der Seitenleiste, Typ (z. B. LXC Proxmox, Raspberry Pi 4) – leer: vom Agent erkannt
   addCols('probes', { area: "TEXT NOT NULL DEFAULT ''", platform: "TEXT NOT NULL DEFAULT ''" });
+  // Einsatzbereiche mit Reihenfolge und Beschreibung; die Probe merkt sich den Namen (probes.area)
+  db.exec("CREATE TABLE IF NOT EXISTS probe_areas (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL DEFAULT 0)");
   addCols('probe_results', { g_ms: 'REAL', l3_ms: 'REAL', l4_ms: 'REAL', g_ok: 'INTEGER', l3_ok: 'INTEGER', l4_ok: 'INTEGER' });
   const HL = ['g_ms_n', 'g_ms_sum', 'l3_ms_n', 'l3_ms_sum', 'l4_ms_n', 'l4_ms_sum', 'g_n', 'g_okn', 'l3_n', 'l3_okn', 'l4_n', 'l4_okn'];
   addCols('probe_hourly', Object.fromEntries(HL.map(c => [c, c.endsWith('sum') ? 'REAL NOT NULL DEFAULT 0' : 'INTEGER NOT NULL DEFAULT 0'])));
@@ -351,6 +353,70 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     db.prepare('UPDATE probes SET enroll_sha256 = ?, enroll_exp = ? WHERE id = ?').run(sha256(code), exp, id);
     return { code, expires: exp };
   }
+  // Einsatzbereich: vorhandene Schreibweise übernehmen, neue Bereiche ans Ende der Reihenfolge
+  function areaName(v) {
+    const n = String(v || '').trim().slice(0, 40);
+    if (!n) return '';
+    const ex = db.prepare('SELECT name FROM probe_areas WHERE name = ?').get(n);
+    if (ex) return ex.name;
+    db.prepare('INSERT INTO probe_areas (name, sort) VALUES (?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM probe_areas))').run(n);
+    return n;
+  }
+  // Bereiche, die Probes haben, aber (z. B. aus älteren Versionen) noch nicht in der Tabelle stehen
+  function syncAreas() {
+    for (const r of db.prepare("SELECT DISTINCT area FROM probes WHERE area != ''").all()) areaName(r.area);
+  }
+  function areas(acc) {
+    syncAreas();
+    const vis = db.prepare('SELECT tenant_id, area FROM probes').all().filter(p => allowed(acc, 'view', p.tenant_id));
+    return db.prepare('SELECT * FROM probe_areas ORDER BY sort, lower(name)').all().map(a => ({ id: a.id, name: a.name, description: a.description, sort: a.sort,
+      probes: vis.filter(p => (p.area || '').toLowerCase() === a.name.toLowerCase()).length }));
+  }
+  const needGlobalAdmin = acc => { if (!allowed(acc, 'admin', null)) fail(T('Keine Berechtigung')); };
+  const inTx = fn => { db.exec('BEGIN'); try { fn(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  function saveArea(acc, id, b) {
+    needGlobalAdmin(acc);
+    const cur = id ? db.prepare('SELECT * FROM probe_areas WHERE id = ?').get(Number(id)) || fail(T('Einsatzbereich nicht gefunden')) : null;
+    const name = 'name' in b || !cur ? String(b.name || '').trim().slice(0, 40) || fail(T('Name fehlt')) : cur.name;
+    const dup = db.prepare('SELECT id FROM probe_areas WHERE name = ?').get(name);
+    if (dup && dup.id !== cur?.id) fail(T('Einen Einsatzbereich mit diesem Namen gibt es schon'));
+    const desc = 'description' in b ? String(b.description || '').slice(0, 200) : cur?.description || '';
+    inTx(() => {
+      if (cur) {
+        db.prepare('UPDATE probe_areas SET name = ?, description = ? WHERE id = ?').run(name, desc, cur.id);
+        // umbenannt: alle Probes des Bereichs ziehen mit
+        if (name !== cur.name) db.prepare('UPDATE probes SET area = ? WHERE lower(area) = lower(?)').run(name, cur.name);
+      } else db.prepare('INSERT INTO probe_areas (name, description, sort) VALUES (?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM probe_areas))').run(name, desc);
+    });
+    note(cur ? 'Einsatzbereich geändert' : 'Einsatzbereich angelegt', name, null);
+    return areas(acc);
+  }
+  function removeArea(acc, id) {
+    needGlobalAdmin(acc);
+    const a = db.prepare('SELECT * FROM probe_areas WHERE id = ?').get(Number(id)) || fail(T('Einsatzbereich nicht gefunden'));
+    inTx(() => {
+      db.prepare("UPDATE probes SET area = '' WHERE lower(area) = lower(?)").run(a.name);
+      db.prepare('DELETE FROM probe_areas WHERE id = ?').run(a.id);
+    });
+    note('Einsatzbereich gelöscht', a.name, null);
+    return areas(acc);
+  }
+  function orderAreas(acc, ids) {
+    needGlobalAdmin(acc);
+    const up = db.prepare('UPDATE probe_areas SET sort = ? WHERE id = ?');
+    inTx(() => (Array.isArray(ids) ? ids : []).forEach((id, i) => up.run(i + 1, Number(id))));
+    return areas(acc);
+  }
+  // mehrere Probes auf einmal: Einsatzbereich und/oder Typ
+  function bulkProbes(acc, b) {
+    const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Boolean))];
+    if (!ids.length) fail(T('Keine Probe gewählt'));
+    const patch = {};
+    if ('area' in b) patch.area = b.area;
+    if ('platform' in b) patch.platform = b.platform;
+    for (const id of ids) update(acc, id, patch);
+    return { ok: true, changed: ids.length };
+  }
   function create(acc, b) {
     const tid = b.tenant_id ? Number(b.tenant_id) : null;
     need(acc, 'admin', tid);
@@ -358,7 +424,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (db.prepare('SELECT 1 FROM probes WHERE lower(name) = lower(?)').get(name)) fail(T('Eine Probe mit diesem Namen gibt es schon'));
     const loc = checkLocation(b.location_id, tid);
     const r = db.prepare('INSERT INTO probes (name, description, tenant_id, location_id, area, platform, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(name, String(b.description || '').slice(0, 500), tid, loc, String(b.area || '').trim().slice(0, 40), String(b.platform || '').trim().slice(0, 60), nowIso());
+      .run(name, String(b.description || '').slice(0, 500), tid, loc, areaName(b.area), String(b.platform || '').trim().slice(0, 60), nowIso());
     const id = Number(r.lastInsertRowid);
     note('Probe angelegt', name, tid);
     const enroll = newEnroll(id);
@@ -374,7 +440,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const loc = 'location_id' in b ? checkLocation(b.location_id, tid) : p.location_id;
     db.prepare('UPDATE probes SET name = ?, description = ?, tenant_id = ?, location_id = ?, disabled = ?, area = ?, platform = ? WHERE id = ?')
       .run(name, 'description' in b ? String(b.description || '').slice(0, 500) : p.description, tid, loc, 'disabled' in b ? (b.disabled ? 1 : 0) : p.disabled,
-        'area' in b ? String(b.area || '').trim().slice(0, 40) : p.area || '', 'platform' in b ? String(b.platform || '').trim().slice(0, 60) : p.platform || '', p.id);
+        'area' in b ? areaName(b.area) : p.area || '', 'platform' in b ? String(b.platform || '').trim().slice(0, 60) : p.platform || '', p.id);
     note('Probe geändert', name, tid);
     return publicProbe(probeRow(p.id));
   }
@@ -2613,7 +2679,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setInterval(() => { try { cleanup(); } catch (err) { logger.warn?.('Probes aufräumen:', err.message); } }, 3600000).unref?.();
 
   return {
-    settings, putSettings, list, create, update, remove, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
+    settings, putSettings, list, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
     changed: () => { const d = dirty; dirty = false; return d; }, _sync: sync, _enroll: enroll

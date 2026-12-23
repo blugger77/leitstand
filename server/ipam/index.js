@@ -811,7 +811,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const acc = accOf(req);
     const admin = probes.allowed(acc, 'admin', null) || Object.values(acc.tenants || {}).includes('admin');
     const canTests = admin || probes.allowed(acc, 'tests', null) || Object.values(acc.tenants || {}).some(v => v === 'tests' || v === 'rw' || v === 'admin');
-    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), boards: probes.boards(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, canTests, publicUrl: admin ? probes.settings().public_url : '', probeImage: admin ? PROBE_IMAGE : '' };
+    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), boards: probes.boards(acc), areas: probes.areas(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, canAdmin: admin, canTests, publicUrl: admin ? probes.settings().public_url : '', probeImage: admin ? PROBE_IMAGE : '' };
   }));
   router.get('/probes/guide', (req, res) => {
     const f = path.join(path.dirname(new URL(import.meta.url).pathname), '../../deploy/probe', req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md');
@@ -822,6 +822,12 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.put('/probes/settings', read(req => probes.putSettings(accOf(req), body(req))));
   router.post('/probes', read(req => probes.create(accOf(req), body(req))));
   router.get('/probes/:id', read(req => probes.probeDetail(accOf(req), req.params.id)));
+  router.get('/probe-areas', read(req => probes.areas(accOf(req))));
+  router.post('/probe-areas', read(req => probes.saveArea(accOf(req), null, body(req))));
+  router.post('/probe-areas/order', read(req => probes.orderAreas(accOf(req), body(req).ids)));
+  router.put('/probe-areas/:id', read(req => probes.saveArea(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-areas/:id', read(req => probes.removeArea(accOf(req), req.params.id)));
+  router.post('/probes/bulk', read(req => probes.bulkProbes(accOf(req), body(req))));
   router.put('/probes/:id', read(req => probes.update(accOf(req), req.params.id, body(req))));
   router.delete('/probes/:id', read(req => probes.remove(accOf(req), req.params.id)));
   router.post('/probes/:id/enroll', read(req => probes.reEnroll(accOf(req), req.params.id, { revoke: !!body(req).revoke })));

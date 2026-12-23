@@ -70,7 +70,7 @@ In the sidebar:
 | **Dashboard** | all probes with state (reporting, CPU, memory, disk, open buffer), problems, overview per site and site group, lines (SNMP) |
 | **Alerts** | active and past alerts with start, duration and peak value |
 | **Probes** | each probe: position in the network, state, all its tests by layer; grouped by **area** (e.g. Core, Edge), collapsible |
-| **Tests** | all tests: create, from template, edit, tick and save as a test package |
+| **Tests** | all tests: create, from template, edit, tick and save as a test package; by layer or as one list (same setting as for the probes) |
 | **Test packages** | assign several tests together |
 | **Charts** | your own charts from any series, also as sums |
 | **Site groups** | group sites, e.g. "all branches" – tests can be assigned to a group |
@@ -78,7 +78,7 @@ In the sidebar:
 | **Threshold profiles** | thresholds, alert durations and baseline for many tests at once |
 | **Setup** | add probes, public address, retention, automatic agent updates |
 
-**Area and type** (probe › Edit …): the *area* groups the probes in the sidebar – e.g. **Core** for big probes in the data centre and **Edge** for small probes out in the field; free text, areas already in use are suggested. Probes without an area are listed under "no area". The *type* (e.g. "LXC (Proxmox)", "Raspberry Pi 4") is shown with an icon in the sidebar and in the "System" tile. Left empty, what the agent detects itself from 1.5.8 applies: container (LXC, Docker), virtual machine (KVM, VMware, Hyper-V …), Raspberry Pi model or the hardware's vendor and model.
+**Area and type:** both are managed under *Administration › Areas*: add areas, rename them (the probes follow), delete them (the probes are then listed under "no area"), give them a description and put them in the sidebar order; below, all probes with area and type for direct editing, tick several to assign them together. Individually it also works under probe › Edit …. The *area* groups the probes in the sidebar – e.g. **Core** for big probes in the data centre and **Edge** for small probes out in the field; free text, areas already in use are suggested. Probes without an area are listed under "no area". The *type* (e.g. "LXC (Proxmox)", "Raspberry Pi 4") is shown with an icon in the sidebar and in the "System" tile. Left empty, what the agent detects itself from 1.5.8 applies: container (LXC, Docker), virtual machine (KVM, VMware, Hyper-V …), Raspberry Pi model or the hardware's vendor and model.
 
 The **Short name** button at the top shows sites in the sidebar by their code instead of the full name.
 
