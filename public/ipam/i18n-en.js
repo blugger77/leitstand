@@ -5114,5 +5114,11 @@ export default {
   'Änderungen verwerfen?': 'Discard changes?',
   'Die Eingaben in diesem Fenster sind noch nicht gespeichert.': 'The entries in this window have not been saved yet.',
   'Verwerfen': 'Discard',
-  'Weiter bearbeiten': 'Keep editing'
+  'Weiter bearbeiten': 'Keep editing',
+  'Linux Systemzustand (SSH)': 'Linux system health (SSH)',
+  'Meldet sich an und prüft: systemd ohne fehlgeschlagene Dienste, Systemplatte unter 90 % voll, CPU-Temperatur unter 75 °C (wenn das Gerät einen Fühler hat). Nur dann kommt HEALTH_OK.': 'Logs in and checks: systemd without failed services, system disk under 90 % full, CPU temperature under 75 °C (if the device has a sensor). Only then HEALTH_OK is printed.',
+  'Ein Test, der zeigt, ob ein Linux-Rechner gesund ist – Raspberry Pi OS, Debian, Ubuntu, Fedora. Braucht nur einen Benutzer ohne Admin-Rechte. In LXC-Containern meldet systemd oft „degraded“ – dort lieber nur Platte und Anmeldung prüfen.': 'One test that shows whether a Linux machine is healthy – Raspberry Pi OS, Debian, Ubuntu, Fedora. Needs only a user without admin rights. In LXC containers systemd often reports “degraded” – there better check only disk and login.',
+  'Raspberry Pi Spannung und Drosselung (SSH)': 'Raspberry Pi voltage and throttling (SSH)',
+  'Fragt vcgencmd get_throttled ab. Gut ist nur throttled=0x0 – jeder andere Wert heißt: seit dem Start gab es Unterspannung, Drosselung oder Überhitzung.': 'Queries vcgencmd get_throttled. Only throttled=0x0 is good – any other value means: since boot there was under-voltage, throttling or overheating.',
+  'Findet das häufigste Pi-Problem: ein zu schwaches Netzteil. Nur Raspberry Pi OS (oder Ubuntu mit libraspberrypi-bin). Der Benutzer braucht einmalig die Gruppe video: sudo usermod -aG video probe': 'Finds the most common Pi problem: a too weak power supply. Raspberry Pi OS only (or Ubuntu with libraspberrypi-bin). The user needs the group video once: sudo usermod -aG video probe'
 };

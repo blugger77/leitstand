@@ -830,7 +830,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       const user = clean(p.user, 64).trim();
       if (!/^[A-Za-z0-9._@\\-]{1,64}$/.test(user)) fail(T('Benutzer angeben'));
       const auth = p.auth === 'key' ? 'key' : 'password';
-      const out = { host: host(p.host, T('Server')), port: port(p.port, 22), user, auth, prompt, command: clean(p.command, 200), expect: clean(p.expect, 200),
+      const out = { host: host(p.host, T('Server')), port: port(p.port, 22), user, auth, prompt, command: clean(p.command, 500), expect: clean(p.expect, 200),
         timeout: tmo(p.timeout, 15, 60), layers: p.layers !== false, hostkey_gen: (Number(cur.hostkey_gen) || 0) + (p.hostkey_reset ? 1 : 0) };
       // Kennwort oder privater Schlüssel (mehrzeilig) verschlüsselt; leer = bisherigen behalten
       const sec = auth === 'key' ? String(p.secret || '').replace(/\r/g, '').slice(0, 8000) : clean(p.secret);
