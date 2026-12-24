@@ -106,6 +106,14 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
   const needWrite = (acc, spaceId) => { if (!canWrite(acc, spaceId)) throw new AccessError(T('Keine Schreibrechte für {0}', acl.describe(scopeOf(spaceId)))); };
   const note = (action, detail, spaceId) => accounting?.note(action, detail, { scopes: [scopeOf(spaceId)] });
 
+  // Standort muss zum Mandanten passen: eigener oder globaler (globale nicht bei autarken Mandanten)
+  function checkLocTenant(locId, tid) {
+    const l = db.prepare('SELECT id, tenant_id FROM locations WHERE id = ?').get(Number(locId)) || fail(T('Standort nicht gefunden'));
+    const lt = l.tenant_id ?? null;
+    const autark = tid ? !!db.prepare('SELECT autark FROM tenants WHERE id = ?').get(tid)?.autark : false;
+    if (lt === (tid ?? null) || (lt === null && tid && !autark)) return l.id;
+    fail(T('Der Standort gehört zu einem anderen Mandanten'));
+  }
   // ---------- Quellen ----------
   const integrations = () => db.prepare('SELECT id, kind, name, space_id, enabled FROM integrations ORDER BY name COLLATE NOCASE').all().filter(r => DEVICE_KINDS.includes(r.kind));
   const sourceRow = iid => db.prepare('SELECT * FROM devmon_sources WHERE integration_id = ?').get(Number(iid));
@@ -123,7 +131,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     const every = 'every_min' in b ? Number(b.every_min) : cur.every_min;
     if (!Number.isInteger(every) || every < 1 || every > 60) fail(T('Intervall 1 bis 60 Minuten'));
     let loc = 'location_id' in b ? (b.location_id === null || b.location_id === '' ? null : Number(b.location_id)) : cur.location_id;
-    if (loc !== null && !db.prepare('SELECT 1 FROM locations WHERE id = ?').get(loc)) fail(T('Standort nicht gefunden'));
+    if (loc !== null) checkLocTenant(loc, tenantOfSpace(intg.space_id));
     const v = {
       enabled: 'enabled' in b ? (b.enabled ? 1 : 0) : (cur.enabled ? 1 : 0), every, loc,
       alarms: 'alarms' in b ? (b.alarms ? 1 : 0) : (cur.alarms ? 1 : 0), port_alarms: 'port_alarms' in b ? (b.port_alarms ? 1 : 0) : (cur.port_alarms ? 1 : 0),

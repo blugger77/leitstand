@@ -8,6 +8,11 @@ const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !==
 const KIND_ICON = { switch: 'mdi-switch', ap: 'mdi-access-point', gateway: 'mdi-router-network', network: 'mdi-lan', nvr: 'mdi-cctv', phone: 'mdi-phone-voip', server: 'mdi-server', host: 'mdi-server', vm: 'mdi-monitor-dashboard', lxc: 'mdi-cube-outline' };
 const KIND_LABEL = () => ({ switch: t('Switch'), ap: t('Access Point'), gateway: t('Gateway'), network: t('Netzwerkgerät'), nvr: t('Rekorder'), phone: t('Telefon'), server: t('Server'), host: t('Host'), vm: t('VM'), lxc: t('LXC') });
 const FILTER_KEY = 'leitstand.ipam.devmon';
+// Standorte, die zu einem Mandanten passen: eigene, dazu globale (außer der Mandant ist autark); global nur globale
+const locsFor = (model, tid) => [...(model.locations?.values?.() || [])]
+  .filter(l => (l.tenant_id ?? null) === (tid ?? null) || ((l.tenant_id ?? null) === null && tid !== null && tid !== undefined && !model.tenantById?.get?.(tid)?.autark))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
 
 export function createDevmonUI(ctx) {
   const { h, api, toast, openModal, confirmDialog, icon, API, field, input, selectEl, ago } = ctx;
@@ -37,12 +42,12 @@ export function createDevmonUI(ctx) {
 
   // ---------- Quellen ----------
   function sourcesDialog() {
-    const locs = [...(ctx.model().locations?.values?.() || [])].sort((a, b) => a.name.localeCompare(b.name));
-    const locOpts = [['', t('– kein Standard –')], ...locs.map(l => [String(l.id), l.code ? `${l.name} (${l.code})` : l.name])];
+    // je Quelle nur die Standorte ihres Mandanten (plus globale, wenn nicht autark)
+    const locOpts = tid => [['', t('– kein Standard –')], ...locsFor(ctx.model(), tid).map(l => [String(l.id), l.code ? `${l.name} (${l.code})` : l.name])];
     const rows = data.sources.map(s => {
       const en = h('input', { type: 'checkbox', checked: s.settings.enabled, disabled: !s.can_write });
       const every = selectEl([[1, t('jede Minute')], [2, t('alle 2 Minuten')], [5, t('alle 5 Minuten')], [10, t('alle 10 Minuten')], [30, t('alle 30 Minuten')], [60, t('stündlich')]].map(([v, l]) => [String(v), l]), String(s.settings.every_min));
-      const loc = selectEl(locOpts, String(s.settings.location_id ?? ''));
+      const loc = selectEl(locOpts(s.tenant_id ?? null), String(s.settings.location_id ?? ''));
       const al = h('input', { type: 'checkbox', checked: s.settings.alarms });
       const pal = h('input', { type: 'checkbox', checked: s.settings.port_alarms });
       const gal = h('input', { type: 'checkbox', checked: s.settings.guest_alarms });
@@ -79,8 +84,8 @@ export function createDevmonUI(ctx) {
   // ---------- Zuordnen / Übernehmen ----------
   function adoptDialog(d) {
     const name = input(d.name || '');
-    const locs = [...(ctx.model().locations?.values?.() || [])].sort((a, b) => a.name.localeCompare(b.name));
     const src = data.sources.find(s => s.integration_id === d.integration_id);
+    const locs = locsFor(ctx.model(), src?.tenant_id ?? null);
     const loc = selectEl([['', t('– aus Rack bzw. Quelle –')], ...locs.map(l => [String(l.id), l.name])], String(src?.settings.location_id ?? ''));
     const m = openModal({ title: t('Ins Inventar übernehmen'), body: h('div', { class: 'dns-form' },
       h('p', {}, t('Legt das Gerät im Inventar an (im Bereich der Integration) – mit Name, MAC, Hersteller, Modell und Seriennummer – und verknüpft es fest. Adressen mit dieser MAC gehören dann zum Gerät. Rückgängig möglich.')),

@@ -71,11 +71,15 @@ export function createDevices({ db, store, journal, logger = console }) {
       if (dup) fail(T('Die MAC {0} gehört schon zum Gerät „{1}“', dup, raw(d.name)));
     }
   }
-  const locOf = v => {
+  // Standort muss zum Mandanten des Bereichs passen: eigener oder globaler (globale nicht bei autarken Mandanten)
+  const locOf = (v, spaceId) => {
     if (v === null || v === undefined || v === '') return null;
-    const id = Number(v);
-    if (!db.prepare('SELECT 1 FROM locations WHERE id = ?').get(id)) fail(T('Standort nicht gefunden'));
-    return id;
+    const l = db.prepare('SELECT id, tenant_id FROM locations WHERE id = ?').get(Number(v)) || fail(T('Standort nicht gefunden'));
+    const tid = db.prepare('SELECT tenant_id FROM spaces WHERE id = ?').get(spaceId)?.tenant_id ?? null;
+    const autark = tid ? !!db.prepare('SELECT autark FROM tenants WHERE id = ?').get(tid)?.autark : false;
+    const lt = l.tenant_id ?? null;
+    if (lt === tid || (lt === null && tid && !autark)) return l.id;
+    fail(T('Der Standort gehört zu einem anderen Mandanten'));
   };
   function attrs(body, cur = {}) {
     const spaceId = Number(body.space_id ?? cur.space_id);
@@ -90,7 +94,7 @@ export function createDevices({ db, store, journal, logger = console }) {
       owner: String('owner' in body ? body.owner || '' : cur.owner || '').trim().slice(0, 100),
       description: String('description' in body ? body.description || '' : cur.description || '').trim().slice(0, 500),
       dynamic_dns: 'dynamic_dns' in body ? (body.dynamic_dns ? 1 : 0) : cur.dynamic_dns ?? 1,
-      location_id: 'location_id' in body ? locOf(body.location_id) : cur.location_id ?? null,
+      location_id: 'location_id' in body ? locOf(body.location_id, spaceId) : cur.location_id ?? null,
       vendor: String('vendor' in body ? body.vendor || '' : cur.vendor || '').trim().slice(0, 80),
       model: String('model' in body ? body.model || '' : cur.model || '').trim().slice(0, 80),
       serial: String('serial' in body ? body.serial || '' : cur.serial || '').trim().slice(0, 80)

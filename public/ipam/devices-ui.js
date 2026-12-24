@@ -11,6 +11,11 @@ const KIND_ICON = { phone: 'mdi-cellphone', tablet: 'mdi-tablet', laptop: 'mdi-l
 const FRISTEN = () => [[1, t('1 Stunde')], [6, t('6 Stunden')], [12, t('12 Stunden')], [24, t('24 Stunden')], [48, t('2 Tage')], [168, t('7 Tage')], [720, t('30 Tage')]];
 const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
 const hexOf = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+// Standorte, die zu einem Mandanten passen: eigene, dazu globale (außer der Mandant ist autark); global nur globale
+const locsFor = (model, tid) => [...(model.locations?.values?.() || [])]
+  .filter(l => (l.tenant_id ?? null) === (tid ?? null) || ((l.tenant_id ?? null) === null && tid !== null && tid !== undefined && !model.tenantById?.get?.(tid)?.autark))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
 
 export function createDevicesUI(ctx) {
   const { h, api, toast, openModal, confirmDialog, icon, API, field, input, selectEl, ago } = ctx;
@@ -46,8 +51,16 @@ export function createDevicesUI(ctx) {
     const macs = h('textarea', { rows: 3, class: 'mono', placeholder: 'aa:bb:cc:dd:ee:ff' }, (d?.macs ?? preset.macs ?? []).join('\n'));
     const dyn = h('input', { type: 'checkbox', checked: d ? d.dynamic_dns : true });
     // Standort, Hersteller, Modell, Seriennummer: gleicher Stammsatz für Rack-Doku und Monitoring
-    const locs = [...(model().locations?.values?.() || [])].sort((a, b) => a.name.localeCompare(b.name));
-    const loc = selectEl([['', t('– aus Rack bzw. Quelle –')], ...locs.map(l => [String(l.id), l.code ? `${l.name} (${l.code})` : l.name])], String(d?.location_id ?? preset.location_id ?? ''));
+    // Standorte passend zum Mandanten des gewählten Bereichs; wechselt der Bereich, wechselt die Auswahl mit
+    const tenantOfSpace = id => model().spaces.find(sp => sp.id === Number(id))?.tenant_id ?? null;
+    const loc = selectEl([], '');
+    const fillLoc = keep => {
+      const list = locsFor(model(), tenantOfSpace(space.value));
+      loc.replaceChildren(...[['', t('– aus Rack bzw. Quelle –')], ...list.map(l => [String(l.id), l.code ? `${l.name} (${l.code})` : l.name])].map(([v, l]) => h('option', { value: v }, l)));
+      loc.value = list.some(l => String(l.id) === String(keep)) ? String(keep) : '';
+    };
+    fillLoc(d?.location_id ?? preset.location_id ?? '');
+    space.addEventListener('change', () => fillLoc(loc.value));
     const vendor = input(d?.vendor ?? '', { placeholder: t('z. B. Ubiquiti') });
     const mdl = input(d?.model ?? '', { placeholder: t('z. B. Pro Max 16 PoE') });
     const serial = input(d?.serial ?? '');
