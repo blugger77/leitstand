@@ -1,25 +1,55 @@
 # Netzplan – Anleitung
 
-Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen und dokumentieren, Adressen pflegen, dazu Standorte, VLANs, ASNs, AD-Sites und VRFs – und der Abgleich mit dem, was im Netz wirklich los ist (OPNsense). Er ist nur nach der Anmeldung sichtbar.
+Der Netzplan ist das Netzwerk-Werkzeug im Leitstand: IP-Adressmanagement (Netze, Adressen, VLANs, VRFs, ASNs, AD-Sites, Standorte), DHCP und DNS, Geräte, Rack-Doku und Pläne, Monitoring (Geräte und Probes) und der Abgleich mit dem, was im Netz wirklich los ist (OPNsense, UniFi, Proxmox). Wer was darf, regelt das IAM unter Verwaltung. Er ist nur nach der Anmeldung sichtbar.
+
+## So hängt alles zusammen
+
+Der Netzplan ist **ein** Datenmodell mit mehreren Blickwinkeln. Jedes Ding gibt es genau einmal; die Ansichten zeigen es nur aus ihrer Richtung.
+
+```
+Mandant ── Bereich ── Netz ── Adresse ──(MAC)── Gerät
+                        │                         ├── Standort
+                        └── VLAN, VRF, Zone       ├── Rack-Einbau ── Ports ── Gegenstelle
+                                                  └── Monitoring: Zustand, Ports, Alarme
+
+Probes ──────────── synthetische Tests von Standorten aus ──► gemeinsame Alarmliste
+Integrationen ───── OPNsense, UniFi, Proxmox, DNS, Ping ──► Abgleich, Geräte-Monitoring
+IAM ─────────────── Netzplan global → Mandant → Bereich (Vererbung, Überschreibung)
+Sicherheitsnetz ─── Rückgängig · Zeitmaschine · Protokoll · Accounting-Log
+```
+
+- **Mandant** – trennt Kunden oder Lebensbereiche (Firma, Privat …). Gewählt wird er rechts oben; er gilt im ganzen Tool: IPAM, DHCP, DNS, Geräte, Standorte, Racks, Pläne, Monitoring und Abgleich zeigen nur ihn (und, wenn nicht autark, die globalen Einträge).
+- **Bereich** – ein eigener Adressraum in einem Mandanten (oder global). Netze dürfen sich zwischen Bereichen überschneiden. Rechte lassen sich bis auf den Bereich herunter vergeben.
+- **Netz und Adresse** – das IPAM. Eine Adresse kann zu einem **Gerät** gehören (über die MAC).
+- **Gerät** – der **eine Stammsatz** für ein Ding im Netz: Name (wird Hostname und DNS-Name aller seiner Adressen), MACs, Standort, Hersteller, Modell, Seriennummer. Dasselbe Gerät ist im **Rack** eingebaut (Einbau → „Gerät“) und wird im **Monitoring** überwacht. Es gibt kein zweites Inventar.
+- **Standort** – kommt beim Gerät aus drei Quellen, in dieser Reihenfolge: am Gerät eingetragen → vom Rack, in dem es steckt → Standard der Monitoring-Quelle. Netze erben Standort, VLAN-Gruppe, ASN und AD-Site vom übergeordneten Netz.
+- **Rack-Doku** – zeigt, wo ein Gerät steckt und was an welchem Port hängt (Patchfeld ↔ Switch, Steckdose ↔ Gerät). Mit dem Monitoring sieht man dort den **echten Link** je Port.
+- **Integrationen** – Verbindungen zu Fremdsystemen, eingerichtet einmal unter **Abgleich › Integrationen** (Adresse, Zugangsdaten verschlüsselt, Bereich). Der **Abgleich** vergleicht damit den Plan mit der Wirklichkeit; das **Geräte-Monitoring** liest daraus den Zustand der Geräte. Zugangsdaten verlassen nie den Server.
+- **Monitoring** – zwei Seiten einer Medaille: **Geräte** (wie geht es dem Gerät? – aus UniFi und Proxmox) und **Probes** (funktioniert der Dienst aus Sicht der Benutzer? – synthetische Tests). Beide melden in **eine gemeinsame Alarmliste**.
+- **IAM** – wer was darf, unter **Verwaltung › IAM**. Rechte vererben sich von „Netzplan global“ über den Mandanten bis zum Bereich; ein Eintrag beim Bereich überschreibt das Geerbte.
+- **Sicherheitsnetz** – jede Änderung ist eine Aktion mit Namen: **Rückgängig/Wiederholen**, die **Zeitmaschine** sichert ganze Stände, das **Protokoll** und das **Accounting-Log** zeigen, wer was wann getan hat. Messwerte und Alarme laufen nicht über das Journal – die schreibt das System selbst.
 
 ## Rückgängig und Zeitmaschine
 
-- **Rückgängig/Wiederholen (Strg+Z / Strg+Y)** gilt für alle Bereiche: IPAM, DHCP, DNS-Einträge und -Zonen, Geräte, Standorte – und jetzt auch **Racks und Einbauten**, **Pläne**, die **Monitoring-Konfiguration** (Probes, Tests, Pakete, Gruppen, Bereiche, Boards, Diagramme, Schwellwerte, Stummschaltungen, Basislinien), **Abgleich** (Integrationen, Zeitpläne, ignorierte Abweichungen) und **Import-Profile**. Der Knopf nennt die Aktion, z. B. „Rack gelöscht: Home Rack“.
+- **Rückgängig/Wiederholen (Strg+Z / Strg+Y)** gilt für alle Bereiche: IPAM, DHCP, DNS-Einträge und -Zonen, Geräte, Standorte – und jetzt auch **Racks und Einbauten**, **Pläne**, die **Monitoring-Konfiguration** (Probes, Tests, Pakete, Gruppen, Bereiche, Boards, Diagramme, Schwellwerte, Stummschaltungen, Basislinien), **Abgleich** (Integrationen, Zeitpläne, ignorierte Abweichungen), das **Geräte-Monitoring** (Quellen, Zuordnungen, übernommene Geräte, Stummschaltungen) und **Import-Profile**. Der Knopf nennt die Aktion, z. B. „Rack gelöscht: Home Rack“.
 - **Zeitmaschine** sichert dieselben Daten. Ausgenommen sind Probe-Registrierungen, Monitoring-Einstellungen und Zugangsdaten von Integrationen – ein alter Stand würde sonst Schlüssel zurückdrehen und eingerichtete Probes aussperren (Rückgängig geht für sie trotzdem). Ältere Stände ohne Rack- oder Monitoring-Daten lassen diese beim Zurückspringen unverändert.
-- Nicht dazu gehören Messwerte, Alarm-Zustände und Statistiken – die schreibt das System laufend selbst.
+- **Zeitmaschine bedienen:** „Stand sichern“ merkt sich den kompletten Plan unter einem Namen; zurückspringen sichert vorher automatisch den aktuellen Stand. Täglich entsteht ein automatischer Stand (die letzten 30 bleiben). Die Zeitmaschine zeigt auch die letzten Änderungen; der Knopf daneben geht bis vor diese Änderung zurück.
+- Nicht dazu gehören Messwerte, Alarm-Zustände und Statistiken – die schreibt das System laufend selbst. Benutzer, Gruppen und Rechte (IAM) liegen in einer eigenen Datenbank mit eigenem Audit-Protokoll; sie springen mit der Zeitmaschine nicht zurück.
 
 ## Navigation
 
 - **Bereiche oben:** IPAM · DHCP · DNS | Infrastruktur · Pläne | Monitoring – rechts abgesetzt der **Abgleich** (betrifft mehrere Bereiche, mit Zahl offener Punkte).
-- **Unterleiste:** zeigt die Ansichten des aktiven Bereichs – IPAM: Netze, VLANs, VRFs, ASNs, Zonen, AD-Sites, Attribute; Infrastruktur: Standorte, Racks, Geräte; Pläne: Diagramme; Monitoring: Probes. Jeder Bereich merkt sich die zuletzt benutzte Ansicht.
-- **Tastenkürzel:** Alt+1 … Alt+6 wechseln die Bereiche, Alt+7 öffnet den Abgleich.
-- **Mandant:** Links oben steht, in welchem Mandanten du bist (Global oder Name, „+ global“ / „autark“ / „nur Lesen“). Gewechselt wird rechts oben – das gilt für das ganze Tool. Angelegt, bearbeitet, gelöscht und mit globalen Einträgen versorgt werden Mandanten unter **Verwaltung** (rechts oben, Alt+8); dort folgt später auch die Benutzerverwaltung (IAM). Im IPAM-Baum hängen die Netzbereiche weiter unter ihrem Mandanten.
+- **Unterleiste:** zeigt die Ansichten des aktiven Bereichs – IPAM: Netze, VLANs, VRFs, ASNs, Zonen, AD-Sites; Infrastruktur: Standorte, Racks, Geräte; Pläne: Diagramme; Monitoring: Geräte, Probes (synthetisch); Verwaltung: IAM, Daten, Attribute. Jeder Bereich merkt sich die zuletzt benutzte Ansicht.
+- **Tastenkürzel:** Alt+1 … Alt+6 wechseln die Bereiche, Alt+7 öffnet den Abgleich, Alt+8 die Verwaltung.
+- **Mandant:** Links oben steht, in welchem Mandanten du bist (Global oder Name, „+ global“ / „autark“ / „nur Lesen“). Gewechselt wird rechts oben – über die Auswahl oder im Benutzer-Menü; das gilt für das ganze Tool. Angelegt, bearbeitet, gelöscht und mit globalen Einträgen versorgt werden Mandanten unter **Verwaltung › IAM**. Im IPAM-Baum hängen die Netzbereiche weiter unter ihrem Mandanten.
+- **Benutzer (rechts oben):** zeigt, als wer du angemeldet bist und deine Rolle (z. B. „Superuser“, „Privat: lesen“). Das Menü: **Meine Rechte …** (was du wo darfst), Mandant wechseln, **Ansicht als Benutzer oder Rolle …** (nur Superuser), **Benutzer und Rechte …**, **Abmelden**.
+- **Verwaltung (rechts oben):** **IAM** (Mandanten, Benutzer, Gruppen, Rechte), **Daten** (Import, Export, Datenpflege, Zeitmaschine, Protokoll, Einstellungen) und **Attribute** (eigene Felder).
 - **Schnellsprung (Strg+K):** Netz, Gerät, Standort, VLAN, Rack oder Ansicht eintippen, mit ↑/↓ wählen, Enter springt hin.
 - **Schmale Fenster:** Die Unterleiste wird zum Aufklappmenü am Bereich (▾).
 
 ## Überblick
 
-Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache, **Vollbild** (der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild; im Vollbild schließt **Esc** nur Dialoge und Menüs, **Esc lange gedrückt halten** oder der Knopf beendet das Vollbild – in Chrome/Edge über HTTPS bzw. localhost, andere Browser beenden bei Esc sofort das Vollbild) und Schließen (nur über das X – Esc schließt den Netzplan nicht). Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine, Hilfe und Daten.
+Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache, **Vollbild** (der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild; im Vollbild schließt **Esc** nur Dialoge und Menüs, **Esc lange gedrückt halten** oder der Knopf beendet das Vollbild – in Chrome/Edge über HTTPS bzw. localhost, andere Browser beenden bei Esc sofort das Vollbild) und Schließen (nur über das X – Esc schließt den Netzplan nicht). Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine und Hilfe. Import, Export und Datenpflege stehen unter **Verwaltung › Daten**.
 
 Die Ansichten:
 
@@ -34,8 +64,14 @@ Die Ansichten:
 | **AD-Sites** | Active-Directory-Sites und welche Netze dazugehören |
 | **VRFs** | Routing-Instanzen mit RD/RT und Prüfung auf Überschneidungen |
 | **Zonen** | Sicherheitszonen (z. B. DMZ, Intern, Management) und welche Netze dazugehören |
-| **Attribute** | Eigene Felder für Netze und Adressen, mit Verwendung und Bereinigung |
-| **Abgleich** | Integrationen (OPNsense), Abweichungen zwischen Plan und Wirklichkeit, Zeitpläne |
+| **Geräte** (Infrastruktur) | Der Stammsatz je Gerät: Name, MACs, Standort, Hersteller, Modell, Seriennummer, Adressen |
+| **Racks** | Racks mit Einbauten, Ports, Verkabelung und Strom – mit Live-Status aus dem Monitoring |
+| **Monitoring › Geräte** | Zustand der Geräte aus UniFi und Proxmox: online, Ports, PoE, Firmware, Auslastung, Alarme |
+| **Monitoring › Probes** | Synthetische Tests von Standorten aus: Ping, DNS, HTTP, DHCP, Speedtest … mit Verläufen und Alarmen |
+| **Abgleich** | Integrationen (OPNsense, UniFi, Proxmox, DNS, Ping), Abweichungen zwischen Plan und Wirklichkeit, Zeitpläne |
+| **Verwaltung › IAM** | Mandanten, Benutzer, Gruppen und Rechte (Baum mit Vererbung), Ansicht als Benutzer oder Rolle |
+| **Verwaltung › Daten** | Import, Export, Datenpflege, Zeitmaschine, Protokoll, Einstellungen |
+| **Verwaltung › Attribute** | Eigene Felder für Netze und Adressen, mit Verwendung und Bereinigung |
 
 Die Daten sind so gegliedert:
 
@@ -56,7 +92,7 @@ Fast alles geht auf drei Wegen: über die **Knopfleiste oben**, per **Rechtsklic
 4. **Beschriften** – in der Tabelle rechts einfach auf Name, VLAN oder Standort klicken und tippen.
 5. **Adressen eintragen** – ein kleines Netz markieren, „Adressen hinzufügen“.
 
-Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Daten → Import (CSV/XML)** herein.
+Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Verwaltung › Daten › Import (CSV/Excel/XML)** herein.
 
 ## Mandanten und Bereiche
 
@@ -286,7 +322,9 @@ Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt,
 
 ## Geräte
 
-Oben unter **Geräte**. Ein Gerät (z. B. „iPhone Benjamin“) hat einen **eindeutigen Namen** im Bereich, eine Art, einen Besitzer und eine oder mehrere **MACs** (z. B. eine je WLAN). Alle Adressen des Geräts tragen seinen Namen als Hostname und damit als DNS-Namen – egal in welchem Netz.
+Unter **Infrastruktur › Geräte**. Ein Gerät (z. B. „iPhone Benjamin“) hat einen **eindeutigen Namen** im Bereich, eine Art, einen Besitzer, eine oder mehrere **MACs** (z. B. eine je WLAN) sowie **Standort, Hersteller, Modell und Seriennummer**. Alle Adressen des Geräts tragen seinen Namen als Hostname und damit als DNS-Namen – egal in welchem Netz.
+
+Das Gerät ist der **eine Stammsatz**: Derselbe Eintrag wird im Rack-Einbau gewählt (dann zeigt das Rack, wo es steckt) und vom Geräte-Monitoring zugeordnet (dann gibt es Zustand und Ports). Bleibt der Standort am Gerät leer, gilt der des Racks, sonst der Standard der Monitoring-Quelle.
 
 - **Anlegen:** „Gerät anlegen …“, aus den **Vorschlägen** (Adressen mit gleichem Namen oder gleicher MAC) oder im IPAM Adressen markieren › **Zu Gerät …**. Die MACs der Adressen kommen zum Gerät.
 - **Automatisch zuordnen:** Taucht eine MAC des Geräts auf einer anderen Adresse auf (Abgleich oder von Hand), gehört die Adresse sofort zum Gerät und bekommt seinen Namen.
@@ -295,7 +333,7 @@ Oben unter **Geräte**. Ein Gerät (z. B. „iPhone Benjamin“) hat einen **ein
 - **Handys:** „Private WLAN-Adresse“ für die eigenen WLANs auf **„Fest“** stellen, sonst wechselt die MAC.
 - **Mandanten:** Geräte gehören zu einem Bereich und damit zu dessen Mandanten. Man sieht nur die Geräte, Vorschläge und Bereinigungen der Bereiche, die man lesen darf, und folgt der Mandantenauswahl oben. Anlegen, Zuordnen, Lösen und die Frist der Bereinigung (je Bereich) brauchen Schreibrechte im Bereich. Eine MAC wird nur innerhalb desselben Bereichs zugeordnet – nie über Mandanten hinweg. Vorlagen-Bereiche haben keine Geräte.
 
-## Abgleich: OPNsense, UniFi, DNS, Ping
+## Abgleich: OPNsense, UniFi, Proxmox, DNS, Ping
 
 Der Netzplan ist **führend**. Integrationen zeigen, was im Netz wirklich los ist, und prüfen, ob die Zielsysteme zum Plan passen. Abgefragt wird **vom Leitstand-Server**, nicht vom Browser. Die Befunde je Integration sind nach Aufgabe gruppiert:
 
@@ -338,6 +376,8 @@ Der API-Benutzer braucht nur Leserechte. **Reservierung fehlt im Zielsystem** wi
 
 ### UniFi
 
+Dieselbe Integration speist auch das **Geräte-Monitoring** (Switches, Access Points, Gateways mit Ports, PoE, LLDP) – einschalten unter *Monitoring › Geräte › Quellen …*. Ein selbst gehosteter Network-Controller (z. B. im Docker) wird über die klassische Anmeldung mit einem lokalen Benutzer erkannt; zum Lesen genügt die Rolle „Nur ansehen“.
+
 Adresse der UniFi-Konsole (z. B. `https://192.168.1.1`) und **API-Key** (UniFi OS → Einstellungen → Control Plane → Integrationen) – oder ein lokaler Benutzer (ohne Zwei-Faktor). Site leer = `default`.
 
 | Quelle | Inhalt |
@@ -349,6 +389,10 @@ Adresse der UniFi-Konsole (z. B. `https://192.168.1.1`) und **API-Key** (UniFi O
 Die Befunde **Name in UniFi fehlt/weicht ab** und **Feste IP in UniFi fehlt/weicht ab** (Gruppe „Prüfen“) zeigen immer, wo UniFi nicht zum Plan passt – taucht ein Gerät dort nicht auf, ist es in UniFi richtig eingetragen. Mit **„Namen und feste IPs aus dem Netzplan in UniFi schreiben dürfen“** (braucht Administrator-Rechte) bekommen sie den Knopf **In UniFi schreiben**: Der Name kommt aus dem Plan (bei Geräten der Gerätename), die feste IP aus der Reservierung im Plan – nur in UniFi-Netzen, in denen UniFi DHCP macht. **Feste IP nur in UniFi** lässt sich als Reservierung in den Plan übernehmen oder in UniFi entfernen.
 
 **Filter** (bei jeder Integration): **Nur private Adressen übernehmen** ignoriert öffentliche IPs; **Diese Netze/Interfaces ignorieren** lässt ganze UniFi-Netze bzw. OPNsense-Interfaces aus.
+
+### Proxmox VE
+
+Für das **Geräte-Monitoring**: Hosts, VMs und LXC-Container mit Zustand, CPU, RAM und Laufzeit. Proxmox liefert keine Adressen für den Abgleich. Einrichten: in Proxmox unter *Datacenter → Permissions → API Tokens* einen eigenen Benutzer (z. B. `leitstand@pve`) mit Token anlegen und am Pfad `/` die Rolle **PVEAuditor** (nur lesen, Propagate an) geben. Im Netzplan Adresse mit Port 8006, Token-ID (`benutzer@realm!token`) und Secret eintragen. Kein Root-Zugang, kein SSH. Ohne Rechte am Pfad `/` liefert Proxmox leere Listen.
 
 ### DNS
 
@@ -525,7 +569,7 @@ Bestehende Zonendateien (BIND-Format) hochladen. Jeder Eintrag wird eingeordnet 
 
 ## Probes (Messpunkte)
 
-Ansicht **Probes** (oben neben „DNS“). Eine Probe ist ein kleiner LXC oder Rechner mit dem Leitstand Probe-Agent an einem Standort. Sie misst von dort aus und meldet an den Leitstand – die Verbindung baut immer die Probe auf (HTTPS, ausgehend). Messungen bleiben auf der Probe, bis der Leitstand sie bestätigt hat; Ausfälle der Leitung oder des Leitstands holt sie von selbst nach.
+Ansicht **Monitoring › Probes** (synthetisches Monitoring). Neben jedem Testnamen erklärt das **?**, was der Test macht, was seine Werte bedeuten, wie gute und schlechte Verläufe aussehen und was ein schlechter Wert für die Benutzer bedeutet. Die Alarmliste unter *Alarme* enthält auch die Alarme des **Geräte-Monitorings**. Eine Probe ist ein kleiner LXC oder Rechner mit dem Leitstand Probe-Agent an einem Standort. Sie misst von dort aus und meldet an den Leitstand – die Verbindung baut immer die Probe auf (HTTPS, ausgehend). Messungen bleiben auf der Probe, bis der Leitstand sie bestätigt hat; Ausfälle der Leitung oder des Leitstands holt sie von selbst nach.
 
 - **Einrichtung › Probe anlegen …:** Name, Mandant, Standort → Befehl mit Einmalcode (24 Stunden, eine Einrichtung) für den Proxmox-Host (legt einen LXC an) oder direkt für einen Debian/Ubuntu-Rechner – oder als Docker-Container (`ghcr.io/blugger77/leitstand-probe`, z. B. auf einem Opengear Operations Manager oder NAS; mit `--network host`, Schlüssel und Puffer im Volume `/data`). Danach hat die Probe einen eigenen Schlüssel; im Leitstand liegt nur seine Prüfsumme.
 - **Dashboard:** Probes mit Zustand (meldet sich, CPU, Speicher, Platte, nicht übertragene Messungen), öffentliche Adresse und Anbieter, Probleme (letztes Ergebnis Fehler oder Warnung), Übersicht je Standort und je Standortgruppe.
@@ -572,6 +616,31 @@ Ansicht **Probes** (oben neben „DNS“). Eine Probe ist ein kleiner LXC oder R
 - **Von außen:** nur `/api/probe-agent/` und `/probe-install/` freigeben (z. B. eigener Proxy-Host im Nginx Proxy Manager); alles andere bleibt intern. Die Anleitung in der Ansicht zeigt die Einstellungen.
 - **Rechte:** Probes, Tests und Gruppen gehören einem Mandanten oder sind global. Lesen: wer den Mandanten sieht; Tests pflegen: Schreibrecht; Probes einrichten, sperren, löschen und Einstellungen: Verwaltung (Admin) des Mandanten bzw. global.
 
+## Monitoring › Geräte
+
+Zeigt, **wie es den Geräten geht** – direkt aus den zentralen Systemen, ohne dass jedes Gerät einzeln abgefragt wird. Quellen sind die Integrationen **UniFi Network** (Switches, Access Points, Gateways mit Ports, PoE, LLDP) und **Proxmox VE** (Hosts, VMs, LXC). Ergänzt die **Probes**: Die Probes prüfen Dienste aus Sicht der Benutzer, die Geräte-Seite den Zustand der Technik.
+
+**Einrichten**
+
+1. **Integration anbinden** – unter *Abgleich › Integrationen* UniFi bzw. Proxmox anlegen (Adresse, Konto bzw. API-Token **nur mit Leserechten**, Bereich). Die Zugangsdaten liegen verschlüsselt dort und verlassen nie den Server.
+2. **Quelle einschalten** – hier unter **Quellen …**: an/aus, Intervall (1–60 Minuten), **Standard-Standort** und welche Alarme entstehen. „Jetzt abfragen“ holt sofort.
+3. **Geräte zuordnen** – jedes gemeldete Gerät sucht sich sein **IPAM-Gerät** selbst: feste Zuordnung → MAC → IP → Name, immer im Bereich der Integration. Fehlt es, legt **Übernehmen …** es als IPAM-Gerät an (Name, MAC, Hersteller, Modell, Seriennummer, Standort). **Zuordnen …** setzt es fest, **Ignorieren …** blendet es aus (keine Alarme).
+4. **Ins Rack bringen** – im Rack-Einbau das Gerät wählen. Ab dann zeigt das Rack den echten Link je Port, und die Ports der Rack-Doku stehen in der Port-Tabelle des Geräts.
+
+**Die Liste** ist nach **Standort** gruppiert (abschaltbar) – die Grundlage für spätere Standort-Ansichten. Je Gerät: Zustand, Art, IP, Firmware (mit verfügbarem Update), Laufzeit, CPU, RAM, Temperatur, Ports (verbunden/gesamt, PoE gesamt), das zugeordnete IPAM-Gerät und Hinweise. Oben: Geräte gesamt, offline, Updates, nicht zugeordnet (Klick filtert). Ein Klick auf eine Zeile klappt die Details auf: Quelle, Hersteller/Modell, Seriennummer, MAC, „hängt an“ (Uplink bzw. Proxmox-Host), Standort mit Herkunft, Rack und die **Port-Tabelle** – Link, Geschwindigkeit, PoE, Fehler, was laut Rack-Doku dort hängt und der LLDP-Nachbar. Rot markiert: dokumentiert, aber kein Link; „nicht dokumentiert“: Link, aber in der Rack-Doku leer.
+
+**Standort eines Geräts:** am IPAM-Gerät eingetragen → Standort des Racks, in dem es steckt → Standard der Quelle. In den Details steht, woher er kommt.
+
+**Alarme** (je Quelle abschaltbar) – sie stehen in der **gemeinsamen Alarmliste** unter *Probes › Alarme* („Test / Gerät“, „Probe / Standort“), mit Quittieren, Bündeln und Filtern wie bei den Probes:
+
+- **Gerät offline** bzw. VM/LXC **gestoppt**. VMs und LXC alarmieren nur, wenn sie übernommen bzw. zugeordnet sind (oder in der Quelle eingeschaltet).
+- **Port ohne Link** – nur für Ports, die in der Rack-Doku als belegt oder beschriftet stehen. So meldet sich ein abgezogenes Kabel, ohne dass jeder freie Port lärmt.
+- **Quelle nicht erreichbar** – nach drei Fehlversuchen in Folge. Solange bleibt der letzte Zustand der Geräte stehen, ohne Offline-Alarme.
+- **Abhängigkeiten:** Ist der Uplink-Switch bzw. der Proxmox-Host offline, gibt es nur dessen Alarm – nicht zusätzlich einen für jedes Gerät dahinter.
+- **Stummschalten** je Gerät (Stunden, Tage oder bis zum Aufheben, mit Notiz): Alarme werden aufgezeichnet, zählen aber nicht als offen.
+
+**Was wohin gehört:** Quellen, Zuordnungen, übernommene Geräte und Stummschaltungen sind Konfiguration – Rückgängig, Zeitmaschine und Protokoll gelten. Zustand, Messwerte und Alarme schreibt das System laufend selbst. Rechte: Sehen darf, wer den Bereich der Integration lesen darf; ändern, wer dort schreiben darf.
+
 ## Diagramme
 
 Netzwerk-Diagramme entstehen aus **Bausteinen** und lassen sich frei **bearbeiten**. Der Baustein liefert einen fertigen, standardgerechten Aufbau; Namen und Adressen sind **Platzhalter**, die der Netzplan füllt oder du ergänzt. Was du verschiebst oder hinzufügst, bleibt beim Umschalten der Varianten erhalten.
@@ -614,7 +683,7 @@ Unter **Racks** dokumentierst du Schränke und was darin steckt – maßstabsget
 - **Rückseite:** Oben in der Leiste „Vorne + hinten“ oder „Nur vorne“ (gilt für alle Racks und wird gemerkt). Auf der Rückseite siehst du auch die Geräte mit halber Tiefe von vorne – mit ihrer Rückansicht, etwas gedämpft, weil sie weiter weg sind.
 - **Farben:** Patchfeld, Rangierfeld, Blende und Fachboden haben im Dialog eine eigene Farbe (hellgrau, grau, anthrazit, schwarz). Der Schrank selbst gibt es in schwarz, anthrazit, grau, hellgrau und hellgrau mit dunklem Innenraum.
 - **Dach und Boden:** Im Rack-Dialog je Lochblech, Lüftungsschlitze, geschlossen, Lüfter oder Bürstenleiste wählen.
-- **Ports verbinden:** Klick auf einen Port (Patchfeld, Switch, Router, Rückseite z. B. NAS-LAN) öffnet ihn: Ziel, belegt, Notiz (ein Port mit Ziel bzw. Beschriftung gilt immer als gesteckt). Farben der Stecker: **blau** = nur als belegt markiert, **grün** = belegt mit Ziel/Beschriftung oder verbunden, **grün und leicht blinkend** = das Gerät am anderen Ende ist erreichbar (Ping im IPAM über Gerät bzw. IP des Einbaus, nicht älter als 24 Stunden) – und „Mit anderem Port verbinden …“: danach den Gegen-Port anklicken. Die Verbindung steht auf beiden Seiten; „Verbindung lösen“ trennt sie wieder. Fährst du mit der Maus über einen verbundenen Port, werden er und die Gegenseite hervorgehoben und mit einer Linie verbunden.
+- **Ports verbinden:** Klick auf einen Port (Patchfeld, Switch, Router, Rückseite z. B. NAS-LAN) öffnet ihn: Ziel, belegt, Notiz (ein Port mit Ziel bzw. Beschriftung gilt immer als gesteckt). Farben der Stecker: **blau** = nur als belegt markiert, **grün** = belegt mit Ziel/Beschriftung oder verbunden, **grün und leicht blinkend** = Link steht bzw. die Gegenstelle ist erreichbar, **rötlich** = dokumentiert, aber laut Monitoring kein Link, **amber blinkend** = Link laut Monitoring, aber nicht dokumentiert. Woher „Link“ kommt: Ist der Einbau mit einem Gerät verknüpft, das das **Geräte-Monitoring** kennt (z. B. ein UniFi-Switch), gilt der echte Port-Status – auch für das Patchfeld-Ende, dessen Gegenseite dieser Switch-Port ist. Sonst reicht als Näherung, dass das Gerät am anderen Ende im IPAM-Ping erreichbar ist (über Gerät bzw. IP des Einbaus, nicht älter als 24 Stunden). Der Tooltip und der Port-Dialog zeigen Geschwindigkeit und PoE-Leistung – und „Mit anderem Port verbinden …“: danach den Gegen-Port anklicken. Die Verbindung steht auf beiden Seiten; „Verbindung lösen“ trennt sie wieder. Fährst du mit der Maus über einen verbundenen Port, werden er und die Gegenseite hervorgehoben und mit einer Linie verbunden.
 - **Strom zuordnen:** Klick auf eine Steckdose der Steckdosenleiste → angeschlossenes Gerät wählen oder „Gerät im Rack anklicken …“. Belegte Dosen zeigen einen Stecker; Mausover auf Dose oder Gerät zeigt das Gegenstück, die Seitenleiste des Geräts nennt Leiste und Dose.
 - **Ansicht:** „Vorne + hinten“, „Nur vorne“ oder „Seite“. In der Seitenansicht lassen sich die Schienen ziehen (5-mm-Raster, Alt: 1 mm); die Abstände Front → Schiene, Schiene → Schiene und Schiene → Rückseite stehen in mm darunter. Über das Regler-Symbol: Geräte hinten gedämpft oder voll, Schatten im Rack an oder aus.
 - **Schrank:** Innenraum dunkel als eigene Option (sonst ist er ohnehin dunkler als der Schrank), Rückwand glatt, gelocht, geschlitzt oder Wabengitter, Schienen metallisch, grau, anthrazit oder schwarz, hintere Schienen vorhanden oder nicht. Der Rack-Dialog zeigt dazu eine Live-Vorschau (Vorderseite und Seite).
@@ -632,25 +701,44 @@ Unter **Racks** dokumentierst du Schränke und was darin steckt – maßstabsget
 - **Auswertung:** Rechts siehst du belegte HE vorne und hinten, Leistung gegen das Budget und Gewicht gegen die Lastgrenze.
 - **Ausgabe:** Dunkel oder Hell, Drucken (immer hell, A4), SVG und PNG – für ein Rack oder den ganzen Raum.
 
-## Rechte
+## Benutzer und Rechte (IAM)
 
-Wer was im Netzplan darf, legt ein Admin unter **Konto → Benutzer & Rechte** fest:
+Unter **Verwaltung › IAM**: oben die **Mandanten**, darunter **Rechte**, **Benutzer** und **Gruppen**. Gilt für Leitstand und Netzplan gemeinsam.
 
-- **Mandant: Lesen** – sehen, filtern, exportieren.
-- **Mandant: Lesen + Schreiben** – Netze, Adressen, Standorte, VLANs usw. des Mandanten ändern; Abweichungen aus dem Abgleich übernehmen.
-- **Mandant: Admin** – zusätzlich Integrationen (mit Zugangsdaten) einrichten und Rechte im Mandanten vergeben.
-- **Global: Lesen + Schreiben** – globale Einträge ändern. Lesen darf jeder, der einen nicht autarken Mandanten sieht.
-- **Superuser** – alles, auch Mandanten anlegen, Zeitmaschine und Protokoll.
+**Prinzip – einfach gehalten:**
 
-Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpfe zum Ändern sind ausgegraut. Rückgängig und Wiederholen beziehen sich auf deine eigenen Bereiche; hat danach jemand anderer dieselben Einträge geändert, wird das Rückgängigmachen abgelehnt.
+- Rechte bekommen **Benutzer** oder **Gruppen**. Am einfachsten: Rechte an die Gruppe, Benutzer in die Gruppe.
+- Rechte hängen an einem **Baum**: *Leitstand (Startseite)* · *Netzplan global* (mit den globalen Bereichen) · *Mandant* (mit seinen Bereichen).
+- **Vererbung:** Ein Bereich erbt vom Mandanten, globale Bereiche von „Netzplan global“.
+- **Überschreiben:** Ein Eintrag direkt beim Bereich gilt statt des Geerbten – mehr Rechte (z. B. Mandant nur Lesen, aber Bereich „Home“ Lesen + Schreiben) oder weniger, bis **kein Zugriff** (der Bereich ist dann unsichtbar).
+- **Vorrang:** Direkte Rechte eines Benutzers gehen vor seinen Gruppen; bei mehreren Gruppen gilt die höchste Rolle.
+- **Superuser** dürfen alles. Der eingebaute `admin` ist immer Superuser (Notfallzugang über `ADMIN_PASSWORD`).
 
-## Rückgängig und Zeitmaschine
+**Rollen**
 
-- **Rückgängig / Wiederholen** – Pfeile oben oder **Strg+Z / Strg+Y**, beliebig oft. Gilt für alles: Netze, Adressen, Vorlagen, Standorte, VLANs, ASNs, AD-Sites, VRFs, eigene Felder und Übernahmen aus dem Abgleich. (Einstellungen von Integrationen und Zeitplänen gehören nicht dazu.)
-- **Zeitmaschine** – „Stand sichern“ merkt sich den kompletten Plan unter einem Namen. Später lässt sich genau dorthin zurückkehren (der aktuelle Stand wird vorher automatisch gesichert). Außerdem gibt es täglich einen automatischen Stand (die letzten 30 bleiben).
-- Die Zeitmaschine zeigt auch die letzten Änderungen; mit dem Knopf daneben geht es bis vor diese Änderung zurück.
+| Wo | Rollen |
+| --- | --- |
+| Leitstand (Startseite) | Betrachter · Redakteur (Kacheln, Design) · Admin (Integrationen, Einstellungen, Benutzer). Wer im Netzplan ein Recht hat, sieht die Startseite automatisch als Betrachter. |
+| Netzplan global | Lesen haben alle Netzplan-Benutzer · **Lesen + Schreiben** für globale Einträge und globale Bereiche |
+| Mandant | Lesen · Lesen + Schreiben · Admin (zusätzlich Integrationen mit Zugangsdaten und Rechte im Mandanten vergeben) |
+| Bereich | kein Zugriff · Lesen · Lesen + Schreiben · Admin – überschreibt das Geerbte |
 
-## Daten: Import, Export, Protokoll
+**Rechte-Baum:** Jede Zeile zeigt ihre Einträge als Kärtchen (Benutzer/Gruppe und Rolle); gestrichelte Kärtchen sind **geerbt** und werden am übergeordneten Eintrag geändert. „+ Recht“ vergibt ein Recht, ein Klick auf ein Kärtchen ändert oder entfernt es. **Effektive Rechte für …** wählt einen Benutzer oder eine Gruppe – dann zeigt jede Zeile, was dort am Ende gilt und warum (direkt, über Gruppe X, geerbt von …, überschreibt, Superuser).
+
+**Benutzer:** „Lokalen Benutzer anlegen …“ mit Benutzername, Anzeigename, E-Mail, Passwort (mindestens 10 Zeichen – bitte ein eigenes, nirgends notieren) und Gruppen. Bearbeiten: Anzeigename, E-Mail, neues Passwort, Gruppen, sperren, Superuser (nur Superuser). Benutzer aus Microsoft Entra ID melden sich über Microsoft an.
+
+**Gruppen:** Name, Beschreibung, lokale Mitglieder und optional eine verknüpfte **Entra-Gruppe** (Mitglieder dort gehören bei der Anmeldung automatisch dazu).
+
+**Erweitert …** öffnet die Leitstand-Verwaltung für Microsoft Entra ID, angemeldete Geräte (Sitzungen), API-Schlüssel, das Audit-Protokoll und das Accounting-Log.
+
+**Ansicht als (zum Testen):** Superuser können Netzplan und Leitstand mit den Rechten eines **Benutzers** (Benutzer › „Ansicht als“) oder einer frei zusammengestellten **Rolle** („Rolle testen …“: Leitstand-Rolle, Netzplan global, Rolle je Mandant) ansehen – ohne einen Testbenutzer anzulegen. Es gilt nur für die eigene Sitzung; oben steht ein Hinweis mit **Ansicht beenden**, der Benutzer-Knopf ist markiert. Änderungen in der Ansicht laufen mit genau diesen Rechten und erscheinen im Protokoll als „admin (als …)“; Start und Ende stehen im Audit.
+
+**Was man ohne Recht sieht:** Ohne Schreibrecht steht oben neben dem Mandanten „nur Lesen“, und die Knöpfe zum Ändern sind ausgegraut. Bereiche mit „kein Zugriff“ erscheinen nirgends – weder im Baum noch in Geräten, Monitoring oder Abgleich. Rückgängig und Wiederholen beziehen sich auf deine eigenen Bereiche; hat danach jemand anderer dieselben Einträge geändert, wird das Rückgängigmachen abgelehnt. **Meine Rechte …** im Benutzer-Menü zeigt, was du wo darfst.
+
+## Verwaltung › Daten: Import, Export, Protokoll
+
+Alles, was früher im Menü „Daten“ stand, ist jetzt eine eigene Seite unter **Verwaltung › Daten**: Import, Export, Datenpflege (Attribute, Adressen ohne Netz, globale Einträge zuordnen), Sichern und Verlauf (Zeitmaschine, Protokoll) sowie Einstellungen und Integrationen.
+
 
 - **Import (CSV/Excel/XML)** – Ziel ist der gewählte Bereich (Mandant / Bereich). Datei wählen oder Tabelle einfügen. Spalten werden **über den Namen und über den Inhalt** erkannt (CIDR, Masken 255.255.255.0 oder 24, IP auf Netzgrenze mit Maske daneben, MAC, Hostnamen, IP-Spalte in Netzlisten als Gateway – auch ohne Kopfzeile). In der Vorschau legst du je Spalte fest, **wozu** sie wird: Netzplan-Feld, Sicherheitszone oder VRF (über den Namen; fehlende auf Wunsch anlegen), ein vorhandenes eigenes Feld oder **ein neues eigenes Feld aus der Spalte**; Name und Beschreibung dürfen aus mehreren Spalten kommen. Mit **Werte** entscheidest du je vorkommendem Wert: beim Status die Zuordnung (z. B. Assigned → zugewiesen) oder „Zeile auslassen“, sonst übernehmen, **ersetzen durch …**, leer lassen oder Zeile auslassen. Ungültige VLAN-IDs werden markiert („nur auffällige“) – ersetzen oder ohne VLAN übernehmen. Leere Spalten sind ausgeblendet. Bei **XML** (z. B. aus EasyIP) werden die wiederkehrenden Einträge zu Tabellen; **Alles** importiert Netze und Adressen in einer Aktion. Vorhandene Netze und Adressen werden aktualisiert; der Import lässt sich rückgängig machen. **Excel (.xlsx)** wird direkt gelesen (alle Blätter in einer Aktion oder einzeln; altes .xls bitte als .xlsx/CSV speichern). **Micetro**-Exporte werden verstanden: „Range“ bzw. „Name“ mit CIDR oder von–bis (von–bis nur, wenn es genau ein CIDR-Netz ist – sonst Hinweis), „Network_address“/„Network_mask“, „Title“, „IP Address“, „State“ (Assigned → belegt, Claimed → reserviert, Free → frei), „DNS names“ (erster Name wird Hostname, weitere kommen in die Beschreibung), „Last Known MAC Address“. Verwaltungsspalten wie Utilization, Locked, PTR Status oder Last Seen werden nicht automatisch übernommen – bei Bedarf als eigenes Feld zuordnen. Freie Adressen ohne Hostname, MAC oder Beschreibung werden nicht angelegt. Micetro exportiert in der Netzwerkliste höchstens 500 Zeilen auf einmal – größere Mengen über **Reports** („Run once“, CSV oder XML) exportieren; beide Report-Formate werden direkt gelesen (CSV mit mehrzeiligen Werten, XML mit `fieldDefinition`/`row`/`col`). Beim Report: `name` (CIDR) wird zum Netz, `Title` zum Namen, `IPAM Status` zum Status (Not Assigned → frei), `VLAN Name or Purpose` zum VLAN-Namen, `Security Zone` zur Zone; `None`, `-` und `undefined` gelten als leer; die Wurzel-Container `0.0.0.0/0` und `::/0` werden übersprungen. Bei den Hosts wird `dnsHostName` zum Hostnamen (Punkt am Ende entfernt), das eigene Feld `Hostname` und `Description` zur Beschreibung; mehrere Zeilen derselben IP (eine je A-Record) werden zusammengeführt; ohne `IPAM Status` gilt `claimed` = reserviert, `dynamic`/`hasLease` = DHCP. Owner-, Planner- und Standortkürzel-Spalten bei Bedarf als **neues eigenes Feld** übernehmen. Erst die Netze, dann die Hosts importieren.
 
@@ -682,6 +770,8 @@ Unter **Daten → Einstellungen → Transparenz** (je Browser): **Startseite aus
 | --- | --- |
 | F1 | diese Hilfe |
 | Strg+F | Suche |
+| Strg+K | Schnellsprung zu Netz, Gerät, Standort, VLAN, Rack oder Ansicht |
+| Alt+1 … Alt+6 / Alt+7 / Alt+8 | Bereiche / Abgleich / Verwaltung |
 | Strg+Z / Strg+Y | rückgängig / wiederholen |
 | Strg+C / Strg+V | Attribute (Tabelle) bzw. Struktur (Baum) kopieren/einfügen |
 | Enter / Tab / Esc | beim Bearbeiten: speichern + weiter / nächstes Feld / verwerfen |

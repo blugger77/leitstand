@@ -38,7 +38,8 @@ export function blocks(h, lines) {
       i++;
       while (i < lines.length && !lines[i].trim().startsWith('```')) code.push(lines[i++]);
       i++;
-      out.push(h('pre', { class: 'help-code' }, h('code', {}, code.join('\n'))));
+      // Skizzen mit Linienzeichen nicht umbrechen (sonst zerfällt das Bild) – waagrecht scrollen
+      out.push(h('pre', { class: /[─│├└┬]/.test(code.join('')) ? 'help-code sketch' : 'help-code' }, h('code', {}, code.join('\n'))));
       continue;
     }
     if (line.startsWith('### ')) { out.push(h('h4', {}, inline(h, line.slice(4)))); i++; continue; }

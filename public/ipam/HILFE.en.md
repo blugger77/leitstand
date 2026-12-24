@@ -1,25 +1,55 @@
 # Network plan – guide
 
-The network plan is the IP address management in Leitstand: plan, split and document networks, maintain addresses, plus locations, VLANs, ASNs, AD sites and VRFs – and reconcile with what is really going on in the network (OPNsense). It is only visible after signing in.
+The network plan is the network tool in Leitstand: IP address management (networks, addresses, VLANs, VRFs, ASNs, AD sites, locations), DHCP and DNS, devices, rack docs and plans, monitoring (devices and probes) and reconciliation with what is really going on in the network (OPNsense, UniFi, Proxmox). Who may do what is set by the IAM under Administration. It is only visible after signing in.
+
+## How everything fits together
+
+The network plan is **one** data model with several viewpoints. Every thing exists exactly once; the views just show it from their angle.
+
+```
+Tenant ── Space ── Network ── Address ──(MAC)── Device
+                      │                          ├── Location
+                      └── VLAN, VRF, zone        ├── Rack item ── ports ── far end
+                                                 └── Monitoring: state, ports, alarms
+
+Probes ──────────── synthetic tests from sites ──► shared alarm list
+Integrations ────── OPNsense, UniFi, Proxmox, DNS, Ping ──► Sync, device monitoring
+IAM ─────────────── network plan global → tenant → space (inheritance, override)
+Safety net ──────── undo · time machine · log · accounting log
+```
+
+- **Tenant** – separates customers or areas of life (company, private …). It is chosen at the top right and applies to the whole tool: IPAM, DHCP, DNS, devices, locations, racks, plans, monitoring and Sync only show that tenant (and, unless autark, the global entries).
+- **Space** – an address space of its own inside a tenant (or global). Networks may overlap between spaces. Rights can be granted down to the space.
+- **Network and address** – the IPAM. An address can belong to a **device** (via the MAC).
+- **Device** – the **one master record** for a thing in the network: name (becomes host name and DNS name of all its addresses), MACs, location, vendor, model, serial number. The same device is mounted in the **rack** (rack item → “device”) and watched by **monitoring**. There is no second inventory.
+- **Location** – for a device it comes from three sources, in this order: set on the device → from the rack it is mounted in → default of the monitoring source. Networks inherit location, VLAN group, ASN and AD site from their parent network.
+- **Rack docs** – show where a device is mounted and what is connected to which port (patch panel ↔ switch, outlet ↔ device). With monitoring you see the **real link** per port there.
+- **Integrations** – connections to other systems, set up once under **Sync › Integrations** (address, credentials encrypted, space). **Sync** compares the plan with reality; **device monitoring** reads the state of the devices. Credentials never leave the server.
+- **Monitoring** – two sides of one coin: **devices** (how is the device doing? – from UniFi and Proxmox) and **probes** (does the service work from the users’ point of view? – synthetic tests). Both report into **one shared alarm list**.
+- **IAM** – who may do what, under **Administration › IAM**. Rights are inherited from “network plan global” via the tenant down to the space; an entry on the space overrides what is inherited.
+- **Safety net** – every change is a named action: **undo/redo**, the **time machine** saves whole states, the **log** and the **accounting log** show who did what and when. Measurements and alarms do not go through the journal – the system writes them itself.
 
 ## Undo and time machine
 
-- **Undo/redo (Ctrl+Z / Ctrl+Y)** covers all areas: IPAM, DHCP, DNS records and zones, devices, locations – and now also **racks and items**, **plans**, the **monitoring configuration** (probes, tests, packages, groups, areas, boards, charts, thresholds, mutes, baselines), **sync** (integrations, schedules, ignored deviations) and **import profiles**. The button names the action, e.g. “Rack deleted: Home Rack”.
+- **Undo/redo (Ctrl+Z / Ctrl+Y)** covers all areas: IPAM, DHCP, DNS records and zones, devices, locations – and now also **racks and items**, **plans**, the **monitoring configuration** (probes, tests, packages, groups, areas, boards, charts, thresholds, mutes, baselines), **sync** (integrations, schedules, ignored deviations), **device monitoring** (sources, assignments, adopted devices, mutes) and **import profiles**. The button names the action, e.g. “Rack deleted: Home Rack”.
 - The **time machine** saves the same data. Excluded are probe registrations, monitoring settings and integration credentials – an old state would otherwise roll back keys and lock out enrolled probes (undo still works for them). Older states without rack or monitoring data leave these unchanged when restored.
-- Not included are measurements, alert states and statistics – the system writes those continuously itself.
+- **Using the time machine:** “Save state” remembers the complete plan under a name; jumping back saves the current state first. A state is also created automatically every day (the last 30 are kept). The time machine also shows the latest changes; the button next to them goes back to just before that change.
+- Not included are measurements, alert states and statistics – the system writes those continuously itself. Users, groups and rights (IAM) live in a database of their own with their own audit log; they do not jump back with the time machine.
 
 ## Navigation
 
 - **Areas at the top:** IPAM · DHCP · DNS | Infrastructure · Plans | Monitoring – set apart on the right is **Sync** (covers several areas, with the number of open items).
-- **Sub-bar:** shows the views of the active area – IPAM: networks, VLANs, VRFs, ASNs, zones, AD sites, attributes; Infrastructure: locations, racks, devices; Plans: diagrams; Monitoring: probes. Each area remembers the view used last.
-- **Shortcuts:** Alt+1 … Alt+6 switch areas, Alt+7 opens Sync.
-- **Tenant:** the top left shows which tenant you are in (Global or its name, “+ global” / “autark” / “read only”). Switch at the top right – it applies to the whole tool. Tenants are created, edited, deleted and given global entries under **Administration** (top right, Alt+8); user management (IAM) will follow there. In the IPAM tree the network spaces still sit below their tenant.
+- **Sub-bar:** shows the views of the active area – IPAM: networks, VLANs, VRFs, ASNs, zones, AD sites; Infrastructure: locations, racks, devices; Plans: diagrams; Monitoring: devices, probes (synthetic); Administration: IAM, data, attributes. Each area remembers the view used last.
+- **Shortcuts:** Alt+1 … Alt+6 switch areas, Alt+7 opens Sync, Alt+8 Administration.
+- **Tenant:** the top left shows which tenant you are in (Global or its name, “+ global” / “autark” / “read only”). Switch at the top right – with the selector or in the user menu; it applies to the whole tool. Tenants are created, edited, deleted and given global entries under **Administration › IAM**. In the IPAM tree the spaces still hang below their tenant.
+- **User (top right):** shows who you are signed in as and your role (e.g. “Superuser”, “Private: read”). The menu: **My rights …** (what you may do where), switch tenant, **View as user or role …** (superusers only), **Users and rights …**, **Sign out**.
+- **Administration (top right):** **IAM** (tenants, users, groups, rights), **Data** (import, export, data maintenance, time machine, log, settings) and **Attributes** (custom fields).
 - **Quick jump (Ctrl+K):** type a network, device, location, VLAN, rack or view, pick with ↑/↓, Enter jumps there.
 - **Narrow windows:** the sub-bar turns into a drop-down on the area (▾).
 
 ## Overview
 
-The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language, **full screen** (the network plan remembers the choice and opens in full screen again next time; in full screen **Esc** only closes dialogs and menus, **holding Esc** or the button leaves full screen – in Chrome/Edge via HTTPS or localhost, other browsers leave full screen on Esc right away) and close (only via the X – Esc does not close the network plan). Below are the **actions** of the current view plus undo, templates, time machine, help and data.
+The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language, **full screen** (the network plan remembers the choice and opens in full screen again next time; in full screen **Esc** only closes dialogs and menus, **holding Esc** or the button leaves full screen – in Chrome/Edge via HTTPS or localhost, other browsers leave full screen on Esc right away) and close (only via the X – Esc does not close the network plan). Below are the **actions** of the current view plus undo, templates, time machine and help. Import, export and data maintenance are under **Administration › Data**.
 
 The views:
 
@@ -34,8 +64,14 @@ The views:
 | **AD sites** | Active Directory sites and which networks belong to them |
 | **VRFs** | Routing instances with RD/RT and an overlap check |
 | **Zones** | Security zones (e.g. DMZ, internal, management) and which networks belong to them |
-| **Attributes** | Custom fields for networks and addresses, with usage and clean-up |
-| **Reconcile** | Integrations (OPNsense), differences between plan and reality, schedules |
+| **Devices** (Infrastructure) | The master record per device: name, MACs, location, vendor, model, serial number, addresses |
+| **Racks** | Racks with items, ports, cabling and power – with live state from monitoring |
+| **Monitoring › Devices** | State of devices from UniFi and Proxmox: online, ports, PoE, firmware, load, alarms |
+| **Monitoring › Probes** | Synthetic tests from sites: ping, DNS, HTTP, DHCP, speed test … with history and alarms |
+| **Reconcile** | Integrations (OPNsense, UniFi, Proxmox, DNS, Ping), differences between plan and reality, schedules |
+| **Administration › IAM** | Tenants, users, groups and rights (tree with inheritance), view as user or role |
+| **Administration › Data** | Import, export, data maintenance, time machine, log, settings |
+| **Administration › Attributes** | Custom fields for networks and addresses, with usage and clean-up |
 
 The data is organised like this:
 
@@ -56,7 +92,7 @@ Almost everything works in three ways: via the **toolbar at the top**, via **rig
 4. **Label** – in the table on the right simply click on name, VLAN or location and type.
 5. **Add addresses** – select a small network, “Add addresses”.
 
-Tip: existing plans from Excel or EasyIP come in via **Data → Import (CSV/XML)**.
+Tip: existing plans from Excel or EasyIP come in via **Administration › Data › Import (CSV/Excel/XML)**.
 
 ## Tenants and spaces
 
@@ -288,7 +324,9 @@ The ASN view helps with backbone planning: which AS lies behind which, who peers
 
 ## Devices
 
-Top tab **Devices**. A device (e.g. "Benjamin's iPhone") has a **unique name** in the space, a type, an owner and one or more **MACs** (e.g. one per Wi-Fi). All addresses of the device carry its name as host name and therefore as DNS name – in any network.
+Under **Infrastructure › Devices**. A device (e.g. "Benjamin's iPhone") has a **unique name** in the space, a type, an owner, one or more **MACs** (e.g. one per Wi-Fi) and **location, vendor, model and serial number**. All addresses of the device carry its name as host name and therefore as DNS name – in any network.
+
+The device is the **one master record**: the same entry is chosen in the rack item (the rack then shows where it is mounted) and assigned by device monitoring (then there is state and ports). If the location on the device is empty, the rack’s applies, otherwise the default of the monitoring source.
 
 - **Create:** "Create device …", from the **suggestions** (addresses with the same name or MAC), or select addresses in IPAM › **To device …**. The addresses' MACs are added to the device.
 - **Automatic assignment:** If a MAC of the device appears on another address (sync or manual), the address immediately belongs to the device and gets its name.
@@ -297,7 +335,7 @@ Top tab **Devices**. A device (e.g. "Benjamin's iPhone") has a **unique name** i
 - **Phones:** set "Private Wi-Fi address" to **"Fixed"** for your own Wi-Fis, otherwise the MAC changes.
 - **Tenants:** devices belong to a space and therefore to its tenant. You only see devices, suggestions and clean-ups of spaces you may read, following the tenant selection at the top. Creating, assigning, detaching and the clean-up grace period (per space) need write access to the space. A MAC is only matched within the same space – never across tenants. Template spaces have no devices.
 
-## Reconciliation: OPNsense, UniFi, DNS, Ping
+## Reconciliation: OPNsense, UniFi, Proxmox, DNS, Ping
 
 The network plan is **leading**. Integrations show what is really going on in the network and check whether the target systems match the plan. Queries run **from the Leitstand server**, not from the browser. The findings of each integration are grouped by task:
 
@@ -340,6 +378,8 @@ The API user only needs read access. **Reservation missing in the target system*
 
 ### UniFi
 
+The same integration also feeds **device monitoring** (switches, access points, gateways with ports, PoE, LLDP) – switch it on under *Monitoring › Devices › Sources …*. A self-hosted Network controller (e.g. in Docker) is detected via the classic login with a local user; the role “View only” is enough for reading.
+
 Address of the UniFi console (e.g. `https://192.168.1.1`) and **API key** (UniFi OS → Settings → Control Plane → Integrations) – or a local user (without two-factor). Empty site = `default`.
 
 | Source | Content |
@@ -351,6 +391,10 @@ Address of the UniFi console (e.g. `https://192.168.1.1`) and **API key** (UniFi
 The findings **Name in UniFi missing/different** and **Fixed IP in UniFi missing/different** (group “Check”) always show where UniFi does not match the plan – if a device does not appear there, it is set up correctly in UniFi. With **“Allow writing names and fixed IPs from the network plan to UniFi”** (needs administrator rights) they get the button **Write to UniFi**: the name comes from the plan (for devices the device name), the fixed IP from the reservation in the plan – only in UniFi networks where UniFi does DHCP. **Fixed IP only in UniFi** can be taken into the plan as a reservation or removed in UniFi.
 
 **Filters** (for every integration): **Only take over private addresses** ignores public IPs; **Ignore these networks/interfaces** skips whole UniFi networks or OPNsense interfaces.
+
+### Proxmox VE
+
+For **device monitoring**: hosts, VMs and LXC containers with state, CPU, RAM and uptime. Proxmox provides no addresses for reconciliation. Setup: in Proxmox under *Datacenter → Permissions → API Tokens* create your own user (e.g. `leitstand@pve`) with a token and give it the role **PVEAuditor** (read only, propagate on) at path `/`. In the network plan enter the address with port 8006, token ID (`user@realm!token`) and secret. No root access, no SSH. Without rights at path `/` Proxmox returns empty lists.
 
 ### DNS
 
@@ -527,7 +571,7 @@ Upload existing zone files (BIND format). Every record is classified (hostname o
 
 ## Probes (measuring points)
 
-View **Probes** (top, next to “DNS”). A probe is a small LXC or machine at a site running the Leitstand probe agent. It measures from there and reports to Leitstand – the probe always opens the connection (HTTPS, outbound). Measurements stay on the probe until Leitstand has confirmed them; it catches up on outages of the line or of Leitstand by itself.
+View **Monitoring › Probes** (synthetic monitoring). Next to each test name the **?** explains what the test does, what its values mean, what good and bad histories look like and what a bad value means for users. The alarm list under *Alarms* also contains the alarms of **device monitoring**. A probe is a small LXC or machine at a site running the Leitstand probe agent. It measures from there and reports to Leitstand – the probe always opens the connection (HTTPS, outbound). Measurements stay on the probe until Leitstand has confirmed them; it catches up on outages of the line or of Leitstand by itself.
 
 - **Setup › Create probe …:** name, tenant, site → command with a one-time code (24 hours, one setup) for the Proxmox host (creates an LXC) or directly for a Debian/Ubuntu machine – or as a Docker container (`ghcr.io/blugger77/leitstand-probe`, e.g. on an Opengear Operations Manager or NAS; with `--network host`, key and buffer in the volume `/data`). Afterwards the probe has its own key; Leitstand only stores its hash.
 - **Dashboard:** probes with state (reporting, CPU, memory, disk, measurements not transferred yet), public address and provider, problems (last result error or warning), overview per site and per site group.
@@ -574,6 +618,31 @@ View **Probes** (top, next to “DNS”). A probe is a small LXC or machine at a
 - **From outside:** only expose `/api/probe-agent/` and `/probe-install/` (e.g. a separate proxy host in Nginx Proxy Manager); everything else stays internal. The guide in the view shows the settings.
 - **Permissions:** probes, tests and groups belong to a tenant or are global. Read: whoever sees the tenant; maintain tests: write permission; set up, disable and delete probes and settings: administration (admin) of the tenant or global.
 
+## Monitoring › Devices
+
+Shows **how the devices are doing** – straight from the central systems, without polling every device on its own. Sources are the integrations **UniFi Network** (switches, access points, gateways with ports, PoE, LLDP) and **Proxmox VE** (hosts, VMs, LXC). Complements the **probes**: probes check services from the users’ point of view, the device page the state of the hardware.
+
+**Setup**
+
+1. **Connect the integration** – under *Sync › Integrations* add UniFi or Proxmox (address, account or API token **with read-only rights**, space). The credentials are stored encrypted there and never leave the server.
+2. **Switch the source on** – here under **Sources …**: on/off, interval (1–60 minutes), **default location** and which alarms are raised. “Poll now” fetches right away.
+3. **Assign devices** – every reported device finds its **IPAM device** itself: fixed assignment → MAC → IP → name, always in the integration’s space. If it is missing, **Adopt …** creates it as an IPAM device (name, MAC, vendor, model, serial number, location). **Assign …** fixes it, **Ignore …** hides it (no alarms).
+4. **Put it in the rack** – choose the device in the rack item. From then on the rack shows the real link per port, and the rack docs’ ports appear in the device’s port table.
+
+**The list** is grouped by **location** (can be switched off) – the basis for later location views. Per device: state, type, IP, firmware (with available update), uptime, CPU, RAM, temperature, ports (connected/total, total PoE), the assigned IPAM device and hints. At the top: devices total, offline, updates, not assigned (click filters). Clicking a row opens the details: source, vendor/model, serial number, MAC, “connected to” (uplink or Proxmox host), location with its origin, rack and the **port table** – link, speed, PoE, errors, what the rack docs say is connected and the LLDP neighbour. Red: documented but no link; “not documented”: link, but empty in the rack docs.
+
+**Location of a device:** set on the IPAM device → location of the rack it is mounted in → default of the source. The details say where it comes from.
+
+**Alarms** (can be switched off per source) – they appear in the **shared alarm list** under *Probes › Alarms* (“Test / device”, “Probe / location”), with acknowledge, bundling and filters as for probes:
+
+- **Device offline** or VM/LXC **stopped**. VMs and LXC only alarm when adopted or assigned (or switched on in the source).
+- **Port without link** – only for ports recorded as in use or labelled in the rack docs. So an unplugged cable reports itself without every free port making noise.
+- **Source unreachable** – after three failed attempts in a row. Meanwhile the last state of the devices stays, without offline alarms.
+- **Dependencies:** if the uplink switch or the Proxmox host is offline, only its alarm is raised – not one more for every device behind it.
+- **Mute** per device (hours, days or until lifted, with a note): alarms are recorded but do not count as open.
+
+**What goes where:** sources, assignments, adopted devices and mutes are configuration – undo, time machine and log apply. State, measurements and alarms are written by the system continuously. Rights: whoever may read the integration’s space may see; whoever may write there may change.
+
 ## Diagrams
 
 Network diagrams are built from **building blocks** and can be **edited** freely. The building block provides a ready, standard-compliant layout; names and addresses are **placeholders** filled by the network plan or by you. What you move or add is kept when you switch variants.
@@ -616,7 +685,7 @@ Under **Racks** you document cabinets and what is inside them – to scale, fron
 - **Rear side:** “Front + rear” or “Front only” in the toolbar (applies to all racks and is remembered). The rear view also shows half-depth devices mounted at the front – from behind, slightly dimmed because they are further away.
 - **Colours:** patch panel, cable manager, blank and shelf have their own colour in the dialog (light grey, grey, anthracite, black). The cabinet comes in black, anthracite, grey, light grey and light grey with a dark interior.
 - **Roof and floor:** in the rack dialog choose perforated sheet, vent slots, closed, fans or brush strip for each.
-- **Connecting ports:** clicking a port (patch panel, switch, router, rear side e.g. NAS LAN) opens it: target, in use, note (a port with a target or label always counts as plugged in). Plug colors: **blue** = only marked as in use, **green** = in use with target/label or connected, **green and gently blinking** = the device at the other end is reachable (ping in the IPAM via the device or IP of the item, not older than 24 hours) – and “Connect to another port …”: then click the other port. The connection is stored on both ends; “Disconnect” removes it. Hovering over a connected port highlights it and the other end, joined by a line.
+- **Connecting ports:** clicking a port (patch panel, switch, router, rear side e.g. NAS LAN) opens it: target, in use, note (a port with a target or label always counts as plugged in). Plug colors: **blue** = only marked as in use, **green** = in use with target/label or connected, **green and gently blinking** = link up or the far end is reachable, **reddish** = documented, but no link according to monitoring, **amber blinking** = link according to monitoring, but not documented. Where “link” comes from: if the item is linked to a device known to **device monitoring** (e.g. a UniFi switch), the real port state applies – also for the patch panel end whose far side is that switch port. Otherwise, as an approximation, the device at the other end must be reachable by the IPAM ping (via the device or IP of the item, not older than 24 hours). The tooltip and the port dialog show speed and PoE power – and “Connect to another port …”: then click the other port. The connection is stored on both ends; “Disconnect” removes it. Hovering over a connected port highlights it and the other end, joined by a line.
 - **Assigning power:** click an outlet of the power strip → choose the connected device or “Click device in the rack …”. Used outlets show a plug; hovering an outlet or a device shows the counterpart, and the device's side panel names the strip and outlet.
 - **View:** “Front + rear”, “Front only” or “Side”. In the side view the rails can be dragged (5 mm steps, Alt: 1 mm); the distances front → rail, rail → rail and rail → rear are shown in mm below. The slider icon toggles dimmed rear devices and shadows in the rack.
 - **Cabinet:** dark interior as its own option (it is drawn darker than the cabinet anyway), back wall plain, perforated, slotted or honeycomb, rails metallic, grey, anthracite or black, rear rails present or not. The rack dialog shows a live preview (front and side).
@@ -634,25 +703,44 @@ Under **Racks** you document cabinets and what is inside them – to scale, fron
 - **Figures:** on the right you see used U front and rear, power against the budget and weight against the load limit.
 - **Output:** dark or light, print (always light, A4), SVG and PNG – for one rack or the whole room.
 
-## Permissions
+## Users and rights (IAM)
 
-An admin sets who may do what in the network plan under **Account → Users & permissions**:
+Under **Administration › IAM**: at the top the **tenants**, below **Rights**, **Users** and **Groups**. Applies to Leitstand and the network plan together.
 
-- **Tenant: read** – view, filter, export.
-- **Tenant: read + write** – change the tenant's networks, addresses, locations, VLANs etc.; apply reconcile findings.
-- **Tenant: admin** – additionally set up integrations (with credentials) and grant permissions within the tenant.
-- **Global: read + write** – change global entries. Anyone who sees a non-autonomous tenant may read them.
-- **Superuser** – everything, including creating tenants, the time machine and the log.
+**Principle – kept simple:**
 
-Without write permission, "read only" appears next to the tenant at the top and editing buttons are greyed out. Undo and redo apply to your own areas; if someone else changed the same entries afterwards, undo is refused.
+- Rights are given to **users** or **groups**. Simplest: rights to the group, users into the group.
+- Rights hang on a **tree**: *Leitstand (start page)* · *Network plan global* (with the global spaces) · *Tenant* (with its spaces).
+- **Inheritance:** a space inherits from its tenant, global spaces from “network plan global”.
+- **Override:** an entry directly on the space applies instead of the inherited one – more rights (e.g. tenant read only, but space “Home” read + write) or fewer, down to **no access** (the space is then invisible).
+- **Precedence:** a user’s direct rights take precedence over their groups; with several groups the highest role applies.
+- **Superusers** may do everything. The built-in `admin` is always a superuser (emergency access via `ADMIN_PASSWORD`).
 
-## Undo and time machine
+**Roles**
 
-- **Undo / redo** – arrows at the top or **Ctrl+Z / Ctrl+Y**, as often as you like. Applies to everything: networks, addresses, templates, locations, VLANs, ASNs, AD sites, VRFs, custom fields and applied reconciliation changes. (Settings of integrations and schedules are not included.)
-- **Time machine** – “Save now” stores the complete plan under a name. Later you can return exactly there (the current state is saved automatically first). In addition there is an automatic state every day (the last 30 are kept).
-- The time machine also shows the recent changes; the button next to one goes back to before that change.
+| Where | Roles |
+| --- | --- |
+| Leitstand (start page) | Viewer · Editor (tiles, design) · Admin (integrations, settings, users). Whoever has a right in the network plan automatically sees the start page as viewer. |
+| Network plan global | All network plan users may read · **Read + write** for global entries and global spaces |
+| Tenant | Read · Read + write · Admin (additionally integrations with credentials and granting rights in the tenant) |
+| Space | No access · Read · Read + write · Admin – overrides what is inherited |
 
-## Data: import, export, log
+**Rights tree:** each row shows its entries as chips (user/group and role); dashed chips are **inherited** and are changed at the parent entry. “+ Right” grants a right, clicking a chip changes or removes it. **Effective rights for …** picks a user or group – each row then shows what finally applies there and why (direct, via group X, inherited from …, overrides, superuser).
+
+**Users:** “Create local user …” with user name, display name, email, password (at least 10 characters – please use your own and do not write it down anywhere) and groups. Edit: display name, email, new password, groups, lock, superuser (superusers only). Users from Microsoft Entra ID sign in via Microsoft.
+
+**Groups:** name, description, local members and optionally a linked **Entra group** (its members join automatically at sign-in).
+
+**Advanced …** opens the Leitstand administration for Microsoft Entra ID, signed-in devices (sessions), API keys, the audit log and the accounting log.
+
+**View as (for testing):** superusers can view the network plan and Leitstand with the rights of a **user** (Users › “View as”) or a freely composed **role** (“Test a role …”: Leitstand role, network plan global, role per tenant) – without creating a test user. It applies only to your own session; a notice with **End view** is shown at the top and the user button is marked. Changes in the view run with exactly these rights and appear in the log as “admin (als …)”; start and end are in the audit log.
+
+**What you see without rights:** without write permission “read only” appears next to the tenant at the top and the buttons for changes are greyed out. Spaces with “no access” appear nowhere – neither in the tree nor in devices, monitoring or Sync. Undo and redo apply to your own areas; if someone else changed the same entries afterwards, undo is refused. **My rights …** in the user menu shows what you may do where.
+
+## Administration › Data: import, export, log
+
+Everything that used to be in the “Data” menu is now a page of its own under **Administration › Data**: import, export, data maintenance (attributes, addresses without network, assign global entries), backup and history (time machine, log) and settings and integrations.
+
 
 - **Import (CSV/Excel/XML)** – the target is the selected space (tenant / space). Choose a file or paste a table. Columns are detected **by name and by content** (CIDR, masks 255.255.255.0 or 24, an IP on a network boundary with a mask next to it, MAC, hostnames, an IP column in network lists as gateway – even without a header row). In the preview you decide per column **what it becomes**: a network plan field, security zone or VRF (by name; missing ones can be created), an existing custom field or **a new custom field from the column**; name and description may come from several columns. With **Values** you decide per occurring value: for status the mapping (e.g. Assigned → assigned) or “skip row”, otherwise keep, **replace with …**, leave empty or skip the row. Invalid VLAN IDs are flagged (“only conspicuous”) – replace them or import without VLAN. Empty columns are hidden. For **XML** (e.g. from EasyIP) the repeating entries become tables; **All** imports networks and addresses in one action. Existing networks and addresses are updated; the import can be undone. **Excel (.xlsx)** is read directly (all sheets in one action or one at a time; please save old .xls as .xlsx/CSV). **Micetro** exports are understood: “Range” or “Name” with CIDR or from–to (from–to only if it is exactly one CIDR network – otherwise a note), “Network_address”/“Network_mask”, “Title”, “IP Address”, “State” (Assigned → used, Claimed → reserved, Free → free), “DNS names” (the first name becomes the hostname, further names go into the description), “Last Known MAC Address”. Admin columns such as Utilization, Locked, PTR Status or Last Seen are not mapped automatically – assign them to a custom field if needed. Free addresses without hostname, MAC or description are not created. In the network list Micetro exports at most 500 rows at a time – export larger sets via **Reports** (“Run once”, CSV or XML); both report formats are read directly (CSV with multi-line values, XML with `fieldDefinition`/`row`/`col`). In the report: `name` (CIDR) becomes the network, `Title` the name, `IPAM Status` the status (Not Assigned → free), `VLAN Name or Purpose` the VLAN name, `Security Zone` the zone; `None`, `-` and `undefined` count as empty; the root containers `0.0.0.0/0` and `::/0` are skipped. For hosts, `dnsHostName` becomes the host name (trailing dot removed), the custom field `Hostname` and `Description` go into the description; several rows of the same IP (one per A record) are merged; without `IPAM Status`, `claimed` = reserved and `dynamic`/`hasLease` = DHCP. Take over owner, planner and site-code columns as a **new custom field** if needed. Import networks first, then hosts.
 
@@ -683,6 +771,8 @@ Under **Data → Settings → Transparency** (per browser): **hide the start pag
 | --- | --- |
 | F1 | this help |
 | Ctrl+F | search |
+| Ctrl+K | Quick jump to network, device, location, VLAN, rack or view |
+| Alt+1 … Alt+6 / Alt+7 / Alt+8 | Areas / Sync / Administration |
 | Ctrl+Z / Ctrl+Y | undo / redo |
 | Ctrl+C / Ctrl+V | copy/paste attributes (table) or structure (tree) |
 | Enter / Tab / Esc | while editing: save + next / next field / discard |

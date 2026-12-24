@@ -2995,3 +2995,10 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--accent-t
 .iam-checks { display: grid; gap: 4px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .iam-trole { display: grid; grid-template-columns: 1fr 150px; align-items: center; gap: 8px; }
 .iam-tabs button { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Kopfzeile rechts: alle Knöpfe gleich hoch und gleich gerundet (Abgleich, Mandant, Verwaltung, Benutzer, Sprache) */
+.ipam-head .ipam-syncbtn, .ipam-head .tenant-switch, .ipam-head .ipam-userbtn, .ipam-head .lang-seg { height: 38px; box-sizing: border-box; border-radius: 8px; }
+.ipam-head .tenant-switch .tenant-pick { height: 100%; padding-top: 0; padding-bottom: 0; }
+.ipam-head .lang-seg { align-items: stretch; padding: 3px; }
+.ipam-head .lang-seg > button { display: inline-flex; align-items: center; }
+.help-code.sketch { white-space: pre; font-size: 11.5px; line-height: 1.5; }
