@@ -511,7 +511,8 @@ function createView(host, opts) {
     // Unterleiste: Ansichten des aktiven Bereichs (nur wenn es mehrere gibt und es breit genug ist)
     const showSub = cur && cur.modes.length > 1 && !narrow;
     subBar.hidden = !showSub;
-    if (showSub) subBar.replaceChildren(...cur.modes.map(m => h('button', { class: m === mode ? 'on' : '', onclick: () => setMode(m) }, modeLabel(m))),
+    if (!showSub) subBar.replaceChildren();
+    else subBar.replaceChildren(...cur.modes.map(m => h('button', { class: m === mode ? 'on' : '', onclick: () => setMode(m) }, modeLabel(m))),
       h('span', { class: 'tb-space' }), h('button', { class: 'ipam-jump', title: t('Schnellsprung (Strg+K)'), onclick: () => quickJump() }, icon('mdi-magnify', '', 'sm'), h('span', {}, t('Springen …')), h('kbd', {}, t('Strg K'))));
     mainNets.hidden = mode !== 'nets';
     mainOther.hidden = mode === 'nets';
