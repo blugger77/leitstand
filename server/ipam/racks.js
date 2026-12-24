@@ -82,8 +82,24 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
   const itemsOf = rid => db.prepare('SELECT * FROM rack_items WHERE rack_id = ? ORDER BY face, u_pos DESC, id').all(rid);
   const pubRack = r => ({ ...r, items: itemsOf(r.id) });
 
+  // Erreichbarkeit je Einbau aus dem Ping im IPAM (über Gerät oder IP): true/false, null = unbekannt bzw. älter als 24 h.
+  // Nur aus Bereichen, die der Benutzer lesen darf. Spätere Quellen (z. B. Port-Status vom Controller) kommen dazu.
+  function onlineOf(acc, it) {
+    const since = new Date(Date.now() - 864e5).toISOString();
+    const rows = [];
+    try {
+      if (it.device_id) rows.push(...db.prepare('SELECT space_id, ping_ok, ping_at FROM addresses WHERE device_id = ?').all(it.device_id));
+      const ip = String(it.ip || '').trim();
+      if (ip) rows.push(...db.prepare('SELECT space_id, ping_ok, ping_at FROM addresses WHERE address = ?').all(ip));
+    } catch { return null; }
+    const fresh = rows.filter(a => a.ping_ok !== null && a.ping_at && a.ping_at >= since && acl.readScope(acc, acl.scopeOfSpace(a.space_id)));
+    if (!fresh.length) return null;
+    return fresh.some(a => Number(a.ping_ok) === 1);
+  }
+
   function list(acc) {
-    return db.prepare('SELECT * FROM racks ORDER BY order_idx, name COLLATE NOCASE, id').all().filter(r => acl.canRead(acc, r.tenant_id ?? null)).map(pubRack);
+    return db.prepare('SELECT * FROM racks ORDER BY order_idx, name COLLATE NOCASE, id').all().filter(r => acl.canRead(acc, r.tenant_id ?? null))
+      .map(r => ({ ...r, items: itemsOf(r.id).map(it => ({ ...it, online: onlineOf(acc, it) })) }));
   }
   function rackFields(b, cur = {}) {
     const has = k => k in b;

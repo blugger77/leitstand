@@ -177,6 +177,11 @@ const screw = (x, y, r = 1.5) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" f
 // ear: Breite der Winkel auf den Schienen; opening: Breite der 19"-Öffnung in px (für den Maßstab)
 // Port gilt als gesteckt, wenn er als belegt markiert, verbunden oder beschriftet ist (Beschriftung = dort ist etwas gepatcht)
 const patched = e => !!(e && (e.used || e.peer || String(e.to || '').trim()));
+// Farbschema der Stecker: nur „belegt“ blau, belegt mit Ziel/Beschriftung (oder verbunden) grün,
+// Gegenstelle erreichbar (live) grün und leicht blinkend
+const PORT_COL = { used: '#4d79a4', label: '#4f8f78', live: '#4f9a6e' };
+const portState = e => { if (!e) return ''; const lab = !!(e.peer || String(e.to || '').trim()); if (!(e.used || lab)) return ''; return e.live ? 'live' : lab ? 'label' : 'used'; };
+const liveWrap = (st, svg) => (st === 'live' ? `<g class="rk-live">${svg}</g>` : svg);
 export const portMapOf = it => { try { return typeof it.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it.port_map || {}; } catch { return {}; } };
 // gesteckter RJ45-Stecker von vorne: Knickschutz in Kabelfarbe genau in der Portöffnung, Kabel mittig, Lichtkante
 const boot = (x, y, w, h, col = '#4f8f78') => {
@@ -252,7 +257,7 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)} V${f1(oy + oh)} H${f1(ox + ow * .66)} V${f1(oy + oh + hh * .14)} H${f1(ox + ow * .34)} V${f1(oy + oh)} H${f1(ox)} Z" fill="${C.jackIn}"/>`
           + `<rect x="${f1(ox + ow * .12)}" y="${f1(oy + .35)}" width="${f1(ow * .76)}" height=".45" fill="#b89b5e" fill-opacity=".8"/>`
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)}" stroke="#fff" stroke-opacity=".08" stroke-width=".3"/>`
-          + (patched(pe) ? boot(ox, oy, ow, oh + hh * .14) + `<circle cx="${f1(px + w0 * .82)}" cy="${f1(y + hh * .09)}" r=".38" fill="#8fd18f"/>` : '')
+          + (patched(pe) ? liveWrap(portState(pe), boot(ox, oy, ow, oh + hh * .14, PORT_COL[portState(pe)]) + (portState(pe) === 'live' ? `<circle cx="${f1(px + w0 * .82)}" cy="${f1(y + hh * .09)}" r=".38" fill="#8fd18f"/>` : '')) : '')
           + `<text x="${f1(px + w0 / 2)}" y="${f1(e.labelPos === 'above' ? y - 1.5 : y + hh + 2.9)}" class="rkc-num" style="fill:${C.text}" text-anchor="middle">${esc(lbl)}${mark ? `<tspan class="rkc-poe">ϟ${mark}</tspan>` : ''}</text></g>`);
       }
     }

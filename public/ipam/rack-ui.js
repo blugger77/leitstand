@@ -15,6 +15,23 @@ const SIDE = 16; // Kanal für 0-HE-Geräte
 const NUM = 26; // Spalte für HE-Nummern
 
 // Port gilt als gesteckt: belegt markiert, verbunden oder beschriftet
+// Live-Status für die Zeichnung: ein belegter Port ist „live“, wenn das Gerät am anderen Ende erreichbar ist
+// (Ping im IPAM über Gerät/IP) – oder der Port selbst ein live-Flag trägt (später z. B. vom Controller).
+function withLive(list) {
+  const byId = new Map(list.map(o => [o.id, o]));
+  return list.map(it => {
+    const pm = portMapOf(it);
+    let hit = false;
+    const out = {};
+    for (const [k, e] of Object.entries(pm)) {
+      const peer = e?.peer && e.peer.port !== 'power' ? byId.get(e.peer.id) : null;
+      const live = !!(e && (e.live || peer?.online === true));
+      out[k] = live ? { ...e, live: true } : e;
+      if (live) hit = true;
+    }
+    return hit ? { ...it, port_map: out } : it;
+  });
+}
 const patchedPort = e => !!(e && (e.used || e.peer || String(e.to || '').trim()));
 export const KINDS = {
   server: { label: 'Server', u: 1 }, switch: { label: 'Switch', u: 1 }, router: { label: 'Router', u: 1 }, firewall: { label: 'Firewall', u: 1 },
@@ -151,7 +168,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true, dim = true, shade = 
   }
   // Einbauten dieser Seite; volle Tiefe der anderen Seite mit ihrer Rückseite
   const far = it => it.face !== side && it.depth !== 'full';
-  const items = (rack.items || []).slice().sort((a, b) => far(b) - far(a));
+  const items = withLive(rack.items || []).sort((a, b) => far(b) - far(a));
   for (const it of items) {
     if (it.u_pos === null || it.u_pos === undefined) continue;
     const mine = it.face === side;

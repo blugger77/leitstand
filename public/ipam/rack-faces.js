@@ -79,6 +79,11 @@ const boot = (x, y, w, h, col = '#4f8f78') => {
 const pmOf = it => { try { return typeof it?.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it?.port_map || {}; } catch { return {}; } };
 // Port gilt als gesteckt, wenn er als belegt markiert, verbunden oder beschriftet ist (Beschriftung = dort ist etwas gepatcht)
 const patched = e => !!(e && (e.used || e.peer || String(e.to || '').trim()));
+// Farbschema der Stecker: nur „belegt“ blau, belegt mit Ziel/Beschriftung (oder verbunden) grün,
+// Gegenstelle erreichbar (live) grün und leicht blinkend
+const PORT_COL = { used: '#4d79a4', label: '#4f8f78', live: '#4f9a6e' };
+const portState = e => { if (!e) return ''; const lab = !!(e.peer || String(e.to || '').trim()); if (!(e.used || lab)) return ''; return e.live ? 'live' : lab ? 'label' : 'used'; };
+const liveWrap = (st, svg) => (st === 'live' ? `<g class="rk-live">${svg}</g>` : svg);
 const tipOf = (lbl, e) => esc([lbl, e?.to, patched(e) ? '● belegt' : '', e?.note].filter(Boolean).join(' · '));
 function portField(x, y, room, hgt, n, pm = {}, start = 1) {
   // Ports in Blöcken zu 6 Spalten; ab 12 Ports zwei Reihen (obere Reihe nach oben, untere nach unten offen)
@@ -101,7 +106,7 @@ function portField(x, y, room, hgt, n, pm = {}, start = 1) {
       const nr = start + idx, e = pm[nr];
       const py = yTop + r * (ph + 1.8);
       o.push(`<g data-port="${nr}"><title>${tipOf(`Port ${nr}`, e)}</title>${rj45(px, py, pw, ph, r === 1, e ? patched(e) : (idx * 7) % 5 !== 3)}`
-        + (patched(e) ? boot(px + pw * .14, py + ph * .16, pw * .72, ph * .7) : '') + '</g>');
+        + (patched(e) ? liveWrap(portState(e), boot(px + pw * .14, py + ph * .16, pw * .72, ph * .7, PORT_COL[portState(e)])) : '') + '</g>');
     }
   }
   return { svg: o.join(''), w: cols * (pw + .8) + (blocks - 1) * 2.6 };
@@ -298,10 +303,12 @@ function frontFace(it, w, hgt, full, EAR) {
         s = `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".5" fill="${fc}" stroke="#000" stroke-opacity=".45" stroke-width=".3"/><rect x="${f1(x + kw * .12)}" y="${f1(y + kh * .38)}" width="${f1(kw * .76)}" height="${f1(kh * .26)}" rx=".2" fill="#0a0b0c"/><rect x="${f1(x + kw / 2 - .6)}" y="${f1(y + kh * .16)}" width="1.2" height="${f1(kh * .16)}" fill="#0a0b0c"/>`;
       }
       const on = patched(pm[idx + 1]);
+      const st = portState(pm[idx + 1]);
       const fplug = conn === 'lc' ? [[.12, .32], [.56, .32]] : [[.22, .56]];
       o.push(`<g data-port="${idx + 1}"><title>${tipOf(`Port ${idx + 1}`, pm[idx + 1])}</title>` + s + (on ? (fiber
         ? fplug.map(([a, w]) => `<rect x="${f1(x + kw * a)}" y="${f1(y + kh * .22)}" width="${f1(kw * w)}" height="${f1(kh * .56)}" rx=".25" fill="#e9ecef" stroke="#000" stroke-opacity=".35" stroke-width=".2"/><rect x="${f1(x + kw * (a + w * .3))}" y="${f1(y + kh * .38)}" width="${f1(kw * w * .4)}" height="${f1(kh * .24)}" fill="${fc}"/>`).join('')
-        : boot(x + kw * .14, y + kh * .2, kw * .72, kh * .62)) : '')
+        + liveWrap(st, `<rect x="${f1(x + kw * .1)}" y="${f1(y + kh * .8)}" width="${f1(kw * .8)}" height="${f1(kh * .14)}" rx=".2" fill="${PORT_COL[st]}"/>`)
+        : liveWrap(st, boot(x + kw * .14, y + kh * .2, kw * .72, kh * .62, PORT_COL[st]))) : '')
         + `<text x="${f1(x + kw / 2)}" y="${f1(y - .6)}" class="rkf-num" text-anchor="middle">${idx + 1}</text></g>`);
     }
     if (fiber && (rows === 1 || hgt >= 27 * 1.5)) o.push(`<text x="${f1(x0 + 1)}" y="${f1(hgt - 1.6)}" class="rkf-sub">${esc({ 'sm-upc': 'OS2 UPC', 'sm-apc': 'OS2 APC' }[L.fiber] || (L.fiber || 'om3').toUpperCase())} · ${esc(conn.toUpperCase())}</text>`);

@@ -2895,3 +2895,9 @@ button.rk-crumb.on { background: rgba(255, 255, 255, .06); }
 .chart-tip.ct-compact .ct-sub, .chart-tip.ct-compact .ct-foot { display: none; }
 .chart-tip.ct-compact .ct-rows { margin-top: 2px; gap: 0; }
 .chart-tip.ct-main { z-index: 22; }
+
+/* Rack: Stecker mit erreichbarer Gegenstelle blinken leicht (wie die Link-LED am Kabel) */
+.rk-live { animation: rk-live 1.8s ease-in-out infinite; }
+@keyframes rk-live { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
+@media (prefers-reduced-motion: reduce) { .rk-live { animation: none; } }
+@media print { .rk-live { animation: none; } }
