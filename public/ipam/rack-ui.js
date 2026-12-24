@@ -94,6 +94,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
     const mine = it.face === side;
     if (!mine && it.depth !== 'full') continue;
     const pos = drag && drag.id === it.id ? drag.u : it.u_pos;
+    const liftNow = drag && drag.id === it.id && drag.lift !== undefined ? drag.lift : Number(it.lift_mm) || 0;
     const xf = drag && drag.id === it.id ? drag.x : it.x_frac ?? 0;
     const wf = it.w_frac ?? 1;
     const full = wf >= 0.99;
@@ -116,7 +117,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
     // frei stehend: steht auf der Unterkante seiner HE (Fachboden) plus Abstand (gestapelt), Höhe in mm
     const free = isFree(it);
     const hh = free ? Number(it.h_mm) * UH / MMU : it.u_height * UH;
-    const yy = free ? y0 + top(pos) + UH - (Number(it.lift_mm) || 0) * UH / MMU - hh : y0 + (rack.numbering === 'top' ? top(pos) : top(pos + it.u_height - 1));
+    const yy = free ? y0 + top(pos) + UH - liftNow * UH / MMU - hh : y0 + (rack.numbering === 'top' ? top(pos) : top(pos + it.u_height - 1));
     const planned = it.status === 'planned' || it.status === 'retired';
     o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${cat ? catalogFace(cat, it, iwid, hh, { view: mine ? 'front' : 'rear', ear: onRails ? EARW : 9, onRails, opening: DW - 2 }) : deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full, ear: onRails ? EARW : 9 })}`
       + (mine || it.show_name === 0 ? '' : sticker(cat ? Math.max(3.5, (iwid - Math.min(iwid, (cat.width_mm || 440) * (DW - 2) / 450)) / 2 + 3) : full ? 11 : 3.5, 1.4, it.name))
@@ -182,6 +183,13 @@ const rangeMM = (rack, it) => {
   const uh = Math.max(1, it.u_height);
   const b = (rack.numbering === 'top' ? H - (it.u_pos + uh - 1) : it.u_pos - 1) * MMU;
   return [b, b + uh * MMU];
+};
+// frei stehend: Unterkante über dem Rack-Boden (mm) ↔ HE + Abstand (HE-Kanten sind keine Pflicht)
+export const bottomOf = (rack, it) => (rack.numbering === 'top' ? rack.height_u - it.u_pos : it.u_pos - 1) * MMU + (Number(it.lift_mm) || 0);
+export const posFromBottom = (rack, bmm) => {
+  const H = rack.height_u;
+  const idx = Math.min(H - 1, Math.max(0, Math.floor(bmm / MMU + 1e-6)));
+  return { u_pos: rack.numbering === 'top' ? H - idx : idx + 1, lift_mm: Math.round((bmm - idx * MMU) * 10) / 10 };
 };
 // ist ab HE u Platz? (Breite x..x+w als Anteil; 0 HE = Fachboden; free = { h_mm, lift_mm } für frei stehende Geräte)
 const freeAt = (rack, face, height, depth, skipId = null, x = 0, w = 1, free = null) => {
@@ -313,7 +321,8 @@ export function createRackUI(ctx) {
       if (it.u_pos === null || it.u_pos === undefined || !ctx.canWrite(cur?.tenant_id ?? null)) return;
       ev.preventDefault();
       const p = svgPt(ev);
-      drag = { id: it.id, start: uAt(p.y), sx: p.x, u0: it.u_pos, u: it.u_pos, x0: it.x_frac ?? 0, x: it.x_frac ?? 0, moved: false, ok: true, face: it.face, port: portEl ? Number(portEl.dataset.port) : null };
+      drag = { id: it.id, start: uAt(p.y), sx: p.x, sy: p.y, u0: it.u_pos, u: it.u_pos, x0: it.x_frac ?? 0, x: it.x_frac ?? 0, moved: false, ok: true, face: it.face, port: portEl ? Number(portEl.dataset.port) : null,
+        ...(isFree(it) ? { b0: bottomOf(cur, it), lift0: Number(it.lift_mm) || 0, lift: Number(it.lift_mm) || 0 } : {}) };
       return;
     }
     if (slot && ctx.canWrite(cur?.tenant_id ?? null)) { addDialog({ face: slot.dataset.face, u: Number(slot.dataset.slot) }); return; }
@@ -339,15 +348,36 @@ export function createRackUI(ctx) {
     }
     if (!drag) return;
     const p = svgPt(ev);
-    const d = uAt(p.y) - drag.start;
     const it = cur.items.find(x => x.id === drag.id);
+    const w = it.w_frac ?? 1;
+    if (isFree(it)) {
+      // millimetergenau; nahe an Fachboden-, Geräte- oder HE-Kanten einrasten (Alt: ohne Einrasten)
+      const hmm = Number(it.h_mm);
+      let nb = Math.max(0, Math.min(cur.height_u * MMU - hmm, drag.b0 - (p.y - drag.sy) * MMU / UH));
+      if (!ev.altKey) {
+        const xs = [];
+        for (let k = 0; k <= cur.height_u; k++) xs.push(k * MMU);
+        for (const o of cur.items || []) if (o.id !== it.id && o.u_pos !== null && o.u_pos !== undefined && (o.face === it.face || o.depth === 'full' || it.depth === 'full')) xs.push(rangeMM(cur, o)[1]);
+        const near = xs.reduce((a, c) => (Math.abs(c - nb) < Math.abs(a - nb) ? c : a), Infinity);
+        nb = Math.abs(near - nb) < 3 ? near : Math.round(nb * 2) / 2;
+      }
+      const nx = w < 0.99 ? Math.max(0, Math.min(1 - w, Math.round((drag.x0 + (p.x - drag.sx) / (DW - 2)) * 90) / 90)) : 0;
+      const np = posFromBottom(cur, nb);
+      if (np.u_pos === drag.u && np.lift_mm === drag.lift && nx === drag.x && drag.moved) return;
+      drag.u = np.u_pos; drag.lift = np.lift_mm; drag.x = nx;
+      drag.moved = drag.moved || np.u_pos !== drag.u0 || np.lift_mm !== drag.lift0 || nx !== drag.x0;
+      drag.ok = freeAt(cur, it.face, it.u_height, it.depth, it.id, nx, w, { h_mm: hmm, lift_mm: np.lift_mm })(np.u_pos);
+      els.canvas.classList.toggle('rk-bad', !drag.ok);
+      paintCanvas();
+      return;
+    }
+    const d = uAt(p.y) - drag.start;
     const nu = Math.max(1, Math.min(cur.height_u - Math.max(1, it.u_height) + 1, drag.u0 + d));
     // Teilbreite: auch waagrecht, Raster 1/24
-    const w = it.w_frac ?? 1;
     const nx = w < 0.99 ? Math.max(0, Math.min(1 - w, Math.round((drag.x0 + (p.x - drag.sx) / (DW - 2)) * 24) / 24)) : 0;
     if (nu === drag.u && nx === drag.x && drag.moved) return;
     drag.u = nu; drag.x = nx; drag.moved = nu !== drag.u0 || nx !== drag.x0 || drag.moved;
-    drag.ok = freeAt(cur, it.face, it.u_height, it.depth, it.id, nx, w, isFree(it) ? it : null)(nu);
+    drag.ok = freeAt(cur, it.face, it.u_height, it.depth, it.id, nx, w, null)(nu);
     els.canvas.classList.toggle('rk-bad', !drag.ok);
     paintCanvas();
   }
@@ -363,9 +393,9 @@ export function createRackUI(ctx) {
     if (!drag) return;
     const d = drag; drag = null; els.canvas.classList.remove('rk-bad');
     if (!d.moved && d.port !== null) { const it = cur.items.find(x => x.id === d.id); if (it) portDialog(it, d.port); return; }
-    if (!d.moved || (d.u === d.u0 && d.x === d.x0)) { paintCanvas(); return; }
+    if (!d.moved || (d.u === d.u0 && d.x === d.x0 && d.lift === d.lift0)) { paintCanvas(); return; }
     if (!d.ok) { toast(t('Dort ist kein Platz'), 'error'); paintCanvas(); return; }
-    await run(() => api('PUT', `${API}/rack-items/${d.id}`, { u_pos: d.u, x_frac: d.x }));
+    await run(() => api('PUT', `${API}/rack-items/${d.id}`, { u_pos: d.u, x_frac: d.x, ...(d.lift !== undefined ? { lift_mm: d.lift } : {}) }));
   }
 
   // ---- Dialoge
@@ -426,6 +456,7 @@ export function createRackUI(ctx) {
       notes: h('textarea', { rows: 3 }, v.notes || ''),
       free: h('input', { type: 'checkbox', checked: Number(v.h_mm) > 0 }),
       hmm: input(Number(v.h_mm) > 0 ? String(v.h_mm) : '', { type: 'number', min: 5, max: 2000, step: '0.1', placeholder: t('z. B. 166') }),
+      bottom: input(isFree(v) ? String(Math.round(bottomOf(cur, v) * 10) / 10) : '', { type: 'number', min: 0, max: Math.round(cur.height_u * MMU), step: '0.5', placeholder: t('frei = erste freie Stelle') }),
       on: selectEl([['', t('Unterkante der HE (Fachboden)')], ...(cur.items || []).filter(o => o.id !== it?.id && o.u_pos !== null && o.u_pos !== undefined && o.kind !== 'shelf').map(o => [String(o.id), o.name])], '')
     };
     // Grundlage „steht auf“: eingetragener Abstand passt zu einem Gerät darunter → vorauswählen
@@ -456,8 +487,12 @@ export function createRackUI(ctx) {
     const pmBox = h('details', { class: 'rk-pmbox' }, h('summary', {}, t('Belegung der Ports (Ziel, belegt, Notiz)')), pmRows);
     pmBox.addEventListener('toggle', () => { if (pmBox.open && !pmRows.childElementCount) paintPm(); });
     f.ports.addEventListener('change', () => { if (pmBox.open) paintPm(); });
-    const freeBox = h('div', { class: 'ipam-two' }, field(t('Höhe des Geräts (mm)'), f.hmm), field(t('Steht auf'), f.on, t('für gestapelte Geräte')));
-    const syncFree = () => { freeBox.style.display = f.free.checked ? '' : 'none'; f.hu.disabled = f.free.checked; };
+    const freeBox = h('div', {}, h('div', { class: 'ipam-two' }, field(t('Höhe des Geräts (mm)'), f.hmm), field(t('Steht auf'), f.on, t('für gestapelte Geräte'))),
+      field(t('Unterkante über dem Rack-Boden (mm)'), f.bottom, t('beliebige Höhe – auch zwischen zwei HE; „Steht auf“ setzt sie auf die Oberkante des Geräts darunter')));
+    const uField = field(t('Unterste HE'), f.u);
+    const syncFree = () => { freeBox.style.display = f.free.checked ? '' : 'none'; f.hu.disabled = f.free.checked; uField.style.display = f.free.checked ? 'none' : ''; };
+    f.on.addEventListener('change', () => { const base = cur.items.find(o => o.id === Number(f.on.value)); if (base) f.bottom.value = String(Math.round(rangeMM(cur, base)[1] * 10) / 10); });
+    f.bottom.addEventListener('input', () => { f.on.value = ''; });
     f.free.addEventListener('change', () => {
       const m = CATALOG[f.cat.value];
       if (f.free.checked && m?.height_mm && !f.hmm.value) f.hmm.value = String(m.height_mm);
@@ -526,7 +561,7 @@ export function createRackUI(ctx) {
       field(t('Gerät'), pick, t('Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht, Hersteller, Modell und die originale Anordnung der Front')),
       h('div', { class: 'ipam-two' }, field(t('Art'), f.kind), field(t('Name'), f.name)),
       h('label', { class: 'check' }, f.showName, h('span', {}, t('Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)'))),
-      h('div', { class: 'ipam-three' }, field(t('Unterste HE'), f.u), field(t('Höhe (HE)'), f.hu), field(t('Einbau'), f.side)),
+      h('div', { class: 'ipam-three' }, uField, field(t('Höhe (HE)'), f.hu), field(t('Einbau'), f.side)),
       h('div', { class: 'ipam-two' }, field(t('Seite'), f.face), field(t('Tiefe'), f.depth)),
       h('div', { class: 'ipam-three' }, field(t('Breite (%)'), f.wpct), field(t('Abstand links (%)'), f.xpct), field(t('Schnellwahl'), f.preset)),
       h('p', { class: 'muted small' }, t('Teilbreite: Geräte nebeneinander oder frei auf einem Fachboden. Ein Fachboden darf 0 HE hoch sein – dann ist er nur ein Boden an der Unterkante der HE und belegt keinen Platz.')),
@@ -555,9 +590,11 @@ export function createRackUI(ctx) {
       const hmm = freeOn ? Number(f.hmm.value) : null;
       if (freeOn && !(hmm > 0)) throw new Error(t('Höhe des Geräts in mm fehlt'));
       let lift = 0;
-      const base = freeOn && f.on.value ? cur.items.find(o => o.id === Number(f.on.value)) : null;
-      if (base) {
-        if (isFree(base)) { u = base.u_pos; lift = (Number(base.lift_mm) || 0) + Number(base.h_mm); } else { u = cur.numbering === 'top' ? base.u_pos - 1 : base.u_pos + base.u_height; lift = 0; }
+      if (freeOn) {
+        // Unterkante: von „Steht auf“, sonst die eingetragene Höhe über dem Boden, sonst erste freie Stelle
+        const base = f.on.value ? cur.items.find(o => o.id === Number(f.on.value)) : null;
+        const bmm = base ? rangeMM(cur, base)[1] : f.bottom.value !== '' ? Number(f.bottom.value) : null;
+        if (bmm !== null) { const pp = posFromBottom(cur, bmm); u = pp.u_pos; lift = pp.lift_mm; } else u = null;
       }
       const fr = freeOn ? { h_mm: hmm, lift_mm: lift } : null;
       if (!f.side.value && u === null) { const ok = freeAt(cur, f.face.value, hu, f.depth.value, it?.id, xf, wf, fr); for (let k = 1; k <= cur.height_u; k++) if (ok(k)) { u = k; break; } if (u === null) throw new Error(t('Kein freier Platz für {0} HE', hu)); }

@@ -5678,5 +5678,8 @@ export default {
   'Bauform': 'Form factor',
   'Höhe': 'Height',
   'Datenblatt': 'Datasheet',
-  'Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht, Hersteller, Modell und die originale Anordnung der Front': 'Takes over height, depth, ports, power, weight, vendor, model and the original front layout'
+  'Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht, Hersteller, Modell und die originale Anordnung der Front': 'Takes over height, depth, ports, power, weight, vendor, model and the original front layout',
+  'frei = erste freie Stelle': 'empty = first free spot',
+  'Unterkante über dem Rack-Boden (mm)': 'Bottom edge above the rack floor (mm)',
+  'beliebige Höhe – auch zwischen zwei HE; „Steht auf“ setzt sie auf die Oberkante des Geräts darunter': 'any height – also between two U; “Stands on” sets it to the top of the device below'
 };

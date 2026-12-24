@@ -113,6 +113,29 @@ export const CATALOG = {
     info: 'Rangierpanel mit 4 Kabelbügeln',
     front: [{ t: 'hook', x: .03, w: .11 }, { t: 'hook', x: .35, w: .04 }, { t: 'hook', x: .64, w: .04 }, { t: 'hook', x: .86, w: .11 }]
   },
+  'digitus-pdu-8-schuko-switch': {
+    vendor: 'DIGITUS', series: 'Steckdosenleiste', model: '19" Steckdosenleiste 8 × Schutzkontakt, 1 HE, Schalter', sku: 'DIGITUS 8× Schuko Schalter', kind: 'pdu',
+    u: 1, width_mm: 445, depth_mm: 45, weight_kg: 1, power_w: 0, ports: 8, body: 'alu',
+    info: 'Aluminiumprofil · beleuchteter Netzschalter · 8 Schutzkontaktdosen, schräg (45°), alle schaltbar · 16 A · 2 m Zuleitung',
+    front: [
+      { t: 'cap', x: 0, w: .045 },
+      { t: 'rocker', x: .058, y: .2, w: .09, h: .6 },
+      { t: 'led', x: .172, y: .28, color: '#7fc47f' },
+      { t: 'fuse', x: .172, y: .68 },
+      { t: 'schuko', x: .2, w: .76, y: .5, n: 8, rot: 45 },
+      { t: 'cap', x: .965, w: .035 }
+    ]
+  },
+  'digitus-dn-95401': {
+    vendor: 'DIGITUS', series: 'Steckdosenleiste', model: '19" Steckdosenleiste 8 × Schutzkontakt, 1 HE (DN-95401)', sku: 'DN-95401', kind: 'pdu',
+    u: 1, width_mm: 445, depth_mm: 45, weight_kg: 1, power_w: 0, ports: 8, body: 'alu',
+    info: 'Aluminiumprofil · 8 Schutzkontaktdosen 16 A, 4000 W, 250 VAC · Dosen gedreht · ohne Schalter',
+    front: [
+      { t: 'cap', x: 0, w: .045 },
+      { t: 'schuko', x: .07, w: .89, y: .5, n: 8, rot: 35 },
+      { t: 'cap', x: .965, w: .035 }
+    ]
+  },
   'generic-pdu-7-switch': {
     vendor: 'Allgemein', series: 'Steckdosenleiste', model: 'Steckdosenleiste 19" 1 HE, 7 × Schuko, Schalter', sku: 'PDU 7× Schuko', kind: 'pdu',
     u: 1, width_mm: 445, depth_mm: 50, weight_kg: 1, ports: 7, body: 'alu',
@@ -239,11 +262,13 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
       o.push(`<rect x="${f1(x)}" y="${f1(by + .8)}" width="${f1(ww)}" height="${f1(bh - 1.6)}" fill="#141517"/>`);
       for (let i = 0; i < e.n; i++) {
         const cx = x + ww / e.n * (i + .5);
+        // Dose: Kragen, Vertiefung, zwei Buchsen und Schutzkontakte (bei gedrehten Dosen schräg)
         o.push(`<circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r)}" fill="#1d1e21" stroke="#3a3c40" stroke-width=".35"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .7)}" fill="#0a0b0c"/>`
-          + `<circle cx="${f1(cx - r * .3)}" cy="${f1(y)}" r=".55" fill="#000"/><circle cx="${f1(cx + r * .3)}" cy="${f1(y)}" r=".55" fill="#000"/>`
-          + `<rect x="${f1(cx - .7)}" y="${f1(y - r * .7)}" width="1.4" height=".8" fill="#9aa1a8"/><rect x="${f1(cx - .7)}" y="${f1(y + r * .7 - .8)}" width="1.4" height=".8" fill="#9aa1a8"/>`);
+          + `<g transform="rotate(${e.rot || 0} ${f1(cx)} ${f1(y)})"><circle cx="${f1(cx - r * .3)}" cy="${f1(y)}" r=".55" fill="#000" stroke="#2b2e33" stroke-width=".25"/><circle cx="${f1(cx + r * .3)}" cy="${f1(y)}" r=".55" fill="#000" stroke="#2b2e33" stroke-width=".25"/>`
+          + `<rect x="${f1(cx - .7)}" y="${f1(y - r * .7)}" width="1.4" height=".8" fill="#9aa1a8"/><rect x="${f1(cx - .7)}" y="${f1(y + r * .7 - .8)}" width="1.4" height=".8" fill="#9aa1a8"/></g>`);
       }
     }
+    if (e.t === 'cap') o.push(`<rect x="${f1(X(e.x, e.w))}" y="${f1(by)}" width="${f1(e.w * bw)}" height="${f1(bh)}" rx=".8" fill="#141517"/><rect x="${f1(X(e.x, e.w))}" y="${f1(by)}" width="${f1(e.w * bw)}" height="${f1(bh)}" rx=".8" fill="url(#rkf-sheen)"/>`);
     if (e.t === 'hook') {
       // Kabelbügel: Halter auf dem Blech, Bügel nach vorne (von vorne als U-Form)
       const x = X(e.x, e.w), ww = e.w * bw;
