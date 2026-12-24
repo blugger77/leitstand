@@ -139,6 +139,9 @@ function migrate(db) {
   addColumn('tabs', 'tint', 'INTEGER NOT NULL DEFAULT -1');
   // Effekt beim Darüberfahren über den Tab-Knopf ('' = global)
   addColumn('tabs', 'hover', "TEXT NOT NULL DEFAULT ''");
+  // Tab als Link: Klick öffnet die Adresse statt Kacheln zu zeigen ('' = normaler Tab); Ziel new | same
+  addColumn('tabs', 'link', "TEXT NOT NULL DEFAULT ''");
+  addColumn('tabs', 'link_target', "TEXT NOT NULL DEFAULT 'new'");
 }
 
 export function getSettings(db) {

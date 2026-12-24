@@ -50,9 +50,11 @@ async function loadBoard() {
     state.me = board.me || null;
     state.userGroups = board.userGroups || [];
     if (!state.loggedIn || !canEdit()) state.edit = false;
-    if (!state.tabs.some(t => t.id === state.tabId)) {
+    // Link-Tabs öffnen nur eine Adresse – angezeigt wird immer ein normaler Tab (im Bearbeiten auch ein Link-Tab, falls es nur solche gibt)
+    const shown = state.tabs.filter(t => !t.link);
+    if (!state.tabs.some(t => t.id === state.tabId) || (state.tabs.find(t => t.id === state.tabId)?.link && shown.length)) {
       const saved = Number(store.get('leitstand.tab'));
-      state.tabId = state.tabs.some(t => t.id === saved) ? saved : state.tabs[0]?.id ?? null;
+      state.tabId = shown.some(t => t.id === saved) ? saved : (shown[0] || state.tabs[0])?.id ?? null;
     }
     document.title = state.settings.title || 'Leitstand';
     render();
@@ -550,11 +552,12 @@ function renderTabs() {
   const list = h('div', { class: 'tab-list' }, state.tabs.map(tab =>
     h('button', {
       // jeder Tab-Knopf in seiner eigenen Farbe; Effekt beim Darüberfahren je Tab oder global
-      class: `tab${tab.id === state.tabId ? ' active' : ''} hover-${tab.hover || state.settings.tabHoverFx || 'color'}`,
+      class: `tab${tab.id === state.tabId ? ' active' : ''}${tab.link ? ' tab-link' : ''} hover-${tab.hover || state.settings.tabHoverFx || 'color'}`,
       style: { '--tab-color': accentColor(tab.accent) || accentColor(state.settings.accent) || ACCENTS.slate.color },
       dataset: { id: tab.id },
-      onclick: () => selectTab(tab.id)
-    }, tab.name,
+      title: tab.link ? `${tab.link}${tab.linkTarget === 'same' ? '' : ' (neues Fenster)'}` : null,
+      onclick: () => (tab.link ? openTabLink(tab) : selectTab(tab.id))
+    }, tab.name, tab.link ? h('span', { class: 'tab-ext' }, '↗') : null,
     state.edit ? h('span', { class: 'tab-edit', title: 'Tab bearbeiten', onclick: e => { e.stopPropagation(); openTabForm(tab); } }, svgIcon('pencil')) : null)));
   nav.append(list);
   if (state.edit) {
@@ -564,6 +567,12 @@ function renderTabs() {
       onEnd: () => reorder('tabs', 0, list)
     });
   }
+}
+
+// Link-Tab: Adresse öffnen statt Kacheln zu zeigen
+function openTabLink(tab) {
+  if (tab.linkTarget === 'same') location.href = tab.link;
+  else window.open(tab.link, '_blank', 'noopener');
 }
 
 function selectTab(id) {
@@ -1446,10 +1455,12 @@ function openTabForm(tab) {
   const HOVER_FX = [['none', 'Keiner'], ['soft', 'Aufhellen'], ['color', 'In Tab-Farbe'], ['underline', 'Unterstreichen'], ['lift', 'Anheben'], ['glow', 'Leuchten']];
   const globalHover = HOVER_FX.find(([v]) => v === (state.settings.tabHoverFx || 'color'))?.[1] || '';
   const hoverSel = selectInput([['', `Wie global (${globalHover})`], ...HOVER_FX], tab?.hover || '');
+  const link = textInput(tab?.link || '', { placeholder: 'leer = normaler Tab mit Kacheln' });
+  const linkTarget = selectInput([['new', 'Neues Fenster'], ['same', 'Gleiches Fenster']], tab?.linkTarget || 'new');
   let saved = false;
   const save = async () => {
     try {
-      const body = { name: name.value, columns: Number(cols.value), background, accent, tint, hover: hoverSel.value };
+      const body = { name: name.value, columns: Number(cols.value), background, accent, tint, hover: hoverSel.value, link: link.value.trim(), linkTarget: linkTarget.value };
       if (tab) await api('PUT', `/api/tabs/${tab.id}`, body);
       else state.tabId = (await api('POST', '/api/tabs', body)).id;
       saved = true;
@@ -1471,7 +1482,9 @@ function openTabForm(tab) {
       if (tab && isCurrent) { Object.assign(currentTab(), orig); applyTheme(); }
       renderBackground({ fx: 'fade', duration: 500 });
     },
-    body: [field('Name', name), field('Spalten (auf breiten Bildschirmen)', cols),
+    body: [field('Name', name),
+      field('Link (optional)', h('div', { class: 'tab-link-row' }, link, linkTarget), 'Mit Link öffnet der Tab beim Anklicken direkt diese Adresse, statt Kacheln zu zeigen – z. B. https://… oder /ipam/ für einen Pfad im Leitstand.'),
+      field('Spalten (auf breiten Bildschirmen)', cols),
       field('Farbe dieses Tabs', colorRow, '„G“ = Akzentfarbe aus dem Design, „+“ = eigene Farbe.'),
       field('Farbton', h('div', { class: 'tint-row' }, tintRange, tintVal, tintGlobal.el), 'Färbt Karten und Hintergrund leicht in der Tab-Farbe ein.'),
       field('Effekt beim Darüberfahren (Tab-Knopf)', hoverSel),

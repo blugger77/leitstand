@@ -209,6 +209,8 @@ function loadBoard(req) {
     accent: tab.accent || '',
     tint: tab.tint ?? -1,
     hover: tab.hover || '',
+    link: tab.link || '',
+    linkTarget: tab.link_target === 'same' ? 'same' : 'new',
     groups: groups.filter(g => g.tab_id === tab.id).map(g => ({
       id: g.id,
       name: g.name,
@@ -725,14 +727,23 @@ const tabAccent = b => {
 };
 
 const tabHover = b => (ENUMS.tabHoverFx.includes(b?.hover) ? b.hover : '');
+// Link-Tab: http(s)-Adresse oder Pfad im Leitstand (/…); null = ungültig
+const tabLink = b => {
+  const v = str(b?.link, 1000);
+  if (!v) return '';
+  return /^https?:\/\/\S+$/i.test(v) || /^\/(?!\/)\S*$/.test(v) ? v : null;
+};
+const tabLinkTarget = b => (b?.linkTarget === 'same' ? 'same' : 'new');
 
 app.post('/api/tabs', requireEditor, (req, res) => {
   const name = str(req.body?.name, 80);
   if (!name) return fail(res, 400, 'Name fehlt');
   const background = tabBackground(req.body);
   if (background === null) return fail(res, 400, 'Ungültiger Hintergrund');
-  const id = db.prepare('INSERT INTO tabs (name, sort, columns, background, accent, tint, hover) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(name, nextSort('tabs'), int(req.body?.columns, 4, 1, 8), background, tabAccent(req.body), int(req.body?.tint, -1, -1, 40), tabHover(req.body)).lastInsertRowid;
+  const link = tabLink(req.body);
+  if (link === null) return fail(res, 400, 'Link muss mit http://, https:// oder / beginnen');
+  const id = db.prepare('INSERT INTO tabs (name, sort, columns, background, accent, tint, hover, link, link_target) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(name, nextSort('tabs'), int(req.body?.columns, 4, 1, 8), background, tabAccent(req.body), int(req.body?.tint, -1, -1, 40), tabHover(req.body), link, tabLinkTarget(req.body)).lastInsertRowid;
   res.json({ id: Number(id) });
 });
 
@@ -741,8 +752,10 @@ app.put('/api/tabs/:id', requireEditor, (req, res) => {
   if (!name) return fail(res, 400, 'Name fehlt');
   const background = tabBackground(req.body);
   if (background === null) return fail(res, 400, 'Ungültiger Hintergrund');
-  db.prepare('UPDATE tabs SET name = ?, columns = ?, background = ?, accent = ?, tint = ?, hover = ? WHERE id = ?')
-    .run(name, int(req.body?.columns, 4, 1, 8), background, tabAccent(req.body), int(req.body?.tint, -1, -1, 40), tabHover(req.body), int(req.params.id, 0, 0, 1e9));
+  const link = tabLink(req.body);
+  if (link === null) return fail(res, 400, 'Link muss mit http://, https:// oder / beginnen');
+  db.prepare('UPDATE tabs SET name = ?, columns = ?, background = ?, accent = ?, tint = ?, hover = ?, link = ?, link_target = ? WHERE id = ?')
+    .run(name, int(req.body?.columns, 4, 1, 8), background, tabAccent(req.body), int(req.body?.tint, -1, -1, 40), tabHover(req.body), link, tabLinkTarget(req.body), int(req.params.id, 0, 0, 1e9));
   res.json({ ok: true });
 });
 

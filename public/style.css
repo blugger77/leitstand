@@ -227,6 +227,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tab.add { border: 1px dashed var(--line); }
 .tab-edit { display: inline-flex; opacity: 0.6; }
 .tab-edit:hover { opacity: 1; }
+/* Link-Tab: kleiner Pfeil wie bei externen Kacheln */
+.tab-ext { margin-left: 5px; font-size: 0.85em; opacity: 0.65; }
+.tab-link-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .tab .svg-icon { width: 14px; height: 14px; }
 
 /* Raster */
