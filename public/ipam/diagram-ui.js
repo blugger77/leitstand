@@ -34,10 +34,15 @@ export const THEMES = {
     line: '#4a5563', ha: '#a3743f', stack: '#3f6f9c', inet: '#b0605a', mgmt: '#5f8f88', plan: '#7a68b8', sel: '#c98a1c' }
 };
 // Farben für Zonen/Rahmen (gedämpft)
+// Blattformate (Breite × Höhe quer, mm)
+export const PAGES = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
+export const pageOf = cfg => ({ fmt: ['A4', 'A3', 'A2', 'free'].includes(cfg.page?.fmt) ? cfg.page.fmt : 'A3', orient: ['portrait', 'landscape'].includes(cfg.page?.orient) ? cfg.page.orient : 'auto' });
 const ZONE_COLORS = { grey: '#8a949e', blue: '#6f93bf', green: '#7fa889', red: '#c0817a', yellow: '#c9ad72', violet: '#9b8cc4' };
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pad2 = n => String(n).padStart(2, '0');
+// Mittelachse der aktuellen Ansicht (Pläne aus den Geräten haben je Ansicht eine eigene Breite)
+const axisOf = c => ((c.view === 'l3' ? c.axis3 : null) ?? c.axis ?? C0);
 const range = n => Array.from({ length: n }, (_, i) => i + 1);
 const uid = () => `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 // „{fw1.hostname} (P)“ → Teile mit Platzhaltern
@@ -205,6 +210,7 @@ export function elementsOf(cfg, get) {
 // Oben das Internet, darunter die WAN-Gateways (Verantwortung Provider), in der Mitte die Firewall,
 // darunter der Baum der Switches nach ihren Uplinks, unten die Access Points; rechts die Netz-Übersicht.
 // Die Elemente tragen feste IDs (aus MAC bzw. Name) – so bleibt beim Aktualisieren die Lage erhalten.
+const gwsN = list => Math.min(4, list.length);
 const keyOf = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '');
 const speedTxt = mb => (!mb ? '' : mb >= 1000 ? `${mb / 1000} Gbit/s` : `${mb} Mbit/s`);
 // IPv4-Helfer für die Einordnung der Gateways
@@ -251,15 +257,18 @@ export function buildFromTopology(topo) {
   const slots = Math.max(2, roots.reduce((n, r) => n + width(r), 0));
   // L3: Segmente in einer Reihe; ab 7 Netzen zwei Reihen, die zweite um eine halbe Spalte versetzt (Linien laufen durch die Lücken)
   const cols3 = lan.length <= 6 ? Math.max(1, lan.length) : Math.ceil((lan.length + 1) / 2);
-  const W = Math.max(MIN_W, slots * SLOT + 24, cols3 * SLOT3 + 24, providers.length * 30 + 30);
-  const C = Math.round(W / 2);
+  // jede Ansicht so schmal wie ihr Inhalt; der Kopf (Provider) muss in beide passen
+  const headW = Math.max(gwsN(providers) * 30 + 30, 70);
+  const W2 = Math.max(90, slots * SLOT + 24, headW), W3 = Math.max(90, cols3 * SLOT3 + 24, headW);
+  let W = W2, C = Math.round(W2 / 2);
   const items = [];
   const at = (x, y, it) => items.push({ ...it, x: Math.round(x * 2) / 2, y });
   const side = x => (Math.abs(x - C) < 1 ? 'split' : x < C ? 'left' : 'right');
-  const yI = 9, yG = 20, yF = 38, y0 = 56, dy = 17;
+  const yI = 9, yG = 20, yF = 37, y0 = 53, dy = 15;
   const gws = providers.slice(0, 4);
-  const gx = gws.length === 1 ? [C] : gws.map((g, i) => C + (i - (gws.length - 1) / 2) * 30);
-  const pillW = Math.max(22, (gx.length ? gx[gx.length - 1] - gx[0] : 0) + 16);
+  let gx = [], pillW = 22;
+  const setAxis = () => { gx = gws.length === 1 ? [C] : gws.map((g, i) => C + (i - (gws.length - 1) / 2) * 30); pillW = Math.max(22, (gx.length ? gx[gx.length - 1] - gx[0] : 0) + 16); };
+  setAxis();
   const wanOf = g => wan.find(n => inNet(g.address, n));
   // Kopf für beide Ansichten: Internet, Provider, Firewall
   const head = (pre, view) => {
@@ -304,15 +313,16 @@ export function buildFromTopology(topo) {
   let cx = C - (slots * SLOT) / 2;
   const fwId = fwNodes[0]?.id;
   for (const r of roots) { place(r, 0, cx, fwId || 'inet'); cx += width(r) * SLOT; }
-  const bottom = y0 + maxDepth * dy + ICON + 6;
+  const lines2 = lan.slice(0, 30).map(netLine);
+  const boxW = Math.min(W - 8, Math.max(44, Math.max(0, ...lines2.map(l => l.length)) * 0.5 + 4));
+  const yBox = y0 + maxDepth * dy + ICON + 8;
+  const bottom = (lines2.length ? yBox + 3.4 + lines2.length * 1.25 : y0 + maxDepth * dy + ICON) + 6;
   items.unshift({ id: 'fr-prov', type: 'frame', style: 'resp', view: 'l2', x: 2, y: 16, w: W - 4, h: 13.5, label: t('Verantwortung: Provider') },
     { id: 'fr-site', type: 'frame', style: 'resp', view: 'l2', x: 2, y: 33, w: W - 4, h: Math.max(30, bottom - 33), label: `${t('Verantwortung: Standort')} · {site.name}` });
   // Netz-Übersicht (nur interne Netze) als Infokasten
-  if (lan.length) {
-    const lines = lan.slice(0, 30).map(netLine);
-    items.push({ id: 'nets', type: 'frame', style: 'info', view: 'l2', x: W - 46, y: 36, w: 44, h: 3.4 + lines.length * 1.25, label: t('Netze (IP-Übersicht)'), body: lines.join('\n') });
-  }
+  if (lines2.length) items.push({ id: 'nets', type: 'frame', style: 'info', view: 'l2', x: Math.round((C - boxW / 2) * 2) / 2, y: yBox, w: Math.round(boxW * 2) / 2, h: 3.4 + lines2.length * 1.25, label: t('Netze (IP-Übersicht)'), body: lines2.join('\n') });
   // ---- L3: Firewall routet die Segmente; interne Router hängen unter ihrem Segment
+  W = W3; C = Math.round(W3 / 2); setAxis();
   items.push(...head('l3-', 'l3'));
   const yS1 = 54, SEG_H = 6.2, yS2 = yS1 + SEG_H + 5;
   const rows = lan.length <= 6 ? 1 : 2;
@@ -347,7 +357,7 @@ export function buildFromTopology(topo) {
   const bottom3 = (maxR ? yR + ICON + 5.5 : (rows === 2 ? yS2 : yS1) + SEG_H) + 3;
   items.unshift({ id: 'l3-fr-prov', type: 'frame', style: 'resp', view: 'l3', x: 2, y: 16, w: W - 4, h: 13.5, label: t('Verantwortung: Provider') },
     { id: 'l3-fr-site', type: 'frame', style: 'resp', view: 'l3', x: 2, y: 33, w: W - 4, h: Math.max(30, bottom3 - 33), label: `${t('Verantwortung: Standort')} · {site.name}` });
-  return { items: items.map(i => ({ ...i, auto: true })), axis: C };
+  return { items: items.map(i => ({ ...i, auto: true })), axis: Math.round(W2 / 2), axis3: C };
 }
 // Aktualisieren: Texte der automatisch erzeugten Elemente erneuern, neue Geräte ergänzen, fehlende markieren – Lage bleibt
 export function mergeTopology(cur, fresh) {
@@ -395,7 +405,7 @@ export function draw(cfg, get, meta = {}) {
   const text = (arr, x, y, parts, cls = '', anchor = 'start') => arr.push(`<text x="${u(x)}" y="${u(y)}" class="${cls}" text-anchor="${anchor}">${parts.map(seg).join('')}</text>`);
   const tlen = (parts, size = 10) => parts.reduce((n, p) => n + (typeof p === 'string' ? p.length : (get(p.k).text || `‹${p.k}›`).length), 0) * size * 0.056; // in Rastereinheiten
   const LH = 1.3;
-  let maxX = MIN_W - 2, maxY = 30;
+  let maxX = cfg.module === 'none' ? 60 : MIN_W - 2, maxY = 30;
   const grow = (x, y) => { maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };
 
   // Rahmen, Zonen, Infokästen (ganz hinten)
@@ -556,19 +566,28 @@ export function draw(cfg, get, meta = {}) {
   const ly = Math.ceil(maxY + 2);
   const lineKeys = Object.keys(LINES).filter(k => usedLines.has(k));
   const syms = Object.keys(SYMBOLS).filter(k => usedSyms.has(k));
-  const symCols = 3;
+  // Symbolspalten nach der verfügbaren Breite (schmale Pläne: weniger Spalten, mehr Zeilen)
+  const colW = 24, symX = Math.min(46, Math.max(30, W * 0.42));
+  const symCols = Math.max(1, Math.min(3, Math.floor((W - symX - 2) / colW)));
   const rows = Math.max(lineKeys.length, Math.ceil(syms.length / symCols));
   const lh = 2.2 + rows * 1.5 + 0.6;
   const leg = [`<rect x="${u(2)}" y="${u(ly)}" width="${u(W - 4)}" height="${u(lh)}" rx="${u(0.6)}" class="legend"/>`];
   text(leg, 3, ly + 1.4, [t('Legende')], 'frame-l');
   lineKeys.forEach((k, i) => { const y = ly + 2.9 + i * 1.5; leg.push(`<path d="M${u(3.2)},${u(y - 0.3)} H${u(8.2)}" class="ln ln-${k}"/>`); text(leg, 9.2, y, [t(LINES[k].label)], 'leg'); });
-  const colW = 24;
   syms.forEach((k, i) => {
-    const cx = 46 + (i % symCols) * colW, y = ly + 2 + Math.floor(i / symCols) * 1.5;
+    const cx = symX + (i % symCols) * colW, y = ly + 2 + Math.floor(i / symCols) * 1.5;
     leg.push(`<g transform="translate(${u(cx)},${u(y)}) scale(${(1.2 * G / 64).toFixed(4)})">${SYMBOLS[k].svg()}</g>`);
     text(leg, cx + 1.7, y + 0.95, [t(SYMBOL_NAMES[k])], 'leg');
   });
-  const H = ly + lh + 2;
+  const H0 = ly + lh + 2;
+  // Blattformat: Zeichenfläche auf das Seitenverhältnis von A4/A3/A2 erweitern, Inhalt mittig
+  const pg = pageOf(cfg);
+  if (pg.orient === 'auto') pg.orient = W >= H0 ? 'landscape' : 'portrait';
+  let W1 = W, H = H0, ox = 0, oy = 0;
+  if (pg.fmt !== 'free') {
+    const r = pg.orient === 'portrait' ? 1 / Math.SQRT2 : Math.SQRT2;
+    if (W / H0 < r) { W1 = H0 * r; ox = (W1 - W) / 2; } else { H = W / r; oy = (H - H0) / 2; }
+  }
   const css = `
     text{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:10px;fill:${P.text}}
     .title{font-size:14px;font-weight:700;fill:${P.title}}.meta{font-size:9px;fill:${P.meta}}
@@ -591,12 +610,18 @@ export function draw(cfg, get, meta = {}) {
     .live{stroke:${P.bg};stroke-width:1.5}.live.ok{fill:#7fb08a}.live.warn{fill:#c4a66c}.live.bad{fill:#c27a72}.live.none{fill:#7e8893}
     .gone-n{opacity:.4}.gone{font-size:8px;fill:${P.ph};font-style:italic}`;
   // Raster beim Bearbeiten
-  const grid = meta.grid ? `<pattern id="dg-grid" width="${G}" height="${G}" patternUnits="userSpaceOnUse"><circle cx="0.5" cy="0.5" r="0.6" class="gridpt"/></pattern><rect x="0" y="0" width="${u(W)}" height="${u(H)}" fill="url(#dg-grid)"/>` : '';
-  for (const g of meta.guides || []) over.push(g.x !== undefined ? `<path d="M${u(g.x)},0 V${u(H)}" class="guide"/>` : `<path d="M0,${u(g.y)} H${u(W)}" class="guide"/>`);
+  const grid = meta.grid ? `<pattern id="dg-grid" width="${G}" height="${G}" patternUnits="userSpaceOnUse"><circle cx="0.5" cy="0.5" r="0.6" class="gridpt"/></pattern><rect x="0" y="0" width="${u(W)}" height="${u(H0)}" fill="url(#dg-grid)"/>` : '';
+  for (const g of meta.guides || []) over.push(g.x !== undefined ? `<path d="M${u(g.x)},0 V${u(H0)}" class="guide"/>` : `<path d="M0,${u(g.y)} H${u(W)}" class="guide"/>`);
   if (meta.band) { const b = meta.band; over.push(`<rect x="${u(Math.min(b.x1, b.x2))}" y="${u(Math.min(b.y1, b.y2))}" width="${u(Math.abs(b.x2 - b.x1))}" height="${u(Math.abs(b.y2 - b.y1))}" class="band"/>`); }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${u(W)} ${u(H)}" width="${u(W)}" height="${u(H)}"><defs>${SYMBOL_DEFS}</defs><style>${css}</style>`
-    + `<rect x="0" y="0" width="${u(W)}" height="${u(H)}" fill="${P.bg}" data-bg="1"/>${grid}${back.join('')}${linksOut.join('')}${front.join('')}${head.join('')}${leg.join('')}${over.join('')}</svg>`;
-  return { svg, missing: [...missing], width: u(W), height: u(H), els };
+  // auf dem Bildschirm (dunkel) halb durchsichtig schwarz, damit der Hintergrund durchschimmert; Export und Druck deckend
+  const bgFill = meta.glass && meta.theme !== 'light' ? 'rgba(0,0,0,0.55)' : P.bg;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${u(-ox)} ${u(-oy)} ${u(W1)} ${u(H)}" width="${u(W1)}" height="${u(H)}"><defs>${SYMBOL_DEFS}</defs><style>${css}</style>`
+    + `<rect x="${u(-ox)}" y="${u(-oy)}" width="${u(W1)}" height="${u(H)}" fill="${bgFill}" data-bg="1"/>${grid}${back.join('')}${linksOut.join('')}${front.join('')}${head.join('')}${leg.join('')}${over.join('')}</svg>`;
+  // kleinste Schrift (8,5 px) auf dem Papier in pt – Hinweis, wenn das Blatt zu klein ist
+  // je Format: Blatt (abzüglich 10 mm Rand) passt die Zeichenfläche ein
+  const ptOf = f => { const [a, b] = PAGES[f]; const [pw, ph] = pg.orient === 'portrait' ? [b, a] : [a, b]; return 8.5 * Math.min((pw - 20) / u(W1), (ph - 20) / u(H)) * 2.835; };
+  const ptBy = Object.fromEntries(Object.keys(PAGES).map(f => [f, ptOf(f)]));
+  return { svg, missing: [...missing], width: u(W1), height: u(H), els, minPt: ptBy[pg.fmt === 'free' ? 'A3' : pg.fmt], ptBy, page: pg };
 }
 
 // ---------- Oberfläche ----------
@@ -662,7 +687,7 @@ export function createDiagramUI(ctx) {
     const before = new Set((cur.config.items || []).map(i => i.id));
     fn(cur.config);
     if (cur.config.synced_at && cur.config.items) cur.config.items = cur.config.items.map(i => (before.has(i.id) || i.view ? i : { ...i, view: cur.config.view || 'l3' }));
-    queueSave(); if (side) paintSide(); paintCanvas(); paintTools();
+    queueSave(); paintCanvas(); if (side) paintSide(); paintTools();
   }
   function undo() { if (!hist.length) return; fut.push(snap()); const s = JSON.parse(hist.pop()); cur.config = s.config; cur.vals = s.vals; queueSave(); paintCanvas(); sel = new Set([...sel].filter(id => elById(id))); paintSide(); paintCanvas(); paintTools(); }
   function redo() { if (!fut.length) return; hist.push(snap()); const s = JSON.parse(fut.pop()); cur.config = s.config; cur.vals = s.vals; queueSave(); paintSide(); paintCanvas(); paintTools(); }
@@ -674,8 +699,9 @@ export function createDiagramUI(ctx) {
   // ---- Zeichenfläche
   function paintCanvas() {
     if (!els.paper || !cur) return;
-    const r = draw(cfgOf(cur), getter(cur), { name: cur.name, stamp: stamp(), theme, sel, grid: showGrid, guides, band, live: liveOn ? live : null, liveText });
+    const r = draw(cfgOf(cur), getter(cur), { name: cur.name, stamp: stamp(), theme, glass: true, sel, grid: showGrid, guides, band, live: liveOn ? live : null, liveText });
     lastRender = r;
+    fillPt();
     els.paper.innerHTML = r.svg;
     els.size = r;
     els.missing = r.missing;
@@ -785,7 +811,7 @@ export function createDiagramUI(ctx) {
     const mirror = {};
     if (!solo) for (const id of Object.keys(base)) {
       const n = elById(id);
-      const AX = cfgOf(cur).axis ?? C0;
+      const AX = axisOf(cfgOf(cur));
       if (n?.type !== 'node' || Math.abs(n.x - AX) < 0.01) continue;
       const m = all.find(o => o.type === 'node' && !base[o.id] && !mirror[o.id] && Math.abs(o.y - n.y) < 0.01 && Math.abs(o.x - (2 * AX - n.x)) < 0.01);
       if (m) mirror[m.id] = { x: m.x, y: m.y };
@@ -831,7 +857,7 @@ export function createDiagramUI(ctx) {
       if (Math.abs(o.x - nx) < 0.8 && (bx === null || Math.abs(o.x - nx) < Math.abs(bx - nx))) bx = o.x;
       if (Math.abs(o.y - ny) < 0.8 && (by === null || Math.abs(o.y - ny) < Math.abs(by - ny))) by = o.y;
     }
-    const AX = cfgOf(cur).axis ?? C0;
+    const AX = axisOf(cfgOf(cur));
     if (bx === null && Math.abs(nx - AX) < 0.8) bx = AX;
     if (bx !== null) { dx = bx - L.x; guides.push({ x: bx }); }
     if (by !== null) { dy = by - L.y; guides.push({ y: by + ICON / 2 }); }
@@ -978,7 +1004,7 @@ export function createDiagramUI(ctx) {
         sorted.forEach((e, i) => { const target = a + ((b - a) * i) / (sorted.length - 1); moveEl(c, e.id, mode === 'hdist' ? target - key(e) : 0, mode === 'vdist' ? target - key(e) : 0, base); });
       }
       if (mode === 'mirror') { // spiegeln um die Mittelachse des Bausteins
-        const AX = c.axis ?? C0;
+        const AX = axisOf(c);
         items.forEach(e => moveEl(c, e.id, (2 * AX - cx(e)) - cx(e), 0, base));
       }
     });
@@ -1032,9 +1058,9 @@ export function createDiagramUI(ctx) {
     try {
       status = t('Lese Geräte …'); paintStatus();
       const topo = await fetchTopology();
-      const { items, axis } = buildFromTopology(topo);
+      const { items, axis, axis3 } = buildFromTopology(topo);
       let res;
-      change(c => { res = mergeTopology(c.items, items); c.items = res.items; c.axis = c.axis ?? axis; c.synced_at = new Date().toISOString(); c.sources = topo.sources.map(x => `${x.name} (${x.kind})`); });
+      change(c => { res = mergeTopology(c.items, items); c.items = res.items; c.axis = c.axis ?? axis; c.axis3 = c.axis3 ?? axis3; c.synced_at = new Date().toISOString(); c.sources = topo.sources.map(x => `${x.name} (${x.kind})`); });
       toast(t('Aus den Geräten aktualisiert: {0} neu, {1} geändert, {2} nicht mehr gefunden', res.added, res.updated, res.gone));
     } catch (e) { toast(e.message || String(e), 'error'); status = ''; paintStatus(); }
   }
@@ -1045,9 +1071,9 @@ export function createDiagramUI(ctx) {
     try {
       status = t('Lese Geräte …'); paintStatus();
       const topo = await fetchTopology();
-      const { items, axis } = buildFromTopology(topo);
+      const { items, axis, axis3 } = buildFromTopology(topo);
       sel = new Set();
-      change(c => { c.items = items; c.axis = axis; c.synced_at = new Date().toISOString(); c.sources = topo.sources.map(x => `${x.name} (${x.kind})`); });
+      change(c => { c.items = items; c.axis = axis; c.axis3 = axis3; c.synced_at = new Date().toISOString(); c.sources = topo.sources.map(x => `${x.name} (${x.kind})`); });
       toast(t('Neu aus den Geräten aufgebaut'));
     } catch (e) { toast(e.message || String(e), 'error'); status = ''; paintStatus(); }
   }
@@ -1163,6 +1189,14 @@ export function createDiagramUI(ctx) {
     kids.push(h('div', { class: 'dg-btnrow' }, ...btns));
     return h('div', { class: 'dg-sec dg-props' }, ...kids);
   }
+  // Schriftgröße im Druck je Format (nach jedem Zeichnen aktuell)
+  function fillPt() {
+    if (!els.pt || !lastRender?.ptBy) return;
+    const pt = lastRender.minPt;
+    els.pt.className = `muted small${pt < 6 ? ' dg-warn' : ''}`;
+    els.pt.replaceChildren(h('div', {}, t('Kleinste Schrift im Druck: {0}', Object.entries(lastRender.ptBy).map(([f, v]) => `${f} ${v.toLocaleString(locale(), { maximumFractionDigits: 1 })} pt`).join(' · '))),
+      pt < 6 ? h('div', {}, t('Unter 6 pt wird es schwer lesbar – größeres Blatt wählen')) : '');
+  }
   function paintSide() {
     if (!els.side) return;
     if (els.side.contains(document.activeElement) && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) { paintCheck(); return; }
@@ -1194,6 +1228,16 @@ export function createDiagramUI(ctx) {
           // Plan aus den Geräten, der mit einer älteren Version erstellt wurde: Elemente dieser Ansicht gleich nachlesen
           if (cfg.synced_at && !(cfgOf(cur).items || []).some(it => it.view === v)) refreshFromDevices();
         })),
+      // Blatt: Seitenverhältnis der Zeichenfläche und Druckformat
+      (() => {
+        const pg = pageOf(cfg);
+        els.pt = h('div', { class: 'muted small' });
+        fillPt();
+        return h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Blatt')),
+          seg([['A4', 'A4'], ['A3', 'A3'], ['A2', 'A2'], ['free', t('frei')]], pg.fmt, v => setCfg({ page: { ...pg, fmt: v } })),
+          pg.fmt !== 'free' ? seg([['auto', t('Automatisch')], ['landscape', t('Quer')], ['portrait', t('Hoch')]], pg.orient, v => setCfg({ page: { ...pg, orient: v } })) : null,
+          els.pt);
+      })(),
       cfg.module === 'none'
         ? h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Aus den Geräten')),
           h('div', { class: 'muted small' }, cfg.synced_at ? t('Zuletzt gelesen {0} · {1}', new Date(cfg.synced_at).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }), (cfg.sources || []).join(', ')) : t('Frei gezeichnet – noch nicht aus Geräten gelesen')),
@@ -1254,7 +1298,7 @@ export function createDiagramUI(ctx) {
         if (kind.value === 'devices') {
           const topo = await fetchTopology();
           const b = buildFromTopology(topo);
-          config = { ...DEFAULT_CONFIG, module: 'none', view: 'l2', items: b.items, axis: b.axis, synced_at: new Date().toISOString(), sources: topo.sources.map(x => `${x.name} (${x.kind})`) };
+          config = { ...DEFAULT_CONFIG, module: 'none', view: 'l2', items: b.items, axis: b.axis, axis3: b.axis3, synced_at: new Date().toISOString(), sources: topo.sources.map(x => `${x.name} (${x.kind})`) };
         }
         const defName = kind.value === 'devices' ? t('Netzplan {0}', l?.code || l?.name || '') : l ? t('Standort-Kern {0}', l.code || l.name) : t('Neues Diagramm');
         const d = await api('POST', `${API}/diagrams`, { name: name.value.trim() || defName.trim(), location_id: loc.value || null, config, vals: {} });
@@ -1291,11 +1335,15 @@ export function createDiagramUI(ctx) {
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanSvg(theme))}`;
   }
   function printIt() {
-    const svg = cleanSvg('light');
+    const R = draw(cfgOf(cur), getter(cur), { name: cur.name, stamp: stamp(), theme: 'light' });
+    const svg = R.svg;
     const f = h('iframe', { style: 'position:fixed;right:0;bottom:0;width:0;height:0;border:0' });
     document.body.append(f);
     const d = f.contentDocument;
-    d.open(); d.write(`<!DOCTYPE html><html><head><title>${cur.name.replace(/[<&]/g, '')}</title><style>@page{size:A4 landscape;margin:10mm}html,body{margin:0}svg{width:100%;height:auto;max-height:190mm}</style></head><body>${svg}</body></html>`); d.close();
+    const pg = R.page;
+    const fm = pg.fmt === 'free' ? 'A3' : pg.fmt;
+    const [pw, ph] = pg.orient === 'portrait' ? [PAGES[fm][1], PAGES[fm][0]] : PAGES[fm];
+    d.open(); d.write(`<!DOCTYPE html><html><head><title>${cur.name.replace(/[<&]/g, '')}</title><style>@page{size:${fm} ${pg.orient};margin:10mm}html,body{margin:0}svg{display:block;width:${pw - 20}mm;height:${ph - 20}mm}</style></head><body>${svg}</body></html>`); d.close();
     setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 1000); }, 150);
   }
   const setZoom = z => { zoom = z; paintCanvas(); };

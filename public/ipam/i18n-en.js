@@ -5568,5 +5568,16 @@ export default {
   'Aktualisieren behält deine Anordnung und alles, was du selbst gezeichnet hast. Neu aufbauen verwirft beides.': 'Update keeps your layout and everything you drew yourself. Rebuild discards both.',
   'Plan komplett neu aus den Geräten aufbauen? {0} selbst gezeichnete Elemente und alle Verschiebungen fallen weg. Rückgängig geht mit Strg+Z.': 'Rebuild the plan from the devices? {0} elements you drew and all moves are dropped. Undo with Ctrl+Z.',
   'Plan komplett neu aus den Geräten aufbauen? Alle Verschiebungen und geänderten Texte fallen weg. Rückgängig geht mit Strg+Z.': 'Rebuild the plan from the devices? All moves and changed texts are dropped. Undo with Ctrl+Z.',
-  'Neu aus den Geräten aufgebaut': 'Rebuilt from the devices'
+  'Neu aus den Geräten aufgebaut': 'Rebuilt from the devices',
+  'Blatt': 'Sheet',
+  'Quer': 'Landscape',
+  'Hoch': 'Portrait',
+  'Kleinste Schrift im Druck: {0}': 'Smallest print text: {0}',
+  'Unter 6 pt wird es schwer lesbar – größeres Blatt wählen': 'Below 6 pt it becomes hard to read – choose a larger sheet',
+  'Hintergrundvideo ausschalten (schwarzer Hintergrund)': 'Turn background video off (black background)',
+  'Hintergrundvideo einschalten (schimmert durch)': 'Turn background video on (shimmers through)',
+  'Video': 'Video',
+  'Video aus': 'Video off',
+  'frei': 'free',
+  'Automatisch': 'Automatic'
 };

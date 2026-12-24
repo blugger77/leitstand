@@ -2780,3 +2780,11 @@ td.tz-cell:hover .tz-edit { opacity: .7; }
 button.rk-crumb.on { background: rgba(255, 255, 255, .06); }
 .ipam-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 1200px) { .rk-body { grid-template-columns: 200px minmax(0, 1fr); } .rk-body > .dg-side { grid-column: 1 / -1; } }
+
+/* ---------- Hintergrund: schwarz, Video schimmert durch (oder aus) ---------- */
+.ipam-overlay.bg-black { background: rgba(0, 0, 0, .5); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+.ipam-overlay.bg-black .ipam { background: rgba(0, 0, 0, .74); }
+.ipam-overlay.bg-black.video-off { background: #000; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.ipam-overlay.bg-black.video-off .ipam { background: #050607; }
+.ipam-overlay.bg-black .dg-canvas, .ipam-overlay.bg-black .rk-canvas { background: rgba(0, 0, 0, .35); }
+.dg-warn { color: #c9ad72 !important; }

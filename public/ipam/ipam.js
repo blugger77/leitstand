@@ -548,7 +548,7 @@ function createView(host, opts) {
   queueMicrotask(() => applyTheme()); // nach dem Aufbau (Konstanten weiter unten)
   // Einblenden erst, wenn die Daten da sind und die Ansicht gezeichnet ist (höchstens 2 s warten)
   let shown = false;
-  const showNow = () => { if (shown) return; shown = true; requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add('show'))); };
+  const showNow = () => { if (shown) return; shown = true; applyVideo(); requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add('show'))); };
   setTimeout(showNow, 120);
 
   // ---------- Laden ----------
@@ -967,6 +967,7 @@ function createView(host, opts) {
       h('span', { class: 'tb-space' }),
       mode === 'nets' ? tplBtn : null,
       tzButton(),
+      videoButton(),
       acc().superuser ? h('button', { class: 'ipam-tb', title: t('Stand sichern und zu gesicherten Ständen zurückkehren'), onclick: () => timeMachine() }, icon('mdi-backup-restore', 'Zeitmaschine', 'sm'), h('span', {}, t('Zeitmaschine'))) : null,
       h('button', { class: 'ipam-tb', title: t('Anleitung (F1)'), onclick: () => showHelp() }, icon('mdi-help-circle-outline', 'Hilfe', 'sm'), h('span', {}, t('Hilfe'))),
       dataBtn].filter(Boolean));
@@ -1844,6 +1845,20 @@ function createView(host, opts) {
   // Zeitzone der Anzeige für den ganzen Netzplan: Ortszeit (Leitstand bzw. Standort der Probe), Browser oder UTC
   let tzLabelEl = null;
   onTzChange(() => { if (tzLabelEl?.isConnected) { tzLabelEl.textContent = zAbbr(); tzLabelEl.parentElement.title = `${t('Zeitzone der Anzeige – alle Zeiten im Netzplan')}: ${zName()}`; } });
+  // Hintergrund: schwarz; das Hintergrundvideo schimmert durch oder ist aus (dann pausiert, spart Leistung)
+  const VIDEO_KEY = 'leitstand.ipam.video';
+  let videoOn = (() => { try { return localStorage.getItem(VIDEO_KEY) !== 'off'; } catch { return true; } })();
+  const applyVideo = () => {
+    overlay.classList.add('bg-black');
+    overlay.classList.toggle('video-off', !videoOn);
+    const v = document.querySelector('#bg-media video');
+    if (v) { if (videoOn && overlay.isConnected) v.play().catch(() => {}); else v.pause(); }
+  };
+  function videoButton() {
+    return h('button', { class: `ipam-tb${videoOn ? '' : ' on'}`, title: videoOn ? t('Hintergrundvideo ausschalten (schwarzer Hintergrund)') : t('Hintergrundvideo einschalten (schimmert durch)'),
+      onclick: () => { videoOn = !videoOn; try { localStorage.setItem(VIDEO_KEY, videoOn ? 'on' : 'off'); } catch { /* egal */ } applyVideo(); renderToolbar(); } },
+      icon(videoOn ? 'mdi-video-outline' : 'mdi-video-off-outline', 'Video', 'sm'), h('span', {}, videoOn ? t('Video') : t('Video aus')));
+  }
   function tzButton() {
     const sc = tzScope();
     const site = siteTz();
@@ -6007,6 +6022,7 @@ function createView(host, opts) {
     document.removeEventListener('mousedown', onDown, true);
     overlay.classList.remove('show');
     setTimeout(() => overlay.remove(), 200);
+    document.querySelector('#bg-media video')?.play().catch(() => {}); // Startseite: Video läuft wieder
     instance = null;
     document.body.classList.remove('ipam-hide-page'); // Startseite wieder zeigen
     setNumberLocale('de-AT'); // übriger Leitstand ist deutsch
