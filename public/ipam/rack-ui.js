@@ -484,7 +484,7 @@ export function createRackUI(ctx) {
     f.hu.addEventListener('input', () => { f.hu.dataset.touched = '1'; });
     const catInfo = h('div', { class: 'muted small' }, CATALOG[v.model_key] ? t(CATALOG[v.model_key].info) : '');
     const body = h('div', {},
-      field(t('Gerät aus dem Hersteller-Katalog'), f.cat, t('Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht und die originale Anordnung der Front')),
+      field(t('Gerät aus dem Hersteller-Katalog'), h('div', { class: 'rk-cat-pick' }, f.cat, h('button', { type: 'button', class: 'btn small-btn', onclick: () => catalogPicker(k => { f.cat.value = k; f.cat.dispatchEvent(new Event('change')); }) }, icon('mdi-view-grid-outline', '', 'sm'), ` ${t('Auswählen …')}`)), t('Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht und die originale Anordnung der Front')),
       catInfo,
       h('div', { class: 'ipam-two' }, field(t('Art'), f.kind), field(t('Name'), f.name)),
       h('label', { class: 'check' }, f.showName, h('span', {}, t('Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)'))),
@@ -542,6 +542,59 @@ export function createRackUI(ctx) {
       const r = await run(() => api('PUT', `${API}/rack-items/${it.id}`, v), t('Gespeichert'));
       if (r) { m.close(); paint(); }
     })));
+  }
+  // ---- Katalog-Browser: Hersteller, Art und Suche filtern; Karten mit Vorschau der Front
+  const CAT_KEY = 'leitstand.ipam.rack.catalog';
+  function catalogPreview(m) {
+    const wmm = m.width_mm || 440, hmm = m.height_mm || m.u * MMU;
+    const sc = Math.min(220 / wmm, 70 / hmm);
+    const w = wmm * sc, hh = hmm * sc;
+    const dev = { name: '', show_name: 0, h_mm: m.stand ? m.height_mm : null, kind: m.kind, ports: m.ports };
+    // Zeichnung im Maßstab der Rack-Doku, dann auf die Karte skaliert
+    const W = wmm * (DW - 2) / 450, H = hmm * UH / MMU;
+    const face = catalogFace(m, dev, W, H, { onRails: false, opening: DW - 2 });
+    const css = `${FACE_CSS}${CATALOG_CSS}`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="-2 -2 ${W + 4} ${H + 4}" width="${Math.round(w)}" height="${Math.round(hh)}"><defs>${FACE_DEFS}</defs><style>${scopeCss(css, 'rksvg')}</style>${face}</svg>`;
+  }
+  function catalogPicker(onPick, { title = t('Gerät aus dem Katalog wählen') } = {}) {
+    let st = { vendor: '', kind: '', q: '' };
+    try { st = { ...st, ...JSON.parse(localStorage.getItem(CAT_KEY) || '{}'), q: '' }; } catch { /* egal */ }
+    const all = Object.entries(CATALOG);
+    const vendors = [...new Set(all.map(([, m]) => m.vendor))].sort((a, b) => (a === 'Allgemein') - (b === 'Allgemein') || a.localeCompare(b));
+    const kinds = [...new Set(all.map(([, m]) => m.kind))];
+    const chips = h('div', { class: 'rk-cat-chips' });
+    const kindSel = selectEl([['', t('alle Arten')], ...kinds.map(k => [k, t(KINDS[k]?.label || k)])], st.kind);
+    const q = input('', { placeholder: t('Suchen: Modell, Artikelnummer, Merkmal …') });
+    const grid = h('div', { class: 'rk-cat-grid' });
+    const save = () => { try { localStorage.setItem(CAT_KEY, JSON.stringify({ vendor: st.vendor, kind: st.kind })); } catch { /* egal */ } };
+    const paintList = () => {
+      chips.replaceChildren(...[['', t('Alle')], ...vendors.map(v => [v, v === 'Allgemein' ? t('Allgemein') : v])].map(([v, l]) => h('button', { type: 'button', class: `rk-cat-chip${st.vendor === v ? ' on' : ''}`, onclick: () => { st.vendor = v; save(); paintList(); } }, l, h('span', { class: 'muted' }, ` ${all.filter(([, m]) => !v || m.vendor === v).length}`))));
+      const needle = st.q.toLowerCase();
+      const list = all.filter(([, m]) => (!st.vendor || m.vendor === st.vendor) && (!st.kind || m.kind === st.kind) && (!needle || `${m.vendor} ${m.series} ${m.model} ${m.sku} ${m.info}`.toLowerCase().includes(needle)))
+        .sort((a, b) => `${a[1].vendor} ${a[1].model}`.localeCompare(`${b[1].vendor} ${b[1].model}`));
+      grid.replaceChildren(...(list.length ? list.map(([k, m]) => {
+        const prev = h('div', { class: 'rk-cat-prev' });
+        prev.innerHTML = catalogPreview(m);
+        const dims = [m.stand ? `${m.width_mm} × ${m.height_mm} × ${m.depth_mm} mm (${t("B × H × T")})` : `${m.u} ${t('HE')} · ${t('Tiefe')} ${m.depth_mm} mm`, m.weight_kg ? `${fmtN(m.weight_kg, 2)} kg` : '', m.power_w ? `${m.power_w} W` : ''].filter(Boolean).join(' · ');
+        return h('button', { type: 'button', class: 'rk-cat-card', onclick: () => { m0.close(); onPick(k); } },
+          prev, h('div', { class: 'rk-cat-name' }, m.model), h('div', { class: 'muted small' }, `${m.vendor === 'Allgemein' ? t('Allgemein') : m.vendor} · ${m.sku}`),
+          h('div', { class: 'small' }, dims), h('div', { class: 'muted small rk-cat-info' }, t(m.info || '')),
+          h('span', { class: 'rk-cat-tag' }, m.stand ? t('zum Aufstellen') : t('19" Einbau')));
+      }) : [h('div', { class: 'muted' }, t('Kein Gerät passt zum Filter'))]));
+    };
+    kindSel.addEventListener('change', () => { st.kind = kindSel.value; save(); paintList(); });
+    q.addEventListener('input', () => { st.q = q.value.trim(); paintList(); });
+    const m0 = openModal({ title, wide: 'xl', body: h('div', { class: 'rk-cat' }, chips, h('div', { class: 'ipam-two' }, field(t('Suche'), q), field(t('Art'), kindSel)), grid) });
+    paintList();
+    setTimeout(() => q.focus(), 50);
+  }
+  // Katalog-Gerät an einer HE einbauen (zum Aufstellen: frei stehend in echter Größe, mittig)
+  function placeFromCatalog(k, face, u) {
+    const m = CATALOG[k];
+    const wf = m.stand ? Math.min(1, m.width_mm / 450) : 1;
+    const v = { kind: m.kind, name: m.model, model_key: k, face, u_pos: u, u_height: m.u, ports: m.ports, power_w: m.power_w, weight_kg: m.weight_kg, vendor: m.vendor, model: m.sku || m.model,
+      depth: (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full', ...(m.stand ? { h_mm: m.height_mm, lift_mm: 0, w_frac: wf, x_frac: Math.round((1 - wf) / 2 * 1000) / 1000 } : {}) };
+    return run(() => api('POST', `${API}/racks/${cur.id}/items`, v), t('Eingebaut'));
   }
   // Belegung eines Ports (Klick auf den Port)
   function portDialog(it, nr) {
@@ -660,10 +713,7 @@ export function createRackUI(ctx) {
       const fits = hgt => freeAt(cur, face, hgt, SHALLOW.has('blank') ? 'half' : 'full')(u);
       return ctx.showMenu(x, y, [
         { label: t('Hier einbauen …'), icon: 'mdi-plus', on: can, run: () => addDialog({ face, u }) },
-        ...catalogOptions().map(([k, l]) => ({ label: t('{0} hier einbauen', CATALOG[k].model), title: l, icon: 'mdi-package-variant-closed', on: can && freeAt(cur, face, CATALOG[k].u, 'half')(u), run: () => {
-          const m = CATALOG[k];
-          return run(() => api('POST', `${API}/racks/${cur.id}/items`, { kind: m.kind, name: m.model, model_key: k, face, u_pos: u, u_height: m.u, ports: m.ports, power_w: m.power_w, weight_kg: m.weight_kg, vendor: m.vendor, model: m.sku || m.model, depth: (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full' }));
-        } })),
+        { label: t('Aus Katalog einbauen …'), icon: 'mdi-package-variant-closed', on: can, run: () => catalogPicker(k => placeFromCatalog(k, face, u), { title: t('Aus Katalog einbauen · HE {0}', u) }) },
         { sep: true },
         { label: t('Blende einsetzen'), icon: 'mdi-minus-box-outline', on: can && fits(1), run: () => quick('blank') },
         { label: t('Kabelführung einsetzen'), icon: 'mdi-cable-data', on: can && fits(1), run: () => quick('cable') },
@@ -763,6 +813,7 @@ export function createRackUI(ctx) {
       cur.notes ? h('div', { class: 'rk-notes small' }, cur.notes) : null,
       can ? h('div', { class: 'dg-btnrow' },
         h('button', { class: 'btn small-btn', onclick: () => addDialog() }, icon('mdi-plus', '', 'sm'), ` ${t('Einbau hinzufügen')}`),
+        h('button', { class: 'btn small-btn', onclick: () => catalogPicker(k => { const m = CATALOG[k]; const ok = freeAt(cur, 'front', m.u, 'half', null, 0, m.stand ? Math.min(1, m.width_mm / 450) : 1, m.stand ? { h_mm: m.height_mm, lift_mm: 0 } : null); let u = null; for (let i = 1; i <= cur.height_u; i++) if (ok(i)) { u = i; break; } if (u === null) return toast(t('Kein freier Platz für {0} HE', m.u), 'error'); placeFromCatalog(k, 'front', u); }) }, icon('mdi-package-variant-closed', '', 'sm'), ` ${t('Aus Katalog …')}`),
         h('button', { class: 'btn small-btn', onclick: () => rackDialog(cur) }, icon('mdi-pencil-outline', '', 'sm'), ` ${t('Rack bearbeiten')}`),
         h('button', { class: 'btn small-btn', onclick: () => cloneDialog(cur) }, icon('mdi-content-copy', '', 'sm'), ` ${t('Rack klonen …')}`)) : null,
       h('div', { class: 'muted small' }, t('Klick auf eine freie HE baut dort ein; Geräte lassen sich auf der HE-Skala ziehen. Volle Tiefe belegt beide Seiten und zeigt auf der anderen Seite die Geräterückseite.'))));

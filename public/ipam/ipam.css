@@ -2807,3 +2807,17 @@ button.rk-crumb.on { background: rgba(255, 255, 255, .06); }
 .rk-clone-list { display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow: auto; margin: 4px 0 8px; }
 .rk-canvas [data-port] { cursor: pointer; }
 .rk-canvas [data-port]:hover > rect:first-of-type { stroke: #e0b25a; stroke-opacity: .9; }
+/* Rack: Katalog-Browser */
+.rk-cat { display: flex; flex-direction: column; gap: 10px; }
+.rk-cat-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rk-cat-chip { border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .03); color: inherit; font: inherit; font-size: 12.5px; padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+.rk-cat-chip.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.rk-cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; max-height: 62vh; overflow: auto; padding-right: 4px; }
+.rk-cat-card { position: relative; display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 10px 12px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .03); color: inherit; font: inherit; cursor: pointer; }
+.rk-cat-card:hover { border-color: var(--accent); background: rgba(255, 255, 255, .05); }
+.rk-cat-prev { height: 84px; display: grid; place-items: center; border-radius: 8px; background: rgba(0, 0, 0, .28); margin-bottom: 4px; }
+.rk-cat-prev svg { max-width: 100%; height: auto; }
+.rk-cat-name { font-weight: 600; font-size: 13px; }
+.rk-cat-info { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rk-cat-tag { position: absolute; top: 8px; right: 8px; font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: rgba(0, 0, 0, .45); color: var(--muted); }
+.rk-cat-pick { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }

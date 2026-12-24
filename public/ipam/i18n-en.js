@@ -5655,5 +5655,17 @@ export default {
   'Belegung · {0} von {1} Ports belegt': 'Assignment · {0} of {1} ports in use',
   'Dort ist schon „{0}“': '“{0}” is already there',
   'belegt': 'in use',
-  'Kopie': 'copy'
+  'Kopie': 'copy',
+  'Auswählen …': 'Choose …',
+  'Gerät aus dem Katalog wählen': 'Choose a device from the catalogue',
+  'Suchen: Modell, Artikelnummer, Merkmal …': 'Search: model, part number, feature …',
+  'zum Aufstellen': 'free-standing',
+  '19" Einbau': '19" rack mount',
+  'Kein Gerät passt zum Filter': 'No device matches the filter',
+  'Aus Katalog einbauen …': 'Mount from catalogue …',
+  'Aus Katalog einbauen · HE {0}': 'Mount from catalogue · U {0}',
+  'Aus Katalog …': 'From catalogue …',
+  'alle Arten': 'all kinds',
+  'Allgemein': 'Generic',
+  'B × H × T': 'W × H × D'
 };
