@@ -237,7 +237,12 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     }
   }
   // Quittieren: gilt für alle Benutzer; wer, wann, Notiz
-  addCols0('probe_alerts', { ack_at: 'TEXT', ack_by: "TEXT NOT NULL DEFAULT ''", ack_note: "TEXT NOT NULL DEFAULT ''" });
+  addCols0('probe_alerts', { ack_at: 'TEXT', ack_by: "TEXT NOT NULL DEFAULT ''", ack_note: "TEXT NOT NULL DEFAULT ''", muted: 'INTEGER NOT NULL DEFAULT 0' });
+  // Stummschaltungen: je Test auf einer Probe (probe_id) oder auf allen Probes (probe_id NULL);
+  // levels 'warn' = nur Warnungen, 'all' = Warnungen und Fehler; bis Zeitpunkt oder bis der Test wieder in Ordnung ist
+  db.exec(`CREATE TABLE IF NOT EXISTS probe_mutes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, probe_id INTEGER, test_id INTEGER NOT NULL, levels TEXT NOT NULL DEFAULT 'all',
+    until TEXT, until_ok INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`);
   const addCols = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, d] of Object.entries(cols)) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); };
   // Bereich (z. B. Edge/Core) für die Gliederung in der Seitenleiste, Typ (z. B. LXC Proxmox, Raspberry Pi 4) – leer: vom Agent erkannt
   addCols('probes', { area: "TEXT NOT NULL DEFAULT ''", platform: "TEXT NOT NULL DEFAULT ''" });
@@ -1897,12 +1902,13 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const to = up ? st.cand : level;
         if (to === 'ok') {
           if (st.alert_id) db.prepare('UPDATE probe_alerts SET ended_at = ?, last_value = ? WHERE id = ?').run(at, value, st.alert_id);
+          db.prepare('DELETE FROM probe_mutes WHERE until_ok = 1 AND test_id = ? AND (probe_id = ? OR probe_id IS NULL)').run(t.id, p.id);
           st.alert_id = null;
         } else if (!st.alert_id) {
-          st.alert_id = Number(db.prepare('INSERT INTO probe_alerts (probe_id, test_id, level, started_at, peak, last_value, message, metric, unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(p.id, t.id, to, st.cand_since, value, value, String(message || '').slice(0, 300), pk?.metric || '', pk?.unit || '').lastInsertRowid);
+          st.alert_id = Number(db.prepare('INSERT INTO probe_alerts (probe_id, test_id, level, started_at, peak, last_value, message, metric, unit, muted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(p.id, t.id, to, st.cand_since, value, value, String(message || '').slice(0, 300), pk?.metric || '', pk?.unit || '', muteFor(p.id, t.id, to) ? 1 : 0).lastInsertRowid);
         } else if (LV[to] > LV[db.prepare('SELECT level FROM probe_alerts WHERE id = ?').get(st.alert_id)?.level || 'ok']) {
-          db.prepare('UPDATE probe_alerts SET level = ?, message = ? WHERE id = ?').run(to, String(message || '').slice(0, 300), st.alert_id);
+          db.prepare('UPDATE probe_alerts SET level = ?, message = ?, muted = ? WHERE id = ?').run(to, String(message || '').slice(0, 300), muteFor(p.id, t.id, to) ? 1 : 0, st.alert_id);
         }
         st.level = to; st.since = at; st.cand = null; st.cand_since = null;
       }
@@ -1924,6 +1930,59 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     if (!st) return null;
     const a = st.alert_id ? db.prepare('SELECT * FROM probe_alerts WHERE id = ?').get(st.alert_id) : null;
     return { level: st.level, since: st.since, pending: st.cand, pending_since: st.cand_since, alert: a ? { id: a.id, level: a.level, started_at: a.started_at, peak: a.peak, message: a.message, ack_at: a.ack_at || null, ack_by: a.ack_by || '', ack_note: a.ack_note || '' } : null };
+  }
+  // ---------- Stummschalten ----------
+  const MUTE_MAX_MS = 400 * 86400000;
+  const activeMutes = () => db.prepare('SELECT * FROM probe_mutes WHERE until_ok = 1 OR until > ?').all(new Date().toISOString());
+  // wirksame Stummschaltung für Probe/Test und Stufe (bad braucht levels 'all')
+  function muteFor(probeId, testId, level = null) {
+    const now = new Date().toISOString();
+    const rows = db.prepare('SELECT * FROM probe_mutes WHERE test_id = ? AND (probe_id = ? OR probe_id IS NULL) AND (until_ok = 1 OR until > ?) ORDER BY until_ok DESC, until DESC').all(Number(testId), Number(probeId), now);
+    return rows.find(m => !level || level === 'warn' || m.levels === 'all') || null;
+  }
+  const pubMute = m => m && { id: m.id, probe_id: m.probe_id, test_id: m.test_id, levels: m.levels, until: m.until, until_ok: !!m.until_ok, note: m.note, created_by: m.created_by, created_at: m.created_at };
+  function mutes(acc) {
+    return activeMutes().map(m => {
+      const t = db.prepare('SELECT name, kind, tenant_id FROM probe_tests WHERE id = ?').get(m.test_id);
+      const p = m.probe_id ? db.prepare('SELECT name, tenant_id FROM probes WHERE id = ?').get(m.probe_id) : null;
+      if (!t || (m.probe_id && !p)) return null;
+      if (!allowed(acc, 'view', p ? p.tenant_id : t.tenant_id ?? null)) return null;
+      return { ...pubMute(m), test: t.name, kind: t.kind, probe: p?.name || null };
+    }).filter(Boolean);
+  }
+  function addMute(acc, b = {}, user = '') {
+    const t = testRow(b.test_id);
+    const p = b.probe_id ? probeRow(b.probe_id) : null;
+    need(acc, 'tests', p ? p.tenant_id : t.tenant_id ?? null);
+    const levels = b.levels === 'warn' ? 'warn' : 'all';
+    const untilOk = !!b.until_ok;
+    let until = null;
+    if (!untilOk) {
+      const ms = Date.parse(b.until);
+      if (!Number.isFinite(ms) || ms <= Date.now()) fail(T('Ende der Stummschaltung muss in der Zukunft liegen'));
+      until = new Date(Math.min(ms, Date.now() + MUTE_MAX_MS)).toISOString();
+    }
+    const note = String(b.note ?? '').trim().slice(0, 300);
+    // gleiche Stummschaltung (Probe/Test) ersetzen statt stapeln
+    db.prepare('DELETE FROM probe_mutes WHERE test_id = ? AND probe_id IS ?').run(t.id, p ? p.id : null);
+    const id = Number(db.prepare('INSERT INTO probe_mutes (probe_id, test_id, levels, until, until_ok, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(p ? p.id : null, t.id, levels, until, untilOk ? 1 : 0, note, String(user || ''), new Date().toISOString()).lastInsertRowid);
+    // laufender Alarm passender Stufe: gleich als stumm markieren
+    for (const a of db.prepare(`SELECT id, level FROM probe_alerts WHERE test_id = ? ${p ? 'AND probe_id = ?' : ''} AND ended_at IS NULL`).all(...[t.id, ...(p ? [p.id] : [])])) {
+      if (levels === 'all' || a.level === 'warn') db.prepare('UPDATE probe_alerts SET muted = 1 WHERE id = ?').run(a.id);
+    }
+    note0('Probes: Stummgeschaltet', `${t.name} · ${p ? p.name : T('alle Probes')} – ${levels === 'warn' ? T('nur Warnungen') : T('Warnungen und Fehler')}, ${untilOk ? T('bis wieder in Ordnung') : T('bis {0}', until)}${note ? ` – ${note}` : ''}`, p ? p.tenant_id : t.tenant_id ?? null);
+    return pubMute(db.prepare('SELECT * FROM probe_mutes WHERE id = ?').get(id));
+  }
+  function removeMute(acc, id) {
+    const m = db.prepare('SELECT * FROM probe_mutes WHERE id = ?').get(Number(id));
+    if (!m) return { ok: true };
+    const t = db.prepare('SELECT name, tenant_id FROM probe_tests WHERE id = ?').get(m.test_id);
+    const p = m.probe_id ? db.prepare('SELECT name, tenant_id FROM probes WHERE id = ?').get(m.probe_id) : null;
+    need(acc, 'tests', p ? p.tenant_id : t?.tenant_id ?? null);
+    db.prepare('DELETE FROM probe_mutes WHERE id = ?').run(m.id);
+    note0('Probes: Stummschaltung aufgehoben', `${t?.name || '?'} · ${p ? p.name : T('alle Probes')}`, p ? p.tenant_id : t?.tenant_id ?? null);
+    return { ok: true };
   }
   // Obergrenze: beendete, nicht quittierte Alarme zählen und stehen in der Testzeile höchstens so lange
   const ACK_MAX_MS = 7 * 86400000;
@@ -1952,7 +2011,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   // offene (nicht quittierte) Alarme: laufende immer, beendete der letzten 7 Tage
   function unackedCount(acc) {
     const since = new Date(Date.now() - ACK_MAX_MS).toISOString();
-    return db.prepare('SELECT a.id, p.tenant_id FROM probe_alerts a JOIN probes p ON p.id = a.probe_id WHERE a.ack_at IS NULL AND (a.ended_at IS NULL OR a.ended_at >= ?)').all(since).filter(r => allowed(acc, 'view', r.tenant_id)).length;
+    return db.prepare('SELECT a.id, p.tenant_id FROM probe_alerts a JOIN probes p ON p.id = a.probe_id WHERE a.ack_at IS NULL AND a.muted = 0 AND (a.ended_at IS NULL OR a.ended_at >= ?)').all(since).filter(r => allowed(acc, 'view', r.tenant_id)).length;
   }
   function alerts(acc, q = {}) {
     const days = Math.min(400, Math.max(1, Number(q.days) || 30));
@@ -1960,7 +2019,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const rows = db.prepare(`SELECT a.*, p.name AS probe, p.tenant_id AS ptid, t.name AS test, t.kind, t.interval_s FROM probe_alerts a JOIN probes p ON p.id = a.probe_id JOIN probe_tests t ON t.id = a.test_id
       WHERE (a.ended_at IS NULL OR a.started_at >= ?) ${q.probe ? 'AND a.probe_id = ?' : ''} ORDER BY a.ended_at IS NOT NULL, a.started_at DESC LIMIT 1000`).all(...[since, ...(q.probe ? [Number(q.probe)] : [])]);
     return rows.filter(r => allowed(acc, 'view', r.ptid)).map(r => ({ id: r.id, probe_id: r.probe_id, probe: r.probe, test_id: r.test_id, test: r.test, kind: r.kind, level: r.level,
-      started_at: r.started_at, ended_at: r.ended_at, peak: r.peak, last_value: r.last_value, message: r.message, metric: r.metric || '', unit: r.unit || '', interval_s: r.interval_s, tz: tzOfProbe(r.probe_id), ack_at: r.ack_at || null, ack_by: r.ack_by || '', ack_note: r.ack_note || '',
+      started_at: r.started_at, ended_at: r.ended_at, peak: r.peak, last_value: r.last_value, message: r.message, metric: r.metric || '', unit: r.unit || '', interval_s: r.interval_s, tz: tzOfProbe(r.probe_id), ack_at: r.ack_at || null, ack_by: r.ack_by || '', ack_note: r.ack_note || '', muted: !!r.muted,
       duration_s: Math.round(((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000) }));
   }
 
@@ -2077,10 +2136,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const lastValue = l && t.kind === 'snmp' && !json(t.params, {}).no_interfaces && ifBwMap(t).size && (ld.interfaces || []).some(e => typeof e.util === 'number')
           ? Math.max(...ld.interfaces.filter(e => typeof e.util === 'number').map(e => e.util)) : l?.value;
         // zuletzt beendeter Alarm der letzten 24 h – damit ein kurzer Alarm in der Zeile sichtbar bleibt
-        const ra = as?.alert ? null : db.prepare('SELECT id, level, started_at, ended_at, message FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? AND ack_at IS NULL ORDER BY ended_at DESC LIMIT 1').get(p.id, t.id, new Date(Date.now() - ACK_MAX_MS).toISOString()) || null;
-        const raN = ra ? db.prepare('SELECT COUNT(*) AS n FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? AND ack_at IS NULL').get(p.id, t.id, new Date(Date.now() - ACK_MAX_MS).toISOString()).n : 0;
+        const ra = as?.alert ? null : db.prepare('SELECT id, level, started_at, ended_at, message FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? AND ack_at IS NULL AND muted = 0 ORDER BY ended_at DESC LIMIT 1').get(p.id, t.id, new Date(Date.now() - ACK_MAX_MS).toISOString()) || null;
+        const raN = ra ? db.prepare('SELECT COUNT(*) AS n FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? AND ack_at IS NULL AND muted = 0').get(p.id, t.id, new Date(Date.now() - ACK_MAX_MS).toISOString()).n : 0;
         if (ra) ra.count = raN;
-        return { ...pubTest(t), recent_alert: ra, reason, th_eff: { warn: eth.warn, crit: eth.crit, loss_warn: eth.loss_warn, loss_crit: eth.loss_crit, dir: eth.dir }, baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: lastValue, a1: l.a1, a2: l.a2, data: ld } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
+        return { ...pubTest(t), recent_alert: ra, mute: pubMute(muteFor(p.id, t.id)), reason, th_eff: { warn: eth.warn, crit: eth.crit, loss_warn: eth.loss_warn, loss_crit: eth.loss_crit, dir: eth.dir }, baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: lastValue, a1: l.a1, a2: l.a2, data: ld } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
           value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
       })
     };
@@ -2880,8 +2939,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const lv = as && raw !== 'none' ? as.level : raw;
         levels[lv]++;
         const base = { probe_id: p.id, probe: p.name, test_id: t.id, test: t.name, kind: t.kind, at: l?.at, value: l?.value ?? null, a1: l?.a1 ?? null, error: json(l?.data, {}).error || valueProblem(t, l) };
-        if (lv === 'bad' || lv === 'warn') problems.push({ ...base, level: lv, since: as?.alert?.started_at || as?.since || null, pending_ok: as?.pending === 'ok' ? as.pending_since : null });
-        else if (as?.pending && as.pending !== 'ok') problems.push({ ...base, level: as.pending, pending: true, since: as.pending_since, alert_after_s: effTh(t).breach_s ?? 0 });
+        if (lv === 'bad' || lv === 'warn') problems.push({ ...base, level: lv, since: as?.alert?.started_at || as?.since || null, pending_ok: as?.pending === 'ok' ? as.pending_since : null, muted: pubMute(muteFor(p.id, t.id, lv)) });
+        else if (as?.pending && as.pending !== 'ok') problems.push({ ...base, level: as.pending, pending: true, since: as.pending_since, alert_after_s: effTh(t).breach_s ?? 0, muted: pubMute(muteFor(p.id, t.id, as.pending)) });
       }
       const health = db.prepare('SELECT at, data FROM probe_health WHERE probe_id = ? AND at >= ? ORDER BY at').all(p.id, since)
         .map(r => { const d = json(r.data, {}); return { t: r.at, cpu: d.cpu ?? null, mem: d.mem_total ? (1 - d.mem_avail / d.mem_total) * 100 : null, disk: d.disk_total ? (1 - d.disk_free / d.disk_total) * 100 : null }; });
@@ -2942,7 +3001,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setTimeout(() => { try { if (!db.prepare('SELECT 1 FROM probe_daily LIMIT 1').get()) rollupDaily(0); } catch (err) { logger.warn?.('Probes Tageswerte:', err.message); } }, 5000).unref?.();
 
   return {
-    ackAlerts, unackedCount,
+    ackAlerts, unackedCount, mutes, addMute, removeMute,
     settings, putSettings, list, dataFrom, leitstandTz, probeTz, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,

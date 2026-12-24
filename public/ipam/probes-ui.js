@@ -492,7 +492,8 @@ export function createProbesUI(ctx) {
     loadInto(wrap, `${API}/probes/dashboard`, d => {
       const ps = d.probes.filter(p => visibleTenant(p.tenant_id));
       const shown = new Set(ps.map(p => p.id));
-      const problems = d.problems.filter(x => shown.has(x.probe_id));
+      const problems = d.problems.filter(x => shown.has(x.probe_id) && !x.muted).concat(d.problems.filter(x => shown.has(x.probe_id) && x.muted));
+      const loud = problems.filter(x => !x.muted);
       const backlog = ps.reduce((n, p) => n + (p.health?.backlog || 0), 0);
       const locs = new Map();
       for (const p of ps) {
@@ -518,7 +519,7 @@ export function createProbesUI(ctx) {
         h('div', { class: 'dhcp-kpis' },
           kpi(t('Probes'), `${ps.filter(p => p.online).length} / ${ps.length}`, t('melden sich')),
           kpi(t('Tests'), String(ps.reduce((n, p) => n + (p.tests || 0), 0)), t('Messungen auf allen Probes')),
-          kpi(t('Alarme'), String(problems.filter(x => !x.pending).length), problems.some(x => x.pending) ? t('{0} Verletzungen noch unter der Alarm-Dauer', problems.filter(x => x.pending).length) : problems.length ? t('Fehler oder Warnung bestätigt') : t('alles in Ordnung'), () => setSection('alerts'), problems.some(x => x.level === 'bad' && !x.pending) ? ' warn' : problems.length ? ' pend' : ''),
+          kpi(t('Alarme'), String(loud.filter(x => !x.pending).length), loud.some(x => x.pending) ? t('{0} Verletzungen noch unter der Alarm-Dauer', loud.filter(x => x.pending).length) : loud.length ? t('Fehler oder Warnung bestätigt') : problems.length ? t('{0} stummgeschaltet', problems.length) : t('alles in Ordnung'), () => setSection('alerts'), loud.some(x => x.level === 'bad' && !x.pending) ? ' warn' : loud.length ? ' pend' : ''),
           kpi(t('Nicht übertragen'), String(backlog), t('Messungen warten auf der Probe'), null, backlog > 100 ? ' pend' : '')),
         // weichen alle synchronen Probes in dieselbe Richtung ab, geht vermutlich die Uhr des Leitstands falsch
         d.leitstandClock ? h('div', { class: 'dhcp-msg warn' }, t('Die Uhr des Leitstands geht vermutlich {0} s falsch – {1} Probes mit NTP weichen alle gleich ab. NTP auf dem Docker-Host prüfen: timedatectl status.', `${d.leitstandClock.skew_ms >= 0 ? '+' : '−'}${fmt(Math.abs(d.leitstandClock.skew_ms) / 1000, 1)}`, d.leitstandClock.probes)) : null,
@@ -526,8 +527,8 @@ export function createProbesUI(ctx) {
         h('div', { class: 'dash-srvs' }, ps.map(probeTile)),
         problems.length ? h('div', { class: 'dns-rank dash-top' },
           h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Probleme')), h('span', { class: 'muted small' }, t('Alarme und laufende Verletzungen – Klick öffnet den Verlauf'))),
-          h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: 'probe-prob-row', onclick: () => { section = `p:${x.probe_id}`; openTests.load(); if (x.test_id) openTests.add(x.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
-            lvDot(x.level), h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.test), h('span', { class: 'dns-rank-ip' }, x.probe)),
+          h('div', { class: 'dns-rank-list' }, problems.map(x => h('div', { class: `probe-prob-row${x.muted ? ' muted-row' : ''}`, title: x.muted ? muteText(x.muted) : '', onclick: () => { section = `p:${x.probe_id}`; openTests.load(); if (x.test_id) openTests.add(x.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); } },
+            x.muted ? h('span', { class: 'probe-muted-ic' }, icon('mdi-bell-off-outline', '', 'sm')) : lvDot(x.level), h('span', { class: 'dns-rank-k' }, h('span', { class: 'dns-rank-name' }, x.test), h('span', { class: 'dns-rank-ip' }, x.probe)),
             h('span', { class: `small ${x.level === 'bad' ? 'warn-text' : 'muted'}` }, x.error || ((x.kind === 'ping' || x.kind === 'smoke' || x.kind === 'p2p') && x.a1 ? t('Verlust {0}', pctText(x.a1)) : x.kind === 'snmp' ? t('{0} Auslastung', pctText(x.value)) : x.kind === 'speed' ? `↓ ${mbpsText(x.value)}` : msText(x.value))),
             h('span', { class: 'muted small num nowrap' }, x.pending ? t('verletzt seit {0} · Alarm nach {1}', durText(Math.max(0, (Date.now() - Date.parse(x.since)) / 1000)), durText(x.alert_after_s)) : x.since ? t('seit {0}', durText(Math.max(0, (Date.now() - Date.parse(x.since)) / 1000))) : x.at ? ago(x.at) : ''))))) : null,
         linesBox(d.lines.filter(l => shown.has(l.probe_id))),
@@ -751,8 +752,10 @@ export function createProbesUI(ctx) {
           const why = lv === 'ok' || lv === 'none' || !x.last?.ok ? null : cur !== 'ok' ? x.reason : as?.alert?.message || '';
           const label = lv === 'none' ? t('noch kein Wert') : lv === 'ok' ? 'OK' : !x.last?.ok ? t('Fehler') : cur === 'ok' ? t('Alarm offen') : lv === 'bad' ? t('Grenze überschritten') : t('Warnung');
           // fester Aufbau, damit jede Zeile gleich hoch bleibt: Zeile 1 = Zustand + Alarm-Hinweis, Zeile 2 = Grund (abgekürzt)
-          const seen = (id, lbl) => (data.canTests ? h('button', { class: 'icon-btn tiny-btn probe-ack-btn', title: lbl, onclick: e => { e.stopPropagation(); ackDialog([id], `${x.name}`); } }, icon('mdi-check', '', 'sm')) : null);
+          const seen = (id, lbl) => (data.canTests ? h('button', { class: 'icon-btn tiny-btn probe-ack-btn', title: lbl, onclick: e => { e.stopPropagation(); ackDialog([id], `${x.name}`, [{ probe_id: pr.id, test_id: x.id }]); } }, icon('mdi-check', '', 'sm')) : null);
           let hint = null;
+          const mu = x.mute;
+          const muteEl = mu ? h('button', { class: 'probe-mute-chip', title: `${muteText(mu)}${mu.levels === 'warn' ? ` · ${t('nur Warnungen')}` : ''}${mu.note ? `\n${mu.note}` : ''}${data.canTests ? `\n${t('Klick hebt die Stummschaltung auf')}` : ''}`, disabled: !data.canTests, onclick: e => { e.stopPropagation(); unmute(mu, x.name); } }, icon('mdi-bell-off-outline', '', 'sm'), mu.until_ok ? '' : ` ${zf(mu.until, zSameDay(mu.until, Date.now()) ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: '2-digit' })}`) : null;
           if (as?.alert) hint = [h('span', { class: 'probe-st-al warn-text', title: `${t('Alarm seit {0}', ago(as.alert.started_at))}${as.alert.message ? ` – ${as.alert.message}` : ''}` }, t('Alarm {0}', ago(as.alert.started_at))),
             as.alert.ack_at ? h('span', { class: 'probe-st-al muted', title: `${t('übernommen von {0}', as.alert.ack_by || '–')}${as.alert.ack_note ? ` – ${as.alert.ack_note}` : ''}` }, icon('mdi-account-check-outline', '', 'sm')) : seen(as.alert.id, t('Quittieren – ich kümmere mich'))];
           else if (x.recent_alert) {
@@ -761,6 +764,7 @@ export function createProbesUI(ctx) {
             hint = [h('button', { class: `probe-recent-al small ${ra.level}`, title: `${ra.message || ''}\n${t('Klick zeigt den Verlauf um den Alarm')}`, onclick: e => { e.stopPropagation(); openTests.add(x.id); alarmRange(ra); } }, when, ra.count > 1 ? h('span', { class: 'muted' }, ` +${ra.count - 1}`) : null),
               seen(ra.id, t('Quittieren – gesehen'))];
           } else if (as?.pending || (cur !== 'ok' && cur !== 'none' && x.level !== cur)) hint = [h('span', { class: 'probe-st-al muted', title: t('Alarm erst, wenn der Zustand die eingestellte Zeit anhält („Alarm nach“)') }, as?.pending_since ? t('wird geprüft seit {0}', ago(as.pending_since)) : t('wird geprüft'))];
+          if (mu) hint = [...(as?.alert ? hint.slice(0, 1) : []), muteEl];
           return h('div', { class: 'probe-st' },
             h('div', { class: 'probe-st-l1' }, h('span', { class: `probe-st-badge ${lv}` }, label), ...(hint || [])),
             why ? h('div', { class: 'probe-st-why small', title: why }, why) : null);
@@ -1074,9 +1078,12 @@ export function createProbesUI(ctx) {
     const hintEl = err ? h('div', { class: 'dhcp-msg warn' }, [t('Letzte Messung fehlgeschlagen'), since ? ` (${since})` : '', ': ', hint ? `${err}: ${hint}` : err],
       lhint ? h('div', { class: 'small' }, lhint) : null, khint ? h('div', { class: 'small' }, khint) : null) : null;
     const blBtn = x.kind === 'api' || x.kind === 'snmp' ? null : h('button', { class: 'chip probe-fc-toggle', title: t('Normalwert je Stunde: ansehen, Schnappschuss setzen'), onclick: e => { e.stopPropagation(); baselineDialog(p, x); } }, t('Baseline …'));
+    const muteBtn = !data.canTests ? null : x.mute
+      ? h('button', { class: 'chip on probe-fc-toggle', title: t('Klick hebt die Stummschaltung auf'), onclick: e => { e.stopPropagation(); unmute(x.mute, x.name); } }, icon('mdi-bell-off-outline', '', 'sm'), ` ${muteText(x.mute)}`)
+      : h('button', { class: 'chip probe-fc-toggle', title: t('Warnungen und Alarme dieses Tests für eine Zeit stummschalten, z. B. bei einer bekannten Störung oder Wartung'), onclick: e => { e.stopPropagation(); muteDialog([{ probe_id: p.id, test_id: x.id }], t('{0} auf {1}', x.name, p.name)); } }, icon('mdi-bell-off-outline', '', 'sm'), ` ${t('Stummschalten …')}`);
     const outBtn = x.kind === 'api' || x.kind === 'snmp' || !data.canTests ? null : h('button', { class: 'chip probe-fc-toggle', title: t('Messfehler und Ausreißer ausblenden – auch direkt im Diagramm per Rechtsklick'), onclick: e => { e.stopPropagation(); outlierDialog(p, x); } }, t('Ausreißer …'));
     put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }),
-      cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit'), cmpSel) : null, blBtn, outBtn, rangeSeg(x)),
+      cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit'), cmpSel) : null, blBtn, outBtn, muteBtn, rangeSeg(x)),
       hintEl, h('div', { class: 'muted small' }, t('Lade …')));
     const cmpOk = compare && snmpTests.some(y => y.id === compare.testId);
     const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?${rq()}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
@@ -4597,14 +4604,66 @@ export function createProbesUI(ctx) {
     const m = modal(isNew ? t('Diagramm anlegen') : t('Diagramm bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-charts` : `${API}/probe-charts/${c.id}`, collect()), t('Gespeichert'), async () => { mm.close(); probeTestsCache.clear(); await refresh(); }), { wide: true, extra });
   }
 
+  // ---------- Stummschalten: Warnungen bzw. Alarme eines Tests für eine Zeit ----------
+  const MUTE_DUR = () => [['1h', '1 h'], ['8h', '8 h'], ['1d', t('1 Tag')], ['3d', t('3 Tage')], ['7d', t('7 Tage')], ['10d', t('10 Tage')], ['30d', t('30 Tage')], ['ok', t('bis wieder in Ordnung')], ['date', t('bis Datum …')]];
+  const muteUntil = (k, dateVal) => {
+    if (k === 'ok') return { until_ok: true };
+    if (k === 'date') { const ms = dateVal ? fromLocal(Date.parse(`${dateVal}:00Z`)) : NaN; return { until: Number.isFinite(ms) ? new Date(ms).toISOString() : '' }; }
+    const n = parseInt(k, 10); return { until: new Date(Date.now() + n * (k.endsWith('h') ? 3600000 : 86400000)).toISOString() };
+  };
+  // Felder für Dauer und Stufe – auch im Quittier-Dialog verwendet
+  function muteFields(def = '10d') {
+    const st = { dur: def, levels: 'all' };
+    const date = h('input', { type: 'datetime-local', hidden: def !== 'date' });
+    const durSel = selectEl(MUTE_DUR(), def);
+    durSel.addEventListener('change', () => { st.dur = durSel.value; date.hidden = st.dur !== 'date'; });
+    const lvSel = selectEl([['all', t('Warnungen und Fehler')], ['warn', t('nur Warnungen')]], 'all');
+    lvSel.addEventListener('change', () => { st.levels = lvSel.value; });
+    return { el: h('div', { class: 'ipam-two' }, field(t('Dauer'), h('div', { class: 'mute-dur' }, durSel, date)), field(t('Stumm für'), lvSel)), value: () => ({ levels: st.levels, ...muteUntil(st.dur, date.value) }) };
+  }
+  const muteText = m => (!m ? '' : m.until_ok ? t('stumm bis wieder in Ordnung') : t('stumm bis {0}', zf(m.until, zSameDay(m.until, Date.now()) ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })));
+  function muteDialog(targets, label) {
+    const f = muteFields('10d');
+    const note = input('', { placeholder: t('z. B. Leitung wird erst am 10. getauscht') });
+    const one = targets.length === 1 && targets[0].probe_id;
+    const scope = one ? selectEl([['probe', t('nur auf dieser Probe')], ['all', t('auf allen Probes mit diesem Test')]], 'probe') : null;
+    const m = openModal({ title: t('Stummschalten'), body: h('div', {},
+      h('p', {}, label), f.el, scope ? field(t('Bereich'), scope) : null, field(t('Notiz (optional)'), note, t('Sehen alle – steht bei der Stummschaltung und im Protokoll')),
+      h('p', { class: 'muted small' }, t('Stumm heißt: Alarme werden weiter aufgezeichnet, zählen aber nicht als offen und erscheinen nicht als Hinweis in der Testzeile. Die Ampel zeigt weiter den echten Zustand.'))) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Stummschalten'), async () => {
+      const v = f.value();
+      if (!v.until_ok && !v.until) return toast(t('Bitte ein Datum wählen'), 'error');
+      const list = scope?.value === 'all' ? [{ test_id: targets[0].test_id }] : targets;
+      await run(async () => { for (const x of list) await api('POST', `${API}/probe-mutes`, { ...x, ...v, note: note.value.trim() }); return list.length; },
+        n => (n === 1 ? t('Stummgeschaltet') : t('{0} Tests stummgeschaltet', n)), () => { m.close(); cache.clear(); refresh(); });
+    })));
+  }
+  async function unmute(mu, label) {
+    if (!(await confirmDialog({ title: t('Stummschaltung aufheben'), message: t('Stummschaltung für „{0}“ aufheben? Neue Alarme zählen dann wieder als offen.', label) }))) return;
+    run(() => api('DELETE', `${API}/probe-mutes/${mu.id}`), t('Stummschaltung aufgehoben'), () => { cache.clear(); refresh(); });
+  }
   // Quittieren: gilt für alle Benutzer; optional mit Notiz. ids = Alarme, label = was quittiert wird
-  function ackDialog(ids, label) {
+  function ackDialog(ids, label, targets = []) {
     const note = input('', { placeholder: t('z. B. Provider-Störung, Ticket offen') });
+    const mf = targets.length ? muteFields('10d') : null;
+    const muteOn = h('input', { type: 'checkbox' });
+    const muteBox = mf ? h('div', { class: 'mute-in-ack', hidden: true }, mf.el) : null;
+    muteOn.addEventListener('change', () => { if (muteBox) muteBox.hidden = !muteOn.checked; });
     const m = openModal({ title: t('Alarme quittieren'), body: h('div', {},
       h('p', {}, label),
       field(t('Notiz (optional)'), note, t('Sehen alle – steht beim Alarm und im Protokoll')),
+      mf ? h('label', { class: 'check-line' }, muteOn, ` ${targets.length === 1 ? t('Danach stummschalten – das Problem kommt wieder, bis es gelöst ist') : t('Danach die {0} Tests stummschalten', targets.length)}`) : null,
+      muteBox,
       h('p', { class: 'muted small' }, t('Quittieren heißt „gesehen“: Der Alarm verschwindet aus der Testzeile und aus der Zahl bei „Alarme“, bleibt in der Liste aber erhalten. Für alle Benutzer.'))) });
-    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Quittieren'), () => run(() => api('POST', `${API}/probe-alerts/ack`, { ids, note: note.value.trim() }), r => (r.changed === 1 ? t('1 Alarm quittiert') : t('{0} Alarme quittiert', r.changed)), () => { m.close(); cache.clear(); refresh(); }))));
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Quittieren'), async () => {
+      const mv = mf && muteOn.checked ? mf.value() : null;
+      if (mv && !mv.until_ok && !mv.until) return toast(t('Bitte ein Datum wählen'), 'error');
+      await run(async () => {
+        const r = await api('POST', `${API}/probe-alerts/ack`, { ids, note: note.value.trim() });
+        if (mv) for (const x of targets) await api('POST', `${API}/probe-mutes`, { ...x, ...mv, note: note.value.trim() });
+        return r;
+      }, r => (mv ? t('{0} quittiert und stummgeschaltet', r.changed) : r.changed === 1 ? t('1 Alarm quittiert') : t('{0} Alarme quittiert', r.changed)), () => { m.close(); cache.clear(); refresh(); });
+    })));
     setTimeout(() => note.focus(), 50);
   }
   async function unack(a) {
@@ -4616,6 +4675,7 @@ export function createProbesUI(ctx) {
   let alertOnlyActive = false;
   let alertBundle = true;
   let alertOnlyOpen = false;
+  let alertHideMuted = false;
   const alertF = { q: '', probe: '', kind: '', level: '' };
   const alertOpen = new Set(); // aufgeklappte Gruppen
   // Zahlen in Meldungen in der Schreibweise der Sprache; ältere Meldungen ohne Einheit bekommen sie dazu
@@ -4651,6 +4711,7 @@ export function createProbesUI(ctx) {
     if (dns) return t('Auf {0} – mehrere Tests betroffen, Namensauflösung schlägt fehl (DNS-Server prüfen)', probes[0]);
     return t('Auf {0} – mehrere Tests gleichzeitig, Ursache vermutlich bei der Probe oder im lokalen Netz', probes[0]);
   }
+  const tgOf = list => [...new Map(list.map(a => [`${a.probe_id}:${a.test_id}`, { probe_id: a.probe_id, test_id: a.test_id }])).values()];
   function alertsView() {
     const body = h('div', { class: 'alert-body' }, h('div', { class: 'muted small' }, t('Lade …')));
     const wrap = h('div', { class: 'ipam-detail' },
@@ -4660,6 +4721,7 @@ export function createProbesUI(ctx) {
           h('button', { class: `chip${alertBundle ? ' on' : ''}`, title: t('Alarme, die innerhalb von 3 Minuten beginnen, zusammenfassen'), onclick: () => { alertBundle = !alertBundle; paint(); } }, t('Zusammenhänge bündeln')),
           h('button', { class: `chip${alertOnlyOpen ? ' on' : ''}`, title: t('nur Alarme, die noch niemand quittiert hat'), onclick: () => { alertOnlyOpen = !alertOnlyOpen; paint(); } }, t('nur nicht quittierte')),
           h('button', { class: `chip${alertOnlyActive ? ' on' : ''}`, onclick: () => { alertOnlyActive = !alertOnlyActive; paint(); } }, t('nur aktive')),
+          h('button', { class: `chip${alertHideMuted ? ' on' : ''}`, onclick: () => { alertHideMuted = !alertHideMuted; paint(); } }, t('stumme ausblenden')),
           h('div', { class: 'seg' }, [[1, '24 h'], [7, t('7 Tage')], [30, t('30 Tage')], [90, t('90 Tage')]].map(([v, l]) => h('button', { class: alertDays === v ? 'on' : '', onclick: () => { alertDays = v; paint(); } }, l))))),
       helpBox(h('p', {}, t('Ein Alarm entsteht, wenn ein Grenzwert länger als die Alarm-Dauer des Tests verletzt ist, und endet, wenn alles länger als die Entwarn-Dauer wieder in Ordnung ist. Beides legst du im Test oder im Grenzwert-Profil fest.'))),
       body);
@@ -4675,7 +4737,7 @@ export function createProbesUI(ctx) {
       const reset = h('button', { class: 'btn small-btn', onclick: () => { Object.assign(alertF, { q: '', probe: '', kind: '', level: '' }); paint(); } }, t('Filter zurücksetzen'));
       const draw = () => {
         const qq = alertF.q.trim().toLowerCase();
-        const rows = all.filter(a => (!alertOnlyActive || !a.ended_at) && (!alertOnlyOpen || !a.ack_at) && (!alertF.probe || String(a.probe_id) === alertF.probe) && (!alertF.kind || a.kind === alertF.kind) && (!alertF.level || a.level === alertF.level)
+        const rows = all.filter(a => (!alertOnlyActive || !a.ended_at) && (!alertOnlyOpen || !a.ack_at) && (!alertHideMuted || !a.muted) && (!alertF.probe || String(a.probe_id) === alertF.probe) && (!alertF.kind || a.kind === alertF.kind) && (!alertF.level || a.level === alertF.level)
           && (!qq || `${a.test} ${a.probe} ${a.message}`.toLowerCase().includes(qq)));
         reset.hidden = !(alertF.q || alertF.probe || alertF.kind || alertF.level);
         const active = rows.filter(a => !a.ended_at);
@@ -4686,9 +4748,9 @@ export function createProbesUI(ctx) {
         const ackCell = a => h('td', { class: 'nowrap small', onclick: e => e.stopPropagation() }, a.ack_at
           ? h('button', { class: 'probe-acked', title: `${t('Quittiert {0} von {1}', zf(a.ack_at, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), a.ack_by || '–')}${a.ack_note ? `\n${a.ack_note}` : ''}${data.canTests ? `\n${t('Klick hebt die Quittierung auf')}` : ''}`, disabled: !data.canTests, onclick: () => unack(a) },
             icon('mdi-check', '', 'sm'), ` ${a.ack_by || t('quittiert')}`, a.ack_note ? h('span', { class: 'muted' }, ' · ✎') : '')
-          : data.canTests ? h('button', { class: 'btn small-btn', onclick: () => ackDialog([a.id], t('{0} auf {1}, {2}', a.test, a.probe, fmtAt(a.started_at))) }, t('Quittieren')) : h('span', { class: 'muted' }, '–'));
+          : data.canTests ? h('button', { class: 'btn small-btn', onclick: () => ackDialog([a.id], t('{0} auf {1}, {2}', a.test, a.probe, fmtAt(a.started_at)), [{ probe_id: a.probe_id, test_id: a.test_id }]) }, t('Quittieren')) : h('span', { class: 'muted' }, '–'));
         const row = (a, cls = '') => h('tr', { class: `row ${cls}`, title: t('Verlauf um den Alarm öffnen'), onclick: () => open(a) },
-          h('td', { class: 'nowrap' }, h('span', { class: `probe-st-badge ${a.level}` }, LEVEL()[a.level])),
+          h('td', { class: 'nowrap' }, h('span', { class: `probe-st-badge ${a.level}` }, LEVEL()[a.level]), a.muted ? h('span', { class: 'probe-muted-ic', title: t('stumm – während einer Stummschaltung entstanden') }, icon('mdi-bell-off-outline', '', 'sm')) : null),
           h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[a.kind], '', 'sm'), h('span', {}, a.test))),
           h('td', {}, a.probe),
           h('td', { class: 'nowrap small', title: localTitle(a.started_at, a) }, fmtAt(a.started_at)),
@@ -4718,7 +4780,7 @@ export function createProbesUI(ctx) {
               h('td', { class: 'nowrap small', onclick: e => e.stopPropagation() }, (() => {
                 const openIds = g.items.filter(a => !a.ack_at).map(a => a.id);
                 if (!openIds.length) return h('span', { class: 'probe-acked static' }, icon('mdi-check-all', '', 'sm'), ` ${t('alle quittiert')}`);
-                return data.canTests ? h('button', { class: 'btn small-btn', onclick: () => ackDialog(openIds, t('{0} Alarme der Gruppe ab {1}', openIds.length, fmtAt(g.start))) }, openIds.length === g.items.length ? t('Gruppe quittieren') : t('{0} quittieren', openIds.length)) : h('span', { class: 'muted' }, t('{0} offen', openIds.length));
+                return data.canTests ? h('button', { class: 'btn small-btn', onclick: () => ackDialog(openIds, t('{0} Alarme der Gruppe ab {1}', openIds.length, fmtAt(g.start)), tgOf(g.items.filter(a => !a.ack_at))) }, openIds.length === g.items.length ? t('Gruppe quittieren') : t('{0} quittieren', openIds.length)) : h('span', { class: 'muted' }, t('{0} offen', openIds.length));
               })()),
               h('td', { class: 'small' }, h('div', { class: 'alert-g-hint' }, groupHint(g.items)), h('div', { class: 'small muted' }, t('Zuerst: {0} – {1}', first.test, alertMsg(first))))),
               ...(isOpen ? g.items.map(a => row(a, 'alert-child')) : [])];
@@ -4739,7 +4801,16 @@ export function createProbesUI(ctx) {
       pSel.addEventListener('change', () => { alertF.probe = pSel.value; draw(); });
       kSel.addEventListener('change', () => { alertF.kind = kSel.value; draw(); });
       lSel.addEventListener('change', () => { alertF.level = lSel.value; draw(); });
-      put(body, h('div', { class: 'alert-filter' }, q, pSel, kSel, lSel, reset), out);
+      const mus = (data.mutes || []).filter(mu => visibleTenant(mu.probe_id ? data.probes.find(p => p.id === mu.probe_id)?.tenant_id ?? null : null) || !mu.probe_id);
+      const muteBox = mus.length ? h('details', { class: 'mute-list', open: mus.length <= 4 },
+        h('summary', {}, icon('mdi-bell-off-outline', '', 'sm'), ` ${t('Stummschaltungen ({0})', mus.length)}`),
+        h('div', { class: 'mute-rows' }, mus.map(mu => h('div', { class: 'mute-row' },
+          icon(KIND_ICON[mu.kind], '', 'sm'), h('span', { class: 'mute-n' }, mu.test), h('span', { class: 'muted' }, mu.probe || t('alle Probes')),
+          h('span', { class: 'small' }, mu.levels === 'warn' ? t('nur Warnungen') : t('Warnungen und Fehler')),
+          h('span', { class: 'small warn-text' }, muteText(mu)),
+          h('span', { class: 'small muted mute-note', title: mu.note || '' }, [mu.created_by, mu.note].filter(Boolean).join(' · ')),
+          data.canTests ? h('button', { class: 'btn small-btn', onclick: () => unmute(mu, `${mu.test} · ${mu.probe || t('alle Probes')}`) }, t('Aufheben')) : null)))) : null;
+      put(body, muteBox, h('div', { class: 'alert-filter' }, q, pSel, kSel, lSel, reset), out);
       draw();
     }, err => put(body, h('div', { class: 'kv-error' }, err.message)));
     return wrap;
