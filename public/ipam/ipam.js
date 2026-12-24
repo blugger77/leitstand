@@ -1851,7 +1851,7 @@ function createView(host, opts) {
   const applyVideo = () => {
     overlay.classList.toggle('video-off', !videoOn);
     const v = document.querySelector('#bg-media video');
-    if (v) { if (videoOn && overlay.isConnected) v.play().catch(() => {}); else v.pause(); }
+    if (v) { if (videoOn) v.play().catch(() => {}); else v.pause(); }
   };
   function videoButton() {
     return h('button', { class: `ipam-tb${videoOn ? '' : ' on'}`, title: videoOn ? t('Hintergrundvideo ausschalten (schwarzer Hintergrund)') : t('Hintergrundvideo einschalten (scheint laut Deckkraft-Einstellung durch)'),

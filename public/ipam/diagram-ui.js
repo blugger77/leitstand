@@ -635,6 +635,9 @@ export function createDiagramUI(ctx) {
   const KEY = 'leitstand.ipam.diagram';
   let list = null, cur = null, root = null, saving = false, saveTimer = null, status = '';
   let zoom = 'fit';
+  // Seitenleiste links (wie die Explorer-Bäume), ein- und ausblendbar
+  const SIDE_KEY = 'leitstand.ipam.diagram.side';
+  let sideOn = (() => { try { return localStorage.getItem(SIDE_KEY) !== 'off'; } catch { return true; } })();
   const THEME_KEY = 'leitstand.ipam.diagram.theme';
   let theme = (() => { try { return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } })();
   const els = {};
@@ -1384,6 +1387,7 @@ export function createDiagramUI(ctx) {
     const btn = (ic, title, on) => h('button', { class: 'icon-btn', title, onclick: on }, icon(ic, '', 'sm'));
     root.replaceChildren(h('div', { class: 'ipam-detail full dg-root' },
       h('div', { class: 'ipam-dhead dg-head' },
+        h('button', { class: `icon-btn${sideOn ? ' on' : ''}`, title: sideOn ? t('Seitenleiste ausblenden') : t('Seitenleiste einblenden'), onclick: () => { sideOn = !sideOn; try { localStorage.setItem(SIDE_KEY, sideOn ? 'on' : 'off'); } catch { /* egal */ } paint(); } }, icon(sideOn ? 'mdi-dock-left' : 'mdi-page-layout-sidebar-left', '', 'sm')),
         h('div', { class: 'ipam-dtitle' }, icon('mdi-sitemap-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Diagramme'))),
         pick,
         btn('mdi-plus', t('Diagramm anlegen …'), newDialog),
@@ -1396,7 +1400,7 @@ export function createDiagramUI(ctx) {
         h('button', { class: 'btn small-btn', onclick: printIt, title: t('Druckt immer hell auf weißem Papier') }, icon('mdi-printer-outline', '', 'sm'), ` ${t('Drucken')}`),
         h('button', { class: 'btn small-btn', onclick: exportSvg }, icon('mdi-download', '', 'sm'), ' SVG'),
         h('button', { class: 'btn small-btn', onclick: exportPng }, icon('mdi-download', '', 'sm'), ' PNG')),
-      h('div', { class: 'dg-body' }, h('div', { class: 'dg-main' }, els.tools, els.canvas), els.side)));
+      h('div', { class: `dg-body${sideOn ? '' : ' side-off'}` }, els.side, h('div', { class: 'dg-main' }, els.tools, els.canvas))));
     ro.disconnect(); ro.observe(els.canvas);
     paintTools();
     paintSide();

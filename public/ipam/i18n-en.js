@@ -5585,5 +5585,7 @@ export default {
   'Ganzes Blatt einpassen (Taste 0)': 'Fit the whole sheet (key 0)',
   'Mausrad zoomt an der Mausposition · mittlere Maustaste oder Leertaste + Ziehen verschiebt': 'Mouse wheel zooms at the pointer · middle mouse button or space + drag pans',
   'Verkleinern (−)': 'Zoom out (−)',
-  'Vergrößern (+)': 'Zoom in (+)'
+  'Vergrößern (+)': 'Zoom in (+)',
+  'Seitenleiste ausblenden': 'Hide sidebar',
+  'Seitenleiste einblenden': 'Show sidebar'
 };
