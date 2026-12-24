@@ -138,8 +138,21 @@ function chassis(it, k, x0, x1, hgt, u, acc) {
 function shelfFace(it, w, hgt, full, EAR) {
   const o = [];
   const e = full ? EAR : 0;
-  const lip = Math.min(6, hgt * .28);
   const col = '#1f2124', col2 = '#2b2e32';
+  // Winkel nach oben: Blech unten in der HE (11 mm), Seitenwangen steigen zu den Winkeln auf
+  if (Number(it.up) === 1) {
+    const lip = 11 * 24 / 44.45, yl = hgt - lip;
+    if (full) {
+      for (const x0 of [0, w - e]) o.push(`<rect x="${f1(x0)}" y=".3" width="${f1(e)}" height="${f1(hgt - .6)}" rx=".6" fill="${col}" stroke="#000" stroke-opacity=".5" stroke-width=".35"/>`);
+      const sx = EAR >= 14 ? EAR - 9 : EAR / 2;
+      o.push(earScrews(sx, hgt), earScrews(w - sx, hgt));
+      o.push(`<path d="M${f1(e)},${f1(yl)} L${f1(e + 14)},${f1(yl)} L${f1(e)},3 Z" fill="${col2}"/><path d="M${f1(w - e)},${f1(yl)} L${f1(w - e - 14)},${f1(yl)} L${f1(w - e)},3 Z" fill="${col2}"/>`);
+    }
+    o.push(`<rect x="${f1(e)}" y="${f1(yl)}" width="${f1(w - e * 2)}" height="${f1(lip - .2)}" fill="${col}"/><path d="M${f1(e)},${f1(yl + .2)} H${f1(w - e)}" stroke="#fff" stroke-opacity=".14" stroke-width=".5"/>`
+      + `<rect x="${f1(e + 18)}" y="${f1(yl + lip / 2 - .8)}" width="${f1(Math.max(0, w - e * 2 - 36))}" height="1.6" fill="url(#rkf-perf)"/>`);
+    return o.join('');
+  }
+  const lip = Math.min(6, hgt * .28);
   if (full) {
     for (const x0 of [0, w - e]) {
       o.push(`<rect x="${f1(x0)}" y=".3" width="${f1(e)}" height="${f1(hgt - .6)}" rx=".6" fill="${col}" stroke="#000" stroke-opacity=".5" stroke-width=".35"/>`);

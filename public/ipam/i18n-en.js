@@ -5734,5 +5734,8 @@ export default {
   'Aluminiumprofil · beleuchteter Netzschalter · 8 Schutzkontaktdosen, schräg (45°), alle schaltbar · 16 A · 2 m Zuleitung': 'aluminium profile · illuminated power switch · 8 Schuko sockets, angled (45°), all switched · 16 A · 2 m cord',
   'Aluminiumprofil · 8 Schutzkontaktdosen 16 A, 4000 W, 250 VAC · Dosen gedreht · ohne Schalter': 'aluminium profile · 8 Schuko sockets 16 A, 4000 W, 250 VAC · rotated sockets · no switch',
   'Abstand von links (mm)': 'Distance from the left (mm)',
-  'Neben den vorhandenen Geräten ist auf dieser Höhe kein Platz': 'There is no room next to the existing devices at this height'
+  'Neben den vorhandenen Geräten ist auf dieser Höhe kein Platz': 'There is no room next to the existing devices at this height',
+  'Winkel nach oben – das Blech liegt unten in der HE, Geräte stehen in derselben HE darauf': 'Brackets pointing up – the plate sits at the bottom of the U, devices stand on it in the same U',
+  'Winkel nach unten': 'Brackets pointing down',
+  'Winkel nach oben (Geräte in derselben HE)': 'Brackets pointing up (devices in the same U)'
 };
