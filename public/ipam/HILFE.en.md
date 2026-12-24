@@ -587,7 +587,7 @@ Under **Racks** you document cabinets and what is inside them – to scale, fron
 
 - **Create a rack:** name, location, room, position in the row, height in U, numbering (U 1 at the bottom or top), width and depth, mounting (**floor rack** or **wall rack** with the height of its bottom edge above the floor), load limit and power budget.
 - **Equipment:** click a free U to mount there. Kind (server, switch, firewall, patch panel, storage, UPS, PDU, shelf, blank …), side, depth, height in U and details such as vendor, serial, IP or power. Equipment can be linked to a device in the Network plan.
-- **Depth:** full depth occupies front and rear and is shown hatched on the other side. Half depth only occupies its own side, leaving room behind.
+- **Depth:** full depth occupies front and rear; on the other side you see the device rear (power supplies, fans, ports) with a label. Patch panels, blanks, cable managers, shelves and PDUs are created with half depth by default. Half depth only occupies its own side, leaving room behind.
 - **Partial width and shelves:** with **Width** and **Offset left** (or the quick pick half, third, quarter) devices sit side by side. A **shelf** may be **0U** high: it is then just a tray at the bottom edge of the U and takes no space; the devices on it get their own height and position.
 - **0U on the side:** vertical PDUs and cable managers sit in the left or right side channel.
 - **Moving:** drag devices along the U scale; partial-width devices also horizontally. Occupied places are refused in red.

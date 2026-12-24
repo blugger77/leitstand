@@ -152,7 +152,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
       u_height: has('u_height') ? int(b.u_height, kind === 'shelf' || side ? 0 : 1, 60, 1) : cur.u_height ?? 1,
       x_frac: has('x_frac') ? Math.round((num(b.x_frac, 0, 0.95) ?? 0) * 1000) / 1000 : cur.x_frac ?? 0,
       w_frac: has('w_frac') ? Math.round((num(b.w_frac, 0.05, 1) ?? 1) * 1000) / 1000 : cur.w_frac ?? 1,
-      depth: has('depth') ? pick(b.depth, ['full', 'half'], 'full') : cur.depth ?? 'full',
+      depth: has('depth') ? pick(b.depth, ['full', 'half'], 'full') : cur.depth ?? (['patch', 'blank', 'cable', 'shelf', 'pdu'].includes(kind) ? 'half' : 'full'),
       side,
       vendor: has('vendor') ? str(b.vendor, 80) : cur.vendor ?? '',
       model: has('model') ? str(b.model, 80) : cur.model ?? '',

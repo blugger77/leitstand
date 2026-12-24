@@ -585,7 +585,7 @@ Unter **Racks** dokumentierst du Schränke und was darin steckt – maßstabsget
 
 - **Rack anlegen:** Name, Standort, Raum, Position in der Reihe, Höhe in HE, Zählung (HE 1 unten oder oben), Breite und Tiefe, Montage (**Standrack** oder **Wandrack** mit Höhe der Unterkante über dem Boden), Lastgrenze und Leistungsbudget.
 - **Einbauten:** Klick auf eine freie HE baut dort ein. Art (Server, Switch, Firewall, Patchfeld, Storage, USV, PDU, Fachboden, Blende …), Seite, Tiefe, Höhe in HE und Angaben wie Hersteller, Seriennummer, IP oder Leistung. Ein Einbau lässt sich mit einem Gerät im Netzplan verknüpfen.
-- **Tiefe:** Volle Tiefe belegt Vorder- und Rückseite und erscheint auf der anderen Seite schattiert. Halbe Tiefe belegt nur ihre Seite, dahinter ist noch Platz.
+- **Tiefe:** Volle Tiefe belegt Vorder- und Rückseite; auf der anderen Seite siehst du die Geräterückseite (Netzteile, Lüfter, Anschlüsse) mit einem Etikett. Patchfelder, Blenden, Kabelführungen, Fachböden und PDUs werden standardmäßig mit halber Tiefe angelegt. Halbe Tiefe belegt nur ihre Seite, dahinter ist noch Platz.
 - **Teilbreite und Fachboden:** Mit **Breite** und **Abstand links** (oder der Schnellwahl halb, Drittel, Viertel) stehen Geräte nebeneinander. Ein **Fachboden** darf **0 HE** hoch sein: Dann ist er nur ein Boden an der Unterkante der HE und belegt keinen Platz; die Geräte darauf bekommen ihre eigene Höhe und Lage.
 - **0 HE seitlich:** Senkrechte PDUs und Kabelführungen sitzen im Seitenkanal links oder rechts.
 - **Verschieben:** Geräte auf der HE-Skala ziehen; Geräte mit Teilbreite auch waagrecht. Belegte Plätze werden rot abgelehnt.

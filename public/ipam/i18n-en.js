@@ -5543,7 +5543,7 @@ export default {
   'Vorderseite belegt': 'Front used',
   'Rückseite belegt': 'Rear used',
   'Frei: {0} HE vorne, {1} HE hinten · {2} Einbauten': 'Free: {0} U front, {1} U rear · {2} items',
-  'Klick auf eine freie HE baut dort ein; Geräte lassen sich auf der HE-Skala ziehen. Volle Tiefe belegt beide Seiten und erscheint hinten schattiert.': 'Click a free U to mount there; drag devices along the U scale. Full depth occupies both sides and is shown hatched at the rear.',
+  'Klick auf eine freie HE baut dort ein; Geräte lassen sich auf der HE-Skala ziehen. Volle Tiefe belegt beide Seiten und zeigt auf der anderen Seite die Geräterückseite.': 'Click a free U to mount there; drag devices along the U scale. Full depth occupies both sides and shows the device rear on the other side.',
   'Noch kein Rack. Lege ein Rack mit Höhe, Maßen und Standort an und baue dann Geräte auf der Vorder- und Rückseite ein.': 'No rack yet. Create a rack with height, dimensions and location, then mount devices on the front and rear.',
   'Rack anlegen …': 'Create rack …',
   'Raumansicht': 'Room view',

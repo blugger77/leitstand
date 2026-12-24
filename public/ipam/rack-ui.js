@@ -2,6 +2,7 @@
 // Ziehen auf der HE-Skala, Kennzahlen (HE, Leistung, Gewicht), Export und Druck.
 import { t, locale } from './i18n.js';
 import { attachZoomPan, ZMIN, ZMAX } from './zoom-pan.js';
+import { deviceFace, sticker, FACE_DEFS, FACE_CSS } from './rack-faces.js';
 // Stilregeln der Zeichnung nur für diese Zeichnung: sonst gelten .mono, .seg … im ganzen Netzplan
 const scopeCss = (css, cls) => css.replace(/(^|\})\s*([^{}@]+)\{/g, (m, b, sel) => `${b}${sel.split(',').map(x => `.${cls} ${x.trim()}`).join(',')}{`);
 
@@ -17,114 +18,26 @@ export const KINDS = {
   patch: { label: 'Patchfeld', u: 1 }, storage: { label: 'Storage', u: 2 }, ups: { label: 'USV', u: 2 }, pdu: { label: 'PDU', u: 1 },
   shelf: { label: 'Fachboden', u: 1 }, cable: { label: 'Kabelführung', u: 1 }, blank: { label: 'Blende', u: 1 }, kvm: { label: 'KVM / Konsole', u: 1 }, other: { label: 'Sonstiges', u: 1 }
 };
+// flache Teile sitzen nur auf ihrer Seite (Patchfeld, Blende, Kabelführung, Fachboden, PDU)
+const SHALLOW = new Set(['patch', 'blank', 'cable', 'shelf', 'pdu']);
 const STATUS = { active: 'in Betrieb', planned: 'geplant', spare: 'Reserve', retired: 'außer Betrieb' };
 const THEME = {
-  dark: { bg: '#141920', text: '#d3d9e0', muted: '#8b95a0', frame: '#2a3038', frame2: '#1d2228', rail: '#3a414a', hole: '#11151a', slot: '#1a1f26', slot2: '#1d232a', num: '#6f7883', sel: '#e0b25a', title: '#eef2f6' },
-  light: { bg: '#ffffff', text: '#2b333c', muted: '#5b6570', frame: '#c9ced5', frame2: '#e3e6ea', rail: '#b4bac2', hole: '#f3f4f6', slot: '#f6f7f9', slot2: '#eef0f3', num: '#7a838d', sel: '#c98a1c', title: '#1f2730' }
-};
-// gedämpfte Gerätefarben (Front) – Grundton, Kante, Akzent
-const SKIN = {
-  server: ['#3a434e', '#4b5563', '#7fa5ca'], switch: ['#2f4560', '#3e5878', '#9ec3e6'], router: ['#34505f', '#456677', '#9fd0d8'], firewall: ['#5b3b39', '#734a47', '#e3a29b'],
-  patch: ['#33383f', '#444b54', '#c9ced5'], storage: ['#3d4652', '#4f5a68', '#a9b8c8'], ups: ['#3b3f45', '#4c5158', '#9be29b'], pdu: ['#41393a', '#554a4b', '#e8c46a'],
-  shelf: ['#4a5058', '#5b626b', '#aab2bb'], cable: ['#2c3137', '#3a4048', '#7e8893'], blank: ['#2b3036', '#353b42', '#59616b'], kvm: ['#363c44', '#474f59', '#a9cdee'], other: ['#3f4650', '#505864', '#aab2bb']
+  dark: { bg: '#141920', text: '#d3d9e0', muted: '#8b95a0', frame: '#2b3036', frame2: '#1b1e22', edge: '#0d0f11', inside: '#0c0e10', inside2: '#16191d', chan: '#121417',
+    rail: '#5d646c', rail2: '#3f454c', hole: '#07080a', num: '#6f7883', sel: '#e0b25a', title: '#eef2f6', uline: '#ffffff' },
+  light: { bg: '#ffffff', text: '#2b333c', muted: '#5b6570', frame: '#c4c9cf', frame2: '#a9afb6', edge: '#7d848c', inside: '#d9dde1', inside2: '#e6e9ec', chan: '#cfd3d8',
+    rail: '#9aa1a8', rail2: '#7b828a', hole: '#3a3f45', num: '#7a838d', sel: '#c98a1c', title: '#1f2730', uline: '#000000' }
 };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const fmtN = (v, d = 0) => Number(v).toLocaleString(locale(), { maximumFractionDigits: d });
-
-// ---------- Gerätefronten ----------
-function face(it, w, hgt, P, ghost, full = true) {
-  return faceRaw(it, w, hgt, P, ghost, full).replace(/width="-[\d.]+"/g, 'width="0"');
-}
-function faceRaw(it, w, hgt, P, ghost, full) {
-  const [base, edge, acc] = SKIN[it.kind] || SKIN.other;
-  const o = [];
-  const r = 2;
-  o.push(`<rect x="0" y="0.5" width="${w}" height="${hgt - 1}" rx="${r}" fill="${base}" stroke="${edge}" stroke-width="1"/>`);
-  o.push(`<rect x="0" y="0.5" width="${w}" height="${Math.min(6, hgt / 3)}" rx="${r}" fill="#ffffff" fill-opacity=".05"/>`);
-  if (ghost) return o.join('');
-  const ears = full ? `<rect x="2" y="${hgt / 2 - 3}" width="3" height="6" rx="1" fill="#000" fill-opacity=".35"/><rect x="${w - 5}" y="${hgt / 2 - 3}" width="3" height="6" rx="1" fill="#000" fill-opacity=".35"/>` : '';
-  const led = (x, y, c = '#8fd68f') => `<circle cx="${x}" cy="${y}" r="1.3" fill="${c}"/>`;
-  const label = (x, maxW) => {
-    const txt = String(it.name || '').slice(0, Math.max(4, Math.floor(maxW / 5.4)));
-    return `<rect x="${x}" y="${Math.min(hgt / 2 - 6, 3)}" width="${maxW}" height="12" rx="1.5" fill="#000" fill-opacity=".28"/><text x="${x + 4}" y="${Math.min(hgt / 2 - 6, 3) + 9}" class="rk-lbl">${esc(txt)}</text>`;
-  };
-  const ports = (x, y, n, pw = 5.2, ph = 4.6, gap = 1.2, rows = 1) => {
-    let s = '';
-    const per = Math.ceil(n / rows);
-    for (let rr = 0; rr < rows; rr++) for (let i = 0; i < per && rr * per + i < n; i++) {
-      const px = x + i * (pw + gap) + Math.floor(i / 6) * 3;
-      s += `<rect x="${px.toFixed(1)}" y="${(y + rr * (ph + 1.6)).toFixed(1)}" width="${pw}" height="${ph}" rx=".6" fill="#0e1217" stroke="#000" stroke-opacity=".4" stroke-width=".5"/>`;
-    }
-    return s;
-  };
-  const vents = (x, y, ww, hh) => { let s = ''; for (let vx = x; vx < x + ww - 2; vx += 4) s += `<rect x="${vx}" y="${y}" width="2" height="${hh}" rx="1" fill="#000" fill-opacity=".28"/>`; return s; };
-  const k = it.kind;
-  if (k === 'blank') {
-    o.push(ears);
-    if (hgt > UH) o.push(vents(14, 5, w - 28, hgt - 10));
-    return o.join('');
-  }
-  if (k === 'cable') {
-    o.push(ears);
-    for (let x = 24; x < w - 24; x += 34) o.push(`<rect x="${x}" y="${hgt / 2 - 6}" width="18" height="12" rx="5" fill="none" stroke="${acc}" stroke-opacity=".55" stroke-width="1.4"/>`);
-    o.push(`<rect x="12" y="${hgt / 2 - 1}" width="${w - 24}" height="2" fill="#000" fill-opacity=".35"/>`);
-    return o.join('');
-  }
-  if (k === 'shelf') {
-    o.push(`<rect x="6" y="${hgt - 6}" width="${w - 12}" height="4" rx="1" fill="${acc}" fill-opacity=".35"/>`, ears);
-    o.push(`<text x="${w / 2}" y="${hgt / 2 + 3}" class="rk-sub" text-anchor="middle">${esc(it.name)}</text>`);
-    return o.join('');
-  }
-  o.push(ears);
-  const lw = Math.min(92, w * (full ? 0.34 : 0.5));
-  o.push(label(full ? 10 : 4, lw));
-  const x0 = (full ? 10 : 4) + lw + 6;
-  const room = w - x0 - 12;
-  if (k === 'switch' || k === 'router' || k === 'firewall') {
-    const n = Math.max(4, Math.min(it.ports || (k === 'switch' ? 24 : 8), 52));
-    const rows = n > 24 && hgt >= UH ? 2 : 1;
-    const per = Math.ceil(n / rows);
-    const pw = Math.max(3.2, Math.min(5.2, (room - 40 - Math.floor(per / 6) * 3) / per - 1.2));
-    o.push(ports(x0, hgt / 2 - (rows === 2 ? 5.4 : 2.4), n, pw, rows === 2 ? 4 : 4.6, 1.2, rows));
-    const sx = w - 40;
-    for (let i = 0; i < 4; i++) o.push(`<rect x="${sx + i * 7}" y="${hgt / 2 - 3}" width="5.5" height="6" rx=".6" fill="#0b0e12" stroke="${acc}" stroke-opacity=".45" stroke-width=".5"/>`);
-    o.push(led(x0 - 4, hgt / 2 - 4, acc), led(x0 - 4, hgt / 2 + 2));
-    if (k === 'firewall') o.push(`<rect x="10" y="${hgt - 4}" width="${lw}" height="2" rx="1" fill="${acc}" fill-opacity=".6"/>`);
-  } else if (k === 'patch') {
-    const n = Math.max(6, Math.min(it.ports || 24, 48));
-    const rows = n > 24 ? 2 : 1;
-    const per = Math.ceil(n / rows);
-    const pw = Math.max(3.6, Math.min(6, (room - Math.floor(per / 6) * 3) / per - 1.4));
-    o.push(ports(x0, hgt / 2 - (rows === 2 ? 5.4 : 2), n, pw, rows === 2 ? 4 : 4.6, 1.4, rows));
-  } else if (k === 'server' || k === 'storage') {
-    const rows = Math.max(1, Math.min(4, Math.round(hgt / UH) * (k === 'storage' ? 2 : 1)));
-    const cols = k === 'storage' ? 6 : 8;
-    const bw = (room - 30) / cols - 2;
-    const bh = (hgt - 8) / rows - 2;
-    for (let rr = 0; rr < rows; rr++) for (let c = 0; c < cols; c++) {
-      const bx = x0 + c * (bw + 2), by = 4 + rr * (bh + 2);
-      o.push(`<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx=".8" fill="#000" fill-opacity=".3" stroke="${edge}" stroke-width=".5"/>`, led(bx + bw - 2.5, by + 2.5, c % 3 ? acc : '#8fd68f'));
-    }
-    o.push(`<circle cx="${w - 18}" cy="${hgt / 2}" r="3.2" fill="none" stroke="${acc}" stroke-width="1.1"/>`, led(w - 18, hgt / 2, '#8fd68f'));
-  } else if (k === 'ups') {
-    o.push(`<rect x="${x0}" y="${hgt / 2 - 7}" width="44" height="14" rx="1.5" fill="#0b1a12" stroke="${acc}" stroke-opacity=".5" stroke-width=".6"/><text x="${x0 + 22}" y="${hgt / 2 + 3}" class="rk-lcd" text-anchor="middle">${esc(it.power_w ? `${fmtN(it.power_w)} W` : 'ONLINE')}</text>`);
-    o.push(vents(x0 + 56, 5, room - 80, hgt - 10));
-    for (let i = 0; i < 3; i++) o.push(`<circle cx="${w - 34 + i * 9}" cy="${hgt / 2}" r="2.4" fill="none" stroke="${acc}" stroke-width="1"/>`);
-  } else if (k === 'pdu') {
-    const n = Math.max(4, Math.min(it.ports || 8, 16));
-    for (let i = 0; i < n; i++) o.push(`<rect x="${x0 + i * ((room - 10) / n)}" y="${hgt / 2 - 4}" width="${(room - 10) / n - 3}" height="8" rx="1.5" fill="#0e1217" stroke="${acc}" stroke-opacity=".35" stroke-width=".6"/>`);
-  } else if (k === 'kvm') {
-    o.push(`<rect x="${x0}" y="4" width="${room - 20}" height="${hgt - 8}" rx="1.5" fill="#0d1116" stroke="${acc}" stroke-opacity=".35" stroke-width=".6"/>`);
-    for (let x = x0 + 6; x < x0 + room - 30; x += 6) o.push(`<rect x="${x}" y="${hgt / 2 - 1.5}" width="4" height="3" rx=".5" fill="${acc}" fill-opacity=".25"/>`);
-  } else {
-    o.push(vents(x0, 5, room - 20, hgt - 10), led(w - 16, hgt / 2, acc));
-  }
-  if (hgt >= UH * 2 && it.model) o.push(`<text x="14" y="${hgt - 6}" class="rk-sub">${esc(it.model)}</text>`);
-  return o.join('');
-}
+// Verläufe und Muster des Schranks (je Farbgebung)
+const rackDefs = P => `${FACE_DEFS}
+  <linearGradient id="rk-side" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.frame2}"/><stop offset=".5" stop-color="${P.frame}"/><stop offset="1" stop-color="${P.frame2}"/></linearGradient>
+  <linearGradient id="rk-rail" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.rail2}"/><stop offset=".35" stop-color="${P.rail}"/><stop offset=".7" stop-color="${P.rail}"/><stop offset="1" stop-color="${P.rail2}"/></linearGradient>
+  <linearGradient id="rk-depth" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.inside}"/><stop offset=".12" stop-color="${P.inside2}"/><stop offset=".88" stop-color="${P.inside2}"/><stop offset="1" stop-color="${P.inside}"/></linearGradient>
+  <linearGradient id="rk-cap" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P.frame}"/><stop offset="1" stop-color="${P.frame2}"/></linearGradient>`;
 
 // ---------- ein Rack zeichnen (eine Seite) ----------
-// Rückgabe: Gruppe mit allen Einbauten; Koordinaten: links oben = (0,0)
+// Koordinaten: links oben = (0,0); HE-Raster und Maße bleiben gleich (Ziehen, Klicken, Raumansicht)
 export const FRAME_W = SIDE + RAIL + DW + RAIL + SIDE;
 function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
   const H = rack.height_u;
@@ -132,26 +45,42 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
   const iw = FRAME_W;
   const o = [];
   const x0 = nums ? NUM : 0; // Rahmen beginnt nach der Nummern-Spalte
-  // Rahmen
-  o.push(`<rect x="${x0}" y="0" width="${iw}" height="${H * UH + CAP * 2}" rx="6" fill="${P.frame}"/>`);
-  o.push(`<rect x="${x0 + 3}" y="3" width="${iw - 6}" height="${CAP - 6}" rx="3" fill="${P.frame2}"/><rect x="${x0 + 3}" y="${H * UH + CAP + 3}" width="${iw - 6}" height="${CAP - 6}" rx="3" fill="${P.frame2}"/>`);
-  for (let vx = x0 + 30; vx < x0 + iw - 30; vx += 10) o.push(`<rect x="${vx}" y="9" width="5" height="${CAP - 18}" rx="2" fill="#000" fill-opacity=".25"/>`);
-  const y0 = CAP;
+  const y0 = CAP, hIn = H * UH, hAll = hIn + CAP * 2;
   const dx = x0 + SIDE + RAIL;
-  // Einbaufläche, Schienen mit Lochung, HE-Linien und Nummern
-  o.push(`<rect x="${x0 + SIDE}" y="${y0}" width="${RAIL * 2 + DW}" height="${H * UH}" fill="${P.slot}"/>`);
-  for (let U = 1; U <= H; U++) {
-    const y = y0 + top(U);
-    if (U % 2) o.push(`<rect x="${dx}" y="${y}" width="${DW}" height="${UH}" fill="${P.slot2}"/>`);
-    o.push(`<rect data-slot="${U}" data-face="${side}" x="${dx}" y="${y}" width="${DW}" height="${UH}" fill="transparent" class="rk-free"/>`);
-    for (const [rx, anchor, nx] of [[x0 + SIDE, 'end', x0 - 4], [x0 + SIDE + RAIL + DW, 'start', x0 + iw + 4]]) {
-      for (let k = 0; k < 3; k++) o.push(`<rect x="${rx + RAIL / 2 - 2.2}" y="${y + 3.5 + k * 7}" width="4.4" height="4.4" rx=".6" fill="${P.hole}"/>`);
-      if (nums) o.push(`<text x="${nx}" y="${y + UH / 2 + 3}" class="rk-num" text-anchor="${anchor}">${U}</text>`);
+  const railL = x0 + SIDE, railR = x0 + SIDE + RAIL + DW;
+  // Schrank: Seitenwände, Dach mit Lochblech, Sockel mit Füßen
+  o.push(`<rect x="${x0}" y="0" width="${iw}" height="${hAll}" rx="3" fill="url(#rk-side)" stroke="${P.edge}" stroke-width=".8"/>`);
+  o.push(`<rect x="${x0 + 2}" y="2" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap)" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
+    + `<rect x="${x0 + 22}" y="7" width="${iw - 44}" height="${CAP - 14}" rx="1" fill="url(#rkf-perf)"/>`);
+  o.push(`<rect x="${x0 + 2}" y="${hIn + CAP + 2}" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap)" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
+    + `<rect x="${x0 + 22}" y="${hIn + CAP + 7}" width="${iw - 44}" height="${CAP - 14}" rx="1" fill="url(#rkf-slots)"/>`);
+  if (rack.mount !== 'wall') for (const fx of [x0 + 10, x0 + iw - 28]) o.push(`<rect x="${fx}" y="${hAll - 1}" width="18" height="4" rx="1" fill="${P.edge}"/>`);
+  // seitliche Kanäle (0 HE) mit Kabeldurchführungen
+  for (const cx of [x0, x0 + iw - SIDE]) {
+    o.push(`<rect x="${cx + 2}" y="${y0}" width="${SIDE - 4}" height="${hIn}" fill="${P.chan}"/>`);
+    for (let y = y0 + 10; y < y0 + hIn - 14; y += UH * 3) o.push(`<rect x="${cx + SIDE / 2 - 2.2}" y="${y}" width="4.4" height="12" rx="2.2" fill="#000" fill-opacity=".45"/>`);
+  }
+  // Innenraum mit Tiefe, feine HE-Linien
+  o.push(`<rect x="${railL}" y="${y0}" width="${RAIL * 2 + DW}" height="${hIn}" fill="url(#rk-depth)"/>`);
+  for (let U = 1; U < H; U++) o.push(`<path d="M${dx},${y0 + U * UH} H${dx + DW}" stroke="${P.uline}" stroke-opacity=".045" stroke-width=".5"/>`);
+  for (let U = 1; U <= H; U++) o.push(`<rect data-slot="${U}" data-face="${side}" x="${dx}" y="${y0 + top(U)}" width="${DW}" height="${UH}" fill="transparent" class="rk-free"/>`);
+  // Profilschienen: Blech mit Kante, Vierkantlöcher (3 je HE), HE-Teilung, Nummern
+  for (const rx of [railL, railR]) {
+    o.push(`<rect x="${rx}" y="${y0}" width="${RAIL}" height="${hIn}" fill="url(#rk-rail)"/><path d="M${rx + .4},${y0} V${y0 + hIn} M${rx + RAIL - .4},${y0} V${y0 + hIn}" stroke="#000" stroke-opacity=".35" stroke-width=".5"/>`);
+    for (let U = 1; U <= H; U++) {
+      const y = y0 + top(U);
+      for (let k = 0; k < 3; k++) {
+        const hy = y + 3.5 + k * 7;
+        o.push(`<rect x="${rx + RAIL / 2 - 2.2}" y="${hy}" width="4.4" height="4.4" fill="${P.hole}"/><path d="M${rx + RAIL / 2 - 2.2},${hy + 4.4} H${rx + RAIL / 2 + 2.2}" stroke="#fff" stroke-opacity=".18" stroke-width=".4"/>`);
+      }
+      if (U < H || rack.numbering === 'top') o.push(`<path d="M${rx + 1.2},${y + UH} H${rx + 4}" stroke="#000" stroke-opacity=".55" stroke-width=".5"/><path d="M${rx + RAIL - 4},${y + UH} H${rx + RAIL - 1.2}" stroke="#000" stroke-opacity=".55" stroke-width=".5"/>`);
     }
   }
-  o.push(`<rect x="${x0 + SIDE}" y="${y0}" width="${RAIL}" height="${H * UH}" fill="${P.rail}" fill-opacity=".55"/><rect x="${x0 + SIDE + RAIL + DW}" y="${y0}" width="${RAIL}" height="${H * UH}" fill="${P.rail}" fill-opacity=".55"/>`);
-  for (const rx of [x0 + SIDE, x0 + SIDE + RAIL + DW]) for (let U = 1; U <= H; U++) for (let k = 0; k < 3; k++) o.push(`<rect x="${rx + RAIL / 2 - 2.2}" y="${y0 + top(U) + 3.5 + k * 7}" width="4.4" height="4.4" rx=".6" fill="${P.hole}"/>`);
-  // Einbauten dieser Seite; volle Tiefe der anderen Seite als Schatten
+  if (nums) for (let U = 1; U <= H; U++) {
+    const y = y0 + top(U) + UH / 2 + 2.6;
+    o.push(`<text x="${x0 - 5}" y="${y}" class="rk-num" text-anchor="end">${U}</text><text x="${x0 + iw + 5}" y="${y}" class="rk-num" text-anchor="start">${U}</text>`);
+  }
+  // Einbauten dieser Seite; volle Tiefe der anderen Seite mit ihrer Rückseite
   const items = rack.items || [];
   for (const it of items) {
     if (it.u_pos === null || it.u_pos === undefined) continue;
@@ -159,49 +88,57 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
     if (!mine && it.depth !== 'full') continue;
     const pos = drag && drag.id === it.id ? drag.u : it.u_pos;
     const xf = drag && drag.id === it.id ? drag.x : it.x_frac ?? 0;
-    const full = (it.w_frac ?? 1) >= 0.99;
-    const ix = dx + 1 + xf * (DW - 2), iwid = (it.w_frac ?? 1) * (DW - 2);
-    // Fachboden ohne HE: dünner Boden an der Unterkante der HE
+    const wf = it.w_frac ?? 1;
+    const full = wf >= 0.99;
+    // von hinten gesehen ist links und rechts vertauscht
+    const xv = mine ? xf : 1 - xf - wf;
+    const ix = dx + 1 + xv * (DW - 2), iwid = wf * (DW - 2);
     if (it.u_height === 0) {
+      // Fachboden ohne HE: Blechboden mit Lochkante und Winkeln an der Unterkante der HE
       const yb = y0 + top(pos) + UH;
-      o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' ghost'}" transform="translate(${ix},${yb - 4})"><rect x="0" y="0" width="${iwid}" height="4" rx="1" fill="${SKIN.shelf[1]}"/><rect x="0" y="0" width="${iwid}" height="1.5" fill="#ffffff" fill-opacity=".18"/>`
-        + `<rect x="-1" y="-3" width="3" height="7" fill="${SKIN.shelf[0]}"/><rect x="${iwid - 2}" y="-3" width="3" height="7" fill="${SKIN.shelf[0]}"/>`
-        + (sel === it.id ? `<rect x="-3" y="-4" width="${iwid + 6}" height="10" rx="3" fill="none" stroke="${P.sel}" stroke-width="2"/>` : '') + '</g>');
+      o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' ghost'}" transform="translate(${ix},${yb - 3.6})">`
+        + `<rect x="0" y="0" width="${iwid}" height="3.6" rx=".5" fill="url(#rkf-metal)" stroke="#2a2d31" stroke-width=".35"/><rect x="2" y=".9" width="${Math.max(0, iwid - 4)}" height="1.8" fill="url(#rkf-perf)"/>`
+        + `<path d="M.5,0 L-1.5,-5 H1.5 Z M${iwid - .5},0 L${iwid + 1.5},-5 H${iwid - 1.5} Z" fill="${P.rail2}"/>`
+        + (sel === it.id ? `<rect x="-3" y="-6" width="${iwid + 6}" height="11" rx="3" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '') + '</g>');
       continue;
     }
     const yy = y0 + (rack.numbering === 'top' ? top(pos) : top(pos + it.u_height - 1));
     const hh = it.u_height * UH;
     const planned = it.status === 'planned' || it.status === 'retired';
-    o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' ghost'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${face(it, iwid, hh, P, !mine, full)}`
-      + (mine ? '' : `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" fill="url(#rk-hatch)"/><text x="${iwid / 2}" y="${hh / 2 + 3}" class="rk-ghost" text-anchor="middle">${esc(it.name)} · ${esc(side === 'rear' ? t('Vorderseite') : t('Rückseite'))}</text>`)
-      + (it.status === 'spare' ? `<rect x="${iwid - 44}" y="2" width="36" height="9" rx="2" fill="#c9ad72" fill-opacity=".85"/><text x="${iwid - 26}" y="9" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
-      + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="2" fill="none" stroke="${P.sel}" stroke-dasharray="4 3" stroke-width="1"/>` : '')
-      + (sel === it.id ? `<rect x="-2" y="-1.5" width="${iwid + 4}" height="${hh + 3}" rx="3" fill="none" stroke="${P.sel}" stroke-width="2"/>` : '')
+    o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full })}`
+      + (mine ? '' : sticker(full ? 11 : 3.5, 1.4, it.name))
+      + (it.status === 'spare' ? `<rect x="${iwid - 36}" y="1.6" width="24" height="6.4" rx="1.2" fill="#c9ad72" fill-opacity=".9"/><text x="${iwid - 24}" y="6.3" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
+      + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="1" fill="none" stroke="${P.sel}" stroke-dasharray="3 2" stroke-width=".8"/>` : '')
+      + (sel === it.id ? `<rect x="-2" y="-1.5" width="${iwid + 4}" height="${hh + 3}" rx="2" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '')
       + '</g>');
   }
-  // 0 HE (seitlich)
+  // 0 HE (seitlich): senkrechte PDU mit Anzeige und Kaltgeräte-Buchsen
   for (const it of items.filter(x => (x.u_pos === null || x.u_pos === undefined) && x.side && x.face === side)) {
     const sx = it.side === 'left' ? x0 + 2 : x0 + iw - SIDE + 2;
-    o.push(`<g data-item="${it.id}" class="rk-item" transform="translate(${sx},${y0 + 4})"><rect width="${SIDE - 4}" height="${H * UH - 8}" rx="3" fill="${SKIN.pdu[0]}" stroke="${SKIN.pdu[1]}"/>`
-      + Array.from({ length: Math.floor((H * UH - 20) / 16) }, (_, i) => `<rect x="2.5" y="${8 + i * 16}" width="${SIDE - 9}" height="9" rx="1.5" fill="#0e1217"/>`).join('')
-      + (sel === it.id ? `<rect x="-2" y="-2" width="${SIDE}" height="${H * UH - 4}" rx="4" fill="none" stroke="${P.sel}" stroke-width="2"/>` : '') + '</g>');
+    const bw = SIDE - 4, bh = hIn - 8;
+    const n = Math.floor((bh - 30) / 11);
+    o.push(`<g data-item="${it.id}" class="rk-item" transform="translate(${sx},${y0 + 4})"><rect width="${bw}" height="${bh}" rx="1.5" fill="#1f1e20" stroke="#3b393c" stroke-width=".5"/><rect width="${bw}" height="${bh}" rx="1.5" fill="url(#rkf-sheen)"/>`
+      + `<rect x="1.6" y="4" width="${bw - 3.2}" height="9" rx=".6" fill="url(#rkf-lcd)"/><text x="${bw / 2}" y="10.2" class="rk-pdu" text-anchor="middle">${esc(it.power_w ? `${Math.round(it.power_w / 230 * 10) / 10}A` : '0.0A')}</text>`
+      + Array.from({ length: Math.max(0, n) }, (_, i) => `<path d="M2.5,${22 + i * 11} h${bw - 5} v5.2 l-1.4,1.4 h-${bw - 7.8} l-1.4,-1.4 z" fill="#0b0c0e" stroke="#5a5f66" stroke-width=".35"/>`).join('')
+      + (sel === it.id ? `<rect x="-2" y="-2" width="${bw + 4}" height="${bh + 4}" rx="3" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '') + '</g>');
   }
-  return { svg: o.join(''), width: nums ? NUM * 2 + iw : iw, height: H * UH + CAP * 2 };
+  return { svg: o.join(''), width: nums ? NUM * 2 + iw : iw, height: hAll };
 }
+const RACK_CSS = P => `text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:${P.text}}
+    .rk-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:7.5px;fill:${P.num}}
+    .rk-tag{font-size:4.6px;font-weight:700;fill:#1b1b1b}.rk-pdu{font-family:"JetBrains Mono",Consolas,monospace;font-size:4.4px;fill:#9fd09f}
+    .rear{opacity:.78}.ghost{opacity:.5}.planned{opacity:.6}${FACE_CSS}
+    .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}
+    .rk-rname{font-size:12px;font-weight:700;fill:${P.title}}`;
 
 export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true } = {}) {
   const P = THEME[theme] || THEME.dark;
   const F = drawSide(rack, 'front', P, sel, drag), R = drawSide(rack, 'rear', P, sel, drag);
   const gap = 60, head = title ? 88 : 30;
   const W = F.width + gap + R.width + 40, H = head + F.height + 40;
-  const css = `text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:${P.text}}
-    .rk-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:9px;fill:${P.num}}.rk-lbl{font-size:8.5px;font-weight:700;fill:#e9eef3}.rk-sub{font-size:8px;fill:#c3cad2}
-    .rk-lcd{font-family:"JetBrains Mono",Consolas,monospace;font-size:7.5px;fill:#9be29b}.rk-tag{font-size:6.5px;font-weight:700;fill:#1b1b1b}
-    .rk-ghost{font-size:8px;fill:#c3cad2;font-style:italic}.ghost{opacity:.45}.planned{opacity:.6}
-    .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}`;
-  const hatch = '<pattern id="rk-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="6" fill="#ffffff" fill-opacity=".08"/></pattern>';
+  const css = RACK_CSS(P);
   const meta = [rack.room && `${t('Raum')} ${rack.room}`, rack.row_pos && `${t('Position')} ${rack.row_pos}`, `${rack.height_u} ${t('HE')}`, `${rack.width_mm} × ${rack.depth_mm} mm`, rack.vendor && [rack.vendor, rack.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs>${hatch}</defs><style>${scopeCss(css, 'rksvg')}</style><rect width="${W}" height="${H}" fill="${P.bg}"/>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs>${rackDefs(P)}</defs><style>${scopeCss(css, 'rksvg')}</style><rect width="${W}" height="${H}" fill="${P.bg}"/>`
     + (title ? `<text x="20" y="28" class="rk-head">${esc(rack.name)}</text><text x="20" y="46" class="rk-meta">${esc(meta)}</text>` : '')
     + `<text x="${20 + F.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('VORDERSEITE'))}</text><text x="${20 + F.width + gap + R.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('RÜCKSEITE'))}</text>`
     + `<g transform="translate(20,${head})">${F.svg}</g><g transform="translate(${20 + F.width + gap},${head})">${R.svg}</g></svg>`;
@@ -253,7 +190,7 @@ export function drawRoom(list, { theme = 'dark', title = '', sel = null, drag = 
     const dxp = drag && drag.id === r.id ? drag.dx : 0;
     parts.push(`<g data-rack="${r.id}" class="rk-room-rack${drag && drag.id === r.id ? ' dragging' : ''}" transform="translate(${x + dxp},${yb - hgt})">`
       + (r.mount === 'wall' ? `<rect x="-4" y="${hgt * 0.15}" width="4" height="${hgt * 0.7}" fill="${P.rail}"/><rect x="${w}" y="${hgt * 0.15}" width="4" height="${hgt * 0.7}" fill="${P.rail}"/>` : `<rect x="4" y="${hgt}" width="${w - 8}" height="6" rx="1" fill="#000" fill-opacity=".35"/>`)
-      + (pad > 1 ? `<rect x="0" y="0" width="${w}" height="${hgt}" rx="3" fill="${P.frame}"/><rect x="3" y="${CAP * sy}" width="${pad - 3}" height="${hgt - CAP * sy * 2}" fill="${P.slot2}"/><rect x="${w - pad}" y="${CAP * sy}" width="${pad - 3}" height="${hgt - CAP * sy * 2}" fill="${P.slot2}"/>` : '')
+      + (pad > 1 ? `<rect x="0" y="0" width="${w}" height="${hgt}" rx="3" fill="${P.frame}"/><rect x="3" y="${CAP * sy}" width="${pad - 3}" height="${hgt - CAP * sy * 2}" fill="${P.chan}"/><rect x="${w - pad}" y="${CAP * sy}" width="${pad - 3}" height="${hgt - CAP * sy * 2}" fill="${P.chan}"/>` : '')
       + `<g transform="translate(${pad.toFixed(2)},0) scale(${sx.toFixed(4)},${sy.toFixed(4)})">${S.svg}</g>`
       + `<rect x="0" y="0" width="${w}" height="${hgt}" fill="transparent"/>`
       + (sel === r.id ? `<rect x="-4" y="-4" width="${w + 8}" height="${hgt + 8}" rx="6" fill="none" stroke="${P.sel}" stroke-width="2"/>` : '')
@@ -265,11 +202,9 @@ export function drawRoom(list, { theme = 'dark', title = '', sel = null, drag = 
   const W = Math.max(700, x + 60), H = floorY + 70;
   const scale = [];
   for (let mm = 0; mm <= roomMm; mm += 500) { const y = floorY - mm * K; scale.push(`<path d="M${left - 22},${y} H${left - 14}" stroke="${P.num}" stroke-width="1"/><text x="${left - 26}" y="${y + 3}" class="rk-num" text-anchor="end">${(mm / 1000).toLocaleString(locale(), { minimumFractionDigits: 1 })} m</text>`); }
-  const css = `text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:${P.text}}.rk-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:9px;fill:${P.num}}
-    .rk-lbl{font-size:8.5px;font-weight:700;fill:#e9eef3}.rk-sub{font-size:8px;fill:#c3cad2}.rk-lcd{font-size:7.5px;fill:#9be29b}.rk-tag{font-size:6.5px;fill:#1b1b1b}.rk-ghost{font-size:8px;fill:#c3cad2}.ghost{opacity:.45}.planned{opacity:.6}
-    .rk-rname{font-size:12px;font-weight:700;fill:${P.title}}.rk-meta{font-size:9.5px;fill:${P.muted}}.rk-head{font-size:15px;font-weight:700;fill:${P.title}}.dragging{opacity:.7}`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><pattern id="rk-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="6" fill="#ffffff" fill-opacity=".08"/></pattern>`
-    + `<linearGradient id="rk-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P.slot}"/><stop offset="1" stop-color="${P.slot2}"/></linearGradient></defs><style>${scopeCss(css, 'rksvg')}</style>`
+  const css = `${RACK_CSS(P)}.rk-num{font-size:9px}.rk-meta{font-size:9.5px}.dragging{opacity:.7}`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs>${rackDefs(P)}`
+    + `<linearGradient id="rk-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P.inside2}"/><stop offset="1" stop-color="${P.inside}"/></linearGradient></defs><style>${scopeCss(css, 'rksvg')}</style>`
     + `<rect width="${W}" height="${H}" fill="${P.bg}"/><rect x="${left - 10}" y="60" width="${W - left - 30}" height="${floorY - 60}" fill="url(#rk-wall)" rx="4"/>`
     + `<rect x="${left - 10}" y="${floorY}" width="${W - left - 30}" height="10" fill="${P.frame}"/>${scale.join('')}`
     + (title ? `<text x="20" y="32" class="rk-head">${esc(title)}</text>` : '') + parts.join('') + '</svg>';
@@ -447,7 +382,7 @@ export function createRackUI(ctx) {
       u: input(v.u_pos ?? '', { type: 'number', min: 1, max: cur.height_u, placeholder: t('frei = erste freie HE') }),
       hu: input(String(v.u_height ?? 1), { type: 'number', min: 0, max: cur.height_u }),
       face: selectEl([['front', t('Vorderseite')], ['rear', t('Rückseite')]], v.face || 'front'),
-      depth: selectEl([['full', t('volle Tiefe (belegt beide Seiten)')], ['half', t('halbe Tiefe (nur diese Seite)')]], v.depth || 'full'),
+      depth: selectEl([['full', t('volle Tiefe (belegt beide Seiten)')], ['half', t('halbe Tiefe (nur diese Seite)')]], v.depth || (SHALLOW.has(v.kind || 'server') ? 'half' : 'full')),
       side: selectEl([['', t('in HE eingebaut')], ['left', t('0 HE – links seitlich')], ['right', t('0 HE – rechts seitlich')]], v.side || ''),
       status: selectEl(Object.entries(STATUS).map(([k, x]) => [k, t(x)]), v.status || 'active'),
       vendor: input(v.vendor || ''), model: input(v.model || ''), serial: input(v.serial || ''), asset: input(v.asset || ''), ip: input(v.ip || '', { class: 'mono' }),
@@ -458,7 +393,7 @@ export function createRackUI(ctx) {
       preset: selectEl([['', t('Vorlage …')], ['1|0', t('ganze Breite')], ['0.5|0', t('halb links')], ['0.5|0.5', t('halb rechts')], ['0.333|0', t('Drittel links')], ['0.333|0.333', t('Drittel Mitte')], ['0.333|0.667', t('Drittel rechts')], ['0.25|0', t('Viertel links')], ['0.25|0.75', t('Viertel rechts')]], ''),
       notes: h('textarea', { rows: 3 }, v.notes || '')
     };
-    f.kind.addEventListener('change', () => { if (!it && !f.hu.dataset.touched) f.hu.value = String(KINDS[f.kind.value]?.u || 1); });
+    f.kind.addEventListener('change', () => { if (!it && !f.hu.dataset.touched) f.hu.value = String(KINDS[f.kind.value]?.u || 1); if (!it) f.depth.value = SHALLOW.has(f.kind.value) ? 'half' : 'full'; });
     f.preset.addEventListener('change', () => { if (!f.preset.value) return; const [w, x] = f.preset.value.split('|').map(Number); f.wpct.value = String(Math.round(w * 100)); f.xpct.value = String(Math.round(x * 100)); f.preset.value = ''; });
     f.hu.addEventListener('input', () => { f.hu.dataset.touched = '1'; });
     const body = h('div', {},
@@ -598,7 +533,7 @@ export function createRackUI(ctx) {
       can ? h('div', { class: 'dg-btnrow' },
         h('button', { class: 'btn small-btn', onclick: () => addDialog() }, icon('mdi-plus', '', 'sm'), ` ${t('Einbau hinzufügen')}`),
         h('button', { class: 'btn small-btn', onclick: () => rackDialog(cur) }, icon('mdi-pencil-outline', '', 'sm'), ` ${t('Rack bearbeiten')}`)) : null,
-      h('div', { class: 'muted small' }, t('Klick auf eine freie HE baut dort ein; Geräte lassen sich auf der HE-Skala ziehen. Volle Tiefe belegt beide Seiten und erscheint hinten schattiert.'))));
+      h('div', { class: 'muted small' }, t('Klick auf eine freie HE baut dort ein; Geräte lassen sich auf der HE-Skala ziehen. Volle Tiefe belegt beide Seiten und zeigt auf der anderen Seite die Geräterückseite.'))));
   }
 
   // ---- Aufbau
