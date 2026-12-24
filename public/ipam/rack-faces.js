@@ -6,6 +6,9 @@ const UH = 27;
 const EAR = 9; // Montagewinkel links/rechts
 
 // Gehäusefarben (gedämpft, wie echte Geräte): Grundton oben/unten, Kante, Akzent (LED/Markierung)
+// wählbare Farben für Patchfeld, Rangierfeld, Blende, Fachboden: [oben, unten, Kante]
+export const ITEM_COLORS = { light: ['#dcddd6', '#c8cac3', '#a3a6a0'], grey: ['#a7abae', '#8f9397', '#6c7074'], anthracite: ['#3b3f44', '#2c3034', '#1c1f22'], black: ['#1f2124', '#151719', '#0b0c0d'] };
+const LIGHT_COLORS = new Set(['light', 'grey']);
 const BODY = {
   switch: ['#2c3138', '#1f2328', '#3b424b', '#7fa5ca'], router: ['#2d3237', '#202428', '#3c4249', '#8fc3c9'], firewall: ['#33302f', '#242120', '#47403e', '#c98f88'],
   server: ['#454b53', '#30353b', '#59616b', '#7fa5ca'], storage: ['#3e444b', '#2a2f35', '#535b65', '#a9b8c8'], ups: ['#26292d', '#191b1e', '#363a40', '#8fbf8f'],
@@ -138,7 +141,8 @@ function chassis(it, k, x0, x1, hgt, u, acc) {
 function shelfFace(it, w, hgt, full, EAR) {
   const o = [];
   const e = full ? EAR : 0;
-  const col = '#1f2124', col2 = '#2b2e32';
+  const IC = ITEM_COLORS[it.color];
+  const col = IC ? IC[1] : '#1f2124', col2 = IC ? IC[2] : '#2b2e32';
   // Winkel nach oben: Blech unten in der HE (11 mm), Seitenwangen steigen zu den Winkeln auf
   if (Number(it.up) === 1) {
     const lip = 11 / 44.45 * hgt / Math.max(1, it.u_height || 1), yl = hgt - lip;
@@ -173,8 +177,9 @@ function shelfFace(it, w, hgt, full, EAR) {
 function frontFace(it, w, hgt, full, EAR) {
   if (it.kind === 'shelf') return shelfFace(it, w, hgt, full, EAR);
   const k = BODY[it.kind] ? it.kind : 'other';
-  const [c1, c2, edge, acc] = BODY[k];
-  const gid = `rkg-${k}`;
+  const IC = ITEM_COLORS[it.color];
+  const [c1, c2, edge, acc] = IC ? [...IC, BODY[k][3]] : BODY[k];
+  const gid = `rkg-${k}${IC ? `-${it.color}` : ''}`;
   const o = [`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>`];
   // Schatten nach unten, Gehäuse, Glanz
   o.push(`<rect x=".6" y="1.2" width="${f1(w - .6)}" height="${f1(hgt - .6)}" rx="1" fill="#000" fill-opacity=".35"/>`);
@@ -363,8 +368,9 @@ function frontFace(it, w, hgt, full, EAR) {
 // ---------- Rückseiten (Gerät mit voller Tiefe von der anderen Seite) ----------
 function rearFace(it, w, hgt, full, EAR) {
   const k = BODY[it.kind] ? it.kind : 'other';
-  const [c1, c2, edge] = BODY[k];
-  const gid = `rkr-${k}`;
+  const IC = ITEM_COLORS[it.color];
+  const [c1, c2, edge] = IC || BODY[k];
+  const gid = `rkr-${k}${IC ? `-${it.color}` : ''}`;
   const o = [`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>`];
   const e = full ? EAR : 2.5;
   // Rückseite sitzt etwas zurück: ohne Montagewinkel, mit dunklem Rand
@@ -420,8 +426,10 @@ export const sticker = (x, y, txt) => {
 // ear: Breite der Montagewinkel (Standard 9; im Rack so breit wie die Schiene, damit sie darauf liegen)
 export function deviceFace(it, w, hgt, { view = 'front', full = true, ear = EAR } = {}) {
   const dev = it.show_name === 0 ? { ...it, name: '' } : it;
-  const s = view === 'rear' ? rearFace(dev, w, hgt, full, 1) : frontFace(dev, w, hgt, full, ear);
+  let s = view === 'rear' ? rearFace(dev, w, hgt, full, 1) : frontFace(dev, w, hgt, full, ear);
+  // helle Farben: dunkle Schrift
+  if (LIGHT_COLORS.has(it.color)) s = `<g class="rkf-lt">${s}</g>`;
   return s.replace(/width="-[\d.]+"/g, 'width="0"').replace(/height="-[\d.]+"/g, 'height="0"');
 }
-export const FACE_CSS = `.rkf-lbl{font-family:Inter,"Segoe UI",Arial,sans-serif;font-weight:600;fill:#e6eaee}.rkf-sub{font-size:6.6px;fill:#b9c0c8}
+export const FACE_CSS = `.rkf-lt .rkf-num,.rkf-lt .rkf-sub,.rkf-lt .rkf-lbl,.rkf-lt .rkf-tiny{fill:#33383e}.rkf-lbl{font-family:Inter,"Segoe UI",Arial,sans-serif;font-weight:600;fill:#e6eaee}.rkf-sub{font-size:6.6px;fill:#b9c0c8}
   .rkf-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:3.2px;fill:#8b939c}.rkf-tiny{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:3.3px;fill:#9aa2ab}.rkf-stk{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:4.6px;font-weight:600;fill:#1c2025}.rkf-lcd{font-family:"JetBrains Mono",Consolas,monospace;font-size:5.6px;fill:#9fd09f}`;

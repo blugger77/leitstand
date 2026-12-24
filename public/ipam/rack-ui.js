@@ -44,10 +44,26 @@ export const FRAME_W = SIDE + RAIL + DW + RAIL + SIDE;
 const CABINET = {
   light: { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#c9cbc5', inside2: '#dcddd8', chan: '#c3c5bf', rail: '#9ea4aa', rail2: '#6c7278', hole: '#3a3f45', uline: '#000000' },
   // hellgrauer Schrank, Innenraum (Rückwand, Kanäle) dunkel
-  'light-dark': { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#0c0e10', inside2: '#16191d', chan: '#121417', rail: '#9ea4aa', rail2: '#6c7278', hole: '#3a3f45', uline: '#ffffff' }
+  'light-dark': { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#0c0e10', inside2: '#16191d', chan: '#121417', rail: '#9ea4aa', rail2: '#6c7278', hole: '#3a3f45', uline: '#ffffff' },
+  // etwas dunkleres Grau und Anthrazit (RAL 7016)
+  grey: { frame: '#a9adb0', frame2: '#93979b', edge: '#6c7074', inside: '#878b8f', inside2: '#9a9ea2', chan: '#83878b', rail: '#8c9298', rail2: '#5f656b', hole: '#2a2e33', uline: '#000000' },
+  anthracite: { frame: '#3d4146', frame2: '#2c3034', edge: '#1a1c1f', inside: '#0c0e10', inside2: '#16191d', chan: '#121417', rail: '#7d848b', rail2: '#50565c', hole: '#07080a', uline: '#ffffff' }
 };
 // Freiraum über/unter den Profilschienen in px (Kabeleinführung u. ä.)
 export const spaceOf = r => ({ top: (Number(r.space_top_mm) || 0) * UH / MMU, bot: (Number(r.space_bot_mm) || 0) * UH / MMU });
+// Dach/Boden: Lochblech, Lüftungsschlitze, geschlossen, zwei Lüfter oder Bürstenleiste
+function vent(kind, x, y, w, hh) {
+  if (kind === 'none') return '';
+  if (kind === 'slots') return `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="1" fill="url(#rkf-slots)"/>`;
+  if (kind === 'brush') return entryAt('brush', x + w / 2, y - 2, w * .6, hh + 4);
+  if (kind === 'fan') {
+    const r = hh / 2 + 1.5, cy = y + hh / 2;
+    return [x + w * .3, x + w * .7].map(cx => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#0b0c0e" stroke="#000" stroke-opacity=".5" stroke-width=".5"/><circle cx="${cx}" cy="${cy}" r="${r - 1.2}" fill="none" stroke="#3a3e44" stroke-width=".5"/><circle cx="${cx}" cy="${cy}" r="${r * .35}" fill="#2a2d31"/>`
+      + `<path d="M${cx - r + 1},${cy} H${cx + r - 1} M${cx},${cy - r + 1} V${cy + r - 1}" stroke="#3a3e44" stroke-width=".45"/>`).join('');
+  }
+  return `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="1" fill="url(#rkf-perf)"/>`;
+}
+const VENTS = () => [['perf', t('Lochblech')], ['slots', t('Lüftungsschlitze')], ['none', t('geschlossen')], ['fan', t('Lüfter')], ['brush', t('Bürstenleiste (Kabeldurchführung)')]];
 // Kabeleinführung: Bürstenleiste oder offener Ausbruch, mittig im Freiraum
 function entryAt(kind, cx, y, w, hh) {
   if (kind === 'none' || hh < 3) return '';
@@ -73,9 +89,9 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
   // Schrank: Seitenwände, Dach mit Lochblech, Sockel mit Füßen
   o.push(`<rect x="${x0}" y="0" width="${iw}" height="${hAll}" rx="3" fill="url(#rk-side${sx})" stroke="${P.edge}" stroke-width=".8"/>`);
   o.push(`<rect x="${x0 + 2}" y="2" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap${sx})" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
-    + `<rect x="${x0 + 22}" y="7" width="${iw - 44}" height="${CAP - 14}" rx="1" fill="url(#rkf-perf)"/>`);
+    + vent(rack.roof || 'perf', x0 + 22, 7, iw - 44, CAP - 14));
   o.push(`<rect x="${x0 + 2}" y="${yBot + 2}" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap${sx})" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
-    + `<rect x="${x0 + 22}" y="${yBot + 7}" width="${iw - 44}" height="${CAP - 14}" rx="1" fill="url(#rkf-slots)"/>`);
+    + vent(rack.floor || 'slots', x0 + 22, yBot + 7, iw - 44, CAP - 14));
   // Freiraum über/unter den Schienen: Innenraum ohne Schienen, mit Kabeleinführung
   const spare = (y, hh, kind) => hh > 0 ? `<rect x="${x0 + 2}" y="${y}" width="${iw - 4}" height="${hh}" fill="${P.chan}"/><rect x="${railL}" y="${y}" width="${RAIL * 2 + DW}" height="${hh}" fill="url(#rk-depth${sx})"/>`
     + `<path d="M${railL},${y} H${railR + RAIL} M${railL},${y + hh} H${railR + RAIL}" stroke="#000" stroke-opacity=".25" stroke-width=".5"/>` + entryAt(kind, x0 + iw / 2, y, DW * 0.72, hh) : '';
@@ -477,6 +493,7 @@ export function createRackUI(ctx) {
       edge: selectEl([['top', t('oben')], ['bottom', t('unten')]], 'top'),
       cat: h('input', { type: 'hidden', value: rk?.model_key || '' }),
       stop: input(String(rk?.space_top_mm ?? 0), { type: 'number', min: 0, max: 1000 }), sbot: input(String(rk?.space_bot_mm ?? 0), { type: 'number', min: 0, max: 1000 }),
+      roof: selectEl(VENTS(), rk?.roof || 'perf'), floor: selectEl(VENTS(), rk?.floor || 'slots'),
       etop: selectEl([['none', t('keine')], ['brush', t('Bürstenleiste')], ['open', t('offener Ausbruch')]], rk?.entry_top || 'none'),
       ebot: selectEl([['none', t('keine')], ['brush', t('Bürstenleiste')], ['open', t('offener Ausbruch')]], rk?.entry_bot || 'none'),
       num: selectEl([['bottom', t('von unten (HE 1 unten)')], ['top', t('von oben (HE 1 oben)')]], rk?.numbering || 'bottom'),
@@ -484,7 +501,7 @@ export function createRackUI(ctx) {
       vendor: input(rk?.vendor || ''), model: input(rk?.model || ''), asset: input(rk?.asset || ''), notes: h('textarea', { rows: 3 }, rk?.notes || ''),
       mount: selectEl([['floor', t('Standrack (Boden)')], ['wall', t('Wandrack (hängt an der Wand)')]], rk?.mount || 'floor'),
       mmm: input(rk?.mount_mm ?? '', { type: 'number', min: 0, max: 5000, placeholder: t('z. B. 1200') }),
-      color: selectEl([['dark', t('schwarz (RAL 9005)')], ['light', t('hellgrau (RAL 7035)')], ['light-dark', t('hellgrau (RAL 7035), Innenraum dunkel')]], rk?.color || 'dark')
+      color: selectEl([['dark', t('schwarz (RAL 9005)')], ['anthracite', t('anthrazit (RAL 7016)')], ['grey', t('grau (etwas dunkler)')], ['light', t('hellgrau (RAL 7035)')], ['light-dark', t('hellgrau (RAL 7035), Innenraum dunkel')]], rk?.color || 'dark')
     };
     // Höhe geändert: an welcher Kante kommen HE dazu bzw. fallen weg? Die Geräte bleiben, wo sie sind.
     const edgeHint = h('div', { class: 'muted small' });
@@ -522,6 +539,7 @@ export function createRackUI(ctx) {
       h('div', { class: 'ipam-two' }, field(t('Höhe (HE)'), f.hu), field(t('Zählung der HE'), f.num)), edgeBox,
       h('div', { class: 'ipam-two' }, field(t('Montage'), f.mount), field(t('Unterkante über dem Boden (mm)'), f.mmm, t('nur bei Wandrack'))),
       field(t('Farbe des Schranks'), f.color),
+      h('div', { class: 'ipam-two' }, field(t('Dach'), f.roof), field(t('Boden'), f.floor)),
       h('div', { class: 'ipam-two' }, field(t('Breite (mm)'), f.wmm), field(t('Tiefe (mm)'), f.dmm)),
       h('div', { class: 'ipam-two' }, field(t('Freiraum unter den Schienen (mm)'), f.sbot, t('z. B. Platz für die Kabeleinführung')), field(t('Kabeleinführung unten'), f.ebot)),
       h('div', { class: 'ipam-two' }, field(t('Freiraum über den Schienen (mm)'), f.stop), field(t('Kabeleinführung oben'), f.etop)),
@@ -530,7 +548,7 @@ export function createRackUI(ctx) {
       field(t('Inventarnummer'), f.asset), field(t('Notiz'), f.notes)) });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, rk ? t('Speichern') : t('Anlegen'), async () => {
       const body = { name: f.name.value.trim(), location_id: f.loc.value || null, room: f.room.value, row_pos: f.row.value, height_u: Number(f.hu.value), width_mm: Number(f.wmm.value), depth_mm: Number(f.dmm.value),
-        numbering: f.num.value, color: f.color.value, model_key: f.cat.value, space_top_mm: Number(f.stop.value) || 0, space_bot_mm: Number(f.sbot.value) || 0, entry_top: f.etop.value, entry_bot: f.ebot.value, ...(rk && Number(f.hu.value) !== rk.height_u ? { resize_edge: f.edge.value } : {}), mount: f.mount.value, mount_mm: f.mmm.value === '' ? null : Number(f.mmm.value), max_kg: f.kg.value === '' ? null : Number(f.kg.value), power_w: f.pw.value === '' ? null : Number(f.pw.value), vendor: f.vendor.value, model: f.model.value, asset: f.asset.value, notes: f.notes.value };
+        numbering: f.num.value, color: f.color.value, model_key: f.cat.value, space_top_mm: Number(f.stop.value) || 0, space_bot_mm: Number(f.sbot.value) || 0, entry_top: f.etop.value, entry_bot: f.ebot.value, roof: f.roof.value, floor: f.floor.value, ...(rk && Number(f.hu.value) !== rk.height_u ? { resize_edge: f.edge.value } : {}), mount: f.mount.value, mount_mm: f.mmm.value === '' ? null : Number(f.mmm.value), max_kg: f.kg.value === '' ? null : Number(f.kg.value), power_w: f.pw.value === '' ? null : Number(f.pw.value), vendor: f.vendor.value, model: f.model.value, asset: f.asset.value, notes: f.notes.value };
       if (!body.name) return toast(t('Name fehlt'), 'error');
       const r = await run(() => (rk ? api('PUT', `${API}/racks/${rk.id}`, body) : api('POST', `${API}/racks`, body)), rk ? t('Rack gespeichert') : t('Rack angelegt'));
       if (r) { m.close(); cur = racks.find(x => x.id === r.id) || cur; remember(); paint(); }
@@ -572,6 +590,7 @@ export function createRackUI(ctx) {
       name: input(v.name || '', { placeholder: t('z. B. SW-CORE-01') }),
       showName: h('input', { type: 'checkbox', checked: v.show_name !== 0 }),
       up: h('input', { type: 'checkbox', checked: Number(v.up) === 1 }),
+      icolor: selectEl([['', t('Standard')], ['light', t('hellgrau (RAL 7035)')], ['grey', t('grau (etwas dunkler)')], ['anthracite', t('anthrazit (RAL 7016)')], ['black', t('schwarz (RAL 9005)')]], v.color || ''),
       rmk: h('input', { type: 'checkbox', checked: !!CATALOG[v.model_key]?.rackmount && !(Number(v.h_mm) > 0) && !!it }),
       hue: input(Number(v.h_mm) > 0 ? String(Math.round(Number(v.h_mm) / MMU * 100) / 100) : '', { type: 'number', min: 0.1, max: 45, step: '0.1', placeholder: t('z. B. 1,3') }),
       pmedia: selectEl([['cu', t('Kupfer')], ['fiber', t('Glasfaser')]], layoutOf(v).media || 'cu'),
@@ -649,6 +668,9 @@ export function createRackUI(ctx) {
     const freeBox = h('div', {}, h('div', { class: 'ipam-three' }, field(t('Höhe des Geräts (mm)'), f.hmm), field(t('oder in HE'), f.hue, t('auch 1,1 · 1,3 …')), field(t('Steht auf'), f.on, t('für gestapelte Geräte'))),
       field(t('Unterkante über dem Rack-Boden (mm)'), f.bottom, t('beliebige Höhe – auch zwischen zwei HE; „Steht auf“ setzt sie auf die Oberkante des Geräts darunter')));
     const uField = field(t('Unterste HE'), f.u);
+    const COLORABLE = new Set(['patch', 'cable', 'blank', 'shelf']);
+    const colorField = field(t('Farbe'), f.icolor, t('für Patchfeld, Rangierfeld, Blende und Fachboden'));
+    const syncColor = () => { colorField.style.display = COLORABLE.has(f.kind.value) ? '' : 'none'; };
     // Rackmount optional (z. B. Pro Max 16 PoE): ohne Kit liegt das Gerät frei, mit Kit sitzt es mit Winkeln an den Schienen
     const rmkBox = h('label', { class: 'check' }, f.rmk, h('span', {}, t('Mit Rackmount-Kit eingebaut (Winkel an den Schienen, belegt die HE)')));
     const syncRmk = () => { rmkBox.style.display = CATALOG[f.cat.value]?.rackmount ? '' : 'none'; };
@@ -707,11 +729,11 @@ export function createRackUI(ctx) {
     const prevBox = h('div', { class: 'rk-prev' });
     const specBox = h('div', { class: 'rk-spec' });
     function paintPrev() {
-      syncPatch(); syncRmk();
+      syncPatch(); syncRmk(); syncColor();
       const m = CATALOG[f.cat.value];
       const wf = Math.max(0.02, Math.min(1, Number(f.wpct.value || OPEN_MM) / OPEN_MM));
       const freeOn = f.free.checked, hmm = Number(f.hmm.value) || 0;
-      const dev = { layout: readLayout(), up: f.kind.value === 'shelf' && f.up.checked ? 1 : 0, u_height: Number(f.hu.value) || 1, name: f.name.value.trim(), show_name: f.showName.checked ? 1 : 0, kind: f.kind.value, ports: Number(f.ports.value) || 0, h_mm: freeOn ? hmm : null, model: f.model.value, ip: f.ip.value, power_w: Number(f.pw.value) || 0, status: f.status.value };
+      const dev = { color: COLORABLE.has(f.kind.value) ? f.icolor.value : '', layout: readLayout(), up: f.kind.value === 'shelf' && f.up.checked ? 1 : 0, u_height: Number(f.hu.value) || 1, name: f.name.value.trim(), show_name: f.showName.checked ? 1 : 0, kind: f.kind.value, ports: Number(f.ports.value) || 0, h_mm: freeOn ? hmm : null, model: f.model.value, ip: f.ip.value, power_w: Number(f.pw.value) || 0, status: f.status.value };
       const full = !freeOn && wf >= .99;
       const W = full ? DW + (RAIL - 2) * 2 : wf * (DW - 2);
       const H = freeOn && hmm > 0 ? hmm * UH / MMU : Math.max(1, Number(f.hu.value) || 1) * UH;
@@ -735,7 +757,7 @@ export function createRackUI(ctx) {
       field(t('Gerät'), pick, t('Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht, Hersteller, Modell und die originale Anordnung der Front')),
       h('div', { class: 'ipam-two' }, field(t('Art'), f.kind), field(t('Name'), f.name)),
       h('label', { class: 'check' }, f.showName, h('span', {}, t('Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)'))),
-      upBox, rmkBox,
+      colorField, upBox, rmkBox,
       h('div', { class: 'ipam-three' }, uField, field(t('Höhe (HE)'), f.hu), field(t('Einbau'), f.side)),
       h('div', { class: 'ipam-two' }, field(t('Seite'), f.face), field(t('Tiefe'), f.depth)),
       h('div', { class: 'ipam-three' }, field(t('Breite (mm)'), f.wpct), field(t('Abstand von links (mm)'), f.xpct), field(t('Schnellwahl'), f.preset)),
@@ -774,7 +796,7 @@ export function createRackUI(ctx) {
       }
       const fr = freeOn ? { h_mm: hmm, lift_mm: lift } : null;
       if (!f.side.value && u === null) { const ok = freeAt(cur, f.face.value, hu, f.depth.value, it?.id, xf, wf, fr); for (let k = 1; k <= cur.height_u; k++) if (ok(k)) { u = k; break; } if (u === null) throw new Error(t('Kein freier Platz für {0} HE', hu)); }
-      return { h_mm: hmm, lift_mm: lift, port_map: pmRows.childElementCount ? readPm() : pm0, x_frac: xf, w_frac: wf, show_name: f.showName.checked ? 1 : 0, up: f.kind.value === 'shelf' && f.up.checked ? 1 : 0, layout: readLayout(), model_key: f.cat.value, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
+      return { h_mm: hmm, lift_mm: lift, port_map: pmRows.childElementCount ? readPm() : pm0, x_frac: xf, w_frac: wf, show_name: f.showName.checked ? 1 : 0, up: f.kind.value === 'shelf' && f.up.checked ? 1 : 0, layout: readLayout(), color: COLORABLE.has(f.kind.value) ? f.icolor.value : '', model_key: f.cat.value, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
         vendor: f.vendor.value, model: f.model.value, serial: f.serial.value, asset: f.asset.value, ip: f.ip.value, ports: f.ports.value === '' ? null : Number(f.ports.value),
         power_w: f.pw.value === '' ? null : Number(f.pw.value), weight_kg: f.kg.value === '' ? null : Number(f.kg.value), device_id: f.dev.value || null, notes: f.notes.value };
     };

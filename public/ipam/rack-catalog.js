@@ -156,6 +156,8 @@ const BODY = {
   black: { a: '#2c3138', b: '#1f2328', edge: '#3b424b', text: '#c9ced5', jack: '#121417', jackIn: '#050607', frame: '#4b525a' },
   white: { a: '#f2f3f1', b: '#dfe1de', edge: '#b9bcbf', text: '#6b7178', jack: '#3a3e43', jackIn: '#0f1113', frame: '#c9ccce' },
   grey: { a: '#dcddd6', b: '#c8cac3', edge: '#a3a6a0', text: '#3a3f45', jack: '#2b2e31', jackIn: '#0c0e10', frame: '#a9ada8' },
+  midgrey: { a: '#a7abae', b: '#8f9397', edge: '#6c7074', text: '#2b2f34', jack: '#2b2e31', jackIn: '#0c0e10', frame: '#7d8185' },
+  anthracite: { a: '#3b3f44', b: '#2c3034', edge: '#1c1f22', text: '#c9ced5', jack: '#121417', jackIn: '#050607', frame: '#4b5056' },
   alu: { a: '#c9cdd1', b: '#9da2a8', edge: '#6f747a', text: '#2b2f34', jack: '#141517', jackIn: '#050607', frame: '#55595e' }
 };
 const screw = (x, y, r = 1.5) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="#8a9097" stroke="#2a2d31" stroke-width=".35"/><path d="M${f1(x - r * .6)},${f1(y)} H${f1(x + r * .6)} M${f1(x)},${f1(y - r * .6)} V${f1(y + r * .6)}" stroke="#3a3e44" stroke-width=".45"/>`;
@@ -166,10 +168,12 @@ export const portMapOf = it => { try { return typeof it.port_map === 'string' ? 
 // eingesteckter Patchkabel-Stecker (belegter Port)
 export const plug = (x, y, w, h) => `<rect x="${f1(x + w * .1)}" y="${f1(y + h * .25)}" width="${f1(w * .8)}" height="${f1(h * .95)}" rx=".5" fill="#4f8f78"/><rect x="${f1(x + w * .22)}" y="${f1(y + h * .32)}" width="${f1(w * .56)}" height="${f1(h * .45)}" rx=".3" fill="#c9ced5" fill-opacity=".55"/>`;
 export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = true, opening = 268 } = {}) {
-  const C = BODY[m.body] || BODY.black;
+  // Farbe des Einbaus (Patchfeld u. ä.) ersetzt den Gehäusekörper des Katalogs
+  const bk = { light: 'grey', grey: 'midgrey', anthracite: 'anthracite', black: 'black' }[it?.color] || (BODY[m.body] ? m.body : 'black');
+  const C = BODY[bk];
   const pm = portMapOf(it);
   const o = [];
-  const gid = `rkc-${m.body}`;
+  const gid = `rkc-${bk}`;
   o.push(`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.a}"/><stop offset="1" stop-color="${C.b}"/></linearGradient></defs>`);
   // Gehäusebreite im Maßstab der Öffnung (450 mm); schmale Geräte sitzen mittig, Winkel überbrücken bis zur Schiene
   const pxmm = opening / 450;

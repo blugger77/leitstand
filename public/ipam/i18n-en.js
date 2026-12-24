@@ -5781,5 +5781,14 @@ export default {
   'hellgrau (RAL 7035), Innenraum dunkel': 'light grey (RAL 7035), dark interior',
   'Rückseite anzeigen (gilt für alle Racks)': 'Show rear side (applies to all racks)',
   'Vorne + hinten': 'Front + rear',
-  'Nur vorne': 'Front only'
+  'Nur vorne': 'Front only',
+  'Lochblech': 'perforated sheet',
+  'Lüftungsschlitze': 'vent slots',
+  'geschlossen': 'closed',
+  'Lüfter': 'fans',
+  'Bürstenleiste (Kabeldurchführung)': 'brush strip (cable entry)',
+  'anthrazit (RAL 7016)': 'anthracite (RAL 7016)',
+  'grau (etwas dunkler)': 'grey (slightly darker)',
+  'Dach': 'Roof',
+  'für Patchfeld, Rangierfeld, Blende und Fachboden': 'for patch panel, cable manager, blank and shelf'
 };
