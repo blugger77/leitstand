@@ -42,7 +42,9 @@ const rackDefs = P => `${FACE_DEFS}${cabDefs(P, '')}`;
 // Koordinaten: links oben = (0,0); HE-Raster und Maße bleiben gleich (Ziehen, Klicken, Raumansicht)
 export const FRAME_W = SIDE + RAIL + DW + RAIL + SIDE;
 const CABINET = {
-  light: { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#c9cbc5', inside2: '#dcddd8', chan: '#c3c5bf', rail: '#c2c7cc', rail2: '#9ca2a8', hole: '#3a3f45', uline: '#000000' }
+  light: { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#c9cbc5', inside2: '#dcddd8', chan: '#c3c5bf', rail: '#c2c7cc', rail2: '#9ca2a8', hole: '#3a3f45', uline: '#000000' },
+  // hellgrauer Schrank, Innenraum (Rückwand, Kanäle) dunkel
+  'light-dark': { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#0c0e10', inside2: '#16191d', chan: '#121417', rail: '#c2c7cc', rail2: '#9ca2a8', hole: '#3a3f45', uline: '#ffffff' }
 };
 // Freiraum über/unter den Profilschienen in px (Kabeleinführung u. ä.)
 export const spaceOf = r => ({ top: (Number(r.space_top_mm) || 0) * UH / MMU, bot: (Number(r.space_bot_mm) || 0) * UH / MMU });
@@ -479,7 +481,7 @@ export function createRackUI(ctx) {
       vendor: input(rk?.vendor || ''), model: input(rk?.model || ''), asset: input(rk?.asset || ''), notes: h('textarea', { rows: 3 }, rk?.notes || ''),
       mount: selectEl([['floor', t('Standrack (Boden)')], ['wall', t('Wandrack (hängt an der Wand)')]], rk?.mount || 'floor'),
       mmm: input(rk?.mount_mm ?? '', { type: 'number', min: 0, max: 5000, placeholder: t('z. B. 1200') }),
-      color: selectEl([['dark', t('schwarz (RAL 9005)')], ['light', t('hellgrau (RAL 7035)')]], rk?.color || 'dark')
+      color: selectEl([['dark', t('schwarz (RAL 9005)')], ['light', t('hellgrau (RAL 7035)')], ['light-dark', t('hellgrau (RAL 7035), Innenraum dunkel')]], rk?.color || 'dark')
     };
     // Höhe geändert: an welcher Kante kommen HE dazu bzw. fallen weg? Die Geräte bleiben, wo sie sind.
     const edgeHint = h('div', { class: 'muted small' });

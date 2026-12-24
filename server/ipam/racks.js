@@ -103,7 +103,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
       order_idx: has('order_idx') ? int(b.order_idx, 0, 10000, 0) : cur.order_idx ?? 0,
       mount: has('mount') ? pick(b.mount, ['floor', 'wall'], 'floor') : cur.mount ?? 'floor',
       mount_mm: has('mount_mm') ? int(b.mount_mm, 0, 5000, null) : cur.mount_mm ?? null,
-      color: has('color') ? pick(b.color, ['dark', 'light'], 'dark') : cur.color ?? 'dark',
+      color: has('color') ? pick(b.color, ['dark', 'light', 'light-dark'], 'dark') : cur.color ?? 'dark',
       // Freiraum im Schrank über bzw. unter den Profilschienen (z. B. Kabeleinführung)
       space_top_mm: has('space_top_mm') ? int(b.space_top_mm, 0, 1000, 0) : cur.space_top_mm ?? 0,
       space_bot_mm: has('space_bot_mm') ? int(b.space_bot_mm, 0, 1000, 0) : cur.space_bot_mm ?? 0,
