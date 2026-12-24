@@ -169,7 +169,20 @@ export function createClient(cfg, { request }) {
           lldp: (d.lldp_table || []).slice(0, 64).map(l => ({ mac: macOf(l.chassis_id), port: String(l.port_id || ''), local: Number(l.local_port_idx) || null, name: String(l.chassis_name || l.system_name || '') }))
         };
       });
-      return { devices };
+      // Netze aus der UniFi-Konfiguration: liefern VLAN-ID und Namen, wenn die Firewall sie nicht kennt
+      const conf = await get('/rest/networkconf').catch(() => []);
+      const nets = [];
+      for (const c of conf) {
+        const m = /^(\d+\.\d+\.\d+\.\d+)\/(\d+)$/.exec(String(c.ip_subnet || ''));
+        if (!m || String(c.purpose || '') === 'wan') continue;
+        const bits = Number(m[2]);
+        const v = m[1].split('.').reduce((a, x) => a * 256 + Number(x), 0);
+        const net = bits ? v - (v % 2 ** (32 - bits)) : 0;
+        const ip = [24, 16, 8, 0].map(k => Math.floor(net / 2 ** k) % 256).join('.');
+        const vlan = c.vlan_enabled !== false && Number(c.vlan) >= 1 && Number(c.vlan) <= 4094 ? Number(c.vlan) : null;
+        nets.push({ src: 'unifi', network: ip, prefix: bits, family: 4, gateway: m[1], iface: String(c.name || '').slice(0, 60), vlan, role: String(c.purpose || '') === 'remote-user-vpn' ? 'vpn' : 'lan' });
+      }
+      return { devices, nets };
     },
 
     // Client in UniFi setzen: Name (Alias) und/oder feste IP. Ohne Client-Datensatz wird er über die MAC angelegt.

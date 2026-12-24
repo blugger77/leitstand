@@ -1126,7 +1126,15 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       return true;
     });
     const key = n => `${n.network}/${n.prefix}`;
-    out.nets = [...new Map(out.nets.map(n => [key(n), n])).values()];
+    // gleiches Netz aus mehreren Quellen: Firewall zuerst, fehlende VLAN-ID und Namen aus UniFi ergänzen
+    const byNet = new Map();
+    for (const n of [...out.nets].sort((a, b) => (a.src === 'unifi') - (b.src === 'unifi'))) {
+      const o = byNet.get(key(n));
+      if (!o) { byNet.set(key(n), { ...n }); continue; }
+      if (o.vlan === null || o.vlan === undefined) o.vlan = n.vlan ?? null;
+      if (n.src === 'unifi' && n.iface && n.iface !== o.iface) o.alias = n.iface;
+    }
+    out.nets = [...byNet.values()];
     out.devices = [...new Map(out.devices.map(d => [d.mac || `${d.name}|${d.ip}`, d])).values()];
     return out;
   }

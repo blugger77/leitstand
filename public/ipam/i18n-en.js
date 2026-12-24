@@ -5557,5 +5557,10 @@ export default {
   'Passt nicht: HE {0}–{1}, das Rack hat {2} HE': 'Does not fit: U {0}–{1}, the rack has {2} U',
   'HE {0}–{1} ist schon belegt von „{2}“': 'U {0}–{1} is already taken by “{2}”',
   'Einbau nicht gefunden': 'Equipment not found',
-  'Raum ': 'Room '
+  'Raum ': 'Room ',
+  'untagged': 'untagged',
+  'Firewall / Router': 'Firewall / router',
+  'Router im Netz': 'Router in the network',
+  'Gateway für weitere Netze': 'Gateway for further networks',
+  'Der API-Benutzer braucht nur Leserechte (DHCP-Leases und -Reservierungen, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll. Für Diagramme „aus den Geräten“ zusätzlich lesend: Systeminformationen, Firmware-Status, Gateway-Status, Interfaces: VLAN und Status: Interfaces (fehlt etwas, bleibt das Feld im Plan leer).': 'The API user only needs read access (DHCP leases and reservations, diagnostics: ARP/NDP, interfaces) – write access for Kea only if the network plan should manage DHCP. For diagrams “from the devices” additionally read access to: system information, firmware status, gateway status, Interfaces: VLAN and Status: Interfaces (if something is missing, that field stays empty in the plan).'
 };

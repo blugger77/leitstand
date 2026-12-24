@@ -22,7 +22,8 @@ export const LINES = {
   stack: { label: 'Stack', c: 'stack', width: 2.2, dash: '' },
   mgmt: { label: 'Management (Out-of-Band)', c: 'mgmt', width: 1, dash: '' },
   internet: { label: 'Internet / Provider-Strecke', c: 'inet', width: 1, dash: '7 3 1.5 3' },
-  wifi: { label: 'WLAN (Funk-Uplink)', c: 'stack', width: 1, dash: '1 2.5' }
+  wifi: { label: 'WLAN (Funk-Uplink)', c: 'stack', width: 1, dash: '1 2.5' },
+  vpn: { label: 'VPN-Tunnel', c: 'plan', width: 1, dash: '5 2.5' }
 };
 export const THEMES = {
   dark: { bg: '#141920', text: '#d3d9e0', title: '#eef2f6', meta: '#8b95a0', role: '#7fa5ca', isp: '#cf8b84', host2: '#99a3ad', sub: '#a9b2bb', mono: '#c0c8d0', ph: '#d4a24c',
@@ -193,7 +194,8 @@ export function elementsOf(cfg, get) {
   const over = cfg.over || {};
   const gen = blockElements(cfg, get).filter(e => !hidden.has(e.id)).map(e => ({ ...e, ...(over[e.id] || {}), ...(lay[e.id] || {}) }));
   const ids = new Set(gen.map(e => e.id));
-  const own = (cfg.items || []).map(userElement);
+  // Pläne aus den Geräten haben je Ansicht eigene Elemente (view); ohne view gilt ein Element in beiden
+  const own = (cfg.items || []).filter(it => !it.view || it.view === (cfg.view || 'l3')).map(userElement);
   for (const e of own) ids.add(e.id);
   // Verbindungen nur, wenn beide Enden da sind
   return [...gen, ...own].filter(e => e.type !== 'link' || (ids.has(e.a) && ids.has(e.b)));
@@ -205,13 +207,34 @@ export function elementsOf(cfg, get) {
 // Die Elemente tragen feste IDs (aus MAC bzw. Name) – so bleibt beim Aktualisieren die Lage erhalten.
 const keyOf = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '');
 const speedTxt = mb => (!mb ? '' : mb >= 1000 ? `${mb / 1000} Gbit/s` : `${mb} Mbit/s`);
+// IPv4-Helfer für die Einordnung der Gateways
+const v4 = ip => { const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(String(ip || '')); return m ? m.slice(1).reduce((a, x) => a * 256 + Number(x), 0) : null; };
+const inNet = (ip, n) => { const a = v4(ip), b = v4(n.network); if (a === null || b === null) return false; const sz = 2 ** (32 - n.prefix); return a >= b && a < b + sz; };
+const isPrivate = ip => { const a = v4(ip); if (a === null) return false; const o = [a >>> 24, (a >>> 16) & 255]; return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] < 32) || (o[0] === 192 && o[1] === 168) || (o[0] === 100 && o[1] >= 64 && o[1] < 128) || (o[0] === 169 && o[1] === 254); };
+// Netze und Gateways einordnen: WAN-Netze, interne Netze, echte Provider-Gateways, interne Router
+export function classify(topo) {
+  const nets = (topo.nets || []).map(n => ({ ...n }));
+  const gws = (topo.gateways || []).filter(g => g.name);
+  // ein Gateway ist intern, wenn seine Adresse in einem Netz liegt, das kein WAN ist (z. B. ein Docker-Host im LAN)
+  const internal = g => !g.defaultgw && nets.some(n => n.role !== 'wan' && inNet(g.address, n) && (isPrivate(g.address) || n.role === 'vpn'));
+  const providers = gws.filter(g => !internal(g));
+  const routers = gws.filter(g => internal(g)).map(g => ({ ...g, net: nets.find(n => n.role !== 'wan' && inNet(g.address, n)) }));
+  for (const n of nets) if (n.role !== 'wan' && providers.some(g => inNet(g.address, n))) n.role = 'wan';
+  const lan = nets.filter(n => n.role !== 'wan').sort((x, y) => (x.role === 'vpn') - (y.role === 'vpn') || (x.vlan ?? 0) - (y.vlan ?? 0) || (v4(x.network) ?? 0) - (v4(y.network) ?? 0));
+  return { providers, routers, lan, wan: nets.filter(n => n.role === 'wan') };
+}
+// Anzeigename eines Netzes: „lan_vlan5_dmz“ → „dmz“
+const netName = n => { const s = String(n.alias || n.iface || '').replace(/^(lan|opt\d*)[_\-\s]+/i, '').replace(/(^|[_\-\s])vlan[_\-\s]?\d{1,4}(?=$|[_\-\s])/i, '').replace(/^[_\-\s]+|[_\-\s]+$/g, ''); return s || String(n.iface || ''); };
+const toneOf = n => { const s = `${n.iface || ''} ${n.alias || ''}`.toLowerCase(); return n.role === 'vpn' ? 'violet' : /dmz/.test(s) ? 'red' : /(^|[_\-\s])(sec|security|cam|video|nvr)/.test(s) ? 'red' : /(iot|(^|[_\-\s])ot($|[_\-\s])|ipc|smart|home)/.test(s) ? 'yellow' : /(guest|gast)/.test(s) ? 'green' : /(mgmt|manage|infra|admin)/.test(s) ? 'grey' : 'blue'; };
+export const netLine = n => `${n.vlan ? `VLAN ${n.vlan}` : t('untagged')} · ${netName(n)} · ${n.network}/${n.prefix} · GW ${n.gateway}`;
+
 export function buildFromTopology(topo) {
-  const SLOT = 18;
+  const SLOT = 18, SLOT3 = 27, SEG_W = 24;
+  const { providers, routers, lan, wan } = classify(topo);
   const fws = topo.firewalls.length ? topo.firewalls : [];
   const uniGw = topo.devices.filter(d => d.kind === 'gateway');
   const fwNodes = fws.length ? fws.map(f => ({ id: `fw-${keyOf(f.name)}`, sym: 'firewall', title: t('Firewall'), name: f.name, model: f.model, ip: f.ip, macs: f.macs || [] }))
     : uniGw.map(g => ({ id: `fw-${keyOf(g.mac)}`, sym: 'firewall', title: t('Gateway / Firewall'), name: g.name, model: g.model, ip: g.ip, macs: [g.mac] }));
-  const fwMacs = new Set(fwNodes.flatMap(f => f.macs));
   const devs = topo.devices.filter(d => d.kind !== 'gateway' || fws.length);
   const byMac = new Map(devs.map(d => [d.mac, d]));
   // Eltern nach Uplink; ohne bekanntes Eltern-Gerät hängt ein Gerät an der Firewall
@@ -226,32 +249,44 @@ export function buildFromTopology(topo) {
   roots.sort(order);
   for (const l of kids.values()) l.sort(order);
   const slots = Math.max(2, roots.reduce((n, r) => n + width(r), 0));
-  const W = Math.max(MIN_W, slots * SLOT + 24);
+  // L3: Segmente in einer Reihe; ab 7 Netzen zwei Reihen, die zweite um eine halbe Spalte versetzt (Linien laufen durch die Lücken)
+  const cols3 = lan.length <= 6 ? Math.max(1, lan.length) : Math.ceil((lan.length + 1) / 2);
+  const W = Math.max(MIN_W, slots * SLOT + 24, cols3 * SLOT3 + 24, providers.length * 30 + 30);
   const C = Math.round(W / 2);
   const items = [];
   const at = (x, y, it) => items.push({ ...it, x: Math.round(x * 2) / 2, y });
   const side = x => (Math.abs(x - C) < 1 ? 'split' : x < C ? 'left' : 'right');
-  // Kopf: Internet und Gateways (WAN)
-  const gws = topo.gateways.slice(0, 4);
-  const gx = gws.length === 1 ? [C] : gws.map((g, i) => C + (i - (gws.length - 1) / 2) * 30);
   const yI = 9, yG = 20, yF = 38, y0 = 56, dy = 17;
-  items.push({ id: 'inet', type: 'pill', x: C - Math.max(22, (gx.length ? gx[gx.length - 1] - gx[0] : 0) + 16) / 2, y: yI, w: Math.max(22, (gx.length ? gx[gx.length - 1] - gx[0] : 0) + 16), h: 3.5, label: t('Öffentliches Internet') });
-  gws.forEach((g, i) => {
-    const id = `gw-${keyOf(g.name)}`;
-    at(gx[i], yG, { id, type: 'node', sym: 'cpe', title: gws.length > 1 ? t('Provider {0}', i + 1) : t('Provider'), name: g.name, model: g.iface ? `WAN · ${g.iface}` : 'WAN', ip: g.address, side: gws.length === 1 ? 'split' : side(gx[i]) });
-    items.push({ id: `l-inet-${id}`, type: 'link', a: 'inet', b: id, style: 'internet' });
-  });
-  // Firewall(s)
-  const fx = fwNodes.length <= 1 ? [C] : fwNodes.map((f, i) => C + (i - (fwNodes.length - 1) / 2) * 30);
-  fwNodes.forEach((f, i) => {
-    at(fx[i], yF, { id: f.id, type: 'node', sym: f.sym, title: f.title, name: f.name, model: f.model, ip: f.ip, side: fwNodes.length === 1 ? 'split' : side(fx[i]) });
-    gws.forEach((g, j) => items.push({ id: `l-gw${j}-${f.id}`, type: 'link', a: `gw-${keyOf(g.name)}`, b: f.id, style: j === 0 ? 'primary' : 'backup' }));
-  });
-  if (fwNodes.length === 2) items.push({ id: 'l-ha', type: 'link', a: fwNodes[0].id, b: fwNodes[1].id, style: 'ha', label: t('HA'), lane: 0 });
-  // Baum der Geräte
+  const gws = providers.slice(0, 4);
+  const gx = gws.length === 1 ? [C] : gws.map((g, i) => C + (i - (gws.length - 1) / 2) * 30);
+  const pillW = Math.max(22, (gx.length ? gx[gx.length - 1] - gx[0] : 0) + 16);
+  const wanOf = g => wan.find(n => inNet(g.address, n));
+  // Kopf für beide Ansichten: Internet, Provider, Firewall
+  const head = (pre, view) => {
+    const P = id => `${pre}${id}`;
+    const out = [];
+    out.push({ id: P('inet'), type: 'pill', x: C - pillW / 2, y: yI, w: pillW, h: 3.5, label: t('Öffentliches Internet'), view });
+    gws.forEach((g, i) => {
+      const id = P(`gw-${keyOf(g.name)}`);
+      const w = wanOf(g);
+      out.push({ id, type: 'node', sym: 'cpe', x: Math.round(gx[i] * 2) / 2, y: yG, view, title: gws.length > 1 ? t('Provider {0}', i + 1) : t('Provider'), name: g.name,
+        model: view === 'l3' && w ? `${t('Transit')} ${w.network}/${w.prefix}` : `WAN${g.iface && !/^wan$/i.test(g.iface) ? ` · ${g.iface}` : ''}`, ip: g.address, side: gws.length === 1 ? 'split' : side(gx[i]) });
+      out.push({ id: P(`l-inet-gw-${keyOf(g.name)}`), type: 'link', a: P('inet'), b: id, style: 'internet', view });
+    });
+    const fx = fwNodes.length <= 1 ? [C] : fwNodes.map((f, i) => C + (i - (fwNodes.length - 1) / 2) * 30);
+    fwNodes.forEach((f, i) => {
+      out.push({ id: P(f.id), type: 'node', sym: f.sym, x: Math.round(fx[i] * 2) / 2, y: yF, view, title: view === 'l3' ? t('Firewall / Router') : f.title, name: f.name, model: f.model, ip: f.ip, side: fwNodes.length === 1 ? 'split' : side(fx[i]) });
+      gws.forEach((g, j) => out.push({ id: P(`l-gw${j}-${f.id}`), type: 'link', a: P(`gw-${keyOf(g.name)}`), b: P(f.id), style: j === 0 ? 'primary' : 'backup', view }));
+    });
+    if (fwNodes.length === 2) out.push({ id: P('l-ha'), type: 'link', a: P(fwNodes[0].id), b: P(fwNodes[1].id), style: 'ha', label: t('HA'), lane: 0, view });
+    return out;
+  };
+  // ---- L1/L2: Baum der Geräte
+  items.push(...head('', 'l2'));
   const KIND = { switch: t('Switch'), ap: t('Access Point'), gateway: t('Gateway'), server: t('Controller'), phone: t('Telefon') };
   const SYM = { switch: 'switch', ap: 'ap', gateway: 'router', server: 'server', phone: 'phone' };
   let maxDepth = 0;
+  const portLbl = up => { if (!up) return ''; const ports = up.port || up.local ? `${t('Port')} ${up.port ?? '?'} ↔ ${up.local ?? '?'}` : ''; return [ports, speedTxt(up.speed)].filter(Boolean).join(' · '); };
   const place = (d, depth, x0, parentId) => {
     const w = width(d);
     const x = x0 + (w * SLOT) / 2;
@@ -259,13 +294,10 @@ export function buildFromTopology(topo) {
     const children = kids.get(d.mac) || [];
     const isCore = depth === 0 && d.kind === 'switch' && children.some(k => k.kind === 'switch');
     maxDepth = Math.max(maxDepth, depth);
-    at(x, y0 + depth * dy, { id, type: 'node', sym: isCore ? 'core' : SYM[d.kind] || 'switch', title: `${isCore ? t('Core-Switch') : KIND[d.kind] || t('Gerät')}${d.state === 'offline' ? ` · ${t('offline')}` : ''}`,
+    at(x, y0 + depth * dy, { id, type: 'node', view: 'l2', sym: isCore ? 'core' : SYM[d.kind] || 'switch', title: `${isCore ? t('Core-Switch') : KIND[d.kind] || t('Gerät')}${d.state === 'offline' ? ` · ${t('offline')}` : ''}`,
       name: d.name, model: d.model, ip: d.ip, side: side(x), key: d.mac });
-    const up = d.uplink;
     // Beschriftung von oben nach unten: Port am übergeordneten Gerät ↔ Port an diesem Gerät · Geschwindigkeit
-    const ports = up && (up.port || up.local) ? `${t('Port')} ${up.port ?? '?'} ↔ ${up.local ?? '?'}` : '';
-    const lbl = up ? [ports, speedTxt(up.speed)].filter(Boolean).join(' · ') : '';
-    items.push({ id: `l-${id}`, type: 'link', a: parentId, b: id, style: up?.wireless ? 'wifi' : 'primary', label: lbl });
+    items.push({ id: `l-${id}`, type: 'link', view: 'l2', a: parentId, b: id, style: d.uplink?.wireless ? 'wifi' : 'primary', label: portLbl(d.uplink) });
     let cx = x0;
     for (const k of children) { place(k, depth + 1, cx, id); cx += width(k) * SLOT; }
   };
@@ -273,15 +305,48 @@ export function buildFromTopology(topo) {
   const fwId = fwNodes[0]?.id;
   for (const r of roots) { place(r, 0, cx, fwId || 'inet'); cx += width(r) * SLOT; }
   const bottom = y0 + maxDepth * dy + ICON + 6;
-  // Verantwortungsbereiche
-  items.unshift({ id: 'fr-prov', type: 'frame', style: 'resp', x: 2, y: 16, w: W - 4, h: 13.5, label: t('Verantwortung: Provider') },
-    { id: 'fr-site', type: 'frame', style: 'resp', x: 2, y: 33, w: W - 4, h: Math.max(30, bottom - 33), label: `${t('Verantwortung: Standort')} · {site.name}` });
-  // Netz-Übersicht (Interfaces der Firewall) als Infokasten rechts oben neben dem Kopf
-  const nets = [...topo.nets].sort((a, b) => (a.vlan ?? 0) - (b.vlan ?? 0));
-  if (nets.length) {
-    const lines = nets.slice(0, 30).map(n => `${n.vlan ? `VLAN ${n.vlan}` : t('ohne VLAN')} · ${n.iface} · ${n.network}/${n.prefix} · GW ${n.gateway}`);
-    items.push({ id: 'nets', type: 'frame', style: 'info', x: W - 46, y: 36, w: 44, h: 3.4 + lines.length * 1.25, label: t('Netze (IP-Übersicht)'), body: lines.join('\n') });
+  items.unshift({ id: 'fr-prov', type: 'frame', style: 'resp', view: 'l2', x: 2, y: 16, w: W - 4, h: 13.5, label: t('Verantwortung: Provider') },
+    { id: 'fr-site', type: 'frame', style: 'resp', view: 'l2', x: 2, y: 33, w: W - 4, h: Math.max(30, bottom - 33), label: `${t('Verantwortung: Standort')} · {site.name}` });
+  // Netz-Übersicht (nur interne Netze) als Infokasten
+  if (lan.length) {
+    const lines = lan.slice(0, 30).map(netLine);
+    items.push({ id: 'nets', type: 'frame', style: 'info', view: 'l2', x: W - 46, y: 36, w: 44, h: 3.4 + lines.length * 1.25, label: t('Netze (IP-Übersicht)'), body: lines.join('\n') });
   }
+  // ---- L3: Firewall routet die Segmente; interne Router hängen unter ihrem Segment
+  items.push(...head('l3-', 'l3'));
+  const yS1 = 54, SEG_H = 6.2, yS2 = yS1 + SEG_H + 5;
+  const rows = lan.length <= 6 ? 1 : 2;
+  const x0 = C - (cols3 * SLOT3) / 2 + SLOT3 / 2;
+  const segAt = i => (i < cols3 ? { x: x0 + i * SLOT3, y: yS1 } : { x: x0 + (i - cols3) * SLOT3 + SLOT3 / 2, y: yS2 });
+  const trunk = yF + ICON + 4;
+  const segId = n => `l3-net-${keyOf(`${n.network}-${n.prefix}`)}`;
+  lan.forEach((n, i) => {
+    const p = segAt(i);
+    const id = segId(n);
+    items.push({ id, type: 'pill', seg: true, tone: toneOf(n), view: 'l3', x: Math.round((p.x - SEG_W / 2) * 2) / 2, y: p.y, w: SEG_W, h: SEG_H,
+      label: `${n.vlan ? `VLAN ${n.vlan}` : t('untagged')} · ${netName(n)}`, body: `${n.network}/${n.prefix}\nGW ${n.gateway} · ${n.iface}` });
+    if (fwId) items.push({ id: `l3-l-${id}`, type: 'link', view: 'l3', a: `l3-${fwId}`, b: id, style: n.role === 'vpn' ? 'vpn' : 'primary', trunk: true, ym: trunk });
+  });
+  // interne Router (Gateways im eigenen Netz) unter dem Segment
+  const yR = (rows === 2 ? yS2 : yS1) + SEG_H + 6;
+  const perNet = new Map();
+  for (const r of routers) { const k = r.net ? segId(r.net) : ''; if (!perNet.has(k)) perNet.set(k, []); perNet.get(k).push(r); }
+  let maxR = 0;
+  for (const [sid, list] of perNet) {
+    const segIt = items.find(x => x.id === sid);
+    if (!segIt) continue;
+    const sx = segIt.x + SEG_W / 2;
+    list.forEach((r, j) => {
+      const id = `l3-rt-${keyOf(r.name)}`;
+      const x = sx + (j - (list.length - 1) / 2) * 13;
+      at(x, yR, { id, type: 'node', view: 'l3', sym: 'router', title: t('Router im Netz'), name: r.name, model: t('Gateway für weitere Netze'), ip: r.address, side: 'below' });
+      items.push({ id: `l3-l-${id}`, type: 'link', view: 'l3', a: sid, b: id, style: 'primary' });
+      maxR = 1;
+    });
+  }
+  const bottom3 = (maxR ? yR + ICON + 5.5 : (rows === 2 ? yS2 : yS1) + SEG_H) + 3;
+  items.unshift({ id: 'l3-fr-prov', type: 'frame', style: 'resp', view: 'l3', x: 2, y: 16, w: W - 4, h: 13.5, label: t('Verantwortung: Provider') },
+    { id: 'l3-fr-site', type: 'frame', style: 'resp', view: 'l3', x: 2, y: 33, w: W - 4, h: Math.max(30, bottom3 - 33), label: `${t('Verantwortung: Standort')} · {site.name}` });
   return { items: items.map(i => ({ ...i, auto: true })), axis: C };
 }
 // Aktualisieren: Texte der automatisch erzeugten Elemente erneuern, neue Geräte ergänzen, fehlende markieren – Lage bleibt
@@ -295,11 +360,14 @@ export function mergeTopology(cur, fresh) {
     if (!o) { out.push(f); added++; continue; }
     const next = { ...o, gone: false };
     for (const k of ['title', 'name', 'model', 'ip', 'body', 'label', 'style']) if (o.type === f.type && f[k] !== undefined && o.locked?.[k] !== true && o[k] !== f[k]) { next[k] = f[k]; updated++; }
+    for (const k of ['view', 'seg', 'tone', 'trunk']) if (f[k] !== undefined) next[k] = f[k];
     if (f.type === 'frame' && f.id === 'nets') next.h = Math.max(o.h, f.h);
     out.push(next);
   }
   for (const o of cur || []) {
     if (freshIds.has(o.id)) continue;
+    // Provider und Netze ergeben sich jedes Mal neu aus der Firewall – was dort fehlt, fällt weg
+    if (o.auto && (/^(l3-)?gw-/.test(o.id) || /^l3-(net|rt)-/.test(o.id))) continue;
     if (o.auto && o.type === 'node') { out.push({ ...o, gone: true }); if (!o.gone) gone++; } else if (!o.auto || o.type !== 'link') out.push(o);
   }
   return { items: out, added, gone, updated };
@@ -346,7 +414,17 @@ export function draw(cfg, get, meta = {}) {
     const xs = els.filter(l => l.type === 'link' && (l.a === e.id || l.b === e.id)).map(l => byId.get(l.a === e.id ? l.b : l.a)).filter(n => n?.type === 'node').map(n => n.x);
     if (xs.length) { const a = Math.min(...xs), b = Math.max(...xs); const w = Math.max(22, b - a + 14); e.x = (a + b) / 2 - w / 2; e.w = w; }
   }
-  for (const e of els.filter(x => x.type === 'pill')) {
+  for (const e of els.filter(x => x.type === 'pill' && x.seg)) {
+    // Netz-Segment (L3): Kasten mit Farbleiste, Kopfzeile und Adressen
+    grow(e.x + e.w, e.y + e.h);
+    const col = ZONE_COLORS[e.tone] || ZONE_COLORS.blue;
+    front.push(`<g data-id="${e.id}" class="hit${e.gone ? ' gone-n' : ''}"><rect x="${u(e.x)}" y="${u(e.y)}" width="${u(e.w)}" height="${u(e.h)}" rx="${u(0.5)}" class="seg" stroke="${col}" stroke-opacity=".55"/>`
+      + `<rect x="${u(e.x)}" y="${u(e.y)}" width="${u(e.w)}" height="${u(0.35)}" fill="${col}" rx="${u(0.2)}"/></g>`);
+    text(front, e.x + e.w / 2, e.y + 1.75, parseParts(e.label), 'seg-t', 'middle');
+    String(e.body || '').split('\n').slice(0, 3).forEach((ln, i) => text(front, e.x + e.w / 2, e.y + 3.25 + i * 1.2, parseParts(ln), i === 0 ? 'mono' : 'seg-b', 'middle'));
+    if (sel.has(e.id)) over.push(`<rect x="${u(e.x) - 3}" y="${u(e.y) - 3}" width="${u(e.w) + 6}" height="${u(e.h) + 6}" rx="4" class="selbox"/><rect data-handle="${e.id}" x="${u(e.x + e.w) - 5}" y="${u(e.y + e.h) - 5}" width="10" height="10" rx="2" class="handle"/>`);
+  }
+  for (const e of els.filter(x => x.type === 'pill' && !x.seg)) {
     grow(e.x + e.w, e.y + e.h);
     front.push(`<g data-id="${e.id}" class="hit"><rect x="${u(e.x)}" y="${u(e.y)}" width="${u(e.w)}" height="${u(e.h)}" rx="${u(0.9)}" class="pill"/></g>`);
     text(front, e.x + e.w / 2, e.y + e.h / 2 + 0.38, parseParts(e.label), 'pill-t', 'middle');
@@ -397,9 +475,24 @@ export function draw(cfg, get, meta = {}) {
     if (A.type !== 'pill') (outBy[A.id] ||= []).push(l);
     (inBy[B.id] ||= []).push(l);
   }
-  const spread = (list, key, other) => { list.sort((p, q) => p[other].x - q[other].x); list.forEach((l, i) => { l[key] = (i - (list.length - 1) / 2) * 1.2; }); };
+  // Anschlüsse über die Symbolbreite verteilen – nie breiter als das Symbol; Stammleitungen (trunk) gehen gemeinsam aus der Mitte
+  // gleiche Gegenstelle: nebeneinander, Reihenfolge nach ID, damit beide Enden gleich sortiert sind
+  const pairKey = l => [l.a, l.b].sort().join('|');
+  const spread = (list, key, other) => {
+    const own = list.filter(l => !l.trunk);
+    for (const l of list) if (l.trunk) l[key] = 0;
+    const n = own.length + (list.some(l => l.trunk) ? 1 : 0);
+    own.sort((p, q) => p[other].x - q[other].x || pairKey(p).localeCompare(pairKey(q)) || String(p.id).localeCompare(String(q.id)));
+    const step = n > 1 ? Math.min(1.2, (ICON - 1.4) / (n - 1)) : 0;
+    const slots = list.some(l => l.trunk) ? [...own.filter(l => l[other].x < (list.find(t => t.trunk)?.[other].x ?? 0)), { trunk: 1 }, ...own.filter(l => l[other].x >= (list.find(t => t.trunk)?.[other].x ?? 0))] : own;
+    slots.forEach((l, i) => { if (!l.trunk) l[key] = (i - (slots.length - 1) / 2) * step; });
+  };
   Object.values(outBy).forEach(list => spread(list, 'dx1', '_bot'));
   Object.values(inBy).forEach(list => spread(list, 'dx2', '_top'));
+  // Mehrfachverbindungen zwischen denselben Geräten: Rang je Paar (für versetzte Knicke und Beschriftungen)
+  const pairs = {};
+  for (const l of vert) (pairs[pairKey(l)] ||= []).push(l);
+  for (const list of Object.values(pairs)) { list.sort((p, q) => (p.dx1 || 0) - (q.dx1 || 0)); list.forEach((l, i) => { l._rank = i - (list.length - 1) / 2; l._pn = list.length; l._pi = i; }); const lx = Math.max(...list.map(q => q._bot.x + (q.dx2 || 0))) + 0.7; list.forEach(l => { l._lx = lx; }); }
   const linkPath = (l, d, labelAt) => {
     usedLines.add(l.style);
     linksOut.push(`<path d="${d}" class="ln ln-${l.style}"/>`, `<path d="${d}" data-id="${l.id}" class="ln-hit"/>`);
@@ -408,14 +501,17 @@ export function draw(cfg, get, meta = {}) {
   };
   for (const l of vert) {
     const A = l._top, B = l._bot;
-    const x2 = B.x + (B.type === 'pill' ? 0 : l.dx2 || 0), y2 = B.y;
-    const x1 = A.type === 'pill' ? x2 : A.x + (l.dx1 || 0), y1 = A.type === 'pill' ? A.y + A.h : A.y + ICON;
-    const ym = Math.min(y2 - 1, Math.max(y1 + 1, l.ym ?? Math.round((y1 + y2) / 2)));
+    // Segment/Feld unten: Anschluss oben in der Mitte; Feld oben: senkrecht über dem Gerät
+    const x2 = B.type === 'pill' ? (A.type === 'pill' ? B.x + B.w / 2 : B.x + B.w / 2) : B.x + (l.dx2 || 0), y2 = B.y;
+    const x1 = A.type === 'pill' ? (B.type === 'pill' ? A.x + A.w / 2 : x2) : A.x + (l.dx1 || 0), y1 = A.type === 'pill' ? A.y + A.h : A.y + ICON;
+    const sgn = x2 >= x1 ? -1 : 1;
+    const ym = Math.min(y2 - 1, Math.max(y1 + 1, (l.ym ?? Math.round((y1 + y2) / 2)) + (l._pn > 1 && l.ym === undefined ? sgn * l._rank * 0.9 : 0)));
     const r = 0.7;
     let d;
     if (Math.abs(x1 - x2) < 0.01) d = `M${u(x1)},${u(y1)} V${u(y2)}`;
     else { const s = x2 > x1 ? 1 : -1; d = `M${u(x1)},${u(y1)} V${u(ym - r)} Q${u(x1)},${u(ym)} ${u(x1 + s * r)},${u(ym)} H${u(x2 - s * r)} Q${u(x2)},${u(ym)} ${u(x2)},${u(ym + r)} V${u(y2)}`; }
-    linkPath(l, d, [x2 + 0.6, (ym + y2) / 2 + 0.3, 'start']);
+    // Beschriftung: bei Mehrfachverbindungen untereinander, damit nichts übereinanderliegt
+    linkPath(l, d, l._pn > 1 ? [l._lx, (ym + y2) / 2 + 0.3 + (l._pi - (l._pn - 1) / 2) * 1.4, 'start'] : [x2 + 0.6, (ym + y2) / 2 + 0.3, 'start']);
     // Knick verschieben: Griff in der Mitte des waagrechten Stücks
     if (sel.has(l.id) && sel.size === 1 && Math.abs(x1 - x2) >= 0.01) over.push(`<rect data-bend="${l.id}" x="${u((x1 + x2) / 2) - 5}" y="${u(ym) - 5}" width="10" height="10" rx="5" class="handle"/>`);
   }
@@ -482,6 +578,7 @@ export function draw(cfg, get, meta = {}) {
     .frame-l{font-size:9px;fill:${P.frameL};letter-spacing:.04em}.frame-l,.lnlabel{paint-order:stroke;stroke:${P.bg};stroke-width:4px;stroke-linejoin:round}
     .info-t{font-size:9.5px;font-weight:700;fill:${P.title}}.info-b{font-size:9px;fill:${P.sub}}
     .legend{fill:${P.legend};stroke:${P.legendS};stroke-width:.7}.leg{font-size:9px;fill:${P.mono}}
+    .seg{fill:${P.info};stroke-width:.8}.seg-t{font-weight:700;font-size:9.5px;fill:${P.title}}.seg-b{font-size:8.5px;fill:${P.sub}}
     .pill{fill:${P.pill};stroke:${P.pillS};stroke-width:.8}.pill-t{font-weight:700;fill:${P.pillT};font-size:10.5px}
     .lnlabel{font-size:8.5px;fill:${P.lnl}}
     .txt-s{font-size:8.5px}.txt-m{font-size:10px}.txt-l{font-size:14px}.b{font-weight:700}
@@ -562,7 +659,9 @@ export function createDiagramUI(ctx) {
   function change(fn, { side = true } = {}) {
     hist.push(snap()); if (hist.length > 150) hist.shift(); fut = [];
     cur.config = { ...cfgOf(cur) };
+    const before = new Set((cur.config.items || []).map(i => i.id));
     fn(cur.config);
+    if (cur.config.synced_at && cur.config.items) cur.config.items = cur.config.items.map(i => (before.has(i.id) || i.view ? i : { ...i, view: cur.config.view || 'l3' }));
     queueSave(); if (side) paintSide(); paintCanvas(); paintTools();
   }
   function undo() { if (!hist.length) return; fut.push(snap()); const s = JSON.parse(hist.pop()); cur.config = s.config; cur.vals = s.vals; queueSave(); paintCanvas(); sel = new Set([...sel].filter(id => elById(id))); paintSide(); paintCanvas(); paintTools(); }

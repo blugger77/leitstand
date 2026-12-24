@@ -24,7 +24,7 @@ export const FIELDS = [
   { key: 'dhcpAuto', label: 'DHCP-Änderungen sofort übertragen (ohne Vorschau, wenige Sekunden nach jeder Änderung im Netzplan)', type: 'checkbox' }
 ];
 
-export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases und -Reservierungen, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll. Für Diagramme „aus den Geräten“ zusätzlich lesend: Systeminformationen, Firmware-Status und Gateway-Status (fehlt etwas, bleibt das Feld im Plan leer).';
+export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases und -Reservierungen, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll. Für Diagramme „aus den Geräten“ zusätzlich lesend: Systeminformationen, Firmware-Status, Gateway-Status, Interfaces: VLAN und Status: Interfaces (fehlt etwas, bleibt das Feld im Plan leer).';
 
 const pick = (row, ...keys) => {
   for (const k of keys) if (row?.[k] !== undefined && row[k] !== null && row[k] !== '') return row[k];
@@ -166,8 +166,11 @@ export function createClient(cfg, { requestJson }) {
       ]);
       if (errs.length === 5) throw errs[0];
       const macs = [...new Set(Object.values(conf || {}).map(c => macOf(c?.macaddr || c?.['macaddr_hw'] || '')).filter(Boolean))];
-      const gateways = rowsOf(gw?.items ? gw.items : gw).map(g => ({ name: String(g.name || '').slice(0, 60), address: String(g.address || g.gateway || ''), status: String(g.status_translated || g.status || ''), iface: String(names?.[g.interface] || g.interface || '').slice(0, 60), monitor: String(g.monitor || '') })).filter(g => g.name);
-      const nets = (await this.interfaces().catch(() => ({ items: [] }))).items.filter(n => n.family === 4);
+      const { items: allNets, idents } = await this.interfaces().catch(() => ({ items: [], idents: {} }));
+      const nets = allNets.filter(n => n.family === 4);
+      // Gateway → Interface: die Kennung (wan, opt3 …) über die Übersicht auf Gerät und Beschreibung abbilden
+      const gwIface = g => { const id = String(g.interface || g.if || ''); const dev = idents[id]?.device || id; return { ident: id, dev, descr: String(idents[id]?.descr || names?.[dev] || id).slice(0, 60) }; };
+      const gateways = rowsOf(gw?.items ? gw.items : gw).map(g => { const i = gwIface(g); return { name: String(g.name || '').slice(0, 60), address: String(g.address || g.gateway || '').split('%')[0], status: String(g.status_translated || g.status || ''), iface: i.descr, ident: i.ident, device: i.dev, monitor: String(g.monitor || ''), defaultgw: g.defaultgw === true || g.defaultgw === '1' || g.isdefaultgw === true }; }).filter(g => g.name);
       const name = String(sys?.name || sys?.hostname || (Array.isArray(sys) ? '' : '') || '').slice(0, 80);
       return {
         firewall: { src: 'opnsense', name: name || 'OPNsense', model: `OPNsense ${String(fw?.product_version || fw?.product?.product_version || '').slice(0, 30)}`.trim(), macs, ip: base.replace(/^https?:\/\//, '').replace(/[:/].*$/, '') },
@@ -177,14 +180,30 @@ export function createClient(cfg, { requestJson }) {
 
     // Netze der Interfaces (ohne Link-Local, Host-Routen und Loopback)
     async interfaces() {
-      const [conf, names] = await Promise.all([
+      const [conf, names, vlans, overview] = await Promise.all([
         get('/api/diagnostics/interface/getInterfaceConfig'),
-        get('/api/diagnostics/interface/getInterfaceNames').catch(() => ({}))
+        get('/api/diagnostics/interface/getInterfaceNames').catch(() => ({})),
+        // VLAN-Geräte mit Tag (Recht „Interfaces: VLAN“) – neuere OPNsense nennen sie vlan01, vlan02 … ohne Tag im Namen
+        get('/api/interfaces/vlan_settings/searchItem').catch(() => ({})),
+        // Zuordnung Kennung (wan, lan, opt1 …) ↔ Gerät (Recht „Status: Interfaces“)
+        get('/api/interfaces/overview/interfacesInfo').catch(() => ({}))
       ]);
+      const vlanTag = new Map(rowsOf(vlans?.rows || vlans).map(v => [String(v.vlanif || v.device || ''), Number(v.tag)]).filter(([k, v]) => k && Number.isInteger(v)));
+      const idents = {}, identOf = {};
+      for (const r of rowsOf(overview?.rows || overview)) {
+        const id = String(r.identifier || ''), dev = String(r.device || '');
+        if (!id || !dev) continue;
+        idents[id] = { device: dev, descr: String(r.description || id) };
+        identOf[dev] = id;
+        if (!vlanTag.has(dev) && Number.isInteger(Number(r.vlan_tag)) && r.vlan_tag !== '' && r.vlan_tag !== null) vlanTag.set(dev, Number(r.vlan_tag));
+      }
       const out = [];
       for (const [dev, c] of Object.entries(conf || {})) {
         if (/^(lo|enc|pflog|pfsync)\d/.test(dev)) continue;
-        const tag = Number(c?.vlan?.tag ?? c?.vlan_tag ?? (/(?:vlan|_vlan|\.)(\d{1,4})$/i.exec(dev)?.[1]));
+        const descr = String(names?.[dev] || dev);
+        // Reihenfolge: VLAN-Liste, Interface-Daten, Gerätename (igb1_vlan5, igb1.5), zuletzt die Beschreibung (lan_vlan5_dmz)
+        const tag = Number(vlanTag.get(dev) ?? c?.vlan?.tag ?? c?.vlan_tag ?? (/(?:_vlan|\.)(\d{1,4})$/i.exec(dev)?.[1]) ?? (/(?:^|[_\-\s])vlan[_\-\s]?(\d{1,4})(?=$|[_\-\s])/i.exec(descr)?.[1]));
+        const ident = identOf[dev] || '';
         for (const ip of [...(c?.ipv4 || []), ...(c?.ipv6 || [])]) {
           const a = parseAddr(String(ip.ipaddr || '').split('%')[0]);
           const bits = Number(ip.subnetbits);
@@ -193,12 +212,14 @@ export function createClient(cfg, { requestJson }) {
           const network = a.value & maskOf(a.fam, bits);
           out.push({
             network: fmt(a.fam, network), prefix: bits, family: a.fam.v,
-            gateway: fmt(a.fam, a.value), iface: String(names?.[dev] || dev).slice(0, 60), device: dev,
-            vlan: Number.isInteger(tag) && tag >= 1 && tag <= 4094 ? tag : null
+            gateway: fmt(a.fam, a.value), iface: descr.slice(0, 60), device: dev, ident,
+            vlan: Number.isInteger(tag) && tag >= 1 && tag <= 4094 ? tag : null,
+            // Art des Netzes für den Plan
+            role: ident === 'wan' || /^(pppoe|ppp)\d/.test(dev) || /(^|[_\-\s])wan\d*($|[_\-\s])/i.test(descr) ? 'wan' : /^(wg|ovpn|tun|tap|ipsec|gif|gre)/i.test(dev) ? 'vpn' : 'lan'
           });
         }
       }
-      return { items: out };
+      return { items: out, idents };
     }
   };
 }
