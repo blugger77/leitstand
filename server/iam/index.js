@@ -5,7 +5,11 @@
 //   app    – Leitstand: viewer (sehen) < editor (Kacheln/Design ändern) < admin (Integrationen, Einstellungen, Benutzer)
 //   ipam   – Netzplan, globale Einträge: rw (lesen haben alle Netzplan-Benutzer)
 //   tenant – Netzplan je Mandant: ro < rw < admin (Integrationen, Rechte im Mandanten)
-// Superuser dürfen alles. Der eingebaute Benutzer „admin“ ist Superuser und meldet sich mit ADMIN_PASSWORD an
+//   space  – Netzplan je Bereich: überschreibt, was vom Mandanten (bzw. „Netzplan global“) geerbt würde:
+//            none (kein Zugriff) · ro · rw · admin. Direkte Rechte eines Benutzers gehen vor seinen Gruppen.
+// Vererbung: Netzplan global → Mandant → Bereich. Superuser dürfen alles.
+// „Ansicht als“: Superuser können zum Testen die Rechte eines Benutzers oder einer frei gewählten Rolle annehmen
+// (nur für die eigene Sitzung, im Audit protokolliert, jederzeit beendbar). Der eingebaute Benutzer „admin“ ist Superuser und meldet sich mit ADMIN_PASSWORD an
 // (Notfallzugang, auch wenn Entra ID nicht erreichbar ist).
 import express from 'express';
 import QRCode from 'qrcode';
@@ -16,6 +20,7 @@ import { createEntra } from './entra.js';
 export const APP_ROLES = ['viewer', 'editor', 'admin'];
 export const TENANT_ROLES = ['ro', 'rw', 'admin'];
 export const IPAM_ROLES = ['rw'];
+export const SPACE_ROLES = ['none', 'ro', 'rw', 'admin'];
 const rank = (list, role) => list.indexOf(role);
 const max = (list, a, b) => (rank(list, a) >= rank(list, b) ? a : b);
 const min = (list, a, b) => (rank(list, a) <= rank(list, b) ? a : b);
@@ -28,7 +33,7 @@ class IamError extends Error {
 }
 const fail = (status, message) => { throw new IamError(status, message); };
 
-export function createIam({ dataDir, secrets, adminPassword, request, tenants = () => [], secureCookie = false, publicView = false, logger = console, accounting = null }) {
+export function createIam({ dataDir, secrets, adminPassword, request, tenants = () => [], spaces = () => [], secureCookie = false, publicView = false, logger = console, accounting = null }) {
   const db = openIamDb(dataDir);
   const now = () => new Date().toISOString();
   const str = (v, n = 200) => String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, n);
@@ -68,15 +73,21 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
     const groups = groupsOf(user.id);
     const rows = db.prepare(`SELECT * FROM grants WHERE (principal_kind = 'user' AND principal_id = ?)
       OR (principal_kind = 'group' AND principal_id IN (${groups.map(() => '?').join(',') || 'NULL'}))`).all(user.id, ...groups);
-    const a = { superuser: !!user.superuser, app: null, ipamGlobal: null, tenants: {}, groups };
+    const a = { superuser: !!user.superuser, app: null, ipamGlobal: null, tenants: {}, spaces: {}, groups };
+    const direct = {};
     for (const g of rows) {
       if (g.scope === 'app' && APP_ROLES.includes(g.role)) a.app = a.app ? max(APP_ROLES, a.app, g.role) : g.role;
       if (g.scope === 'ipam' && g.role === 'rw') a.ipamGlobal = 'rw';
       if (g.scope === 'tenant' && TENANT_ROLES.includes(g.role)) a.tenants[g.scope_id] = a.tenants[g.scope_id] ? max(TENANT_ROLES, a.tenants[g.scope_id], g.role) : g.role;
+      if (g.scope === 'space' && SPACE_ROLES.includes(g.role)) {
+        if (g.principal_kind === 'user') direct[g.scope_id] = g.role;
+        else a.spaces[g.scope_id] = a.spaces[g.scope_id] ? max(SPACE_ROLES, a.spaces[g.scope_id], g.role) : g.role;
+      }
     }
+    Object.assign(a.spaces, direct);
     if (a.superuser) a.app = 'admin';
     // Wer irgendeine Berechtigung hat, sieht zumindest die Startseite
-    else if (!a.app && (a.ipamGlobal || Object.keys(a.tenants).length)) a.app = 'viewer';
+    else if (!a.app && (a.ipamGlobal || Object.keys(a.tenants).length || Object.values(a.spaces).some(r => r !== 'none'))) a.app = 'viewer';
     return a;
   }
 
@@ -84,7 +95,7 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
   function accessOfKey(key, owner) {
     const o = accessOf(owner);
     if (!o) return null;
-    const a = { superuser: false, app: null, ipamGlobal: null, tenants: {}, groups: o.groups, viaKey: true };
+    const a = { superuser: false, app: null, ipamGlobal: null, tenants: {}, spaces: { ...(o.spaces || {}) }, groups: o.groups, viaKey: true };
     if (key.scope === 'app' && (o.app)) a.app = min(APP_ROLES, key.role, o.app);
     if (key.scope === 'ipam' && (o.superuser || o.ipamGlobal)) a.ipamGlobal = 'rw';
     if (key.scope === 'tenant') {
@@ -129,7 +140,20 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
       db.prepare('UPDATE sessions SET last_seen = ?, expires_at = ? WHERE token_hash = ?').run(now(), Date.now() + SESSION_DAYS * 86400_000, s.token_hash);
     }
     const user = userById(s.user_id);
-    return user && !user.disabled ? { user, session: s.token_hash } : null;
+    return user && !user.disabled ? { user, session: s.token_hash, viewAs: s.view_as ? JSON.parse(s.view_as) : null } : null;
+  }
+
+  // „Ansicht als“: Rechte eines Benutzers oder einer frei gewählten Rolle (nur Superuser, nur diese Sitzung)
+  function cleanRole(v = {}) {
+    const pick = (list, x) => (list.includes(x) ? x : null);
+    const map = (obj, list) => Object.fromEntries(Object.entries(obj || {}).map(([k, r]) => [Number(k), pick(list, r)]).filter(([k, r]) => Number.isInteger(k) && r));
+    return { superuser: false, app: pick(APP_ROLES, v.app) || 'viewer', ipamGlobal: v.global === 'rw' ? 'rw' : null, ipamRead: v.global === 'ro' || v.global === 'rw', tenants: map(v.tenants, TENANT_ROLES), spaces: map(v.spaces, SPACE_ROLES), groups: [] };
+  }
+  function viewAccess(va) {
+    if (!va) return null;
+    if (va.kind === 'user') { const u = userById(va.id); if (!u || u.disabled) return null; return { access: accessOf(u), label: u.display_name || u.username }; }
+    if (va.kind === 'role') return { access: cleanRole(va.role), label: str(va.label, 80) || 'Rolle' };
+    return null;
   }
 
   function keyUser(req) {
@@ -151,6 +175,11 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
     else {
       const s = sessionUser(req);
       req.iam = s ? { user: s.user, access: accessOf(s.user), session: s.session } : null;
+      // Ansicht als: nur wenn der angemeldete Benutzer wirklich Superuser ist
+      if (s?.viewAs && req.iam.access?.superuser) {
+        const v = viewAccess(s.viewAs);
+        if (v) req.iam = { ...req.iam, access: v.access, viewAs: { ...s.viewAs, label: v.label }, realSuper: true };
+      }
     }
     next();
   }
@@ -164,7 +193,7 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
     if (!req.iam) return deny(res, 401, 'Anmeldung erforderlich');
     return has(req, role) ? next() : deny(res, 403, 'Keine Berechtigung');
   };
-  const canUseIpam = a => !!a && (a.superuser || a.ipamGlobal || Object.keys(a.tenants).length > 0);
+  const canUseIpam = a => !!a && (a.superuser || a.ipamGlobal || a.ipamRead || Object.keys(a.tenants).length > 0 || Object.values(a.spaces || {}).some(r => r !== 'none'));
   const requireIpam = (req, res, next) => {
     if (!req.iam) return deny(res, 401, 'Anmeldung erforderlich');
     return canUseIpam(req.iam.access) ? next() : deny(res, 403, 'Keine Berechtigung für den Netzplan');
@@ -174,10 +203,12 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
   function ipamAccess(req) {
     const a = req.iam?.access;
     return {
-      user: req.iam?.user?.username || '',
+      user: req.iam?.viewAs ? `${req.iam.user.username} (als ${req.iam.viewAs.label})` : req.iam?.user?.username || '',
       superuser: !!a?.superuser,
       global: a?.superuser || a?.ipamGlobal ? 'rw' : canUseIpam(a) ? 'ro' : null,
-      tenants: { ...(a?.tenants || {}) }
+      tenants: { ...(a?.tenants || {}) },
+      spaces: { ...(a?.spaces || {}) },
+      viewAs: req.iam?.viewAs ? { label: req.iam.viewAs.label, kind: req.iam.viewAs.kind } : null
     };
   }
 
@@ -190,8 +221,9 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
       id: user.id, username: user.username, displayName: user.display_name || user.username, email: user.email,
       source: user.source, builtin: !!user.builtin, superuser: !!access?.superuser, app: access?.app || null,
       ipam: canUseIpam(access), ipamGlobal: access?.superuser || access?.ipamGlobal ? 'rw' : null, tenants: access?.tenants || {},
-      groups: access?.groups || [], totp: !!user.totp_enabled, viaKey: !!req.iam.key,
-      canManage: !!access?.superuser || access?.app === 'admin' || tenantAdmin.length > 0, tenantAdmin
+      groups: access?.groups || [], totp: !!user.totp_enabled, viaKey: !!req.iam.key, spaces: access?.spaces || {},
+      canManage: !!access?.superuser || access?.app === 'admin' || tenantAdmin.length > 0, tenantAdmin,
+      viewAs: req.iam.viewAs ? { kind: req.iam.viewAs.kind, id: req.iam.viewAs.id || null, label: req.iam.viewAs.label } : null, canViewAs: !!(req.iam.realSuper || (access?.superuser && !req.iam.key))
     };
   }
 
@@ -254,14 +286,16 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
     const full = isAdmin(req);
     const tenantList = tenants();
     const visibleTenants = full ? tenantList : tenantList.filter(t => tenantAdminOf(req, t.id));
+    const spaceTenant = new Map(spaces().map(sp => [sp.id, sp.tenant_id]));
     const grants = db.prepare('SELECT * FROM grants ORDER BY id').all()
-      .filter(g => full || (g.scope === 'tenant' && tenantAdminOf(req, g.scope_id)));
+      .filter(g => full || (g.scope === 'tenant' && tenantAdminOf(req, g.scope_id)) || (g.scope === 'space' && spaceTenant.get(g.scope_id) && tenantAdminOf(req, spaceTenant.get(g.scope_id))));
     return {
       users: db.prepare('SELECT * FROM users ORDER BY builtin DESC, lower(username)').all().map(publicUser),
       groups: db.prepare('SELECT * FROM groups ORDER BY lower(name)').all().map(g => ({
         ...g, members: db.prepare('SELECT user_id, via FROM members WHERE group_id = ?').all(g.id).map(m => ({ id: m.user_id, via: m.via }))
       })),
       grants, tenants: visibleTenants,
+      spaces: spaces().filter(sp => full || (sp.tenant_id && tenantAdminOf(req, sp.tenant_id))),
       full, superuser: isSuper(req),
       entra: full ? entra.publicConfig() : null
     };
@@ -360,18 +394,22 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
     const kind = b.principalKind === 'user' ? 'user' : b.principalKind === 'group' ? 'group' : fail(400, 'Benutzer oder Gruppe angeben');
     const pid = Number(b.principalId);
     const p = kind === 'user' ? requireUser(pid) : requireGroup(pid);
-    const scope = ['app', 'ipam', 'tenant'].includes(b.scope) ? b.scope : fail(400, 'Unbekannter Bereich');
-    const scopeId = scope === 'tenant' ? Number(b.scopeId) : null;
+    const scope = ['app', 'ipam', 'tenant', 'space'].includes(b.scope) ? b.scope : fail(400, 'Unbekannter Bereich');
+    const scopeId = scope === 'tenant' || scope === 'space' ? Number(b.scopeId) : null;
+    let sp = null;
     if (scope === 'tenant') {
       if (!tenants().some(t => t.id === scopeId)) fail(400, 'Mandant nicht gefunden');
       if (!tenantAdminOf(req, scopeId)) fail(403, 'Rechte in diesem Mandanten vergeben nur dessen Admins');
+    } else if (scope === 'space') {
+      sp = spaces().find(x => x.id === scopeId) || fail(400, 'Bereich nicht gefunden');
+      if (sp.tenant_id ? !tenantAdminOf(req, sp.tenant_id) : !isAdmin(req)) fail(403, 'Rechte in diesem Bereich vergeben nur die Admins des Mandanten');
     } else needAdmin(req);
-    const roles = scope === 'app' ? APP_ROLES : scope === 'ipam' ? IPAM_ROLES : TENANT_ROLES;
+    const roles = scope === 'app' ? APP_ROLES : scope === 'ipam' ? IPAM_ROLES : scope === 'space' ? SPACE_ROLES : TENANT_ROLES;
     const role = b.role === null || b.role === '' ? null : roles.includes(b.role) ? b.role : fail(400, 'Unbekannte Rolle');
     // Mandanten-Admins dürfen niemanden über die eigene Rolle hinaus berechtigen (sie sind ohnehin Admin)
     db.prepare('DELETE FROM grants WHERE principal_kind = ? AND principal_id = ? AND scope = ? AND scope_id IS ?').run(kind, pid, scope, scopeId);
     if (role) db.prepare('INSERT INTO grants (principal_kind, principal_id, scope, scope_id, role) VALUES (?, ?, ?, ?, ?)').run(kind, pid, scope, scopeId, role);
-    const tname = scope === 'tenant' ? tenants().find(t => t.id === scopeId)?.name : scope === 'app' ? 'Leitstand' : 'Netzplan global';
+    const tname = scope === 'tenant' ? tenants().find(t => t.id === scopeId)?.name : scope === 'space' ? `Bereich ${sp.name}` : scope === 'app' ? 'Leitstand' : 'Netzplan global';
     audit(req, 'Berechtigung', `${kind === 'user' ? p.username : p.name} · ${tname}: ${role || 'entfernt'}`);
     return { ok: true };
   }
@@ -524,6 +562,29 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
     return { ok: true };
   }));
   router.get('/auth/me', wrap(req => ({ me: me(req) })));
+  // Ansicht als (Superuser): Rechte eines Benutzers oder einer Rolle für diese Sitzung annehmen – zum Testen
+  router.post('/auth/view-as', authed(req => {
+    if (req.iam.key || !req.iam.session) fail(400, 'Nur in einer angemeldeten Sitzung');
+    const real = userById(req.iam.user.id);
+    if (!accessOf(real)?.superuser) fail(403, 'Nur für Superuser');
+    const b = req.body || {};
+    let va;
+    if (b.kind === 'user') {
+      const u = requireUser(b.id);
+      if (u.id === real.id) fail(400, 'Das bist du selbst');
+      va = { kind: 'user', id: u.id };
+    } else if (b.kind === 'role') va = { kind: 'role', label: str(b.label, 80) || 'Testrolle', role: { app: b.role?.app, global: b.role?.global, tenants: b.role?.tenants || {}, spaces: b.role?.spaces || {} } };
+    else fail(400, 'Benutzer oder Rolle angeben');
+    db.prepare('UPDATE sessions SET view_as = ? WHERE token_hash = ?').run(JSON.stringify(va), req.iam.session);
+    audit(req, 'Ansicht als gestartet', va.kind === 'user' ? userById(va.id).username : `Rolle ${va.label}`);
+    return { ok: true };
+  }));
+  router.delete('/auth/view-as', authed(req => {
+    if (!req.iam.session) return { ok: true };
+    db.prepare('UPDATE sessions SET view_as = NULL WHERE token_hash = ?').run(req.iam.session);
+    if (req.iam.viewAs) audit(req, 'Ansicht als beendet', req.iam.viewAs.label);
+    return { ok: true };
+  }));
   router.post('/auth/password', authed(changePassword));
   router.post('/auth/totp/setup', authed(totpSetup));
   router.post('/auth/totp/enable', authed(req => totpEnable(req, req.body || {})));

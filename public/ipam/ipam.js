@@ -331,7 +331,16 @@ function createView(host, opts) {
     while (root?.parent) root = root.parent;
     return root?.tenant_id ?? null;
   };
-  const writable = node => canWriteT(scopeTenantOf(node));
+  // Bereich mit eigenem Recht (Überschreibung) vor dem geerbten Mandanten-Recht – wie auf dem Server
+  const spaceOverride = sp => (sp && !sp.is_template && !acc().superuser ? acc().spaces?.[sp.id] : null);
+  const writable = node => {
+    if (node?.kind !== 'tenant') {
+      const sp = node?.kind === 'space' ? node : node?.space;
+      const o = spaceOverride(sp);
+      if (o) return o === 'rw' || o === 'admin';
+    }
+    return canWriteT(scopeTenantOf(node));
+  };
   const viewWritable = () => canWriteT(tenantView ? Number(tenantView) : null);
   const fits = (holder, tid) => holder === undefined || ((tid === null || tid === undefined) ? !isAutark(holder) : tid === holder);
   const tenantNameOf = tid => (tid ? model.tenantById.get(tid)?.name || '?' : '');
@@ -374,11 +383,12 @@ function createView(host, opts) {
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
   const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['devmon', t('Geräte-Monitoring')], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['racks', t('Racks')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
-    ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')], ['admin', t('Verwaltung')]];
-  let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
+    ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')], ['data', t('Daten')], ['iam', t('IAM')]];
+  // frühere Ansicht „Verwaltung“ heißt jetzt IAM
+  let mode = saved.mode === 'admin' ? 'iam' : MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   // Bereiche oben (Ebene 1), darunter die Ansichten des aktiven Bereichs (Ebene 2); Abgleich rechts abgesetzt
   const AREAS = [
-    { id: 'ipam', label: 'IPAM', icon: 'mdi-sitemap-outline', modes: ['nets', 'vlans', 'vrfs', 'asns', 'zones', 'sites', 'fields'] },
+    { id: 'ipam', label: 'IPAM', icon: 'mdi-sitemap-outline', modes: ['nets', 'vlans', 'vrfs', 'asns', 'zones', 'sites'] },
     { id: 'dhcp', label: 'DHCP', icon: 'mdi-swap-horizontal', modes: ['dhcp'] },
     { id: 'dns', label: 'DNS', icon: 'mdi-web', modes: ['dns'] },
     { sep: true },
@@ -389,7 +399,9 @@ function createView(host, opts) {
   ];
   const SUB_LABEL = { nets: t('Netze'), devmon: t('Geräte'), probes: t('Probes (synthetisch)') };
   const modeLabel = id => SUB_LABEL[id] || MODES.find(([m]) => m === id)?.[1] || id;
-  const areaOf = m => AREAS.find(a => a.modes?.includes(m)) || null;
+  // Verwaltung (rechts oben): Daten (Import, Export, Pflege, Einstellungen), IAM (Mandanten, Benutzer, Rechte), Attribute
+  const ADMIN_AREA = { id: 'adm', label: t('Verwaltung'), icon: 'mdi-shield-account-outline', modes: ['iam', 'data', 'fields'] };
+  const areaOf = m => AREAS.find(a => a.modes?.includes(m)) || (ADMIN_AREA.modes.includes(m) ? ADMIN_AREA : null);
   // zuletzt benutzte Ansicht je Bereich
   const AREA_KEY = 'leitstand.ipam.area';
   let lastByArea = (() => { try { return JSON.parse(localStorage.getItem(AREA_KEY) || '{}') || {}; } catch { return {}; } })();
@@ -415,7 +427,76 @@ function createView(host, opts) {
   const scopeName = h('span', { class: 'scope-name' });
   const scopeBox = h('div', { class: 'scope-box info', title: t('Aktueller Mandant – wechseln rechts oben, verwalten unter „Verwaltung“') }, icon('mdi-domain', 'Mandant', 'sm'), scopeName, scopeBadge);
   const tenantSwitch = h('label', { class: 'tenant-switch', title: t('Mandant wechseln – gilt für das ganze Tool') }, icon('mdi-swap-horizontal', '', 'sm'), tenantPick);
+  // Angemeldeter Benutzer oben rechts: Name, Rechte, Mandant wechseln, Rolle testen, Abmelden
+  const userBtn = h('button', { class: 'ipam-userbtn' });
+  const viewBanner = h('div', { class: 'ipam-viewas', hidden: true });
+  let meInfo = null;
+  const loadMe = () => host.api('GET', '/api/auth/me').then(r => { meInfo = r.me; paintUser(); }).catch(() => {});
+  const roleSummary = () => {
+    const a = acc();
+    if (a.viewAs) return t('Ansicht als {0}', a.viewAs.label);
+    if (a.superuser) return t('Superuser');
+    const ts = Object.entries(a.tenants || {});
+    if (a.global === 'rw') return t('Global: schreiben');
+    if (ts.length === 1) return `${model?.tenantById?.get(Number(ts[0][0]))?.name || '?'}: ${{ ro: t('lesen'), rw: t('schreiben'), admin: t('Admin') }[ts[0][1]]}`;
+    if (ts.length) return t('{0} Mandanten', ts.length);
+    return t('nur lesen');
+  };
+  function paintUser() {
+    const a = acc();
+    const name = meInfo?.displayName || a.user || t('angemeldet');
+    userBtn.className = `ipam-userbtn${a.viewAs ? ' viewas' : ''}`;
+    userBtn.title = t('Angemeldet als {0} – Rechte, Mandant, Abmelden', meInfo?.username || a.user || '');
+    userBtn.replaceChildren(icon(a.viewAs ? 'mdi-account-eye-outline' : 'mdi-account-circle-outline', '', 'sm'), h('span', { class: 'ub-t' }, h('span', { class: 'ub-n' }, name), h('span', { class: 'ub-r' }, roleSummary())));
+    userBtn.onclick = () => { const r = userBtn.getBoundingClientRect(); showMenu(Math.max(8, r.right - 280), r.bottom + 4, userMenu()); };
+    viewBanner.hidden = !a.viewAs;
+    if (a.viewAs) viewBanner.replaceChildren(icon('mdi-account-eye-outline', '', 'sm'),
+      h('span', {}, t('Ansicht als „{0}“ – du siehst und änderst mit genau diesen Rechten. Deine eigenen Rechte gelten wieder, sobald du die Ansicht beendest.', a.viewAs.label)),
+      h('button', { class: 'btn small-btn', onclick: () => endViewAs() }, t('Ansicht beenden')));
+  }
+  function userMenu() {
+    const a = acc();
+    const list = model?.tenants || [];
+    return [
+      { label: t('Meine Rechte …'), icon: 'mdi-shield-key-outline', run: () => myRightsDialog() },
+      list.length ? { sep: true } : null,
+      ...(list.length ? [['', t('Global (alles)')], ...list.map(x => [String(x.id), x.name])].map(([id, n]) => ({ label: n, icon: tenantView === id ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank', run: () => { tenantView = id; try { localStorage.setItem(TENANT_VIEW_KEY, tenantView); } catch { /* egal */ } render(); } })) : []),
+      { sep: true },
+      a.viewAs ? { label: t('Ansicht beenden'), icon: 'mdi-account-arrow-left-outline', run: () => endViewAs() } : null,
+      !a.viewAs && meInfo?.canViewAs ? { label: t('Ansicht als Benutzer oder Rolle …'), icon: 'mdi-account-eye-outline', run: () => { try { localStorage.setItem('leitstand.ipam.iam.tab', 'users'); } catch { /* egal */ } setMode('iam'); } } : null,
+      meInfo?.canManage ? { label: t('Benutzer und Rechte …'), icon: 'mdi-account-key-outline', run: () => setMode('iam') } : null,
+      { label: t('Abmelden'), icon: 'mdi-logout', run: async () => { try { await host.api('POST', '/api/auth/logout'); } catch { /* egal */ } location.reload(); } }
+    ].filter(Boolean);
+  }
+  function myRightsDialog() {
+    const a = acc();
+    const R = { ro: t('Lesen'), rw: t('Lesen + Schreiben'), admin: t('Admin'), none: t('kein Zugriff') };
+    const rows = a.superuser ? [[t('Alles'), t('Superuser')]] : [
+      [t('Netzplan global'), a.global === 'rw' ? R.rw : a.global ? R.ro : '–'],
+      ...Object.entries(a.tenants || {}).map(([id, r]) => [`${t('Mandant')} ${model?.tenantById?.get(Number(id))?.name || id}`, R[r] || r]),
+      ...Object.entries(a.spaces || {}).map(([id, r]) => [`${t('Bereich')} ${model?.spaceById?.get(Number(id))?.name || id}`, `${R[r] || r} (${t('überschreibt')})`])];
+    openModal({ title: t('Meine Rechte'), body: h('div', {},
+      h('p', {}, meInfo ? `${meInfo.displayName} (${meInfo.username}${meInfo.source === 'entra' ? ' · Entra ID' : ''})` : a.user),
+      a.viewAs ? h('p', { class: 'warn-text' }, t('Gerade aktiv: Ansicht als „{0}“.', a.viewAs.label)) : null,
+      h('table', { class: 'ipam-table' }, h('tbody', {}, rows.map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, h('strong', {}, v)))))),
+      h('p', { class: 'muted small' }, t('Vererbung: Netzplan global → Mandant → Bereich. Ein Eintrag bei einem Bereich überschreibt das Geerbte.'))) });
+  }
+  const reopen = () => { try { sessionStorage.setItem('leitstand.reopen', 'ipam'); } catch { /* egal */ } location.reload(); };
+  async function viewAs(spec) {
+    try { await host.api('POST', '/api/auth/view-as', spec); reopen(); } catch (err) { toast(err.message, 'error'); }
+  }
+  async function endViewAs() {
+    try { await host.api('DELETE', '/api/auth/view-as'); reopen(); } catch (err) { toast(err.message, 'error'); }
+  }
+  let accessUI = null;
+  const getAccessUI = () => accessUI || (accessUI = track(import('./access-ui.js')).then(m => m.createAccessUI({
+    h, api: host.api, toast, openModal, confirmDialog, icon, field, input, selectEl, footer, ago,
+    viewAs: spec => viewAs(spec),
+    openAdvanced: () => import('../iam/iam-ui.js').then(m => m.openIamAdmin({ h, api: host.api, toast, openModal, confirmDialog, svgIcon, copyText, me: meInfo, logout: () => location.reload(), reload: () => accessUI?.then(u => u.render(document.querySelector('.iam-box'))) }, 'entra'))
+  })));
+
   function paintTenantPick() {
+    paintUser();
     const list = model?.tenants || [];
     scopeBox.hidden = !list.length;
     tenantSwitch.hidden = !list.length;
@@ -514,9 +595,9 @@ function createView(host, opts) {
     syncBtn.title = `${t('Abgleich')} – ${t('betrifft IPAM, DHCP, DNS, Geräte und Standorte')} (Alt+${n + 1})`;
     syncBtn.onclick = () => setMode('sync');
     syncBtn.replaceChildren(icon('mdi-sync', '', 'sm'), h('span', { class: 'area-l' }, t('Abgleich')), syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null);
-    adminBtn.className = `ipam-syncbtn ipam-adminbtn${mode === 'admin' ? ' on' : ''}`;
-    adminBtn.title = `${t('Verwaltung – Mandanten, später Benutzer und Rechte')} (Alt+${n + 2})`;
-    adminBtn.onclick = () => setMode('admin');
+    adminBtn.className = `ipam-syncbtn ipam-adminbtn${cur === ADMIN_AREA ? ' on' : ''}`;
+    adminBtn.title = `${t('Verwaltung – IAM (Mandanten, Benutzer, Rechte), Daten und Attribute')} (Alt+${n + 2})`;
+    adminBtn.onclick = () => openArea(ADMIN_AREA);
     adminBtn.replaceChildren(icon('mdi-shield-account-outline', '', 'sm'), h('span', { class: 'area-l' }, t('Verwaltung')));
     // Unterleiste: Ansichten des aktiven Bereichs (nur wenn es mehrere gibt und es breit genug ist)
     const showSub = cur && cur.modes.length > 1 && !narrow;
@@ -545,8 +626,8 @@ function createView(host, opts) {
       const out = [];
       for (const a of AREAS.filter(x => !x.sep)) for (const m of a.modes) out.push({ kind: t('Ansicht'), icon: a.icon, label: `${a.label} › ${modeLabel(m)}`, go: () => setMode(m) });
       out.push({ kind: t('Ansicht'), icon: 'mdi-sync', label: t('Abgleich'), go: () => setMode('sync') });
-      out.push({ kind: t('Ansicht'), icon: 'mdi-shield-account-outline', label: t('Verwaltung › Mandanten'), go: () => setMode('admin') });
-      for (const tn of model?.tenants || []) out.push({ kind: t('Mandant'), icon: 'mdi-domain', label: tn.name, go: () => setMode('admin') });
+      for (const m of ADMIN_AREA.modes) out.push({ kind: t('Ansicht'), icon: ADMIN_AREA.icon, label: `${ADMIN_AREA.label} › ${modeLabel(m)}`, go: () => setMode(m) });
+      for (const tn of model?.tenants || []) out.push({ kind: t('Mandant'), icon: 'mdi-domain', label: tn.name, go: () => setMode('iam') });
       for (const n of model?.nets?.values() || []) if (nodeVisible(n)) out.push({ kind: t('Netz'), icon: 'mdi-ip-network-outline', label: `${n.network}/${n.prefix}${n.name ? ` · ${n.name}` : ''}`, extra: `${n.description || ''} ${n.vlan_name || ''}`, go: () => goToNet(n) });
       for (const d of model?.devices || []) out.push({ kind: t('Gerät'), icon: 'mdi-devices', label: d.name, extra: `${d.ip || ''} ${d.mac || ''} ${d.model || ''}`, go: () => openDevice(d.id) });
       for (const l of model?.locations?.values() || []) out.push({ kind: t('Standort'), icon: 'mdi-map-marker-outline', label: l.code ? `${l.name} (${l.code})` : l.name, go: () => setMode('locations') });
@@ -618,6 +699,7 @@ function createView(host, opts) {
         syncBtn,
         tenantSwitch,
         adminBtn,
+        userBtn,
         h('div', { class: 'seg lang-seg', title: t('Sprache') }, LANGS.map(([id, label, name]) => h('button', {
           class: lang() === id ? 'on' : '', title: name,
           onclick: () => {
@@ -630,6 +712,7 @@ function createView(host, opts) {
         }, label))),
         fsBtn,
         h('button', { class: 'icon-btn', title: t('Schließen'), onclick: () => close() }, svgIcon('close'))),
+      viewBanner,
       subBar,
       h('div', { class: 'ipam-bar' }, toolbar),
       mainNets,
@@ -1052,7 +1135,6 @@ function createView(host, opts) {
       return b;
     };
     const hist = model?.history || {};
-    const dataBtn = h('button', { class: 'ipam-tb', onclick: () => dataMenu(dataBtn) }, icon('mdi-database-outline', 'Daten', 'sm'), h('span', {}, t('Daten')));
     const tplBtn = h('button', { class: 'ipam-tb', onclick: () => templateMenu(tplBtn) }, icon('mdi-file-tree-outline', 'Vorlagen', 'sm'), h('span', {}, t('Vorlagen')));
     toolbar.replaceChildren(...[
       h('button', { class: 'ipam-tb icon-only', disabled: !hist.undo, title: hist.undo ? t('Rückgängig: {0} (Strg+Z)', trLabel(hist.undo.label) || t('letzte Aktion')) : t('Nichts zum Rückgängigmachen'), onclick: () => undo() }, icon('mdi-undo', 'Rückgängig', 'sm')),
@@ -1068,7 +1150,7 @@ function createView(host, opts) {
       videoButton(),
       acc().superuser ? h('button', { class: 'ipam-tb', title: t('Stand sichern und zu gesicherten Ständen zurückkehren'), onclick: () => timeMachine() }, icon('mdi-backup-restore', 'Zeitmaschine', 'sm'), h('span', {}, t('Zeitmaschine'))) : null,
       h('button', { class: 'ipam-tb', title: t('Anleitung (F1)'), onclick: () => showHelp() }, icon('mdi-help-circle-outline', 'Hilfe', 'sm'), h('span', {}, t('Hilfe'))),
-      dataBtn].filter(Boolean));
+    ].filter(Boolean));
     fitToolbar();
   }
 
@@ -1905,33 +1987,6 @@ function createView(host, opts) {
           act(() => api('POST', `${API}/addresses/bulk-delete`, { ids: [...chosen] }), r => t('{0} gelöscht', plural('addresses', r.deleted)));
         } }, t('Markierte löschen'))]
     });
-  }
-
-  function dataMenu(anchor) {
-    const current = resolve(sel);
-    const space = current ? (current.kind === 'space' ? current : current.space) : null;
-    const dl = (what, sp) => {
-      const a = h('a', { href: `${API}/export?what=${what}${sp ? `&space=${sp.id}` : ''}`, download: '' });
-      document.body.append(a);
-      a.click();
-      a.remove();
-    };
-    menuAt(anchor, [
-      { label: t('Import (CSV/Excel/XML) …'), icon: 'mdi-tray-arrow-down', on: viewWritable() || Object.values(acc().tenants).some(r => r !== 'ro'), run: () => importDialog() },
-      { sep: true },
-      space ? { label: t('Export Netze „{0}“', space.name), icon: 'mdi-file-delimited-outline', run: () => dl('nets', space) } : null,
-      space ? { label: t('Export Adressen „{0}“', space.name), icon: 'mdi-file-delimited-outline', run: () => dl('addresses', space) } : null,
-      { label: t('Export alle Netze'), icon: 'mdi-file-delimited-outline', run: () => dl('nets') },
-      { label: t('Export alle Adressen'), icon: 'mdi-file-delimited-outline', run: () => dl('addresses') },
-      { sep: true },
-      { label: t('Attribute (eigene Felder) …'), icon: 'mdi-form-textbox', run: () => setMode('fields') },
-      { label: t('Adressen ohne Netz ({0}) …', orphanAddrs().length), icon: 'mdi-map-marker-question-outline', run: () => orphanDialog() },
-      { label: t('Globale Einträge zuordnen …'), icon: 'mdi-domain-switch', on: model.tenants.length > 0 && (acc().superuser || acc().global === 'rw' || Object.values(acc().tenants).includes('admin')), run: () => assignGlobalsDialog(viewTenantId()) },
-      { label: t('Einstellungen: Farbthema, Dichte, Seitengröße'), icon: 'mdi-palette-outline', run: () => settingsDialog() },
-      { label: t('Integrationen und Zeitpläne …'), icon: 'mdi-sync', run: () => setMode('sync') },
-      acc().superuser ? { sep: true } : null,
-      acc().superuser ? { label: t('Protokoll'), icon: 'mdi-history', run: () => logDialog() } : null
-    ].filter(Boolean));
   }
 
   // ---------- Kontextmenü ----------
@@ -4480,7 +4535,8 @@ function createView(host, opts) {
       else if (mode === 'diagrams') modeRoot('diagrams', getDiagramUI);
       else if (mode === 'racks') modeRoot('racks', getRackUI);
       else if (mode === 'devices') modeRoot('devices', getDevicesUI);
-      else if (mode === 'admin') renderAdmin();
+      else if (mode === 'iam') renderAdmin();
+      else if (mode === 'data') renderData();
       else getRegistryUI().renderAsns(mainOther);
     }
   }
@@ -4677,6 +4733,36 @@ function createView(host, opts) {
   }
 
   // ---------- Verwaltung: Mandanten (gelten im ganzen Tool), später Benutzer und Rechte ----------
+  // Verwaltung › Daten: was früher im Menü „Daten“ stand – Import/Export, Datenpflege, Einstellungen, Protokoll
+  function renderData() {
+    const current = resolve(sel);
+    const space = current ? (current.kind === 'space' ? current : current.space) : null;
+    const dl = (what, sp) => { const a = h('a', { href: `${API}/export?what=${what}${sp ? `&space=${sp.id}` : ''}`, download: '' }); document.body.append(a); a.click(); a.remove(); };
+    const canImport = viewWritable() || Object.values(acc().tenants).some(r => r !== 'ro') || Object.values(acc().spaces || {}).some(r => r === 'rw' || r === 'admin');
+    const item = (ic, label, desc, run, on = true) => h('button', { class: 'data-item', disabled: !on, onclick: run }, icon(ic, '', 'sm'), h('span', { class: 'data-item-t' }, h('strong', {}, label), desc ? h('span', { class: 'muted small' }, desc) : null));
+    const card = (title, ic, help, ...items) => h('div', { class: 'data-card' }, h('div', { class: 'data-card-h' }, icon(ic, '', 'sm'), h('span', {}, title)), help ? h('p', { class: 'muted small' }, help) : null, h('div', { class: 'data-items' }, ...items.filter(Boolean)));
+    mainOther.replaceChildren(h('div', { class: 'ipam-detail full data-page' },
+      h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-database-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Daten')), h('span', { class: 'dt-name' }, t('Import, Export, Datenpflege und Einstellungen')))),
+      h('div', { class: 'data-grid' },
+        card(t('Import'), 'mdi-tray-arrow-down', t('Netze, Adressen, VLANs, Standorte … aus CSV, Excel oder XML. Mit Vorschau, Zuordnung der Spalten und gespeicherten Import-Profilen; läuft als eine Aktion und lässt sich rückgängig machen.'),
+          item('mdi-tray-arrow-down', t('Import (CSV/Excel/XML) …'), t('Datei wählen, Spalten zuordnen, prüfen, übernehmen'), () => importDialog(), canImport)),
+        card(t('Export'), 'mdi-file-delimited-outline', t('Als CSV – nur, was du sehen darfst (Mandant, Bereiche).'),
+          space ? item('mdi-file-delimited-outline', t('Export Netze „{0}“', space.name), t('nur dieser Bereich'), () => dl('nets', space)) : null,
+          space ? item('mdi-file-delimited-outline', t('Export Adressen „{0}“', space.name), t('nur dieser Bereich'), () => dl('addresses', space)) : null,
+          item('mdi-file-delimited-outline', t('Export alle Netze'), '', () => dl('nets')),
+          item('mdi-file-delimited-outline', t('Export alle Adressen'), '', () => dl('addresses'))),
+        card(t('Datenpflege'), 'mdi-broom', t('Aufräumen und zuordnen.'),
+          item('mdi-form-textbox', t('Attribute (eigene Felder) …'), t('zusätzliche Felder für Netze, Adressen, Geräte …'), () => setMode('fields')),
+          item('mdi-map-marker-question-outline', t('Adressen ohne Netz ({0}) …', orphanAddrs().length), t('Adressen, zu denen kein Netz passt'), () => orphanDialog()),
+          item('mdi-domain-switch', t('Globale Einträge zuordnen …'), t('globale Netze, VLANs … einem Mandanten geben'), () => assignGlobalsDialog(viewTenantId()), model.tenants.length > 0 && (acc().superuser || acc().global === 'rw' || Object.values(acc().tenants).includes('admin')))),
+        card(t('Sichern und Verlauf'), 'mdi-history', t('Jede Änderung ist eine rückgängig machbare Aktion. Die Zeitmaschine sichert den ganzen Stand (auch Racks, Pläne, Monitoring-Einstellungen) und stellt ihn wieder her; das Protokoll zeigt, wer was wann geändert hat.'),
+          item('mdi-backup-restore', t('Zeitmaschine …'), t('Stand sichern, zu einem gesicherten Stand zurück'), () => timeMachine(), acc().superuser),
+          item('mdi-history', t('Protokoll'), t('alle Änderungen mit Benutzer und Zeit'), () => logDialog(), acc().superuser)),
+        card(t('Einstellungen und Anbindungen'), 'mdi-cog-outline', '',
+          item('mdi-palette-outline', t('Einstellungen: Farbthema, Dichte, Seitengröße'), '', () => settingsDialog()),
+          item('mdi-sync', t('Integrationen und Zeitpläne …'), t('OPNsense, UniFi, Proxmox, DNS, Ping – im Abgleich'), () => setMode('sync'))))));
+  }
+
   function renderAdmin() {
     const list = model?.tenants || [];
     const su = acc().superuser;
@@ -4696,8 +4782,9 @@ function createView(host, opts) {
           h('button', { class: 'btn small-btn', onclick: () => { tenantView = String(tn.id); try { localStorage.setItem(TENANT_VIEW_KEY, tenantView); } catch { /* egal */ } render(); } }, t('Wechseln')),
           del));
     };
+    const iamBox = h('div', { class: 'iam-box' });
     mainOther.replaceChildren(h('div', { class: 'ipam-detail full admin-page' },
-      h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-shield-account-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Verwaltung')))),
+      h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-shield-account-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('IAM')), h('span', { class: 'dt-name' }, t('Mandanten, Benutzer, Gruppen und Rechte')))),
       h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Mandanten')), h('span', { class: 'tb-space' }),
         list.length ? h('button', { class: 'btn small-btn', onclick: () => assignGlobalsDialog(viewTenantId()) }, t('Globale Einträge zuordnen …')) : null,
         su ? h('button', { class: 'btn small-btn primary', onclick: () => tenantDialog() }, icon('mdi-domain-plus', '', 'sm'), ` ${t('Mandant anlegen …')}`) : null),
@@ -4705,8 +4792,8 @@ function createView(host, opts) {
       list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table admin-table' },
         h('thead', {}, h('tr', {}, [t('Mandant'), t('Beschreibung'), t('Bereiche'), t('Netze'), t('Adressen'), t('Globale Einträge'), ''].map(x => h('th', {}, x)))),
         h('tbody', {}, list.map(row)))) : h('div', { class: 'ipam-empty muted' }, t('Noch keine Mandanten – ohne Mandanten ist alles global.')),
-      h('div', { class: 'ipam-tabbar' }, h('span', { class: 'section-title' }, t('Benutzer und Rechte'))),
-      h('p', { class: 'muted small' }, t('Hier folgt die Benutzerverwaltung (IAM): lokale Benutzer und Gruppen mit Lese-/Schreibrechten je Mandant, Superuser und später die Anbindung an Entra ID.'))));
+      iamBox));
+    getAccessUI().then(ui => { if (mode === 'iam' && iamBox.isConnected) ui.render(iamBox); });
   }
 
   function tenantDialog(tenant = null) {
@@ -6142,7 +6229,7 @@ function createView(host, opts) {
       const list = AREAS.filter(x => !x.sep), i = Number(e.code.slice(5)) - 1;
       if (i < list.length) { e.preventDefault(); openArea(list[i]); return; }
       if (i === list.length) { e.preventDefault(); setMode('sync'); return; }
-      if (i === list.length + 1) { e.preventDefault(); setMode('admin'); return; }
+      if (i === list.length + 1) { e.preventDefault(); openArea(ADMIN_AREA); return; }
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); searchInput.focus(); searchInput.select(); return; }
     const typingText = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) && e.target.type !== 'checkbox';
@@ -6264,5 +6351,6 @@ function createView(host, opts) {
   }, 3000);
 
   reload().then(() => { if (query) search(query); tree.focus(); }).finally(showNow);
+  loadMe();
   return { search, close };
 }

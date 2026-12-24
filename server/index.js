@@ -48,7 +48,7 @@ const accounting = createAccounting({ dataDir: DATA_DIR });
 let ipam = null;
 const iam = createIam({
   dataDir: DATA_DIR, secrets, adminPassword: process.env.ADMIN_PASSWORD, request, accounting,
-  tenants: () => ipam?.tenants() || [], secureCookie: SECURE_COOKIE, publicView: PUBLIC_VIEW
+  tenants: () => ipam?.tenants() || [], spaces: () => ipam?.spaces() || [], secureCookie: SECURE_COOKIE, publicView: PUBLIC_VIEW
 });
 const oui = createOui({
   dataDir: DATA_DIR,
@@ -564,7 +564,7 @@ function accountingView(req, res) {
   const admin = !!a.superuser || a.app === 'admin';
   const tenants = Object.entries(a.tenants || {}).filter(([, r]) => r === 'admin').map(([id]) => String(id));
   if (!admin && !tenants.length) { fail(res, 403, 'Keine Berechtigung'); return null; }
-  const canSee = admin ? () => true : e => e.scopes.some(sc => { const m = /^(?:A:)?t:(\d+)$/.exec(sc); return m && tenants.includes(m[1]); });
+  const canSee = admin ? () => true : e => e.scopes.some(sc => { const m = /^(?:A:)?(?:s:\d+\/)?t:(\d+)$/.exec(sc); return m && tenants.includes(m[1]); });
   return { admin, canSee };
 }
 app.get('/api/accounting', (req, res) => {

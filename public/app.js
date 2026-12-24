@@ -1267,6 +1267,15 @@ function renderUserButton() {
   btn.replaceChildren(me ? h('span', { class: 'user-initials' }, initials(me.displayName || me.username)) : svgIcon('user'));
   btn.title = me ? `${me.displayName || me.username} – Konto` : 'Anmelden';
   btn.classList.toggle('hidden', state.edit);
+  // Ansicht als (Superuser testet Rechte): deutlich sichtbar, mit Beenden
+  btn.classList.toggle('viewas', !!me?.viewAs);
+  if (me?.viewAs) btn.title = `Ansicht als „${me.viewAs.label}“ – Klick: Konto, Ansicht beenden`;
+  let bar = document.getElementById('viewas-bar');
+  if (me?.viewAs) {
+    if (!bar) { bar = h('div', { id: 'viewas-bar', class: 'viewas-bar' }); document.body.prepend(bar); }
+    bar.replaceChildren(h('span', {}, `Ansicht als „${me.viewAs.label}“ – Leitstand und Netzplan zeigen genau diese Rechte.`),
+      h('button', { class: 'btn small', onclick: async () => { try { await api('DELETE', '/api/auth/view-as'); } catch { /* egal */ } location.reload(); } }, 'Ansicht beenden'));
+  } else bar?.remove();
   document.getElementById('edit-toggle').classList.toggle('hidden', state.edit || (state.loggedIn && !canEdit()));
 }
 

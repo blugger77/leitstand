@@ -83,5 +83,7 @@ const SCHEMA = `
 export function openIamDb(dataDir) {
   const db = new DatabaseSync(path.join(dataDir, 'iam.db'));
   db.exec(SCHEMA);
+  // Ansicht als (Superuser testet Rechte): je Sitzung
+  if (!db.prepare('PRAGMA table_info(sessions)').all().some(c => c.name === 'view_as')) db.exec('ALTER TABLE sessions ADD COLUMN view_as TEXT');
   return db;
 }

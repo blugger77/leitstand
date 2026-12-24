@@ -3,6 +3,7 @@ import { ensureBarFade } from './barfade.js';
 import { createValuesKit, valueText as valText } from './probes-values.js';
 import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
 import { showTip } from './chart-tip.js';
+import { hasTestHelp, testHelpBody } from './probe-help.js';
 import { zf, zAbbr, zOff, zp, zt, zMidnight, zSameDay, zName, zCity, toLocal, fromLocal, viewTz, tzMode, setTzMode, setSiteTz, siteTz, browserTz } from './tz.js';
 
 // Probes im Netzplan: Messpunkte an Standorten. Dashboard (Zustand aller Probes, Probleme, Standorte),
@@ -773,7 +774,8 @@ export function createProbesUI(ctx) {
             const open = openTests.has(x.id);
             const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openTests.delete(x.id); else openTests.add(x.id); renderTable(); } },
               h('td', { class: 'pick' }, lvDot(shownLv(x))),
-              h('td', { title: x.name }, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), h('span', { class: 'probe-tname-t' }, x.name))),
+              h('td', { title: x.name }, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), h('span', { class: 'probe-tname-t' }, x.name),
+                hasTestHelp(x.kind) ? h('button', { class: 'probe-help-btn', title: t('Was misst dieser Test?'), onclick: e => { e.stopPropagation(); testHelp(x.kind); } }, icon('mdi-help-circle-outline', '', 'xs')) : null)),
               h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
               h('td', { class: 'mono small' }, clipCell(targetText(x, pr), x, pr)),
               h('td', { class: 'nowrap small' }, everyText(x.interval)),
@@ -4702,6 +4704,11 @@ export function createProbesUI(ctx) {
   async function unack(a) {
     if (!(await confirmDialog({ title: t('Quittierung aufheben'), message: t('Quittierung von „{0}“ ({1}) aufheben? Der Alarm zählt dann wieder als offen.', a.test, a.ack_by || '–') }))) return;
     run(() => api('POST', `${API}/probe-alerts/ack`, { ids: [a.id], undo: true }), t('Quittierung aufgehoben'), () => { cache.clear(); refresh(); });
+  }
+  // Hilfe zur Testart: was er macht, Werte, Beispiel gut/schlecht, Auswirkung
+  function testHelp(kind) {
+    const c = testHelpBody(h, kind, lang(), KIND()[kind] || kind);
+    if (c) openModal({ title: c.title, body: c.body, wide: true });
   }
   // ---------- Alarme: aktive und vergangene ----------
   let alertDays = 7;

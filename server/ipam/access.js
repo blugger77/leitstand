@@ -1,5 +1,8 @@
 // Rechte im Netzplan. Der Gastgeber (Leitstand) liefert je Anfrage:
-//   { user, superuser, global: 'rw' | 'ro' | null, tenants: { <id>: 'ro' | 'rw' | 'admin' } }
+//   { user, superuser, global: 'rw' | 'ro' | null, tenants: { <id>: 'ro' | 'rw' | 'admin' }, spaces: { <id>: 'none' | 'ro' | 'rw' | 'admin' } }
+// Vererbung: Global → Mandant → Bereich. Ein Eintrag bei einem Bereich überschreibt, was vom Mandanten (bzw. bei
+// globalen Bereichen von „Netzplan global“) geerbt würde – auch nach unten („none“ = kein Zugriff auf diesen Bereich).
+// Bereichs-Schlüssel tragen den Mandanten mit: 's:<Bereich>/t:<Mandant>' bzw. 's:<Bereich>/g'.
 // Lesen: globale Einträge (ohne Mandant) alle Netzplan-Benutzer, Einträge eines Mandanten nur mit Rolle dort.
 // Schreiben wird je Aktion geprüft: Jede geänderte Zeile im Journal hat einen Bereich (scope):
 //   'g' global · 't:<id>' Mandant · 'A:g' / 'A:t:<id>' Verwaltung (eigene Felder, Mandant selbst) · 'su' nur Superuser
@@ -16,12 +19,23 @@ export const FULL_ACCESS = { user: '', superuser: true, global: 'rw', tenants: {
 export function createAccess(db) {
   const roleIn = (acc, tid) => (acc.superuser ? 'admin' : acc.tenants?.[tid] || null);
   const canRead = (acc, tid) => (tid === null || tid === undefined ? acc.superuser || !!acc.global : !!roleIn(acc, tid));
+  // Rolle in einem Bereich: eigener Eintrag (Überschreibung) vor dem geerbten Recht des Mandanten bzw. von „global“
+  const inherited = (acc, tid) => (tid ? acc.tenants?.[tid] || null : acc.global === 'rw' ? 'admin' : acc.global ? 'ro' : null);
+  function spaceRole(acc, sid, tid) {
+    if (acc.superuser) return 'admin';
+    const o = acc.spaces?.[sid];
+    if (o) return o === 'none' ? null : o;
+    return inherited(acc, tid);
+  }
+  const parseSpaceKey = key => { const m = /^(?:A:)?s:(\d+)\/(?:t:(\d+)|g)$/.exec(key || ''); return m ? { sid: Number(m[1]), tid: m[2] ? Number(m[2]) : null } : null; };
 
   function canWrite(acc, key) {
     if (acc.superuser) return true;
     if (key === null || key === undefined) return true;
     if (key === 'su') return false;
     if (key === 'g' || key === 'A:g') return acc.global === 'rw';
+    const sk = parseSpaceKey(key);
+    if (sk) { const r = spaceRole(acc, sk.sid, sk.tid); return key.startsWith('A:') ? r === 'admin' : r === 'rw' || r === 'admin'; }
     const admin = key.startsWith('A:');
     const tid = Number(key.replace(/^A:/, '').replace(/^t:/, ''));
     const role = roleIn(acc, tid);
@@ -32,6 +46,7 @@ export function createAccess(db) {
 
   const spaceRow = id => db.prepare('SELECT id, tenant_id, is_template FROM spaces WHERE id = ?').get(id);
   const tScope = tid => (tid ? `t:${tid}` : 'g');
+  const sScope = sp => `s:${sp.id}/${sp.tenant_id ? `t:${sp.tenant_id}` : 'g'}`;
   // Vorlagen: Mandant der Vorlage (oberstes Netz im Vorlagen-Bereich)
   function templateScope(v) {
     if (v.tenant_id) return tScope(v.tenant_id);
@@ -59,7 +74,7 @@ export function createAccess(db) {
     const holderScope = v => {
       const sp = space(v.space_id);
       if (!sp) return 'g';
-      return sp.is_template ? templateScope(v) : tScope(sp.tenant_id);
+      return sp.is_template ? templateScope(v) : sScope(sp);
     };
     const ownerScope = (kind, id) => {
       const v = owners.get(`${kind}:${id}`) || db.prepare(`SELECT * FROM ${kind === 'net' ? 'nets' : 'addresses'} WHERE id = ?`).get(id);
@@ -100,6 +115,11 @@ export function createAccess(db) {
   const tenantName = id => raw(db.prepare('SELECT name FROM tenants WHERE id = ?').get(id)?.name || `#${id}`);
   function describe(key) {
     if (key === 'su') return T('nur Superuser');
+    const sk = parseSpaceKey(key);
+    if (sk) {
+      const name = raw(db.prepare('SELECT name FROM spaces WHERE id = ?').get(sk.sid)?.name || `#${sk.sid}`);
+      return key.startsWith('A:') ? T('Verwaltung von Bereich „{0}“', name) : T('Bereich „{0}“', name);
+    }
     if (key === 'g') return T('globale Einträge');
     if (key === 'A:g') return T('Verwaltung globaler Einträge');
     const admin = key.startsWith('A:');
@@ -114,12 +134,13 @@ export function createAccess(db) {
   }
 
   // Bereich eines Bereichs/Netzes/einer Adresse (für Aufrufe ohne Journal: Ping, Scan, Integrationen)
-  const scopeOfSpace = id => { const sp = spaceRow(Number(id)); return sp ? (sp.is_template ? 'g' : tScope(sp.tenant_id)) : 'g'; };
+  const scopeOfSpace = id => { const sp = spaceRow(Number(id)); return sp ? (sp.is_template ? 'g' : sScope(sp)) : 'g'; };
   const scopeOfNet = id => { const n = db.prepare('SELECT space_id FROM nets WHERE id = ?').get(Number(id)); return n ? scopeOfSpace(n.space_id) : 'g'; };
   const scopeOfZone = id => tScope(db.prepare('SELECT tenant_id FROM dns_zones WHERE id = ?').get(Number(id))?.tenant_id ?? null);
   const scopeOfAddress = id => { const a = db.prepare('SELECT space_id FROM addresses WHERE id = ?').get(Number(id)); return a ? scopeOfSpace(a.space_id) : 'g'; };
-  const tenantOfScope = key => (key.startsWith('t:') ? Number(key.slice(2)) : null);
-  const readScope = (acc, key) => canRead(acc, tenantOfScope(key));
+  const tenantOfScope = key => { const sk = parseSpaceKey(key); if (sk) return sk.tid; return key.startsWith('t:') ? Number(key.slice(2)) : null; };
+  const readScope = (acc, key) => { const sk = parseSpaceKey(key); return sk ? !!spaceRole(acc, sk.sid, sk.tid) : canRead(acc, tenantOfScope(key)); };
+  const canReadSpace = (acc, sp) => !!sp && (sp.is_template ? true : !!spaceRole(acc, sp.id, sp.tenant_id ?? null));
 
   function need(acc, key, what = null) {
     if (!canWrite(acc, key)) deny(what || T('Keine Schreibrechte für {0}', describe(key)));
@@ -133,7 +154,7 @@ export function createAccess(db) {
   function filterDump(acc, d) {
     if (acc.superuser) return d;
     const visTenant = tid => canRead(acc, tid ?? null);
-    const spaces = d.spaces.filter(sp => sp.is_template || visTenant(sp.tenant_id));
+    const spaces = d.spaces.filter(sp => canReadSpace(acc, sp));
     const spaceIds = new Set(spaces.map(s => s.id));
     const tplSpaces = new Set(spaces.filter(s => s.is_template).map(s => s.id));
     // Vorlagen: oberste Netze bestimmen den Mandanten
@@ -151,7 +172,7 @@ export function createAccess(db) {
       ...d,
       spaces, nets, addresses,
       links: (d.links || []).filter(l => netIds.has(l.net_id)),
-      tenants: (d.tenants || []).filter(t => roleIn(acc, t.id)),
+      tenants: (d.tenants || []).filter(t => roleIn(acc, t.id) || spaces.some(sp => sp.tenant_id === t.id)),
       zones: vis(d.zones), vlan_groups: vis(d.vlan_groups), vlans: vis(d.vlans), asns,
       asn_links: (d.asn_links || []).filter(l => asnIds.has(l.asn_id) && asnIds.has(l.upstream_id)),
       ad_sites: vis(d.ad_sites), locations: vis(d.locations), vrfs: vis(d.vrfs), custom_fields: vis(d.custom_fields),
@@ -170,5 +191,5 @@ export function createAccess(db) {
     return !!r && !!key && key >= r.skey && key <= r.ekey;
   }
 
-  return { canRead, canWrite, roleIn, scopesOfBatch, checkScopes, describe, need, needRead, readScope, filterDump, scopeOfSpace, scopeOfNet, scopeOfAddress, scopeOfZone, tenantOfScope };
+  return { canRead, canWrite, roleIn, spaceRole, canReadSpace, scopesOfBatch, checkScopes, describe, need, needRead, readScope, filterDump, scopeOfSpace, scopeOfNet, scopeOfAddress, scopeOfZone, tenantOfScope };
 }

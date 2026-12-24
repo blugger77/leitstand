@@ -332,7 +332,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     // Namen der Integrationen (für „woher kommt der Wert“ in den Hinweisen) – nur sichtbare Bereiche
     const integrationNames = Object.fromEntries(db.prepare('SELECT id, name, space_id FROM integrations').all()
       .filter(r => acc.superuser || acl.readScope(acc, acl.scopeOfSpace(r.space_id))).map(r => [r.id, r.name]));
-    return { ...d, version, tz: probes.leitstandTz(), integrationNames, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsOpenZones, dnsZoneTenant, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants } };
+    return { ...d, version, tz: probes.leitstandTz(), integrationNames, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsOpenZones, dnsZoneTenant, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants, spaces: acc.spaces || {}, viewAs: acc.viewAs || null } };
   }));
 
   // Standorte, VRFs, eigene Felder
@@ -963,6 +963,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
 
   // Mandanten für die Benutzerverwaltung des Gastgebers
   const tenants = () => db.prepare('SELECT id, name, autark FROM tenants ORDER BY sort, id').all().map(x => ({ ...x, autark: !!x.autark }));
+  // Bereiche für das IAM (Rechte-Baum Global → Mandant → Bereich)
+  const spaces = () => db.prepare('SELECT id, name, tenant_id FROM spaces WHERE is_template = 0 ORDER BY name COLLATE NOCASE').all();
 
   // Installation vom Proxmox-Host aus (ohne Anmeldung, nur mit dem zeitlich begrenzten Code)
   const install = express.Router();
@@ -983,5 +985,5 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     }
   });
 
-  return { router, store, tenants, install, probeAgent: probes.agentRouter, probeInstall: probes.installRouter };
+  return { router, store, tenants, spaces, install, probeAgent: probes.agentRouter, probeInstall: probes.installRouter };
 }
