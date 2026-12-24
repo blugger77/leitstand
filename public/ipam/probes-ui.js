@@ -2769,9 +2769,11 @@ export function createProbesUI(ctx) {
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days probe-util' },
       h('div', { class: 'probe-util-head' }, h('span', { class: `sw probe-sw ${cls}` }), h('span', { class: 'section-title dash-chart-title' }, title), h('span', { class: 'tb-space' }),
         stat(t('aktuell'), cur), stat('Ø', avg), stat(t('max.'), max)), box, tip);
-    const H = 66 + TOP_LBL;
+    // unten die Zeitachse (Schalter „Zeitachse unter jeder Grafik“)
+    const AX = axesAll ? 18 : 0;
+    const H = 66 + TOP_LBL + AX;
     box.style.height = `${H}px`;
-    const pad = { l: 64, r: 14, t: 6 + TOP_LBL, b: 4 };
+    const pad = { l: 64, r: 14, t: 6 + TOP_LBL, b: 4 + AX };
     const [t0, t1] = spanOf(s);
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
@@ -2783,7 +2785,7 @@ export function createProbesUI(ctx) {
       const kids = [S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, class: 'probe-util-track' })];
       for (const v of [0, 50, 100]) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v ? 'grid' : 'grid base' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, `${v} %`));
       for (const v of [25, 75]) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid h-fine' }));
-      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false, s);
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih, axesAll, s); if (axesAll) for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 5, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       if (lines) for (const [v, c] of [[warn, 'warn-line'], [crit, 'warn-line crit']]) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: c }));
       for (const q of pts) {
         const tt = Date.parse(q.t);
