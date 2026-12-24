@@ -382,7 +382,7 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['devmon', t('Geräte-Monitoring')], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['racks', t('Racks')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+  const MODES = [['nets', 'IPAM'], ['devices', t('Inventar')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['devmon', t('Geräte-Monitoring')], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['racks', t('Racks')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')], ['data', t('Daten')], ['iam', t('IAM')]];
   // frühere Ansicht „Verwaltung“ heißt jetzt IAM
   let mode = saved.mode === 'admin' ? 'iam' : MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';

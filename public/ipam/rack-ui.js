@@ -985,7 +985,7 @@ export function createRackUI(ctx) {
       h('div', { class: 'ipam-two' }, field(t('Management-IP'), f.ip), field(t('Ports'), f.ports)),
       patchBox,
       h('div', { class: 'ipam-two' }, field(t('Leistung (W)'), f.pw), field(t('Gewicht (kg)'), f.kg)),
-      h('div', { class: 'ipam-two' }, field(t('Status'), f.status), field(t('Gerät im Netzplan'), f.dev)),
+      h('div', { class: 'ipam-two' }, field(t('Status'), f.status), field(t('Gerät (aus dem Inventar)'), f.dev)),
       pmBox,
       field(t('Notiz'), f.notes));
     const body = h('div', { class: 'rk-itemdlg' }, formCol, h('div', { class: 'rk-itemside' }, h('div', { class: 'section-title' }, t('Vorschau')), prevBox, specBox));

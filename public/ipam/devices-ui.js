@@ -103,7 +103,7 @@ export function createDevicesUI(ctx) {
     const canAny = spaces().some(sp => ctx.canWriteSpace(sp.id));
     const wrap = h('div', { class: 'ipam-detail full dev-view' },
       h('div', { class: 'ipam-dhead' },
-        h('div', { class: 'ipam-dtitle' }, icon('mdi-devices', '', 'sm'), h('span', { class: 'dt-net' }, t('Geräte')), h('span', { class: 'dt-name' }, t('{0} Geräte', devices.length))),
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-devices', '', 'sm'), h('span', { class: 'dt-net' }, t('Inventar')), h('span', { class: 'dt-name' }, t('{0} Geräte', devices.length))),
         h('div', { class: 'net-chips' }, canAny ? h('button', { class: 'btn small-btn primary', onclick: () => deviceDialog() }, t('Gerät anlegen …')) : null)),
       helpBox(h('p', {}, t('Ein Gerät hat einen Namen und eine oder mehrere MACs. Seine Adressen tragen diesen Namen – egal in welchem Netz. Taucht eine MAC des Geräts unter einer neuen IP auf, bekommt die neue Adresse den Namen automatisch, und die alte (dynamische) wird nach der Frist wieder frei. Reservierungen bleiben immer.'))),
       sugBox, cleanBox,

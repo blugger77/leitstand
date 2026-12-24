@@ -6196,5 +6196,22 @@ export default {
   'Verwaltung von Bereich „{0}“': 'Administration of space “{0}”',
   'automatisch, weil Rechte im Netzplan': 'automatically, because of rights in the network plan',
   'erbt von {0}': 'inherits from {0}',
-  '1 Bereich': '1 space'
+  '1 Bereich': '1 space',
+  'Inventar': 'Inventory',
+  'Ins Inventar übernehmen': 'Add to inventory',
+  'Ins Inventar übernehmen …': 'Add to inventory …',
+  'Ins Inventar …': 'To inventory …',
+  'Legt das Gerät im Inventar an (im Bereich der Integration) – mit Name, MAC, Hersteller, Modell und Seriennummer – und verknüpft es fest. Adressen mit dieser MAC gehören dann zum Gerät. Rückgängig möglich.': 'Creates the device in the inventory (in the integration\'s space) – with name, MAC, vendor, model and serial number – and links it permanently. Addresses with this MAC then belong to the device. Can be undone.',
+  'Mit Inventar verknüpfen: {0}': 'Link with inventory: {0}',
+  'Mit Inventar verknüpfen …': 'Link with inventory …',
+  'Gerät im Inventar': 'Device in inventory',
+  'nicht im Inventar': 'not in inventory',
+  'Nicht im Inventar': 'Not in inventory',
+  'Ohne feste Verknüpfung sucht das Monitoring das Gerät im Inventar selbst: zuerst über die MAC, dann über die IP, dann über den Namen – immer im Bereich der Integration. Monitoring funktioniert auch ohne Inventar; die Verknüpfung bringt Rack-Port-Status, Standort und Port-Alarme dazu.': 'Without a fixed link, monitoring finds the device in the inventory itself: first by MAC, then by IP, then by name – always in the integration\'s space. Monitoring also works without the inventory; linking adds rack port state, location and port alarms.',
+  'Optional: gemeldete Geräte ins Inventar übernehmen oder mit dem Inventar verknüpfen und im Rack-Einbau wählen – dann zeigt das Rack den echten Port-Status. Monitoring funktioniert auch ohne.': 'Optional: add reported devices to the inventory or link them with it and choose them in the rack item – the rack then shows the real port state. Monitoring also works without.',
+  'überwacht, aber nicht verknüpft': 'monitored, but not linked',
+  'verknüpft über {0}': 'linked via {0}',
+  'feste Verknüpfung': 'fixed link',
+  'Gerät (aus dem Inventar)': 'Device (from inventory)',
+  '„{0}“ ignorieren? Es wird weiter angezeigt (ausgegraut), erzeugt aber keine Alarme und wird nicht mit dem Inventar verknüpft. Rückgängig möglich.': 'Ignore “{0}”? It stays visible (greyed out) but raises no alarms and is not linked with the inventory. Can be undone.'
 };

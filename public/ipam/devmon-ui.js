@@ -1,7 +1,7 @@
 import { t, locale } from './i18n.js';
 
 // Monitoring › Geräte: Zustand der Geräte aus UniFi Network und Proxmox VE.
-// Zusammenhang: Integration (Abgleich) → Quelle (hier) → gemeldetes Gerät → IPAM-Gerät → Standort → Rack-Einbau → Ports.
+// Zusammenhang: Integration (Abgleich) → Quelle (hier) → gemeldetes Gerät → Gerät im Inventar → Standort → Rack-Einbau → Ports.
 // Alarme landen in der gemeinsamen Alarmliste (Monitoring › Probes › Alarme).
 
 const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
@@ -82,8 +82,8 @@ export function createDevmonUI(ctx) {
     const locs = [...(ctx.model().locations?.values?.() || [])].sort((a, b) => a.name.localeCompare(b.name));
     const src = data.sources.find(s => s.integration_id === d.integration_id);
     const loc = selectEl([['', t('– aus Rack bzw. Quelle –')], ...locs.map(l => [String(l.id), l.name])], String(src?.settings.location_id ?? ''));
-    const m = openModal({ title: t('Als Gerät übernehmen'), body: h('div', { class: 'dns-form' },
-      h('p', {}, t('Legt im Bereich der Integration ein IPAM-Gerät an – mit Name, MAC, Hersteller, Modell und Seriennummer – und ordnet es fest zu. Adressen mit dieser MAC gehören dann zum Gerät. Rückgängig möglich.')),
+    const m = openModal({ title: t('Ins Inventar übernehmen'), body: h('div', { class: 'dns-form' },
+      h('p', {}, t('Legt das Gerät im Inventar an (im Bereich der Integration) – mit Name, MAC, Hersteller, Modell und Seriennummer – und verknüpft es fest. Adressen mit dieser MAC gehören dann zum Gerät. Rückgängig möglich.')),
       field(t('Name'), name), field(t('Standort'), loc)) });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(m, t('Übernehmen'), async () => {
       await run(() => api('POST', `${API}/devmon/adopt`, { integration_id: d.integration_id, ext_key: d.ext_key, name: name.value.trim(), location_id: loc.value ? Number(loc.value) : null }), t('Gerät übernommen'));
@@ -93,16 +93,16 @@ export function createDevmonUI(ctx) {
   function linkDialog(d) {
     const devs = [...(ctx.model().devices || [])].filter(x => x.space_id === data.sources.find(s => s.integration_id === d.integration_id)?.space_id).sort((a, b) => a.name.localeCompare(b.name));
     const sel = selectEl([['', t('– automatisch (MAC, IP, Name) –')], ...devs.map(x => [String(x.id), x.name])], d.match === 'link' ? String(d.device_id) : '');
-    const m = openModal({ title: t('Zuordnen: {0}', d.name), body: h('div', { class: 'dns-form' },
-      h('p', {}, t('Ohne feste Zuordnung sucht das Monitoring das IPAM-Gerät selbst: zuerst über die MAC, dann über die IP, dann über den Namen – immer im Bereich der Integration.')),
-      field(t('IPAM-Gerät'), sel)) });
+    const m = openModal({ title: t('Mit Inventar verknüpfen: {0}', d.name), body: h('div', { class: 'dns-form' },
+      h('p', {}, t('Ohne feste Verknüpfung sucht das Monitoring das Gerät im Inventar selbst: zuerst über die MAC, dann über die IP, dann über den Namen – immer im Bereich der Integration. Monitoring funktioniert auch ohne Inventar; die Verknüpfung bringt Rack-Port-Status, Standort und Port-Alarme dazu.')),
+      field(t('Gerät im Inventar'), sel)) });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(m, t('Speichern'), async () => {
       await run(() => api('PUT', `${API}/devmon/link`, { integration_id: d.integration_id, ext_key: d.ext_key, device_id: sel.value ? Number(sel.value) : null }), t('Zuordnung gespeichert'));
       m.close();
     })));
   }
   async function ignore(d, on = true) {
-    if (on && !(await confirmDialog({ title: t('Ignorieren'), message: t('„{0}“ ignorieren? Es wird weiter angezeigt (ausgegraut), erzeugt aber keine Alarme und wird keinem Gerät zugeordnet. Rückgängig möglich.', d.name) }))) return;
+    if (on && !(await confirmDialog({ title: t('Ignorieren'), message: t('„{0}“ ignorieren? Es wird weiter angezeigt (ausgegraut), erzeugt aber keine Alarme und wird nicht mit dem Inventar verknüpft. Rückgängig möglich.', d.name) }))) return;
     run(() => api('PUT', `${API}/devmon/link`, { integration_id: d.integration_id, ext_key: d.ext_key, ignored: on }), on ? t('Wird ignoriert') : t('Wird wieder überwacht'));
   }
   function muteDialog(d) {
@@ -156,11 +156,11 @@ export function createDevmonUI(ctx) {
         kv(t('Läuft seit'), d.online ? dur(d.uptime) : ''), kv(t('Zustand seit'), d.changed_at ? ago(d.changed_at) : ''), kv(t('Zuletzt gemeldet'), ago(d.seen_at)),
         kv(t('Hängt an'), parent ? `${parent.name}${d.parent_port ? ` · Port ${d.parent_port}` : ''}` : ''),
         kv(t('Standort'), d.location ? `${d.location} (${LOC_FROM()[d.loc_from] || ''})` : t('ohne Standort')),
-        kv(t('IPAM-Gerät'), d.device ? h('button', { class: 'linklike', onclick: () => ctx.openDevice(d.device.id) }, d.device.name) : d.match === 'ignored' ? t('ignoriert') : t('nicht zugeordnet')),
+        kv(t('Inventar'), d.device ? h('button', { class: 'linklike', onclick: () => ctx.openDevice(d.device.id) }, d.device.name) : d.match === 'ignored' ? t('ignoriert') : t('nicht im Inventar')),
         kv(t('Rack'), rk ? h('button', { class: 'linklike', onclick: () => ctx.openRack(rk.rack_id) }, `${rk.rack} · ${rk.item}`) : d.device ? t('nicht im Rack – im Rack-Einbau das Gerät wählen') : '')),
       h('div', { class: 'devmon-btns' },
-        can && !d.device && d.match !== 'ignored' ? h('button', { class: 'btn small-btn primary', onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'sm'), ` ${t('Als Gerät übernehmen …')}`) : null,
-        can && d.match !== 'ignored' ? h('button', { class: 'btn small-btn', onclick: () => linkDialog(d) }, icon('mdi-link-variant', '', 'sm'), ` ${t('Zuordnen …')}`) : null,
+        can && !d.device && d.match !== 'ignored' ? h('button', { class: 'btn small-btn primary', onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'sm'), ` ${t('Ins Inventar übernehmen …')}`) : null,
+        can && d.match !== 'ignored' ? h('button', { class: 'btn small-btn', onclick: () => linkDialog(d) }, icon('mdi-link-variant', '', 'sm'), ` ${t('Mit Inventar verknüpfen …')}`) : null,
         can ? (d.muted ? h('button', { class: 'btn small-btn', onclick: () => unmute(d) }, icon('mdi-bell-outline', '', 'sm'), ` ${t('Stummschaltung aufheben')}`) : h('button', { class: 'btn small-btn', onclick: () => muteDialog(d) }, icon('mdi-bell-off-outline', '', 'sm'), ` ${t('Stummschalten …')}`)) : null,
         can ? h('button', { class: 'btn small-btn', onclick: () => ignore(d, d.match !== 'ignored') }, icon(d.match === 'ignored' ? 'mdi-eye-outline' : 'mdi-eye-off-outline', '', 'sm'), ` ${d.match === 'ignored' ? t('Wieder überwachen') : t('Ignorieren …')}`) : null),
       ports,
@@ -192,7 +192,7 @@ export function createDevmonUI(ctx) {
         helpBox(h('p', {}, h('strong', {}, t('So kommt das Geräte-Monitoring in Gang:'))),
           h('ol', {}, h('li', {}, t('Im Abgleich › Integrationen UniFi Network bzw. Proxmox VE anbinden (Adresse, Konto bzw. API-Token nur mit Leserechten).')),
             h('li', {}, t('Hier unter „Quellen …“ die Integration einschalten und einen Standard-Standort wählen.')),
-            h('li', {}, t('Gemeldete Geräte als IPAM-Gerät übernehmen oder zuordnen. Im Rack-Einbau das Gerät wählen – dann zeigt das Rack den echten Port-Status.')))),
+            h('li', {}, t('Optional: gemeldete Geräte ins Inventar übernehmen oder mit dem Inventar verknüpfen und im Rack-Einbau wählen – dann zeigt das Rack den echten Port-Status. Monitoring funktioniert auch ohne.')))),
         h('div', { class: 'dg-btnrow' }, h('button', { class: 'btn primary', onclick: sourcesDialog }, t('Quellen einrichten …')), h('button', { class: 'btn', onclick: () => ctx.openSync() }, t('Zum Abgleich')))));
       return;
     }
@@ -210,7 +210,7 @@ export function createDevmonUI(ctx) {
       const qq2 = f.q.trim().toLowerCase();
       const list = rows.filter(d => !qq2 || `${d.name} ${d.model} ${d.ip} ${d.mac} ${d.location} ${d.device?.name || ''} ${d.source}`.toLowerCase().includes(qq2));
       const thead = h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Gerät')), h('th', {}, t('Art')), f.group ? null : h('th', {}, t('Standort')), h('th', {}, t('IP')), h('th', {}, t('Firmware')),
-        h('th', { class: 'num' }, t('Läuft seit')), h('th', { class: 'num' }, t('CPU')), h('th', { class: 'num' }, t('RAM')), h('th', { class: 'num' }, t('Temp.')), h('th', { class: 'num' }, t('Ports')), h('th', {}, t('IPAM-Gerät')), h('th', {}, t('Hinweise'))));
+        h('th', { class: 'num' }, t('Läuft seit')), h('th', { class: 'num' }, t('CPU')), h('th', { class: 'num' }, t('RAM')), h('th', { class: 'num' }, t('Temp.')), h('th', { class: 'num' }, t('Ports')), h('th', {}, t('Inventar')), h('th', {}, t('Hinweise'))));
       const row = d => {
         const k = keyOf(d);
         const isOpen = open.has(k);
@@ -233,9 +233,9 @@ export function createDevmonUI(ctx) {
           h('td', { class: 'num small' }, d.mem === null || d.mem === undefined ? '–' : `${nf(d.mem)} %`),
           h('td', { class: `num small${d.temp >= 75 ? ' warn-text' : ''}` }, d.temp === null || d.temp === undefined ? '–' : `${nf(d.temp)} °C`),
           h('td', { class: 'num small nowrap', title: poe ? t('PoE gesamt {0} W', nf(poe, 1)) : '' }, (d.ports || []).length ? `${up}/${d.ports.length}${poe ? ` · ${nf(poe, 0)} W` : ''}` : d.clients ? t('{0} Clients', d.clients) : '–'),
-          h('td', { class: 'small', onclick: e => e.stopPropagation() }, d.device ? h('button', { class: 'linklike', title: t('zugeordnet über {0}', { link: t('feste Zuordnung'), mac: 'MAC', ip: 'IP', name: t('Name') }[d.match] || d.match), onclick: () => ctx.openDevice(d.device.id) }, d.device.name)
+          h('td', { class: 'small', onclick: e => e.stopPropagation() }, d.device ? h('button', { class: 'linklike', title: t('verknüpft über {0}', { link: t('feste Verknüpfung'), mac: 'MAC', ip: 'IP', name: t('Name') }[d.match] || d.match), onclick: () => ctx.openDevice(d.device.id) }, d.device.name)
             : d.match === 'ignored' ? h('span', { class: 'muted' }, t('ignoriert'))
-              : srcs.find(s => s.integration_id === d.integration_id)?.can_write ? h('button', { class: 'btn small-btn', onclick: () => adoptDialog(d) }, t('Übernehmen …')) : h('span', { class: 'muted' }, '–')),
+              : srcs.find(s => s.integration_id === d.integration_id)?.can_write ? h('button', { class: 'btn small-btn', onclick: () => adoptDialog(d) }, t('Ins Inventar …')) : h('span', { class: 'muted' }, '–')),
           h('td', {}, h('div', { class: 'devmon-hints' }, ...hints.filter(Boolean)))),
         isOpen ? h('tr', { class: 'devmon-drow' }, h('td', { colspan: f.group ? 12 : 13 }, detail(d))) : null];
       };
@@ -260,9 +260,9 @@ export function createDevmonUI(ctx) {
         kpi(t('Geräte'), String(live.length), t('{0} Quellen', srcs.filter(s => s.settings.enabled).length), () => setState('all')),
         kpi(t('Offline'), String(down.length), down.length ? down.slice(0, 3).map(d => d.name).join(', ') : t('alles erreichbar'), () => setState('problem'), down.length ? 'warn' : ''),
         kpi(t('Updates'), String(live.filter(d => d.update).length), t('Firmware verfügbar'), () => setState('update'), live.some(d => d.update) ? 'pend' : ''),
-        kpi(t('Nicht zugeordnet'), String(live.filter(d => !d.device).length), t('ohne IPAM-Gerät'), () => setState('unassigned'))),
+        kpi(t('Nicht im Inventar'), String(live.filter(d => !d.device).length), t('überwacht, aber nicht verknüpft'), () => setState('unassigned'))),
       h('div', { class: 'alert-filter' }, q, srcSel, locSel,
-        h('div', { class: 'seg' }, [['all', t('alle')], ['problem', t('Probleme')], ['unassigned', t('nicht zugeordnet')], ['update', t('Updates')]].map(([v, l]) => h('button', { class: f.state === v ? 'on' : '', onclick: () => { f.state = v; saveF(); paint(); } }, l))),
+        h('div', { class: 'seg' }, [['all', t('alle')], ['problem', t('Probleme')], ['unassigned', t('nicht im Inventar')], ['update', t('Updates')]].map(([v, l]) => h('button', { class: f.state === v ? 'on' : '', onclick: () => { f.state = v; saveF(); paint(); } }, l))),
         h('button', { class: `chip${f.group ? ' on' : ''}`, onclick: () => { f.group = !f.group; saveF(); paintList(); } }, t('nach Standort'))),
       listBox));
     paintList();

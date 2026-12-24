@@ -7,7 +7,7 @@ The network plan is the network tool in Leitstand: IP address management (networ
 The network plan is **one** data model with several viewpoints. Every thing exists exactly once; the views just show it from their angle.
 
 ```
-Tenant ── Space ── Network ── Address ──(MAC)── Device
+Tenant ── Space ── Network ── Address ──(MAC)── Device (inventory)
                       │                          ├── Location
                       └── VLAN, VRF, zone        ├── Rack item ── ports ── far end
                                                  └── Monitoring: state, ports, alarms
@@ -39,7 +39,7 @@ Safety net ──────── undo · time machine · log · accounting lo
 ## Navigation
 
 - **Areas at the top:** IPAM · DHCP · DNS | Infrastructure · Plans | Monitoring – set apart on the right is **Sync** (covers several areas, with the number of open items).
-- **Sub-bar:** shows the views of the active area – IPAM: networks, VLANs, VRFs, ASNs, zones, AD sites; Infrastructure: locations, racks, devices; Plans: diagrams; Monitoring: devices, probes (synthetic); Administration: IAM, data, attributes. Each area remembers the view used last.
+- **Sub-bar:** shows the views of the active area – IPAM: networks, VLANs, VRFs, ASNs, zones, AD sites; Infrastructure: locations, racks, inventory; Plans: diagrams; Monitoring: devices, probes (synthetic); Administration: IAM, data, attributes. Each area remembers the view used last.
 - **Shortcuts:** Alt+1 … Alt+6 switch areas, Alt+7 opens Sync, Alt+8 Administration.
 - **Tenant:** the top left shows which tenant you are in (Global or its name, “+ global” / “autark” / “read only”). Switch at the top right – with the selector or in the user menu; it applies to the whole tool. Tenants are created, edited, deleted and given global entries under **Administration › IAM**. In the IPAM tree the spaces still hang below their tenant.
 - **User (top right):** shows who you are signed in as and your role (e.g. “Superuser”, “Private: read”). The menu: **My rights …** (what you may do where), switch tenant, **View as user or role …** (superusers only), **Users and rights …**, **Sign out**.
@@ -64,7 +64,7 @@ The views:
 | **AD sites** | Active Directory sites and which networks belong to them |
 | **VRFs** | Routing instances with RD/RT and an overlap check |
 | **Zones** | Security zones (e.g. DMZ, internal, management) and which networks belong to them |
-| **Devices** (Infrastructure) | The master record per device: name, MACs, location, vendor, model, serial number, addresses |
+| **Inventory** (Infrastructure) | The master record per device: name, MACs, location, vendor, model, serial number, addresses |
 | **Racks** | Racks with items, ports, cabling and power – with live state from monitoring |
 | **Monitoring › Devices** | State of devices from UniFi and Proxmox: online, ports, PoE, firmware, load, alarms |
 | **Monitoring › Probes** | Synthetic tests from sites: ping, DNS, HTTP, DHCP, speed test … with history and alarms |
@@ -324,9 +324,9 @@ The ASN view helps with backbone planning: which AS lies behind which, who peers
 
 ## Devices
 
-Under **Infrastructure › Devices**. A device (e.g. "Benjamin's iPhone") has a **unique name** in the space, a type, an owner, one or more **MACs** (e.g. one per Wi-Fi) and **location, vendor, model and serial number**. All addresses of the device carry its name as host name and therefore as DNS name – in any network.
+Under **Infrastructure › Inventory** (in ITIL terms a configuration item, CI; the inventory is a simple CMDB). A device (e.g. "Benjamin's iPhone") has a **unique name** in the space, a type, an owner, one or more **MACs** (e.g. one per Wi-Fi) and **location, vendor, model and serial number**. All addresses of the device carry its name as host name and therefore as DNS name – in any network.
 
-The device is the **one master record**: the same entry is chosen in the rack item (the rack then shows where it is mounted) and assigned by device monitoring (then there is state and ports). If the location on the device is empty, the rack’s applies, otherwise the default of the monitoring source.
+The device is the **one master record**: the same entry is chosen in the rack item (the rack then shows where it is mounted) and linked with device monitoring (then there is state and ports). Addresses are not needed – a device may be in the inventory without any IP. If the location on the device is empty, the rack’s applies, otherwise the default of the monitoring source.
 
 - **Create:** "Create device …", from the **suggestions** (addresses with the same name or MAC), or select addresses in IPAM › **To device …**. The addresses' MACs are added to the device.
 - **Automatic assignment:** If a MAC of the device appears on another address (sync or manual), the address immediately belongs to the device and gets its name.
@@ -626,16 +626,16 @@ Shows **how the devices are doing** – straight from the central systems, witho
 
 1. **Connect the integration** – under *Sync › Integrations* add UniFi or Proxmox (address, account or API token **with read-only rights**, space). The credentials are stored encrypted there and never leave the server.
 2. **Switch the source on** – here under **Sources …**: on/off, interval (1–60 minutes), **default location** and which alarms are raised. “Poll now” fetches right away.
-3. **Assign devices** – every reported device finds its **IPAM device** itself: fixed assignment → MAC → IP → name, always in the integration’s space. If it is missing, **Adopt …** creates it as an IPAM device (name, MAC, vendor, model, serial number, location). **Assign …** fixes it, **Ignore …** hides it (no alarms).
+3. **Link with the inventory (optional)** – monitoring works **without** the inventory: whatever the source reports appears right away with state, ports and alarms. Linking adds extras (rack port state, location from the rack, port alarms, VM alarms). Every reported device finds its inventory device itself: fixed link → MAC → IP → name, always in the integration’s space. If it is missing, **Add to inventory …** creates it (name, MAC, vendor, model, serial number, location). **Link with inventory …** fixes it, **Ignore …** hides it (no alarms).
 4. **Put it in the rack** – choose the device in the rack item. From then on the rack shows the real link per port, and the rack docs’ ports appear in the device’s port table.
 
-**The list** is grouped by **location** (can be switched off) – the basis for later location views. Per device: state, type, IP, firmware (with available update), uptime, CPU, RAM, temperature, ports (connected/total, total PoE), the assigned IPAM device and hints. At the top: devices total, offline, updates, not assigned (click filters). Clicking a row opens the details: source, vendor/model, serial number, MAC, “connected to” (uplink or Proxmox host), location with its origin, rack and the **port table** – link, speed, PoE, errors, what the rack docs say is connected and the LLDP neighbour. Red: documented but no link; “not documented”: link, but empty in the rack docs.
+**The list** is grouped by **location** (can be switched off) – the basis for later location views. Per device: state, type, IP, firmware (with available update), uptime, CPU, RAM, temperature, ports (connected/total, total PoE), the inventory entry and hints. At the top: devices total, offline, updates, not in inventory (click filters). Clicking a row opens the details: source, vendor/model, serial number, MAC, “connected to” (uplink or Proxmox host), location with its origin, rack and the **port table** – link, speed, PoE, errors, what the rack docs say is connected and the LLDP neighbour. Red: documented but no link; “not documented”: link, but empty in the rack docs.
 
-**Location of a device:** set on the IPAM device → location of the rack it is mounted in → default of the source. The details say where it comes from.
+**Location of a device:** set in the inventory → location of the rack it is mounted in → default of the source. The details say where it comes from.
 
 **Alarms** (can be switched off per source) – they appear in the **shared alarm list** under *Probes › Alarms* (“Test / device”, “Probe / location”), with acknowledge, bundling and filters as for probes:
 
-- **Device offline** or VM/LXC **stopped**. VMs and LXC only alarm when adopted or assigned (or switched on in the source).
+- **Device offline** or VM/LXC **stopped**. VMs and LXC only alarm when they are in the inventory (or switched on in the source).
 - **Port without link** – only for ports recorded as in use or labelled in the rack docs. So an unplugged cable reports itself without every free port making noise.
 - **Source unreachable** – after three failed attempts in a row. Meanwhile the last state of the devices stays, without offline alarms.
 - **Dependencies:** if the uplink switch or the Proxmox host is offline, only its alarm is raised – not one more for every device behind it.

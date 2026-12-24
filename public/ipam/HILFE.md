@@ -7,7 +7,7 @@ Der Netzplan ist das Netzwerk-Werkzeug im Leitstand: IP-Adressmanagement (Netze,
 Der Netzplan ist **ein** Datenmodell mit mehreren Blickwinkeln. Jedes Ding gibt es genau einmal; die Ansichten zeigen es nur aus ihrer Richtung.
 
 ```
-Mandant ── Bereich ── Netz ── Adresse ──(MAC)── Gerät
+Mandant ── Bereich ── Netz ── Adresse ──(MAC)── Gerät (Inventar)
                         │                         ├── Standort
                         └── VLAN, VRF, Zone       ├── Rack-Einbau ── Ports ── Gegenstelle
                                                   └── Monitoring: Zustand, Ports, Alarme
@@ -39,7 +39,7 @@ Sicherheitsnetz ─── Rückgängig · Zeitmaschine · Protokoll · Accountin
 ## Navigation
 
 - **Bereiche oben:** IPAM · DHCP · DNS | Infrastruktur · Pläne | Monitoring – rechts abgesetzt der **Abgleich** (betrifft mehrere Bereiche, mit Zahl offener Punkte).
-- **Unterleiste:** zeigt die Ansichten des aktiven Bereichs – IPAM: Netze, VLANs, VRFs, ASNs, Zonen, AD-Sites; Infrastruktur: Standorte, Racks, Geräte; Pläne: Diagramme; Monitoring: Geräte, Probes (synthetisch); Verwaltung: IAM, Daten, Attribute. Jeder Bereich merkt sich die zuletzt benutzte Ansicht.
+- **Unterleiste:** zeigt die Ansichten des aktiven Bereichs – IPAM: Netze, VLANs, VRFs, ASNs, Zonen, AD-Sites; Infrastruktur: Standorte, Racks, Inventar; Pläne: Diagramme; Monitoring: Geräte, Probes (synthetisch); Verwaltung: IAM, Daten, Attribute. Jeder Bereich merkt sich die zuletzt benutzte Ansicht.
 - **Tastenkürzel:** Alt+1 … Alt+6 wechseln die Bereiche, Alt+7 öffnet den Abgleich, Alt+8 die Verwaltung.
 - **Mandant:** Links oben steht, in welchem Mandanten du bist (Global oder Name, „+ global“ / „autark“ / „nur Lesen“). Gewechselt wird rechts oben – über die Auswahl oder im Benutzer-Menü; das gilt für das ganze Tool. Angelegt, bearbeitet, gelöscht und mit globalen Einträgen versorgt werden Mandanten unter **Verwaltung › IAM**. Im IPAM-Baum hängen die Netzbereiche weiter unter ihrem Mandanten.
 - **Benutzer (rechts oben):** zeigt, als wer du angemeldet bist und deine Rolle (z. B. „Superuser“, „Privat: lesen“). Das Menü: **Meine Rechte …** (was du wo darfst), Mandant wechseln, **Ansicht als Benutzer oder Rolle …** (nur Superuser), **Benutzer und Rechte …**, **Abmelden**.
@@ -64,7 +64,7 @@ Die Ansichten:
 | **AD-Sites** | Active-Directory-Sites und welche Netze dazugehören |
 | **VRFs** | Routing-Instanzen mit RD/RT und Prüfung auf Überschneidungen |
 | **Zonen** | Sicherheitszonen (z. B. DMZ, Intern, Management) und welche Netze dazugehören |
-| **Geräte** (Infrastruktur) | Der Stammsatz je Gerät: Name, MACs, Standort, Hersteller, Modell, Seriennummer, Adressen |
+| **Inventar** (Infrastruktur) | Der Stammsatz je Gerät: Name, MACs, Standort, Hersteller, Modell, Seriennummer, Adressen |
 | **Racks** | Racks mit Einbauten, Ports, Verkabelung und Strom – mit Live-Status aus dem Monitoring |
 | **Monitoring › Geräte** | Zustand der Geräte aus UniFi und Proxmox: online, Ports, PoE, Firmware, Auslastung, Alarme |
 | **Monitoring › Probes** | Synthetische Tests von Standorten aus: Ping, DNS, HTTP, DHCP, Speedtest … mit Verläufen und Alarmen |
@@ -322,9 +322,9 @@ Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt,
 
 ## Geräte
 
-Unter **Infrastruktur › Geräte**. Ein Gerät (z. B. „iPhone Benjamin“) hat einen **eindeutigen Namen** im Bereich, eine Art, einen Besitzer, eine oder mehrere **MACs** (z. B. eine je WLAN) sowie **Standort, Hersteller, Modell und Seriennummer**. Alle Adressen des Geräts tragen seinen Namen als Hostname und damit als DNS-Namen – egal in welchem Netz.
+Unter **Infrastruktur › Inventar** (im ITIL-Sinn ein Configuration Item, CI; das Inventar entspricht einer einfachen CMDB). Ein Gerät (z. B. „iPhone Benjamin“) hat einen **eindeutigen Namen** im Bereich, eine Art, einen Besitzer, eine oder mehrere **MACs** (z. B. eine je WLAN) sowie **Standort, Hersteller, Modell und Seriennummer**. Alle Adressen des Geräts tragen seinen Namen als Hostname und damit als DNS-Namen – egal in welchem Netz.
 
-Das Gerät ist der **eine Stammsatz**: Derselbe Eintrag wird im Rack-Einbau gewählt (dann zeigt das Rack, wo es steckt) und vom Geräte-Monitoring zugeordnet (dann gibt es Zustand und Ports). Bleibt der Standort am Gerät leer, gilt der des Racks, sonst der Standard der Monitoring-Quelle.
+Das Gerät ist der **eine Stammsatz**: Derselbe Eintrag wird im Rack-Einbau gewählt (dann zeigt das Rack, wo es steckt) und mit dem Geräte-Monitoring verknüpft (dann gibt es Zustand und Ports). Adressen sind dafür nicht nötig – ein Gerät darf ganz ohne IP im Inventar stehen. Bleibt der Standort am Gerät leer, gilt der des Racks, sonst der Standard der Monitoring-Quelle.
 
 - **Anlegen:** „Gerät anlegen …“, aus den **Vorschlägen** (Adressen mit gleichem Namen oder gleicher MAC) oder im IPAM Adressen markieren › **Zu Gerät …**. Die MACs der Adressen kommen zum Gerät.
 - **Automatisch zuordnen:** Taucht eine MAC des Geräts auf einer anderen Adresse auf (Abgleich oder von Hand), gehört die Adresse sofort zum Gerät und bekommt seinen Namen.
@@ -624,16 +624,16 @@ Zeigt, **wie es den Geräten geht** – direkt aus den zentralen Systemen, ohne 
 
 1. **Integration anbinden** – unter *Abgleich › Integrationen* UniFi bzw. Proxmox anlegen (Adresse, Konto bzw. API-Token **nur mit Leserechten**, Bereich). Die Zugangsdaten liegen verschlüsselt dort und verlassen nie den Server.
 2. **Quelle einschalten** – hier unter **Quellen …**: an/aus, Intervall (1–60 Minuten), **Standard-Standort** und welche Alarme entstehen. „Jetzt abfragen“ holt sofort.
-3. **Geräte zuordnen** – jedes gemeldete Gerät sucht sich sein **IPAM-Gerät** selbst: feste Zuordnung → MAC → IP → Name, immer im Bereich der Integration. Fehlt es, legt **Übernehmen …** es als IPAM-Gerät an (Name, MAC, Hersteller, Modell, Seriennummer, Standort). **Zuordnen …** setzt es fest, **Ignorieren …** blendet es aus (keine Alarme).
+3. **Mit dem Inventar verknüpfen (optional)** – Monitoring funktioniert **ohne** Inventar: Was die Quelle meldet, erscheint sofort mit Zustand, Ports und Alarmen. Die Verknüpfung bringt Extras (Rack-Port-Status, Standort vom Rack, Port-Alarme, VM-Alarme). Jedes gemeldete Gerät sucht sein Gerät im Inventar selbst: feste Verknüpfung → MAC → IP → Name, immer im Bereich der Integration. Fehlt es, legt **Ins Inventar übernehmen …** es an (Name, MAC, Hersteller, Modell, Seriennummer, Standort). **Mit Inventar verknüpfen …** setzt es fest, **Ignorieren …** blendet es aus (keine Alarme).
 4. **Ins Rack bringen** – im Rack-Einbau das Gerät wählen. Ab dann zeigt das Rack den echten Link je Port, und die Ports der Rack-Doku stehen in der Port-Tabelle des Geräts.
 
-**Die Liste** ist nach **Standort** gruppiert (abschaltbar) – die Grundlage für spätere Standort-Ansichten. Je Gerät: Zustand, Art, IP, Firmware (mit verfügbarem Update), Laufzeit, CPU, RAM, Temperatur, Ports (verbunden/gesamt, PoE gesamt), das zugeordnete IPAM-Gerät und Hinweise. Oben: Geräte gesamt, offline, Updates, nicht zugeordnet (Klick filtert). Ein Klick auf eine Zeile klappt die Details auf: Quelle, Hersteller/Modell, Seriennummer, MAC, „hängt an“ (Uplink bzw. Proxmox-Host), Standort mit Herkunft, Rack und die **Port-Tabelle** – Link, Geschwindigkeit, PoE, Fehler, was laut Rack-Doku dort hängt und der LLDP-Nachbar. Rot markiert: dokumentiert, aber kein Link; „nicht dokumentiert“: Link, aber in der Rack-Doku leer.
+**Die Liste** ist nach **Standort** gruppiert (abschaltbar) – die Grundlage für spätere Standort-Ansichten. Je Gerät: Zustand, Art, IP, Firmware (mit verfügbarem Update), Laufzeit, CPU, RAM, Temperatur, Ports (verbunden/gesamt, PoE gesamt), der Inventar-Eintrag und Hinweise. Oben: Geräte gesamt, offline, Updates, nicht im Inventar (Klick filtert). Ein Klick auf eine Zeile klappt die Details auf: Quelle, Hersteller/Modell, Seriennummer, MAC, „hängt an“ (Uplink bzw. Proxmox-Host), Standort mit Herkunft, Rack und die **Port-Tabelle** – Link, Geschwindigkeit, PoE, Fehler, was laut Rack-Doku dort hängt und der LLDP-Nachbar. Rot markiert: dokumentiert, aber kein Link; „nicht dokumentiert“: Link, aber in der Rack-Doku leer.
 
-**Standort eines Geräts:** am IPAM-Gerät eingetragen → Standort des Racks, in dem es steckt → Standard der Quelle. In den Details steht, woher er kommt.
+**Standort eines Geräts:** im Inventar eingetragen → Standort des Racks, in dem es steckt → Standard der Quelle. In den Details steht, woher er kommt.
 
 **Alarme** (je Quelle abschaltbar) – sie stehen in der **gemeinsamen Alarmliste** unter *Probes › Alarme* („Test / Gerät“, „Probe / Standort“), mit Quittieren, Bündeln und Filtern wie bei den Probes:
 
-- **Gerät offline** bzw. VM/LXC **gestoppt**. VMs und LXC alarmieren nur, wenn sie übernommen bzw. zugeordnet sind (oder in der Quelle eingeschaltet).
+- **Gerät offline** bzw. VM/LXC **gestoppt**. VMs und LXC alarmieren nur, wenn sie im Inventar sind (oder in der Quelle eingeschaltet).
 - **Port ohne Link** – nur für Ports, die in der Rack-Doku als belegt oder beschriftet stehen. So meldet sich ein abgezogenes Kabel, ohne dass jeder freie Port lärmt.
 - **Quelle nicht erreichbar** – nach drei Fehlversuchen in Folge. Solange bleibt der letzte Zustand der Geräte stehen, ohne Offline-Alarme.
 - **Abhängigkeiten:** Ist der Uplink-Switch bzw. der Proxmox-Host offline, gibt es nur dessen Alarm – nicht zusätzlich einen für jedes Gerät dahinter.
