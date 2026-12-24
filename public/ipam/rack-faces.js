@@ -67,9 +67,13 @@ const psu = (x, y, w, h) => {
 function portField(x, y, room, hgt, n) {
   // Ports in Blöcken zu 6 Spalten; ab 12 Ports zwei Reihen (obere Reihe nach oben, untere nach unten offen)
   const rows = n >= 12 && hgt >= UH ? 2 : 1;
-  const cols = Math.ceil(n / rows);
+  let cols = Math.ceil(n / rows);
+  // passt es nicht, werden die Buchsen kleiner (bis 2,6 px) und notfalls weniger gezeichnet
+  const fit = c => (room - (Math.ceil(c / 6) - 1) * 2.6) / c - .8;
+  while (cols > 1 && fit(cols) < 2.6) cols--;
+  n = Math.min(n, cols * rows);
   const blocks = Math.ceil(cols / 6);
-  const pw = Math.max(3.4, Math.min(6.2, (room - (blocks - 1) * 2.6) / cols - .8));
+  const pw = Math.max(2.6, Math.min(6.2, fit(cols)));
   const ph = Math.min(5.2, pw * .84);
   const o = [];
   const yTop = rows === 2 ? y - ph - .9 : y - ph / 2;
@@ -84,7 +88,51 @@ function portField(x, y, room, hgt, n) {
   return { svg: o.join(''), w: cols * (pw + .8) + (blocks - 1) * 2.6 };
 }
 
-function frontFace(it, w, hgt, full) {
+// Netzwerkgerät ab 2 HE: Management-Feld links, Modulschächte (je HE eine Reihe), Lüftungsgitter rechts
+function chassis(it, k, x0, x1, hgt, u, acc) {
+  const o = [];
+  const n = Math.max(2, Math.min(Number(it.ports) || (k === 'switch' ? 48 : k === 'router' ? 8 : 8), 384));
+  const mw = Math.min(70, Math.max(44, (x1 - x0) * .22)); // Management-Feld
+  // Management: Typenschild, Status-LEDs mit Beschriftung, Konsole, USB, Management-Port
+  o.push(plate(x0, 2.3, mw, it.name || ''));
+  const st = [['SYS', '#7fc47f'], ['PWR', '#7fc47f'], ['FAN', '#7fc47f'], ['ALM', k === 'firewall' ? acc : '#3a3f45']];
+  st.forEach(([l, c], i) => { const x = x0 + 2 + i * (mw - 4) / 4; o.push(led(x + 1.5, 16, c, .7), `<text x="${f1(x + 3)}" y="17.3" class="rkf-tiny">${l}</text>`); });
+  const by = hgt - 9;
+  o.push(rj45(x0 + 1, by, 6, 5, false, false), `<rect x="${f1(x0 + 1)}" y="${f1(by + 5.6)}" width="6" height=".6" fill="#5f88b7" fill-opacity=".8"/>`, usb(x0 + 9, by + 1.3), rj45(x0 + 16, by, 6, 5, false, true));
+  if (k === 'firewall' && hgt >= UH * 2) o.push(`<rect x="${f1(x0)}" y="${f1(22)}" width="${f1(mw)}" height="10" rx=".8" fill="url(#rkf-lcd)" stroke="#000" stroke-width=".4"/><text x="${f1(x0 + mw / 2)}" y="${f1(28.8)}" class="rkf-lcd" text-anchor="middle">${esc((it.ip || 'ONLINE').slice(0, 15))}</text>`);
+  // Lüftungsgitter und Netztaste rechts
+  const vw = 12;
+  o.push(`<rect x="${f1(x1 - vw)}" y="3" width="${vw}" height="${f1(hgt - 12)}" rx=".6" fill="url(#rkf-hex)"/>`, button(x1 - vw / 2, hgt - 5, 2.2, '#7fc47f'));
+  // Modulschächte: je HE eine Reihe, ab genug Breite zwei nebeneinander
+  const mx0 = x0 + mw + 5, mx1 = x1 - vw - 4;
+  const cols = mx1 - mx0 > 150 ? 2 : 1;
+  const slots = u * cols;
+  const slotW = (mx1 - mx0 - (cols - 1) * 2) / cols, slotH = UH - 3;
+  // Switch: Ports gleichmäßig auf alle Module; Router/Firewall: Module zu 8 Ports, der Rest sind Blenden
+  const per = k === 'switch' ? Math.max(4, Math.ceil(n / slots)) : 8;
+  let left = n;
+  for (let r = 0; r < u; r++) for (let c = 0; c < cols; c++) {
+    const idx = r * cols + c;
+    const x = mx0 + c * (slotW + 2), y = r * UH + 1.5;
+    const cnt = Math.min(per, left);
+    left -= cnt;
+    o.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(slotW)}" height="${f1(slotH)}" rx=".5" fill="#2a2f35" stroke="#4b525a" stroke-width=".4"/>`
+      + `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(slotW)}" height="${f1(slotH)}" rx=".5" fill="url(#rkf-sheen)"/>`
+      + screw(x + 3, y + slotH / 2) + screw(x + slotW - 3, y + slotH / 2)
+      + `<text x="${f1(x + 6)}" y="${f1(y + 3.6)}" class="rkf-tiny">${idx + 1}</text>`);
+    if (cnt <= 0) { o.push(`<rect x="${f1(x + 8)}" y="${f1(y + 3)}" width="${f1(slotW - 16)}" height="${f1(slotH - 6)}" fill="url(#rkf-slots)"/>`); continue; }
+    // bestücktes Modul: Status-LED, RJ45-Feld, rechts zwei SFP-Uplinks (wenn Platz)
+    const withSfp = slotW > 120 && cnt >= 8;
+    const px0 = x + 9, px1 = x + slotW - 6 - (withSfp ? 21 : 0);
+    o.push(led(x + 7, y + slotH - 3, '#7fc47f', .55));
+    const w0 = portField(0, 0, px1 - px0, UH, cnt).w;
+    o.push(portField(px0 + Math.max(0, (px1 - px0 - w0) / 2), y + slotH / 2, px1 - px0, UH, cnt).svg);
+    if (withSfp) for (let i = 0; i < 2; i++) o.push(sfp(x + slotW - 26 + i * 10, y + slotH / 2 - 2.6, 8.6, 5.2));
+  }
+  return o.join('');
+}
+
+function frontFace(it, w, hgt, full, EAR) {
   const k = BODY[it.kind] ? it.kind : 'other';
   const [c1, c2, edge, acc] = BODY[k];
   const gid = `rkg-${k}`;
@@ -97,7 +145,8 @@ function frontFace(it, w, hgt, full) {
   if (full) {
     o.push(`<rect x="0" y=".3" width="${EAR}" height="${f1(hgt - .8)}" fill="#000" fill-opacity=".14"/><rect x="${f1(w - EAR)}" y=".3" width="${EAR}" height="${f1(hgt - .8)}" fill="#000" fill-opacity=".14"/>`);
     o.push(`<path d="M${EAR},.6 V${f1(hgt - .8)} M${f1(w - EAR)},.6 V${f1(hgt - .8)}" stroke="#000" stroke-opacity=".35" stroke-width=".4"/>`);
-    o.push(earScrews(EAR / 2, hgt), earScrews(w - EAR / 2, hgt));
+    const sx = EAR >= 14 ? EAR - 9 : EAR / 2; // Schraube mittig im Schienenloch
+    o.push(earScrews(sx, hgt), earScrews(w - sx, hgt));
   }
   const x0 = e + 3, x1 = w - e - 3, mid = hgt / 2;
   const name = it.name || '';
@@ -125,6 +174,7 @@ function frontFace(it, w, hgt, full) {
   }
   // Typenschild links
   const pw = Math.min(64, Math.max(26, (x1 - x0) * .24));
+  if ((k === 'switch' || k === 'router' || k === 'firewall') && u >= 2) { o.push(chassis(it, k, x0, x1, hgt, u, acc)); return o.join(''); }
   if (k === 'switch' || k === 'router' || k === 'firewall') {
     const n = Math.max(2, Math.min(Number(it.ports) || (k === 'switch' ? 24 : k === 'router' ? 8 : 6), 96));
     o.push(plate(x0, 2.3, pw, name), led(x0 + 2, hgt - 4.5, '#7fc47f'), led(x0 + 6, hgt - 4.5, acc), led(x0 + 10, hgt - 4.5, '#7fc47f', .7));
@@ -245,7 +295,7 @@ function frontFace(it, w, hgt, full) {
 }
 
 // ---------- Rückseiten (Gerät mit voller Tiefe von der anderen Seite) ----------
-function rearFace(it, w, hgt, full) {
+function rearFace(it, w, hgt, full, EAR) {
   const k = BODY[it.kind] ? it.kind : 'other';
   const [c1, c2, edge] = BODY[k];
   const gid = `rkr-${k}`;
@@ -301,9 +351,10 @@ export const sticker = (x, y, txt) => {
   return `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="6" rx=".6" fill="#dfe3e7" fill-opacity=".92" stroke="#000" stroke-opacity=".3" stroke-width=".25"/><text x="${f1(x + 2)}" y="${f1(y + 4.4)}" class="rkf-stk">${esc(s)}</text>`;
 };
 // Gerät zeichnen: view = front (eigene Seite) | rear (volle Tiefe, von der anderen Seite gesehen)
-export function deviceFace(it, w, hgt, { view = 'front', full = true } = {}) {
-  const s = view === 'rear' ? rearFace(it, w, hgt, full) : frontFace(it, w, hgt, full);
+// ear: Breite der Montagewinkel (Standard 9; im Rack so breit wie die Schiene, damit sie darauf liegen)
+export function deviceFace(it, w, hgt, { view = 'front', full = true, ear = EAR } = {}) {
+  const s = view === 'rear' ? rearFace(it, w, hgt, full, 1) : frontFace(it, w, hgt, full, ear);
   return s.replace(/width="-[\d.]+"/g, 'width="0"').replace(/height="-[\d.]+"/g, 'height="0"');
 }
 export const FACE_CSS = `.rkf-lbl{font-family:Inter,"Segoe UI",Arial,sans-serif;font-weight:600;fill:#e6eaee}.rkf-sub{font-size:6.6px;fill:#b9c0c8}
-  .rkf-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:3.2px;fill:#8b939c}.rkf-stk{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:4.6px;font-weight:600;fill:#1c2025}.rkf-lcd{font-family:"JetBrains Mono",Consolas,monospace;font-size:5.6px;fill:#9fd09f}`;
+  .rkf-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:3.2px;fill:#8b939c}.rkf-tiny{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:3.3px;fill:#9aa2ab}.rkf-stk{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:4.6px;font-weight:600;fill:#1c2025}.rkf-lcd{font-family:"JetBrains Mono",Consolas,monospace;font-size:5.6px;fill:#9fd09f}`;

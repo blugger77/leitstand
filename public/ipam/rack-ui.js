@@ -92,7 +92,10 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
     const full = wf >= 0.99;
     // von hinten gesehen ist links und rechts vertauscht
     const xv = mine ? xf : 1 - xf - wf;
-    const ix = dx + 1 + xv * (DW - 2), iwid = wf * (DW - 2);
+    // volle Breite von vorne: Montagewinkel liegen auf den Profilschienen und sind in deren Löcher geschraubt
+    const onRails = full && mine && it.u_height > 0;
+    const EARW = RAIL - 2;
+    const ix = onRails ? dx - EARW : dx + 1 + xv * (DW - 2), iwid = onRails ? DW + EARW * 2 : wf * (DW - 2);
     if (it.u_height === 0) {
       // Fachboden ohne HE: Blechboden mit Lochkante und Winkeln an der Unterkante der HE
       const yb = y0 + top(pos) + UH;
@@ -105,7 +108,7 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
     const yy = y0 + (rack.numbering === 'top' ? top(pos) : top(pos + it.u_height - 1));
     const hh = it.u_height * UH;
     const planned = it.status === 'planned' || it.status === 'retired';
-    o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full })}`
+    o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full, ear: onRails ? EARW : 9 })}`
       + (mine ? '' : sticker(full ? 11 : 3.5, 1.4, it.name))
       + (it.status === 'spare' ? `<rect x="${iwid - 36}" y="1.6" width="24" height="6.4" rx="1.2" fill="#c9ad72" fill-opacity=".9"/><text x="${iwid - 24}" y="6.3" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
       + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="1" fill="none" stroke="${P.sel}" stroke-dasharray="3 2" stroke-width=".8"/>` : '')
