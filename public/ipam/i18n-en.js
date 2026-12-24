@@ -5613,5 +5613,11 @@ export default {
   'Zur Raumansicht': 'To room view',
   'Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)': 'Show the name on the device (name plate at the front, label at the rear)',
   'Name einblenden': 'Show name',
-  'Name ausblenden': 'Hide name'
+  'Name ausblenden': 'Hide name',
+  '– Standardgerät –': '– standard device –',
+  'Gerät aus dem Hersteller-Katalog': 'Device from the vendor catalogue',
+  'Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht und die originale Anordnung der Front': 'Takes over height, depth, ports, power, weight and the original front layout',
+  '{0} hier einbauen': 'Mount {0} here',
+  'Katalog': 'Catalogue',
+  '12× GbE PoE+, 4× 2,5 GbE PoE++, 2× 10G SFP+ · 180 W PoE · Layer 3 · lüfterlos · externes Netzteil 54 V/210 W': '12× GbE PoE+, 4× 2.5 GbE PoE++, 2× 10G SFP+ · 180 W PoE · Layer 3 · fanless · external 54 V/210 W power supply'
 };

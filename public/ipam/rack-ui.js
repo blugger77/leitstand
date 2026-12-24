@@ -3,6 +3,7 @@
 import { t, locale } from './i18n.js';
 import { attachZoomPan, ZMIN, ZMAX } from './zoom-pan.js';
 import { deviceFace, sticker, FACE_DEFS, FACE_CSS } from './rack-faces.js';
+import { CATALOG, catalogOptions, catalogFace, CATALOG_CSS } from './rack-catalog.js';
 // Stilregeln der Zeichnung nur für diese Zeichnung: sonst gelten .mono, .seg … im ganzen Netzplan
 const scopeCss = (css, cls) => css.replace(/(^|\})\s*([^{}@]+)\{/g, (m, b, sel) => `${b}${sel.split(',').map(x => `.${cls} ${x.trim()}`).join(',')}{`);
 
@@ -93,6 +94,7 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
     // von hinten gesehen ist links und rechts vertauscht
     const xv = mine ? xf : 1 - xf - wf;
     // volle Breite von vorne: Montagewinkel liegen auf den Profilschienen und sind in deren Löcher geschraubt
+    const cat = CATALOG[it.model_key];
     const onRails = full && mine && it.u_height > 0;
     const EARW = RAIL - 2;
     const ix = onRails ? dx - EARW : dx + 1 + xv * (DW - 2), iwid = onRails ? DW + EARW * 2 : wf * (DW - 2);
@@ -108,8 +110,8 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
     const yy = y0 + (rack.numbering === 'top' ? top(pos) : top(pos + it.u_height - 1));
     const hh = it.u_height * UH;
     const planned = it.status === 'planned' || it.status === 'retired';
-    o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full, ear: onRails ? EARW : 9 })}`
-      + (mine || it.show_name === 0 ? '' : sticker(full ? 11 : 3.5, 1.4, it.name))
+    o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${cat ? catalogFace(cat, it, iwid, hh, { view: mine ? 'front' : 'rear', ear: onRails ? EARW : 9, onRails, opening: DW - 2 }) : deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full, ear: onRails ? EARW : 9 })}`
+      + (mine || it.show_name === 0 ? '' : sticker(cat ? Math.max(3.5, (iwid - Math.min(iwid, (cat.width_mm || 440) * (DW - 2) / 450)) / 2 + 3) : full ? 11 : 3.5, 1.4, it.name))
       + (it.status === 'spare' ? `<rect x="${iwid - 36}" y="1.6" width="24" height="6.4" rx="1.2" fill="#c9ad72" fill-opacity=".9"/><text x="${iwid - 24}" y="6.3" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
       + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="1" fill="none" stroke="${P.sel}" stroke-dasharray="3 2" stroke-width=".8"/>` : '')
       + (sel === it.id ? `<rect x="-2" y="-1.5" width="${iwid + 4}" height="${hh + 3}" rx="2" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '')
@@ -130,7 +132,7 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
 const RACK_CSS = P => `text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:${P.text}}
     .rk-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:7.5px;fill:${P.num}}
     .rk-tag{font-size:4.6px;font-weight:700;fill:#1b1b1b}.rk-pdu{font-family:"JetBrains Mono",Consolas,monospace;font-size:4.4px;fill:#9fd09f}
-    .rear{opacity:.78}.ghost{opacity:.5}.planned{opacity:.6}${FACE_CSS}
+    .rear{opacity:.78}.ghost{opacity:.5}.planned{opacity:.6}${FACE_CSS}${CATALOG_CSS}
     .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}
     .rk-rname{font-size:12px;font-weight:700;fill:${P.title}}`;
 
@@ -380,6 +382,7 @@ export function createRackUI(ctx) {
     const v = { ...defaults, ...(it || {}) };
     const devs = (model().devices || []).slice().sort((a, b) => a.name.localeCompare(b.name));
     const f = {
+      cat: selectEl([['', t('– Standardgerät –')], ...catalogOptions()], v.model_key || ''),
       kind: selectEl(Object.entries(KINDS).map(([k, x]) => [k, t(x.label)]), v.kind || 'server'),
       name: input(v.name || '', { placeholder: t('z. B. SW-CORE-01') }),
       showName: h('input', { type: 'checkbox', checked: v.show_name !== 0 }),
@@ -398,9 +401,23 @@ export function createRackUI(ctx) {
       notes: h('textarea', { rows: 3 }, v.notes || '')
     };
     f.kind.addEventListener('change', () => { if (!it && !f.hu.dataset.touched) f.hu.value = String(KINDS[f.kind.value]?.u || 1); if (!it) f.depth.value = SHALLOW.has(f.kind.value) ? 'half' : 'full'; });
+    f.cat.addEventListener('change', () => {
+      const m = CATALOG[f.cat.value];
+      if (!m) return;
+      f.kind.value = m.kind; f.hu.value = String(m.u); f.hu.dataset.touched = '1';
+      f.ports.value = String(m.ports ?? ''); f.pw.value = String(m.power_w ?? ''); f.kg.value = String(m.weight_kg ?? '');
+      f.vendor.value = m.vendor; f.model.value = m.sku || m.model;
+      f.depth.value = (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full';
+      f.wpct.value = '100'; f.xpct.value = '0';
+      if (!f.name.value.trim()) f.name.value = m.model;
+      catInfo.textContent = m.info ? t(m.info) : '';
+    });
     f.preset.addEventListener('change', () => { if (!f.preset.value) return; const [w, x] = f.preset.value.split('|').map(Number); f.wpct.value = String(Math.round(w * 100)); f.xpct.value = String(Math.round(x * 100)); f.preset.value = ''; });
     f.hu.addEventListener('input', () => { f.hu.dataset.touched = '1'; });
+    const catInfo = h('div', { class: 'muted small' }, CATALOG[v.model_key] ? t(CATALOG[v.model_key].info) : '');
     const body = h('div', {},
+      field(t('Gerät aus dem Hersteller-Katalog'), f.cat, t('Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht und die originale Anordnung der Front')),
+      catInfo,
       h('div', { class: 'ipam-two' }, field(t('Art'), f.kind), field(t('Name'), f.name)),
       h('label', { class: 'check' }, f.showName, h('span', {}, t('Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)'))),
       h('div', { class: 'ipam-three' }, field(t('Unterste HE'), f.u), field(t('Höhe (HE)'), f.hu), field(t('Einbau'), f.side)),
@@ -419,7 +436,7 @@ export function createRackUI(ctx) {
       const wf = Math.max(0.05, Math.min(1, Number(f.wpct.value || 100) / 100)), xf = Math.max(0, Math.min(1 - wf, Number(f.xpct.value || 0) / 100));
       let u = f.u.value === '' ? null : Number(f.u.value);
       if (!f.side.value && u === null) { const ok = freeAt(cur, f.face.value, hu, f.depth.value, it?.id, xf, wf); for (let k = 1; k <= cur.height_u; k++) if (ok(k)) { u = k; break; } if (u === null) throw new Error(t('Kein freier Platz für {0} HE', hu)); }
-      return { x_frac: xf, w_frac: wf, show_name: f.showName.checked ? 1 : 0, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
+      return { x_frac: xf, w_frac: wf, show_name: f.showName.checked ? 1 : 0, model_key: f.cat.value, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
         vendor: f.vendor.value, model: f.model.value, serial: f.serial.value, asset: f.asset.value, ip: f.ip.value, ports: f.ports.value === '' ? null : Number(f.ports.value),
         power_w: f.pw.value === '' ? null : Number(f.pw.value), weight_kg: f.kg.value === '' ? null : Number(f.kg.value), device_id: f.dev.value || null, notes: f.notes.value };
     };
@@ -505,6 +522,10 @@ export function createRackUI(ctx) {
       const fits = hgt => freeAt(cur, face, hgt, SHALLOW.has('blank') ? 'half' : 'full')(u);
       return ctx.showMenu(x, y, [
         { label: t('Hier einbauen …'), icon: 'mdi-plus', on: can, run: () => addDialog({ face, u }) },
+        ...catalogOptions().map(([k, l]) => ({ label: t('{0} hier einbauen', CATALOG[k].model), title: l, icon: 'mdi-package-variant-closed', on: can && freeAt(cur, face, CATALOG[k].u, 'half')(u), run: () => {
+          const m = CATALOG[k];
+          return run(() => api('POST', `${API}/racks/${cur.id}/items`, { kind: m.kind, name: m.model, model_key: k, face, u_pos: u, u_height: m.u, ports: m.ports, power_w: m.power_w, weight_kg: m.weight_kg, vendor: m.vendor, model: m.sku || m.model, depth: (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full' }));
+        } })),
         { sep: true },
         { label: t('Blende einsetzen'), icon: 'mdi-minus-box-outline', on: can && fits(1), run: () => quick('blank') },
         { label: t('Kabelführung einsetzen'), icon: 'mdi-cable-data', on: can && fits(1), run: () => quick('cable') },
@@ -570,7 +591,7 @@ export function createRackUI(ctx) {
         kv(t('Lage'), it.u_pos ? (it.u_height > 1 ? t('HE {0}–{1}', it.u_pos, it.u_pos + it.u_height - 1) : t('HE {0}', it.u_pos)) : t('0 HE – {0}', it.side === 'left' ? t('links') : t('rechts'))),
         kv(t('Seite'), `${it.face === 'front' ? t('Vorderseite') : t('Rückseite')} · ${it.depth === 'full' ? t('volle Tiefe') : t('halbe Tiefe')}`),
         kv(t('Status'), t(STATUS[it.status] || it.status)),
-        kv(t('Hersteller'), it.vendor), kv(t('Modell'), it.model), kv(t('Seriennummer'), it.serial), kv(t('Inventarnummer'), it.asset),
+        kv(t('Hersteller'), it.vendor), kv(t('Modell'), it.model), CATALOG[it.model_key] ? kv(t('Katalog'), t(CATALOG[it.model_key].info)) : null, kv(t('Seriennummer'), it.serial), kv(t('Inventarnummer'), it.asset),
         kv(t('Management-IP'), it.ip), kv(t('Ports'), it.ports ?? ''), kv(t('Leistung'), it.power_w ? `${fmtN(it.power_w)} W` : ''), kv(t('Gewicht'), it.weight_kg ? `${fmtN(it.weight_kg, 1)} kg` : ''),
         kv(t('Gerät im Netzplan'), dev?.name || ''), it.notes ? h('div', { class: 'rk-notes small' }, it.notes) : null,
         can ? h('div', { class: 'dg-btnrow' },

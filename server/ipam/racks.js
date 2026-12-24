@@ -58,7 +58,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
   // Einbauten: waagrechte Lage und Breite als Anteil der 19"-Breite (Geräte nebeneinander, auf Fachböden)
   const addCols = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, d] of Object.entries(cols)) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); };
   addCols('racks', { order_idx: 'INTEGER NOT NULL DEFAULT 0', mount: "TEXT NOT NULL DEFAULT 'floor'", mount_mm: 'INTEGER' });
-  addCols('rack_items', { x_frac: 'REAL NOT NULL DEFAULT 0', w_frac: 'REAL NOT NULL DEFAULT 1', show_name: 'INTEGER NOT NULL DEFAULT 1' });
+  addCols('rack_items', { x_frac: 'REAL NOT NULL DEFAULT 0', w_frac: 'REAL NOT NULL DEFAULT 1', show_name: 'INTEGER NOT NULL DEFAULT 1', model_key: "TEXT NOT NULL DEFAULT ''" });
   const scope = tid => (tid ? `t:${tid}` : 'g');
   const tenantOfLoc = id => (id ? db.prepare('SELECT tenant_id FROM locations WHERE id = ?').get(Number(id))?.tenant_id ?? null : null);
   const needWrite = (acc, tid) => { if (!acl.canWrite(acc, scope(tid))) throw new AccessError(T('Keine Schreibrechte für {0}', acl.describe(scope(tid)))); };
@@ -151,6 +151,8 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
       // 0 HE nur für Fachböden (dünner Boden an einer HE-Grenze)
       u_height: has('u_height') ? int(b.u_height, kind === 'shelf' || side ? 0 : 1, 60, 1) : cur.u_height ?? 1,
       x_frac: has('x_frac') ? Math.round((num(b.x_frac, 0, 0.95) ?? 0) * 1000) / 1000 : cur.x_frac ?? 0,
+      // Gerät aus dem Hersteller-Katalog (Schlüssel, z. B. ubnt-usw-pro-max-16-poe) – bestimmt die Zeichnung
+      model_key: has('model_key') ? String(b.model_key || '').replace(/[^a-z0-9-]/g, '').slice(0, 80) : cur.model_key ?? '',
       // Name auf der Front (Typenschild) und dem Etikett hinten zeigen
       show_name: has('show_name') ? (b.show_name === false || b.show_name === 0 || b.show_name === '0' ? 0 : 1) : cur.show_name ?? 1,
       w_frac: has('w_frac') ? Math.round((num(b.w_frac, 0.05, 1) ?? 1) * 1000) / 1000 : cur.w_frac ?? 1,
@@ -193,8 +195,8 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     needWrite(acc, rack.tenant_id);
     const f = itemFields({ name: b.name, ...b });
     checkFit(rack, f);
-    const r = db.prepare(`INSERT INTO rack_items (rack_id, name, kind, face, u_pos, u_height, depth, side, x_frac, w_frac, show_name, vendor, model, serial, asset, ip, ports, power_w, weight_kg, device_id, status, notes, updated_at)
-      VALUES (@rack_id, @name, @kind, @face, @u_pos, @u_height, @depth, @side, @x_frac, @w_frac, @show_name, @vendor, @model, @serial, @asset, @ip, @ports, @power_w, @weight_kg, @device_id, @status, @notes, @at)`)
+    const r = db.prepare(`INSERT INTO rack_items (rack_id, name, kind, face, u_pos, u_height, depth, side, x_frac, w_frac, show_name, model_key, vendor, model, serial, asset, ip, ports, power_w, weight_kg, device_id, status, notes, updated_at)
+      VALUES (@rack_id, @name, @kind, @face, @u_pos, @u_height, @depth, @side, @x_frac, @w_frac, @show_name, @model_key, @vendor, @model, @serial, @asset, @ip, @ports, @power_w, @weight_kg, @device_id, @status, @notes, @at)`)
       .run({ ...f, rack_id: rack.id, at: new Date().toISOString() });
     db.prepare('UPDATE racks SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), rack.id);
     return db.prepare('SELECT * FROM rack_items WHERE id = ?').get(r.lastInsertRowid);
@@ -206,7 +208,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     if (b.rack_id && Number(b.rack_id) !== cur.rack_id) { rack = rackRow(b.rack_id) || fail(T('Rack nicht gefunden')); needWrite(acc, rack.tenant_id); }
     const f = itemFields(b, cur);
     checkFit(rack, f, cur.id);
-    db.prepare(`UPDATE rack_items SET rack_id=@rack_id, name=@name, kind=@kind, face=@face, u_pos=@u_pos, u_height=@u_height, depth=@depth, side=@side, x_frac=@x_frac, w_frac=@w_frac, show_name=@show_name, vendor=@vendor, model=@model, serial=@serial,
+    db.prepare(`UPDATE rack_items SET rack_id=@rack_id, name=@name, kind=@kind, face=@face, u_pos=@u_pos, u_height=@u_height, depth=@depth, side=@side, x_frac=@x_frac, w_frac=@w_frac, show_name=@show_name, model_key=@model_key, vendor=@vendor, model=@model, serial=@serial,
       asset=@asset, ip=@ip, ports=@ports, power_w=@power_w, weight_kg=@weight_kg, device_id=@device_id, status=@status, notes=@notes, updated_at=@at WHERE id=@id`)
       .run({ ...f, rack_id: rack.id, at: new Date().toISOString(), id: cur.id });
     return db.prepare('SELECT * FROM rack_items WHERE id = ?').get(cur.id);
