@@ -7,7 +7,8 @@ const f1 = v => (Math.round(v * 10) / 10).toString();
 export const CATALOG = {
   'ubnt-usw-pro-max-16-poe': {
     vendor: 'Ubiquiti', series: 'UniFi', model: 'Pro Max 16 PoE', sku: 'USW-Pro-Max-16-PoE', kind: 'switch',
-    u: 1, width_mm: 325.1, height_mm: 43.7, depth_mm: 160, weight_kg: 2.1, power_w: 210, poe_w: 180, ports: 18, body: 'silver',
+    // liegt frei im Rack; Rackmount-Kit (Winkel an den Schienen, 1 HE) optional
+    u: 1, width_mm: 325.1, height_mm: 43.7, depth_mm: 160, weight_kg: 2.1, power_w: 210, poe_w: 180, ports: 18, body: 'silver', stand: true, rackmount: 'optional',
     info: '12× GbE PoE+, 4× 2,5 GbE PoE++, 2× 10G SFP+ · 180 W PoE · Layer 3 · lüfterlos · externes Netzteil 54 V/210 W',
     front: [
       // Etherlighting-Leisten über den Portgruppen

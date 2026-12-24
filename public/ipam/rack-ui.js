@@ -567,6 +567,7 @@ export function createRackUI(ctx) {
       name: input(v.name || '', { placeholder: t('z. B. SW-CORE-01') }),
       showName: h('input', { type: 'checkbox', checked: v.show_name !== 0 }),
       up: h('input', { type: 'checkbox', checked: Number(v.up) === 1 }),
+      rmk: h('input', { type: 'checkbox', checked: !!CATALOG[v.model_key]?.rackmount && !(Number(v.h_mm) > 0) && !!it }),
       hue: input(Number(v.h_mm) > 0 ? String(Math.round(Number(v.h_mm) / MMU * 100) / 100) : '', { type: 'number', min: 0.1, max: 45, step: '0.1', placeholder: t('z. B. 1,3') }),
       pmedia: selectEl([['cu', t('Kupfer')], ['fiber', t('Glasfaser')]], layoutOf(v).media || 'cu'),
       pconn: selectEl([], ''),
@@ -643,6 +644,17 @@ export function createRackUI(ctx) {
     const freeBox = h('div', {}, h('div', { class: 'ipam-three' }, field(t('Höhe des Geräts (mm)'), f.hmm), field(t('oder in HE'), f.hue, t('auch 1,1 · 1,3 …')), field(t('Steht auf'), f.on, t('für gestapelte Geräte'))),
       field(t('Unterkante über dem Rack-Boden (mm)'), f.bottom, t('beliebige Höhe – auch zwischen zwei HE; „Steht auf“ setzt sie auf die Oberkante des Geräts darunter')));
     const uField = field(t('Unterste HE'), f.u);
+    // Rackmount optional (z. B. Pro Max 16 PoE): ohne Kit liegt das Gerät frei, mit Kit sitzt es mit Winkeln an den Schienen
+    const rmkBox = h('label', { class: 'check' }, f.rmk, h('span', {}, t('Mit Rackmount-Kit eingebaut (Winkel an den Schienen, belegt die HE)')));
+    const syncRmk = () => { rmkBox.style.display = CATALOG[f.cat.value]?.rackmount ? '' : 'none'; };
+    f.rmk.addEventListener('change', () => {
+      const m = CATALOG[f.cat.value];
+      if (!m) return;
+      f.free.checked = !f.rmk.checked;
+      if (f.rmk.checked) { f.wpct.value = String(OPEN_MM); f.xpct.value = '0'; f.hu.value = String(m.u); }
+      else { f.hmm.value = String(m.height_mm); f.hue.value = String(Math.round(m.height_mm / MMU * 100) / 100); f.wpct.value = String(Math.min(OPEN_MM, m.width_mm)); }
+      f.free.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     const upBox = h('label', { class: 'check' }, f.up, h('span', {}, t('Winkel nach oben – das Blech liegt unten in der HE, Geräte stehen in derselben HE darauf')));
     const syncUp = () => { upBox.style.display = f.kind.value === 'shelf' && Number(f.hu.value) > 0 ? '' : 'none'; };
     f.kind.addEventListener('change', syncUp); f.hu.addEventListener('input', syncUp); setTimeout(syncUp);
@@ -665,7 +677,7 @@ export function createRackUI(ctx) {
       f.depth.value = (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full';
       f.wpct.value = String(OPEN_MM); f.xpct.value = '0';
       // zum Aufstellen gedacht: frei stehend in echter Größe
-      f.free.checked = !!m.stand;
+      f.free.checked = !!m.stand; f.rmk.checked = false;
       if (m.stand) { f.hmm.value = String(m.height_mm); f.wpct.value = String(Math.min(OPEN_MM, m.width_mm)); }
       syncFree();
       if (!f.name.value.trim() || Object.values(CATALOG).some(x => x.model === f.name.value.trim())) f.name.value = m.model;
@@ -690,7 +702,7 @@ export function createRackUI(ctx) {
     const prevBox = h('div', { class: 'rk-prev' });
     const specBox = h('div', { class: 'rk-spec' });
     function paintPrev() {
-      syncPatch();
+      syncPatch(); syncRmk();
       const m = CATALOG[f.cat.value];
       const wf = Math.max(0.02, Math.min(1, Number(f.wpct.value || OPEN_MM) / OPEN_MM));
       const freeOn = f.free.checked, hmm = Number(f.hmm.value) || 0;
@@ -706,7 +718,7 @@ export function createRackUI(ctx) {
         [t('Hersteller'), m.vendor === 'Allgemein' ? t('Allgemein') : m.vendor], [t('Modell'), `${m.model} (${m.sku})`],
         [t('Maße'), m.stand ? `${m.width_mm} × ${m.height_mm} × ${m.depth_mm} mm (${t('B × H × T')})` : `${m.u} ${t('HE')} · ${m.width_mm} mm ${t('breit')} · ${m.depth_mm} mm ${t('tief')}`],
         [t('Gewicht'), m.weight_kg ? `${fmtN(m.weight_kg, 2)} kg` : ''], [t('Leistung'), m.power_w ? `${m.power_w} W` : ''], [t('PoE'), m.poe_w ? `${m.poe_w} W` : ''],
-        [t('Ports'), m.ports ? String(m.ports) : ''], [t('Bauform'), m.stand ? t('zum Aufstellen') : t('19" Einbau')]
+        [t('Ports'), m.ports ? String(m.ports) : ''], [t('Bauform'), m.rackmount ? t('frei liegend · Rackmount-Kit optional') : m.stand ? t('zum Aufstellen') : t('19" Einbau')]
       ] : [
         [t('Art'), t(KINDS[f.kind.value]?.label || '')], [t('Höhe'), freeOn && hmm ? `${hmm} mm` : `${f.hu.value || 1} ${t('HE')}`], [t('Breite'), `${Math.round(wf * 100)} %`],
         [t('Ports'), f.ports.value], [t('Leistung'), f.pw.value ? `${f.pw.value} W` : ''], [t('Gewicht'), f.kg.value ? `${f.kg.value} kg` : '']
@@ -718,7 +730,7 @@ export function createRackUI(ctx) {
       field(t('Gerät'), pick, t('Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht, Hersteller, Modell und die originale Anordnung der Front')),
       h('div', { class: 'ipam-two' }, field(t('Art'), f.kind), field(t('Name'), f.name)),
       h('label', { class: 'check' }, f.showName, h('span', {}, t('Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)'))),
-      upBox,
+      upBox, rmkBox,
       h('div', { class: 'ipam-three' }, uField, field(t('Höhe (HE)'), f.hu), field(t('Einbau'), f.side)),
       h('div', { class: 'ipam-two' }, field(t('Seite'), f.face), field(t('Tiefe'), f.depth)),
       h('div', { class: 'ipam-three' }, field(t('Breite (mm)'), f.wpct), field(t('Abstand von links (mm)'), f.xpct), field(t('Schnellwahl'), f.preset)),
@@ -818,7 +830,7 @@ export function createRackUI(ctx) {
         return h('button', { type: 'button', class: 'rk-cat-card', onclick: () => { m0.close(); onPick(k); } },
           prev, h('div', { class: 'rk-cat-name' }, m.model), h('div', { class: 'muted small' }, `${m.vendor === 'Allgemein' ? t('Allgemein') : m.vendor} · ${m.sku}`),
           h('div', { class: 'small' }, dims), h('div', { class: 'muted small rk-cat-info' }, t(m.info || '')),
-          h('span', { class: 'rk-cat-tag' }, m.stand ? t('zum Aufstellen') : t('19" Einbau')));
+          h('span', { class: 'rk-cat-tag' }, m.rackmount ? t('Rackmount optional') : m.stand ? t('zum Aufstellen') : t('19" Einbau')));
       }) : [h('div', { class: 'muted' }, t('Kein Gerät passt zum Filter'))]));
     };
     kindSel.addEventListener('change', () => { st.kind = kindSel.value; save(); paintList(); });
@@ -995,6 +1007,51 @@ export function createRackUI(ctx) {
     clearTimeout(nudgeFree.tm);
     nudgeFree.tm = setTimeout(() => putItem(it, { x_frac: it.x_frac, ...(free ? { u_pos: it.u_pos, lift_mm: it.lift_mm } : {}) }), 350);
   }
+  // alles, was (auch mehrstufig) auf einem Gerät steht: frei stehend, Unterkante = Oberkante darunter, gleiche Seite, überlappende Breite
+  function stackOn(base) {
+    const out = [], todo = [base];
+    while (todo.length) {
+      const b = todo.pop(); const top = rangeMM(cur, b)[1];
+      const bx1 = b.x_frac ?? 0, bx2 = bx1 + (b.w_frac ?? 1);
+      for (const o of cur.items) {
+        if (o === base || out.includes(o) || !isFree(o) || Math.abs(rangeMM(cur, o)[0] - top) > 0.6) continue;
+        if (!(o.face === b.face || o.depth === 'full' || b.depth === 'full')) continue;
+        if ((o.x_frac ?? 0) >= bx2 - 0.001 || bx1 >= (o.x_frac ?? 0) + (o.w_frac ?? 1) - 0.001) continue;
+        out.push(o); todo.push(o);
+      }
+    }
+    return out;
+  }
+  // Rackmount-Kit an- oder abbauen: mit Kit volle Breite an den Schienen, ohne Kit frei liegend in echter Größe.
+  // Was darauf gestapelt ist, wandert um die Höhendifferenz mit.
+  async function toggleRackmount(it) {
+    const m = CATALOG[it.model_key];
+    const stack = stackOn(it);
+    const oldTop = rangeMM(cur, it)[1];
+    let patch, newTop;
+    const others = cur.items;
+    cur.items = others.filter(o => o !== it && !stack.includes(o));
+    try {
+      if (isFree(it)) {
+        if (!freeAt(cur, it.face, m.u, it.depth, it.id, 0, 1, null)(it.u_pos)) return toast(t('Für die Montagewinkel ist dort kein Platz'), 'error');
+        patch = { h_mm: null, lift_mm: 0, w_frac: 1, x_frac: 0, u_height: m.u };
+      } else {
+        const wf = Math.min(1, m.width_mm / OPEN_MM);
+        const x = freeX(it.face, it.u_pos, it.depth, wf, m.height_mm);
+        if (x === null) return toast(t('Dort ist kein Platz'), 'error');
+        patch = { h_mm: m.height_mm, lift_mm: liftAt(it.face, it.u_pos), w_frac: wf, x_frac: x };
+      }
+      newTop = rangeMM(cur, { ...it, ...patch })[1];
+    } finally { cur.items = others; }
+    const d = newTop - oldTop;
+    // nach oben: zuerst die oberen Geräte anheben; nach unten: zuerst das Gerät selbst
+    const order = stack.slice().sort((a, b) => (d > 0 ? rangeMM(cur, b)[0] - rangeMM(cur, a)[0] : rangeMM(cur, a)[0] - rangeMM(cur, b)[0]));
+    await run(async () => {
+      const moveStack = async () => { for (const o of order) await api('PUT', `${API}/rack-items/${o.id}`, posFromBottom(cur, bottomOf(cur, o) + d)); };
+      if (d > 0) { await moveStack(); await api('PUT', `${API}/rack-items/${it.id}`, patch); }
+      else { await api('PUT', `${API}/rack-items/${it.id}`, patch); await moveStack(); }
+    }, isFree(it) ? t('Rackmount-Kit angebaut') : t('Rackmount-Kit abgebaut'));
+  }
   // Winkel umschalten; Geräte, die auf dem Fachboden stehen, gehen mit auf die neue Blechhöhe
   async function toggleShelfUp(sh) {
     const up = isUpShelf(sh) ? 0 : 1;
@@ -1068,6 +1125,7 @@ export function createRackUI(ctx) {
         { label: t('Bearbeiten …'), icon: 'mdi-pencil-outline', key: t('Doppelklick'), on: can, run: () => editDialog(it) },
         { label: t('Duplizieren'), icon: 'mdi-content-copy', on: can, run: () => duplicate(it) },
         { label: t('In anderes Rack verschieben …'), icon: 'mdi-arrow-right-bold-box-outline', on: can, run: () => moveDialog(it) },
+        ...(CATALOG[it.model_key]?.rackmount ? [{ label: isFree(it) ? t('Rackmount-Kit anbauen') : t('Rackmount-Kit abbauen (frei liegend)'), icon: 'mdi-wrench-outline', on: can && !it.side, run: () => toggleRackmount(it) }] : []),
         ...(it.kind === 'shelf' && it.u_height > 0 ? [{ label: isUpShelf(it) ? t('Winkel nach unten') : t('Winkel nach oben (Geräte in derselben HE)'), icon: isUpShelf(it) ? 'mdi-arrow-collapse-down' : 'mdi-arrow-collapse-up', on: can, run: () => toggleShelfUp(it) }] : []),
         { label: it.show_name === 0 ? t('Name einblenden') : t('Name ausblenden'), icon: it.show_name === 0 ? 'mdi-label-outline' : 'mdi-label-off-outline', on: can, run: () => putItem(it, { show_name: it.show_name === 0 ? 1 : 0 }) },
         { sep: true },

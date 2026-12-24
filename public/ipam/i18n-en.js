@@ -5769,5 +5769,13 @@ export default {
   'Gruppen': 'Groups',
   'Nummerierung': 'Numbering',
   'oder in HE': 'or in U',
-  'auch 1,1 · 1,3 …': 'also 1.1 · 1.3 …'
+  'auch 1,1 · 1,3 …': 'also 1.1 · 1.3 …',
+  'Mit Rackmount-Kit eingebaut (Winkel an den Schienen, belegt die HE)': 'Installed with rack-mount kit (brackets on the rails, occupies the U)',
+  'frei liegend · Rackmount-Kit optional': 'free-standing · rack-mount kit optional',
+  'Rackmount optional': 'Rack mount optional',
+  'Für die Montagewinkel ist dort kein Platz': 'There is no room for the mounting brackets there',
+  'Rackmount-Kit angebaut': 'Rack-mount kit fitted',
+  'Rackmount-Kit abgebaut': 'Rack-mount kit removed',
+  'Rackmount-Kit anbauen': 'Fit rack-mount kit',
+  'Rackmount-Kit abbauen (frei liegend)': 'Remove rack-mount kit (free-standing)'
 };
