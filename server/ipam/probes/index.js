@@ -1615,6 +1615,45 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     return db.prepare("SELECT d.id, d.name, d.kind, d.lifecycle, d.location_id, s.tenant_id FROM devices d JOIN spaces s ON s.id = d.space_id WHERE s.is_template = 0 AND d.lifecycle != 'retired' ORDER BY d.name").all()
       .filter(d => (d.tenant_id ?? null) === tid).map(d => ({ id: d.id, name: d.name, kind: d.kind, lifecycle: d.lifecycle, location_id: d.location_id, ips: ipsOfDevice(d.id) }));
   }
+  // Letzte Ergebnisse eines Geräte-Tests je Probe – für die Anzeige am Gerät (alle Werte, Interfaces, Ping)
+  function lastOfTest(t) {
+    const cfgs = t.kind === 'snmp' || t.kind === 'api' ? mergedParams(t.kind, json(t.params, {})).values || [] : [];
+    return db.prepare('SELECT l.*, p.name AS probe, p.last_seen, p.location_id AS probe_location_id FROM probe_last l JOIN probes p ON p.id = l.probe_id WHERE l.test_id = ? ORDER BY l.at DESC').all(t.id).map(l => {
+      const d = json(l.data, {});
+      const values = Array.isArray(d.values) ? d.values.map((v, i) => {
+        const lv = valueLevel(cfgs[i], v);
+        return { label: v.label, value: v.value ?? null, text: v.text ?? null, unit: v.unit || cfgs[i]?.unit || '', error: v.error || '', level: lv, dim: cfgs[i]?.dim || (t.kind === 'snmp' ? 'res' : 'func'),
+          warn: cfgs[i]?.warn ?? null, crit: cfgs[i]?.crit ?? null, dir: cfgs[i]?.dir || 'above' };
+      }) : [];
+      const ifs = Array.isArray(d.interfaces) ? d.interfaces.slice(0, 200).map(x => ({ name: x.name, alias: x.alias || '', oper: x.oper, speed: x.speed ?? null, in_bps: x.in_bps ?? null, out_bps: x.out_bps ?? null, util: x.util ?? null, err: (x.in_err || 0) + (x.out_err || 0), disc: (x.in_disc || 0) + (x.out_disc || 0) })) : [];
+      const ping = t.kind === 'ping' || t.kind === 'smoke' ? { avg: l.value, loss: l.a1, jitter: l.a2, min: d.min ?? null, max: d.max ?? null, sent: d.sent ?? null, recv: d.recv ?? null, ip: d.ip || '' } : null;
+      return { probe_id: l.probe_id, probe: l.probe, online: online({ last_seen: l.last_seen }), probe_location_id: l.probe_location_id ?? null, at: l.at, ok: !!l.ok, error: d.error || '',
+        sysname: d.sysname || '', values, interfaces: ifs, ping, value: l.value ?? null };
+    });
+  }
+  // Kurzfassung für die Tabelle in Monitoring › Geräte: CPU, RAM, Temperatur, Firmware aus SNMP/API-Werten (jüngste Messung)
+  function deviceSummary(acc) {
+    const out = new Map();
+    for (const t of db.prepare("SELECT * FROM probe_tests WHERE device_id IS NOT NULL AND kind IN ('snmp', 'api') AND enabled = 1").all()) {
+      if (!allowed(acc, 'view', t.tenant_id)) continue;
+      const l = lastOfTest(t).find(x => !x.error && x.values.length);
+      if (!l) continue;
+      const sm = out.get(t.device_id) || out.set(t.device_id, {}).get(t.device_id);
+      const max = (k, v) => { if (v !== null && Number.isFinite(v)) sm[k] = sm[k] === undefined ? v : Math.max(sm[k], v); };
+      for (const v of l.values) {
+        if (v.error) continue;
+        const lab = String(v.label || '');
+        if (typeof v.value === 'number') {
+          if (/^cpu\b/i.test(lab) && v.unit === '%') max('cpu', v.value);
+          else if (/ram|memory|arbeitsspeicher/i.test(lab) && v.unit === '%') max('mem', /frei|free/i.test(lab) ? 100 - v.value : v.value);
+          else if (v.unit === '°C' && !/platte|disk/i.test(lab)) max('temp', v.value);
+        } else if (v.text && /version|firmware/i.test(lab) && !sm.firmware) sm.firmware = String(v.text).slice(0, 60);
+      }
+      if (l.sysname && !sm.sysname) sm.sysname = l.sysname;
+      if (!sm.at || l.at > sm.at) sm.at = l.at;
+    }
+    return out;
+  }
   // Tests eines Geräts plus Kandidaten zum Verknüpfen (gleicher Mandant, noch ohne Gerät; Treffer auf eine Adresse des Geräts zuerst)
   function deviceTests(acc, deviceId) {
     const dev = deviceOf(deviceId) || fail(T('Gerät nicht gefunden'));
@@ -1622,7 +1661,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (!allowed(acc, 'view', tid)) throw new AccessError(T('Keine Berechtigung'));
     const ips = ipsOfDevice(dev.id);
     const hl = deviceHealth(acc).get(dev.id) || [];
-    const linked = db.prepare('SELECT * FROM probe_tests WHERE device_id = ? ORDER BY name').all(dev.id).map(t => ({ id: t.id, name: t.name, kind: t.kind, enabled: !!t.enabled, host: hostOfTest(t), health: hl.filter(x => x.test_id === t.id) }));
+    const linked = db.prepare('SELECT * FROM probe_tests WHERE device_id = ? ORDER BY name').all(dev.id).map(t => ({ id: t.id, name: t.name, kind: t.kind, enabled: !!t.enabled, host: hostOfTest(t), interval: t.interval_s, health: hl.filter(x => x.test_id === t.id), last: lastOfTest(t) }));
     const candidates = db.prepare('SELECT * FROM probe_tests WHERE device_id IS NULL ORDER BY name').all().filter(t => (t.tenant_id ?? null) === tid)
       .map(t => ({ id: t.id, name: t.name, kind: t.kind, host: hostOfTest(t), match: ips.includes(hostOfTest(t)) || hostOfTest(t) === dev.name.toLowerCase() }))
       .sort((a, b) => Number(b.match) - Number(a.match) || a.name.localeCompare(b.name));
@@ -3260,7 +3299,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setTimeout(() => { try { if (!db.prepare('SELECT 1 FROM probe_daily LIMIT 1').get()) rollupDaily(0); } catch (err) { logger.warn?.('Probes Tageswerte:', err.message); } }, 5000).unref?.();
 
   return {
-    ackAlerts, unackedCount, mutes, addMute, removeMute, deviceProfiles, saveDeviceProfile, removeDeviceProfile, setupDevice, setupDevices, probeChoices, deviceHosts, hostCandidates, deviceHealth, deviceTests, deviceOptions,
+    ackAlerts, unackedCount, mutes, addMute, removeMute, deviceProfiles, saveDeviceProfile, removeDeviceProfile, setupDevice, setupDevices, probeChoices, deviceSummary, deviceHosts, hostCandidates, deviceHealth, deviceTests, deviceOptions,
     settings, putSettings, list, dataFrom, leitstandTz, probeTz, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,

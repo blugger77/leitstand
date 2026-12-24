@@ -39,6 +39,39 @@ export function healthTiles(h, icon, hl, ago) {
   }));
 }
 
+// ---------- Messwerte eines Geräte-Tests (letztes Ergebnis je Probe) ----------
+const nfmt = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? '–' : Number(v).toLocaleString(undefined, { maximumFractionDigits: d }));
+const bps = v => (v === null || v === undefined ? '–' : v >= 1e9 ? `${nfmt(v / 1e9, 2)} Gbit/s` : v >= 1e6 ? `${nfmt(v / 1e6, 1)} Mbit/s` : v >= 1e3 ? `${nfmt(v / 1e3, 0)} kbit/s` : `${nfmt(v, 0)} bit/s`);
+const LV = { ok: 'ok', warn: 'warn', bad: 'crit', none: 'none' };
+function testResults(ctx, x) {
+  const { h, ago, icon } = ctx;
+  if (!x.last?.length) return null;
+  return h('div', { class: 'mon-res' }, x.last.map(l => h('div', { class: 'mon-res-p' },
+    x.last.length > 1 || !l.online ? h('div', { class: 'small muted mon-res-h' }, icon('mdi-radar', '', 'xs'), h('span', {}, `${t('Probe {0}', l.probe)}${l.online ? '' : ` (${t('offline')})`} · ${ago(l.at)}`)) : null,
+    l.error ? h('div', { class: 'small kv-error' }, l.error) : null,
+    // Ping: Antwortzeit, Verlust, Jitter
+    l.ping && !l.error ? h('div', { class: 'mon-vals' },
+      [[t('Antwortzeit'), `${nfmt(l.ping.avg, 2)} ms`, l.ok ? 'ok' : 'crit'], [t('Verlust'), `${nfmt(l.ping.loss, 0)} %`, l.ping.loss > 0 ? 'warn' : 'ok'], [t('Jitter'), `${nfmt(l.ping.jitter, 2)} ms`, 'none'],
+        [t('min / max'), `${nfmt(l.ping.min, 2)} / ${nfmt(l.ping.max, 2)} ms`, 'none'], [t('Pakete'), l.ping.sent !== null ? `${l.ping.recv}/${l.ping.sent}` : '–', 'none']]
+        .map(([k, v, lv]) => h('div', { class: `mon-val lv-${lv}` }, h('div', { class: 'mon-val-k' }, k), h('div', { class: 'mon-val-v' }, v)))) : null,
+    // SNMP/API: alle Werte mit Stufe und Dimension
+    l.values.length ? h('div', { class: 'mon-vals' }, l.sysname ? h('div', { class: 'mon-val lv-none' }, h('div', { class: 'mon-val-k' }, t('Systemname')), h('div', { class: 'mon-val-v' }, l.sysname)) : null,
+      l.values.map(v => h('div', { class: `mon-val lv-${LV[v.level] || 'none'}`, title: `${DIM_LABEL()[v.dim] || ''}${v.warn !== null || v.crit !== null ? ` · ${t('Grenzen')}: ${v.dir === 'below' ? '≤' : '≥'} ${v.warn ?? '–'} / ${v.crit ?? '–'}` : ''}` },
+        h('div', { class: 'mon-val-k' }, t(v.label)), h('div', { class: 'mon-val-v' }, v.error ? t(v.error) : v.text !== null && v.text !== undefined ? String(v.text) : `${nfmt(v.value, 2)}${v.unit ? ` ${v.unit}` : ''}`)))) : null,
+    // Interfaces (SNMP)
+    l.interfaces.length ? h('details', { class: 'mon-ifs' }, h('summary', { class: 'small' }, t('Interfaces ({0}, {1} verbunden)', l.interfaces.length, l.interfaces.filter(i => i.oper === 'up').length),
+      l.interfaces.some(i => i.oper !== 'up') ? h('span', { class: 'muted' }, ` · ${t('{0} ohne Link', l.interfaces.filter(i => i.oper !== 'up').length)}`) : null),
+      h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table mon-if-table' },
+        h('thead', {}, h('tr', {}, ...[t('Interface'), t('Alias'), t('Link'), t('Geschwindigkeit')].map(c => h('th', {}, c)), ...[t('Eingehend'), t('Ausgehend'), t('Auslastung'), t('Fehler')].map(c => h('th', { class: 'num' }, c)))),
+        h('tbody', {}, l.interfaces.map(i => h('tr', { class: i.oper !== 'up' ? 'muted-row' : '' },
+          h('td', { class: 'mono small' }, i.name), h('td', { class: 'small' }, i.alias || ''),
+          h('td', { class: 'small' }, h('span', { class: `ping-dot ${i.oper === 'up' ? 'ok' : 'unk'}` }), ` ${i.oper === 'up' ? t('verbunden') : t('kein Link')}`),
+          h('td', { class: 'small' }, i.speed ? (i.speed >= 1000 ? `${nfmt(i.speed / 1000, 1)} Gbit/s` : `${i.speed} Mbit/s`) : '–'),
+          h('td', { class: 'num small' }, bps(i.in_bps)), h('td', { class: 'num small' }, bps(i.out_bps)),
+          h('td', { class: `num small${i.util >= 80 ? ' warn-text' : ''}` }, i.util === null ? '–' : `${nfmt(i.util, 1)} %`),
+          h('td', { class: `num small${i.err ? ' warn-text' : ''}` }, i.err || i.disc ? `${i.err}${i.disc ? ` / ${i.disc}` : ''}` : '–'))))))) : null)));
+}
+
 // ---------- Überwachung eines CMDB-Geräts ----------
 // Liefert einen Abschnitt mit den verknüpften Tests und den Knöpfen „Überwachung einrichten …“ / „Vorhandenen Test verknüpfen …“.
 export function monitorSection(ctx, deviceId, onChange) {
@@ -54,7 +87,8 @@ export function monitorSection(ctx, deviceId, onChange) {
       return h('div', { class: 'mon-test' }, healthDot(h, worst || { state: x.enabled ? 'unknown' : 'maint', reason: { k: x.enabled ? 'noch kein Ergebnis' : 'pausiert', a: [] } }, ago),
         h('span', {}, h('strong', {}, x.name), h('span', { class: 'muted small' }, ` · ${KIND_LABEL()[x.kind] || x.kind}${x.host ? ` · ${x.host}` : ''}${x.enabled ? '' : ` · ${t('pausiert')}`}`),
           worst ? h('div', { class: 'muted small' }, reasonText(worst.reason, ago), worst.probe && !reasonText(worst.reason).includes(worst.probe) ? ` · ${t('Probe {0}', worst.probe)}` : '') : null,
-          elsewhere ? h('div', { class: 'small warn-text' }, t('Gerät steht an einem anderen Standort als die messende Probe – Messung umziehen? (Probes › Test bearbeiten › Ziel)')) : null),
+          elsewhere ? h('div', { class: 'small warn-text' }, t('Gerät steht an einem anderen Standort als die messende Probe – Messung umziehen? (Probes › Test bearbeiten › Ziel)')) : null,
+          testResults(ctx, x)),
         h('span', { class: 'tb-space' }),
         info.can_write ? h('button', { class: 'link-btn small', title: t('Der Test läuft danach als eigenständiger Dienst-Test weiter'), onclick: async () => {
           if (!await confirmDialog({ title: t('Verknüpfung lösen'), message: t('„{0}“ vom Gerät lösen? Der Test läuft als eigenständiger Dienst-Test weiter. (Rückgängig möglich)', x.name), confirmText: t('Lösen') })) return;

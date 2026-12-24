@@ -3151,3 +3151,18 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--accent-t
 .mon-hosts input { width: 100%; }
 .mon-hosts input.mon-miss { border-color: rgba(196, 163, 90, .6); }
 .mon-attach { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px dashed rgba(196, 163, 90, .5); border-radius: 7px; }
+/* Messwerte der Geräte-Tests */
+.mon-test > span:nth-child(2) { flex: 1; min-width: 0; }
+.mon-res { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.mon-res-p { display: flex; flex-direction: column; gap: 6px; }
+.mon-vals { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.mon-val { border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; min-width: 0; }
+.mon-val-k { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mon-val-v { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mon-val.lv-warn { border-color: rgba(196, 163, 90, .55); }
+.mon-val.lv-warn .mon-val-v { color: #c4a35a; }
+.mon-val.lv-crit { border-color: rgba(185, 122, 122, .6); }
+.mon-val.lv-crit .mon-val-v { color: #c98c8c; }
+.mon-ifs summary { cursor: pointer; padding: 2px 0; }
+.mon-ifs .ipam-table-wrap { margin-top: 6px; }
+.mon-res-h { display: flex; align-items: center; gap: 5px; }

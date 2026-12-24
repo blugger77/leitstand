@@ -363,6 +363,9 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
   const R = (k, ...a) => ({ k, a });
   let probeHealth = () => new Map();
   const setProbeHealth = fn => { probeHealth = fn; };
+  // Kurzfassung aus Probe-Werten (CPU, RAM, Temperatur, Firmware) für Geräte ohne Quelle
+  let probeSummary = () => new Map();
+  const setProbeSummary = fn => { probeSummary = fn; };
   // Daten zu alt? Quelle seit mehr als 3 Intervallen (mindestens 10 Minuten) ohne erfolgreiche Abfrage
   const freshLimit = s => Math.max(3 * (s.every_min || 2), 10) * 60000;
   function healthOf(it, probeDims = []) {
@@ -452,6 +455,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     // Alle Geräte der CMDB: ohne Quelle erscheinen sie als „nicht überwacht“ (oder mit Health aus Probe-Messungen)
     const seen = new Set(items.filter(x => x.device_id).map(x => x.device_id));
     const ph = probeHealth(acc);
+    const ps = probeSummary(acc);
     const KIND_OF = { network: 'network', server: 'server', vm: 'vm', camera: 'nvr', printer: 'printer', phone: 'phone', iot: 'iot' };
     for (const dev of db.prepare("SELECT id, space_id, name, kind, vendor, model, serial, location_id, lifecycle FROM devices WHERE lifecycle != 'retired' ORDER BY name").all()) {
       if (seen.has(dev.id) || !canRead(acc, dev.space_id)) continue;
@@ -468,6 +472,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       if (!probes.length && !['network', 'server', 'vm', 'camera', 'printer'].includes(dev.kind)) continue;
       items.push({ integration_id: null, source: probes.length ? 'Probe' : '', source_kind: 'cmdb', ext_key: `cmdb:${dev.id}`, key: `cmdb:${dev.id}`,
         name: dev.name, kind: KIND_OF[dev.kind] || 'network', vendor: dev.vendor || '', model: dev.model || '', serial: dev.serial || '', ip, ip_from: ipTest ? 'test' : '', mac, ports: [], lldp: [],
+        cpu: ps.get(dev.id)?.cpu ?? null, mem: ps.get(dev.id)?.mem ?? null, temp: ps.get(dev.id)?.temp ?? null, firmware: ps.get(dev.id)?.firmware || '', run_ok_at: ps.get(dev.id)?.at || null, from_probe: ps.has(dev.id),
         online: null, seen_at: null, changed_at: null, stale: false, device_id: dev.id, match: 'cmdb', device: { id: dev.id, name: dev.name, kind: dev.kind }, lifecycle: dev.lifecycle || 'active',
         location_id: loc.id, location: loc.id ? locs.get(loc.id) || '' : '', loc_from: loc.from,
         racks: rackOf(dev.id).map(x => ({ rack_id: x.rack_id, item_id: x.item_id, rack: x.rack_name, item: x.item_name, port_map: json(x.port_map, {}) })),
@@ -670,5 +675,5 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
   }
   setInterval(cleanup, 3600 * 1000).unref?.();
 
-  return { start, poll, overview, healthByDevice, setProbeHealth, reported, adoptMany, liveByDevice, saveSource, adopt, link, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
+  return { start, poll, overview, healthByDevice, setProbeHealth, setProbeSummary, reported, adoptMany, liveByDevice, saveSource, adopt, link, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
 }

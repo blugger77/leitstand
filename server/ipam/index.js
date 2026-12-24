@@ -210,6 +210,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const devmon = createDevmon({ db, acl, sync, devices, journal, accounting, fail: store.internal.fail, T, AccessError, logger });
   // Health aus Geräte-Tests der Probes fließt in das Geräte-Monitoring
   devmon.setProbeHealth(acc => probes.deviceHealth(acc));
+  devmon.setProbeSummary(acc => probes.deviceSummary(acc));
   // Rack-Doku: Live-Ports und Health je verknüpftem CMDB-Gerät
   racks.setLive(acc => {
     const live = devmon.liveByDevice(acc);

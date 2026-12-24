@@ -6604,5 +6604,11 @@ export default {
   'kein passendes Netz im IPAM': 'no matching network in IPAM',
   'gehört schon zu einem anderen Gerät': 'already belongs to another device',
   'Adresse gehört im IPAM zu etwas anderem': 'address belongs to something else in IPAM',
-  'keine Schreibrechte': 'no write access'
+  'keine Schreibrechte': 'no write access',
+  'min / max': 'min / max',
+  'Pakete': 'Packets',
+  'Systemname': 'System name',
+  'Interfaces ({0}, {1} verbunden)': 'Interfaces ({0}, {1} connected)',
+  '{0} ohne Link': '{0} without link',
+  'Alias': 'Alias'
 };
