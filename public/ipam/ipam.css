@@ -2746,6 +2746,8 @@ td.tz-cell:hover .tz-edit { opacity: .7; }
 .rk-root { height: 100%; overflow: hidden; }
 .rk-body { display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 14px; height: calc(100% - 56px); min-height: 0; }
 .rk-canvas { cursor: default; }
+/* Rack-Ansicht: keine Fläche hinter dem Rack, nur ein ganz dezenter Rahmen */
+.rk-canvas .dg-paper svg.rksvg { box-shadow: none; outline: 1px solid rgba(255, 255, 255, .05); background: transparent; }
 .rk-canvas [data-item] { cursor: grab; }
 .rk-canvas .rk-free { cursor: copy; }
 .rk-canvas .rk-free:hover { fill: rgba(224, 178, 90, .08); }

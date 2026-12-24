@@ -180,14 +180,14 @@ const RACK_CSS = P => `.rk-item.far{opacity:.5}text{font-family:Inter,"Segoe UI"
     .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}
     .rk-rname{font-size:12px;font-weight:700;fill:${P.title}}`;
 
-export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true, rear = true } = {}) {
+export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true, rear = true, plain = false } = {}) {
   const P = THEME[theme] || THEME.dark;
   const F = drawSide(rack, 'front', P, sel, drag), R = rear ? drawSide(rack, 'rear', P, sel, drag) : { svg: '', width: 0 };
   const gap = rear ? 60 : 0, head = title ? 88 : 30;
   const W = F.width + gap + R.width + 40, H = head + F.height + 40;
   const css = RACK_CSS(P);
   const meta = [rack.room && `${t('Raum')} ${rack.room}`, rack.row_pos && `${t('Position')} ${rack.row_pos}`, `${rack.height_u} ${t('HE')}`, `${rack.width_mm} × ${rack.depth_mm} mm`, rack.vendor && [rack.vendor, rack.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs>${rackDefs(P)}</defs><style>${scopeCss(css, 'rksvg')}</style><rect width="${W}" height="${H}" fill="${P.bg}"/>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs>${rackDefs(P)}</defs><style>${scopeCss(css, 'rksvg')}</style>${plain ? '' : `<rect width="${W}" height="${H}" fill="${P.bg}"/>`}`
     + (title ? `<text x="20" y="28" class="rk-head">${esc(rack.name)}</text><text x="20" y="46" class="rk-meta">${esc(meta)}</text>` : '')
     + `<text x="${20 + F.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('VORDERSEITE'))}</text>${rear ? `<text x="${20 + F.width + gap + R.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('RÜCKSEITE'))}</text>` : ''}`
     + `<g transform="translate(20,${head})">${F.svg}</g>${rear ? `<g transform="translate(${20 + F.width + gap},${head})">${R.svg}</g>` : ''}</svg>`;
@@ -328,7 +328,7 @@ export function createRackUI(ctx) {
   function paintCanvas() {
     if (!els.paper || !cur) return;
     const r = view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme, title: roomTitle(roomKey(cur)), sel: cur.id, drag: roomDrag && roomDrag.moved ? roomDrag : null })
-      : drawRack(cur, { theme, rear: showRear, sel: picked().length > 1 ? multi : sel, drag: drag && drag.moved ? drag : null });
+      : drawRack(cur, { theme, rear: showRear, plain: theme === 'dark', sel: picked().length > 1 ? multi : sel, drag: drag && drag.moved ? drag : null });
     els.paper.innerHTML = r.svg;
     els.size = r;
     fit();
