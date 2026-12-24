@@ -73,9 +73,39 @@ export function monitorSection(ctx, deviceId, onChange) {
 }
 const RANK = { maint: 0, ok: 1, unknown: 2, warn: 3, crit: 4 };
 
+// Zugangsdaten für SNMP und API – ein Baustein für Einzel- und Mehrfach-Einrichtung.
+// Werden verschlüsselt gespeichert und nur an die Probe gegeben – nie zurück an den Browser.
+function credForm(ctx) {
+  const { h, field, input, selectEl } = ctx;
+  const ver = selectEl([['2c', 'v2c'], ['3', 'v3']], '3');
+  const comm = input('', { type: 'password', autocomplete: 'new-password', placeholder: t('Community') });
+  const user = input('', { autocomplete: 'off' });
+  const apass = input('', { type: 'password', autocomplete: 'new-password' });
+  const ppass = input('', { type: 'password', autocomplete: 'new-password' });
+  const v3 = h('div', { class: 'mon-v3' }, field(t('Benutzer'), user), field(t('Anmelde-Kennwort'), apass), field(t('Verschlüsselungs-Kennwort'), ppass));
+  const v2 = field(t('Community'), comm);
+  const snmpBox = h('div', { class: 'mon-cred' }, h('div', { class: 'small strong' }, 'SNMP'), field(t('Version'), ver, t('v3 empfohlen – verschlüsselt, mit Benutzer')), v2, v3);
+  const aUser = input('', { autocomplete: 'off' });
+  const aSecret = input('', { type: 'password', autocomplete: 'new-password' });
+  const apiHint = h('div', { class: 'muted small' });
+  const apiBox = h('div', { class: 'mon-cred' }, h('div', { class: 'small strong' }, t('API')), apiHint, h('div', { class: 'ipam-two' }, field(t('Benutzer / Schlüssel'), aUser), field(t('Kennwort / Token'), aSecret)));
+  const API_HINT = () => ({ 'opnsense-api': t('OPNsense: API-Schlüssel als Benutzer, API-Secret als Kennwort (System › Zugang › Benutzer › API-Schlüssel)'), proxmox: t('Proxmox: Token als „benutzer@pve!name=geheim“ ins Feld Kennwort/Token (nur Leserechte, Rolle PVEAuditor)'), portainer: t('Portainer: Zugangs-Token ins Feld Kennwort/Token (Benutzer leer lassen)') });
+  const show = (el, on) => { el.style.display = on ? '' : 'none'; };
+  const sync = p => {
+    show(snmpBox, !!p?.needs.snmp);
+    show(apiBox, !!p?.needs.api);
+    apiHint.textContent = p?.needs.api ? API_HINT()[p.needs.api] || '' : '';
+    show(v2, ver.value !== '3'); show(v3, ver.value === '3');
+  };
+  ver.addEventListener('change', () => { show(v2, ver.value !== '3'); show(v3, ver.value === '3'); });
+  const values = () => ({ snmp: { version: ver.value, community: comm.value, user: user.value, auth_pass: apass.value, priv_pass: ppass.value }, api: { user: aUser.value, secret: aSecret.value } });
+  return { snmpBox, apiBox, sync, values };
+}
+const planOf = p => p.tests.map(x => ({ ping: t('Ping – Erreichbarkeit'), snmp: t('SNMP – Ressourcen (CPU, RAM), Schnittstellen, Routing-Tabelle'), api: t('API – Funktion und Ressourcen') }[x.split(':')[0]]));
+
 // „Überwachung einrichten“: Geräteprofil wählen → Tests auf der Probe am Standort anlegen, schon mit dem Gerät verknüpft
 export async function setupDialog(ctx, info, onDone) {
-  const { h, api, API, openModal, toast, field, input, selectEl, footer } = ctx;
+  const { h, api, API, openModal, toast, field, input, selectEl } = ctx;
   let profiles;
   try { profiles = await api('GET', `${API}/probe-device-profiles`); } catch (err) { toast(err.message, 'error'); return; }
   const dev = info.device;
@@ -84,31 +114,10 @@ export async function setupDialog(ctx, info, onDone) {
   const host = input(dev.ips[0] || '', { class: 'mono', placeholder: t('IP oder Name des Geräts') });
   const atLoc = info.probes.filter(p => dev.location_id && p.location_id === dev.location_id);
   const probe = selectEl([...(atLoc.length ? [['', t('Probes am Standort ({0})', atLoc.map(p => p.name).join(', '))]] : []), ...info.probes.map(p => [String(p.id), `${p.name}${p.online ? '' : ` (${t('offline')})`}`])], atLoc.length ? '' : String(info.probes[0]?.id ?? ''));
-  // Zugangsdaten werden verschlüsselt gespeichert und nur an die Probe gegeben – nie zurück an den Browser
-  const ver = selectEl([['2c', 'v2c'], ['3', 'v3']], '2c');
-  const comm = input('', { type: 'password', autocomplete: 'new-password', placeholder: t('Community') });
-  const user = input('', { autocomplete: 'off' });
-  const apass = input('', { type: 'password', autocomplete: 'new-password' });
-  const ppass = input('', { type: 'password', autocomplete: 'new-password' });
-  const v3 = h('div', { class: 'ipam-two' }, field(t('Benutzer'), user), field(t('Anmelde-Kennwort'), apass), field(t('Verschlüsselungs-Kennwort'), ppass));
-  const v2 = field(t('Community'), comm);
-  const snmpBox = h('div', { class: 'mon-cred' }, h('div', { class: 'small strong' }, 'SNMP'), field(t('Version'), ver), v2, v3);
-  const aUser = input('', { autocomplete: 'off' });
-  const aSecret = input('', { type: 'password', autocomplete: 'new-password' });
-  const apiHint = h('div', { class: 'muted small' });
-  const apiBox = h('div', { class: 'mon-cred' }, h('div', { class: 'small strong' }, t('API')), apiHint, h('div', { class: 'ipam-two' }, field(t('Benutzer / Schlüssel'), aUser), field(t('Kennwort / Token'), aSecret)));
+  const cred = credForm(ctx);
   const list = h('ul', { class: 'small mon-plan' });
-  const API_HINT = () => ({ 'opnsense-api': t('OPNsense: API-Schlüssel als Benutzer, API-Secret als Kennwort (System › Zugang › Benutzer › API-Schlüssel)'), proxmox: t('Proxmox: Token als „benutzer@pve!name=geheim“ ins Feld Kennwort/Token (nur Leserechte, Rolle PVEAuditor)'), portainer: t('Portainer: Zugangs-Token ins Feld Kennwort/Token (Benutzer leer lassen)') });
-  const sync = () => {
-    const p = profiles.find(x => x.key === prof.value);
-    const show = (el, on) => { el.style.display = on ? '' : 'none'; };
-    show(snmpBox, p.needs.snmp);
-    show(apiBox, !!p.needs.api);
-    apiHint.textContent = p.needs.api ? API_HINT()[p.needs.api] || '' : '';
-    show(v2, ver.value !== '3'); show(v3, ver.value === '3');
-    put(list, p.tests.map(x => h('li', {}, { ping: t('Ping – Erreichbarkeit'), snmp: t('SNMP – Ressourcen (CPU, RAM), Schnittstellen, Routing-Tabelle'), api: t('API – Funktion und Ressourcen') }[x.split(':')[0]])));
-  };
-  prof.addEventListener('change', sync); ver.addEventListener('change', sync);
+  const sync = () => { const p = profiles.find(x => x.key === prof.value); cred.sync(p); put(list, planOf(p).map(x => h('li', {}, x))); };
+  prof.addEventListener('change', sync);
   sync();
   const err = h('div', { class: 'kv-error' });
   const m = openModal({ title: t('Überwachung einrichten: {0}', dev.name), wide: true, body: h('div', { class: 'dns-form' },
@@ -116,16 +125,54 @@ export async function setupDialog(ctx, info, onDone) {
       h('p', {}, t('Ein Geräteprofil bündelt die Tests, die zu einer Geräteart gehören. Die Tests laufen auf der Probe am Standort des Geräts – also dort, wo das Gerät erreichbar ist – und sind gleich mit dem Gerät verknüpft. Sie erscheinen unter Probes › Tests › Geräte und lassen sich dort wie jeder Test anpassen.')))),
     h('div', { class: 'ipam-two' }, field(t('Geräteprofil'), prof), field(t('Adresse'), host)),
     field(t('Messpunkt (Probe)'), probe, atLoc.length ? t('Standard: alle Probes am Standort des Geräts') : t('am Standort des Geräts gibt es keine Probe – bitte eine wählen')),
-    h('div', { class: 'small strong' }, t('Wird angelegt:')), list, snmpBox, apiBox, err),
+    h('div', { class: 'small strong' }, t('Wird angelegt:')), list, cred.snmpBox, cred.apiBox, err),
     footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')), h('button', { class: 'btn primary', onclick: async () => {
-      const body = { device_id: dev.id, profile: prof.value, host: host.value.trim(), probes: probe.value ? [Number(probe.value)] : [],
-        snmp: { version: ver.value, community: comm.value, user: user.value, auth_pass: apass.value, priv_pass: ppass.value }, api: { user: aUser.value, secret: aSecret.value } };
+      const body = { device_id: dev.id, profile: prof.value, host: host.value.trim(), probes: probe.value ? [Number(probe.value)] : [], ...cred.values() };
       try {
         const r = await api('POST', `${API}/probe-device-setup`, body);
         m.close();
         toast(r.skipped ? t('{0} Tests angelegt, {1} gab es schon', r.tests.length, r.skipped) : t('{0} Tests angelegt', r.tests.length));
         onDone?.();
       } catch (e) { put(err, e.message); }
+    } }, t('Einrichten'))]
+  });
+}
+
+// Mehrere CMDB-Geräte auf einmal: gleiches Geräteprofil, Adresse je Gerät aus der CMDB, Probe je Standort
+export async function bulkSetupDialog(ctx, devs, onDone) {
+  const { h, api, API, openModal, toast, field, selectEl } = ctx;
+  let profiles, info;
+  try { [profiles, info] = await Promise.all([api('GET', `${API}/probe-device-profiles`), api('GET', `${API}/probe-device-tests/${devs[0].id}`)]); } catch (err) { toast(err.message, 'error'); return; }
+  const kinds = new Set(devs.map(d => d.kind));
+  const fits = profiles.filter(p => !p.kinds.length || [...kinds].every(k => p.kinds.includes(k)));
+  const prof = selectEl([...fits, ...profiles.filter(p => !fits.includes(p))].map(p => [p.key, t(p.name)]), 'reach');
+  const probe = selectEl([['', t('je Gerät: Probes an seinem Standort')], ...info.probes.map(p => [String(p.id), `${p.name}${p.online ? '' : ` (${t('offline')})`}`])], '');
+  const cred = credForm(ctx);
+  const list = h('ul', { class: 'small mon-plan' });
+  const sync = () => { const p = profiles.find(x => x.key === prof.value); cred.sync(p); put(list, planOf(p).map(x => h('li', {}, x))); };
+  prof.addEventListener('change', sync);
+  sync();
+  const result = h('div', {});
+  const err = h('div', { class: 'kv-error' });
+  const m = openModal({ title: t('Überwachung einrichten: {0} Geräte', devs.length), wide: true, body: h('div', { class: 'dns-form' },
+    h('p', { class: 'muted small' }, t('Jedes Gerät bekommt die Tests des Geräteprofils – mit seiner ersten Adresse aus der CMDB und auf der Probe an seinem Standort. Geräte ohne Adresse oder ohne Probe werden übersprungen und unten genannt; schon vorhandene gleichartige Tests werden nicht doppelt angelegt.')),
+    h('div', { class: 'small' }, devs.map(d => d.name).join(', ')),
+    h('div', { class: 'ipam-two' }, field(t('Geräteprofil'), prof), field(t('Messpunkt (Probe)'), probe)),
+    h('div', { class: 'small strong' }, t('Je Gerät wird angelegt:')), list, cred.snmpBox, cred.apiBox, result, err),
+    footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')), h('button', { class: 'btn primary', onclick: async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const r = await api('POST', `${API}/probe-device-setup-bulk`, { device_ids: devs.map(d => d.id), profile: prof.value, probes: probe.value ? [Number(probe.value)] : [], ...cred.values() });
+        const made = r.results.reduce((a, x) => a + (x.tests || 0), 0);
+        const bad = r.results.filter(x => x.error);
+        toast(t('{0} Tests für {1} Geräte angelegt', made, r.results.filter(x => x.tests).length));
+        onDone?.();
+        if (!bad.length) { m.close(); return; }
+        put(result, h('div', { class: 'mon-cred' }, h('div', { class: 'small strong' }, t('Nicht eingerichtet ({0})', bad.length)), h('ul', { class: 'small' }, bad.map(x => h('li', {}, `${x.name}: ${x.error}`)))));
+        btn.textContent = t('Erneut versuchen');
+      } catch (ex) { put(err, ex.message); }
+      btn.disabled = false;
     } }, t('Einrichten'))]
   });
 }

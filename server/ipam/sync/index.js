@@ -14,10 +14,11 @@ import * as unifi from './unifi.js';
 import * as dns from './dns.js';
 import * as ping from './ping.js';
 import * as proxmox from './proxmox.js';
+import * as homeassistant from './homeassistant.js';
 import { T } from '../i18n.js';
 import { cleanHost } from '../../../public/ipam/dnsname.js';
 
-const PROVIDERS = { opnsense, unifi, dns, ping, proxmox };
+const PROVIDERS = { opnsense, unifi, dns, ping, proxmox, homeassistant };
 const DAY = 24 * 3600 * 1000;
 const TICK = 10 * 1000; // feiner Takt, damit auch „alle 30 Sekunden“ pünktlich läuft
 
@@ -965,7 +966,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     });
   }
 
-  const kinds = () => Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.NAME, description: p.DESCRIPTION, hint: p.HINT || '', fields: p.FIELDS, sources: p.SOURCES, hidden: !!p.HIDDEN, writes: p.WRITES || [], devices: typeof p.createClient === 'function' && ['unifi', 'proxmox'].includes(id) }));
+  const kinds = () => Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.NAME, description: p.DESCRIPTION, hint: p.HINT || '', fields: p.FIELDS, sources: p.SOURCES, hidden: !!p.HIDDEN, writes: p.WRITES || [], devices: typeof p.createClient === 'function' && ['unifi', 'proxmox', 'homeassistant'].includes(id) }));
 
   // ---------- Zeitpläne (Ping/DNS) ----------
 

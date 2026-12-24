@@ -1,5 +1,5 @@
 import { t, locale } from './i18n.js';
-import { healthDot, monitorSection } from './monitor-setup.js';
+import { healthDot, monitorSection, bulkSetupDialog } from './monitor-setup.js';
 
 // Geräte: ein Gerät (z. B. „iPhone Benjamin“) mit eindeutigem Namen und einer oder mehreren MACs.
 // Seine Adressen tragen den Namen des Geräts; wandert es auf eine neue IP, wird die alte nach der Frist wieder frei.
@@ -36,6 +36,8 @@ export function createDevicesUI(ctx) {
   let busy = false;
   // Health je Gerät (aus Monitoring: Quellen und Geräte-Tests) – nachgeladen, Liste nur bei Änderung neu zeichnen
   let health = {};
+  // Mehrfachauswahl: Überwachung für mehrere Geräte auf einmal einrichten
+  const picked = new Set();
   let healthJson = '';
   const loadHealth = async () => {
     let hl; try { hl = await api('GET', `${API}/devmon/health`); } catch { return; }
@@ -194,13 +196,22 @@ export function createDevicesUI(ctx) {
       helpBox(h('p', {}, t('Die CMDB (Configuration Management Database) ist der Stammsatz je Gerät – Infrastruktur (Switch, Server, VM …) wie Endgeräte (Handy, Laptop …). Rack-Einbau und Monitoring verknüpfen sich mit diesem Eintrag; Monitoring funktioniert aber auch ohne.')), h('p', {}, t('Ein Gerät hat einen Namen und eine oder mehrere MACs. Seine Adressen tragen diesen Namen – egal in welchem Netz. Taucht eine MAC des Geräts unter einer neuen IP auf, bekommt die neue Adresse den Namen automatisch, und die alte (dynamische) wird nach der Frist wieder frei. Reservierungen bleiben immer.'))),
       missBox, sugBox, cleanBox,
       h('div', { class: 'ipam-tabbar dns-filterbar' }, search, artSeg, retChip, h('span', { class: 'tb-space' }), h('span', { class: 'muted small' }, t('{0} von {1}', shown.length, all.length))),
+      picked.size ? h('div', { class: 'bulk-bar' },
+        h('span', { class: 'bulk-count' }, t('{0} ausgewählt', picked.size)),
+        h('span', { class: 'muted small bulk-hint' }, t('Überwachung für alle markierten Geräte mit einem Geräteprofil einrichten – die Adresse kommt jeweils aus der CMDB.')),
+        h('span', { class: 'tb-space' }),
+        h('button', { class: 'btn small-btn primary', onclick: () => bulkSetupDialog(ctx, [...picked].map(id => devices.find(x => x.id === id)).filter(Boolean), () => { picked.clear(); loadHealth(); paint(); }) }, t('Überwachung einrichten …')),
+        h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { picked.clear(); paint(); } }, icon('mdi-close', '', 'sm'))) : null,
       shown.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dev-table' },
-        h('thead', {}, h('tr', {}, ...[t('Gerät'), t('MAC-Adressen'), t('Adressen'), t('Zuletzt gesehen'), t('DNS'), ''].map(x => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, h('th', { class: 'pick' }, h('input', { type: 'checkbox', title: t('Alle angezeigten auswählen'), checked: shown.length > 0 && shown.filter(d => ctx.canWriteSpace(d.space_id)).every(d => picked.has(d.id)),
+          onchange: e => { shown.filter(d => ctx.canWriteSpace(d.space_id)).forEach(d => (e.target.checked ? picked.add(d.id) : picked.delete(d.id))); paint(); } })),
+          ...[t('Gerät'), t('MAC-Adressen'), t('Adressen'), t('Zuletzt gesehen'), t('DNS'), ''].map(x => h('th', {}, x)))),
         h('tbody', {}, shown.map(d => {
           const as = addrsOf(d);
           const last = as.map(seenOf).filter(Boolean).sort().pop() || '';
           const w = ctx.canWriteSpace(d.space_id);
-          return h('tr', { class: `row${focusId === d.id ? ' dev-focus' : ''}`, dataset: { dev: d.id } },
+          return h('tr', { class: `row${focusId === d.id ? ' dev-focus' : ''}${picked.has(d.id) ? ' picked' : ''}`, dataset: { dev: d.id } },
+            h('td', { class: 'pick', onclick: e => e.stopPropagation() }, h('input', { type: 'checkbox', checked: picked.has(d.id), disabled: !w, onchange: e => { if (e.target.checked) picked.add(d.id); else picked.delete(d.id); paint(); } })),
             h('td', {}, h('div', { class: 'dev-name' }, health[d.id] || INFRA.has(d.kind) ? healthDot(h, health[d.id] || null, ago) : null, icon(KIND_ICON[d.kind] || 'mdi-devices', '', 'sm'), h('span', {}, d.name),
               (d.lifecycle || 'active') !== 'active' ? h('span', { class: `chip tiny${d.lifecycle === 'retired' ? '' : ' warn'}` }, LIFE()[d.lifecycle]) : null,
               d.mon_src ? h('span', { class: 'chip tiny', title: t('Vom Monitoring gemeldet: {0}', d.mon_src) }, icon('mdi-pulse', '', 'xs'), ` ${d.mon_src}`) : null,

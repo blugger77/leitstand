@@ -778,6 +778,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.delete('/probe-device-profiles/:id', logged('Geräteprofil gelöscht', req => probes.removeDeviceProfile(accOf(req), req.params.id)));
   router.get('/probe-device-tests/:id', read(req => probes.deviceTests(accOf(req), req.params.id)));
   router.get('/probe-device-options', read(req => probes.deviceOptions(accOf(req), req.query.tenant_id)));
+  router.post('/probe-device-setup-bulk', logged(req => `Geräte überwachen: ${(body(req).device_ids || []).length} Geräte`, req => probes.setupDevices(accOf(req), body(req))));
   router.post('/probe-device-setup', logged(req => `Gerät überwachen: ${devices.requireDevice(body(req).device_id).name}`, req => probes.setupDevice(accOf(req), body(req))));
   router.delete('/devices/:id', route(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); return devices.remove(req.params.id); }));
   // Markierte Adressen: Schreibrechte im Bereich der Adressen (und des Ziel-Geräts)

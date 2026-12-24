@@ -6,6 +6,7 @@
 // Konfiguration (Quellen, Zuordnungen, Stummschaltungen) läuft über das Journal (Rückgängig, Zeitmaschine, Backup);
 // Messwerte und Alarme nicht – wie bei den Probes.
 import { cleanHost } from '../../public/ipam/dnsname.js';
+import { cleanHa, applyHa, DEFAULT_HA, BUILTIN_HA_MAPS } from './devmon-ha.js';
 
 const nowIso = () => new Date().toISOString();
 const json = (v, d) => { try { return JSON.parse(v || '') ?? d; } catch { return d; } };
@@ -16,7 +17,7 @@ const KEEP_MISSING_DAYS = 30;
 const ALERT_KEEP_DAYS = 400;
 const FAILS_FOR_ALARM = 3;
 const MISSING_DAYS = 7;
-const RULE_FIELDS = ['name', 'model', 'ip', 'tags', 'kind'];
+const RULE_FIELDS = ['name', 'model', 'ip', 'tags', 'kind', 'area'];
 
 export const DEVMON_SCHEMA = `
   CREATE TABLE IF NOT EXISTS devmon_sources (
@@ -92,7 +93,7 @@ export const DEVMON_SCHEMA = `
 export const DEVMON_CONFIG_TABLES = ['devmon_sources', 'devmon_links', 'devmon_mutes'];
 
 // Geräte, die für das Monitoring geeignete Integrationen liefern
-const DEVICE_KINDS = ['unifi', 'proxmox'];
+const DEVICE_KINDS = ['unifi', 'proxmox', 'homeassistant'];
 // welche gemeldeten Geräte ohne Zuordnung schon alarmieren: Netzwerkgeräte und Hosts; VMs/LXC nur, wenn übernommen
 const GUEST = new Set(['vm', 'lxc']);
 
@@ -101,6 +102,8 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
   // Standort-Regeln je Quelle; zuletzt gesehen je Inventar-Gerät (für „nicht mehr gemeldet“)
   const cols = (t) => new Set(db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name));
   if (!cols('devmon_sources').has('loc_rules')) db.exec("ALTER TABLE devmon_sources ADD COLUMN loc_rules TEXT NOT NULL DEFAULT '[]'");
+  // Home Assistant: Zuordnungen je Geräteart (eingeschaltete mitgelieferte, eigene)
+  if (!cols('devmon_sources').has('ha_maps')) db.exec("ALTER TABLE devmon_sources ADD COLUMN ha_maps TEXT NOT NULL DEFAULT ''");
   for (const [c, d] of [['mon_seen', 'TEXT'], ['mon_src', "TEXT NOT NULL DEFAULT ''"]]) if (!cols('devices').has(c)) db.exec(`ALTER TABLE devices ADD COLUMN ${c} ${d}`);
   const running = new Set();
 
@@ -127,7 +130,8 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
   const settingsOf = (intg, row = sourceRow(intg.id)) => ({
     enabled: row ? !!row.enabled : false, every_min: row?.every_min ?? 2, location_id: row?.location_id ?? null,
     alarms: row ? !!row.alarms : true, port_alarms: row ? !!row.port_alarms : true, guest_alarms: row ? !!row.guest_alarms : false,
-    loc_rules: json(row?.loc_rules, [])
+    loc_rules: json(row?.loc_rules, []),
+    ...(intg.kind === 'homeassistant' ? { ha: { ...DEFAULT_HA, ...json(row?.ha_maps, {}) } } : {})
   });
   // Regeln prüfen: Feld, Muster (regulärer Ausdruck), Ziel = Kürzel/Name aus dem Treffer oder fester Standort
   function rulesIn(list, tid) {
@@ -158,10 +162,11 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       guest_alarms: 'guest_alarms' in b ? (b.guest_alarms ? 1 : 0) : (cur.guest_alarms ? 1 : 0)
     };
     const rules = 'loc_rules' in b ? rulesIn(b.loc_rules, tenantOfSpace(intg.space_id)) : cur.loc_rules;
-    db.prepare(`INSERT INTO devmon_sources (integration_id, space_id, enabled, every_min, location_id, alarms, port_alarms, guest_alarms, loc_rules, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    const ha = intg.kind === 'homeassistant' ? ('ha' in b ? cleanHa(b.ha, { fail, T }) : cur.ha) : null;
+    db.prepare(`INSERT INTO devmon_sources (integration_id, space_id, enabled, every_min, location_id, alarms, port_alarms, guest_alarms, loc_rules, ha_maps, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (integration_id) DO UPDATE SET space_id = excluded.space_id, enabled = excluded.enabled, every_min = excluded.every_min, location_id = excluded.location_id,
-      alarms = excluded.alarms, port_alarms = excluded.port_alarms, guest_alarms = excluded.guest_alarms, loc_rules = excluded.loc_rules, updated_at = excluded.updated_at`)
-      .run(intg.id, intg.space_id, v.enabled, v.every, v.loc, v.alarms, v.port_alarms, v.guest_alarms, JSON.stringify(rules), nowIso());
+      alarms = excluded.alarms, port_alarms = excluded.port_alarms, guest_alarms = excluded.guest_alarms, loc_rules = excluded.loc_rules, ha_maps = excluded.ha_maps, updated_at = excluded.updated_at`)
+      .run(intg.id, intg.space_id, v.enabled, v.every, v.loc, v.alarms, v.port_alarms, v.guest_alarms, JSON.stringify(rules), ha ? JSON.stringify(ha) : '', nowIso());
     // ausgeschaltet: laufende Alarme dieser Quelle beenden
     if (!v.enabled) closeAll(intg.id);
     return settingsOf(intg);
@@ -178,7 +183,9 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       const client = sync.clientFor(id);
       if (typeof client.devices !== 'function') throw new Error('Integration liefert keine Geräte');
       const r = await Promise.race([client.devices(), new Promise((_, rej) => setTimeout(() => rej(new Error('Zeitüberschreitung')), 45000))]);
-      const items = (r.items || []).slice(0, 5000);
+      // Home Assistant: nur Geräte, die zu einer Zuordnung passen – mit Erreichbarkeit und Health aus den Regeln
+      const intgRow = db.prepare('SELECT id, kind FROM integrations WHERE id = ?').get(id);
+      const items = (intgRow?.kind === 'homeassistant' ? applyHa(r.items || [], settingsOf(intgRow).ha) : r.items || []).slice(0, 5000);
       const up = db.prepare(`INSERT INTO devmon_state (integration_id, ext_key, data, online, seen_at, changed_at) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT (integration_id, ext_key) DO UPDATE SET data = excluded.data, seen_at = excluded.seen_at,
         changed_at = CASE WHEN devmon_state.online IS excluded.online THEN devmon_state.changed_at ELSE excluded.changed_at END, online = excluded.online`);
@@ -380,6 +387,8 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
         else if ((d.ports || []).length) put('ports', 'ok', R('{0} von {1} Ports verbunden', d.ports.filter(x => x.up).length, d.ports.length));
         if (d.update) put('care', 'warn', R('Firmware-Update auf {0} verfügbar', d.update));
         else if (d.firmware) put('care', 'ok', R('Firmware {0}', d.firmware));
+        // weitere Aussagen der Quelle je Dimension (Proxmox: ZFS, SMART, Backups …; Home Assistant: Zuordnungen je Geräteart)
+        for (const x of d.hdims || []) if (DIMS.includes(x.dim) && RANK[x.state] !== undefined) put(x.dim, x.state, x.reason);
       }
     }
     for (const pd of probeDims) put(pd.dim, pd.state, pd.reason);
@@ -432,7 +441,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     // Alle Geräte der CMDB: ohne Quelle erscheinen sie als „nicht überwacht“ (oder mit Health aus Probe-Messungen)
     const seen = new Set(items.filter(x => x.device_id).map(x => x.device_id));
     const ph = probeHealth(acc);
-    const KIND_OF = { network: 'network', server: 'server', vm: 'vm', camera: 'nvr', printer: 'printer', phone: 'phone' };
+    const KIND_OF = { network: 'network', server: 'server', vm: 'vm', camera: 'nvr', printer: 'printer', phone: 'phone', iot: 'iot' };
     for (const dev of db.prepare("SELECT id, space_id, name, kind, vendor, model, serial, location_id, lifecycle FROM devices WHERE lifecycle != 'retired' ORDER BY name").all()) {
       if (seen.has(dev.id) || !canRead(acc, dev.space_id)) continue;
       const sp = spaceRow(dev.space_id);
@@ -464,7 +473,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
         Object.assign(it.health, { state: w.state, reason: w.reason, depends: up.name });
       }
     }
-    return { sources, items, kinds: DEVICE_KINDS };
+    return { sources, items, kinds: DEVICE_KINDS, ha_builtin: BUILTIN_HA_MAPS };
   }
   // Health je CMDB-Gerät (für CMDB-Liste, Rack, Pläne)
   function healthByDevice(acc) {
@@ -501,7 +510,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     return r ? { ...r, d: json(r.data, {}) } : fail(T('Gerät nicht gefunden'));
   };
   const intgOf = iid => db.prepare('SELECT id, kind, name, space_id FROM integrations WHERE id = ?').get(Number(iid)) || fail(T('Integration nicht gefunden'));
-  const KIND_MAP = { switch: 'network', ap: 'network', gateway: 'network', network: 'network', nvr: 'camera', phone: 'phone', server: 'server', host: 'server', vm: 'vm', lxc: 'vm' };
+  const KIND_MAP = { switch: 'network', ap: 'network', gateway: 'network', network: 'network', nvr: 'camera', phone: 'phone', server: 'server', host: 'server', vm: 'vm', lxc: 'vm', iot: 'iot', vacuum: 'iot', sensor: 'iot', camera: 'camera', printer: 'printer' };
   // Gemeldetes Gerät als IPAM-Gerät übernehmen (Name, MAC, Standort, Hersteller, Modell, Seriennummer) und zuordnen
   function adopt(acc, b = {}) {
     const intg = intgOf(b.integration_id);

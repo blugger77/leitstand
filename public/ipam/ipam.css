@@ -3127,3 +3127,20 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--accent-t
 .devmon-page .ipam-table-wrap { width: 100%; }
 .devmon-table .dm-add { display: inline-flex; align-items: center; gap: 3px; }
 .devmon-table .dm-row:hover td { background: rgba(255, 255, 255, .025); }
+/* Proxmox-Host: Speicher, ZFS, Platten */
+.pve-block { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 10px 0; }
+.pve-col { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pve-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 45%); align-items: center; gap: 8px; }
+.pve-row > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Home Assistant: Zuordnungen */
+.devmon-ha { display: flex; flex-direction: column; gap: 8px; }
+.devmon-ha-row { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.devmon-ha-h { display: flex; align-items: center; gap: 8px; }
+.devmon-ha-rules { display: flex; flex-direction: column; gap: 1px; }
+.devmon-ha-redit { display: flex; flex-direction: column; gap: 8px; }
+.devmon-ha-rule { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.devmon-ha-rl { display: grid; grid-template-columns: 54px repeat(4, minmax(0, 1fr)) auto; gap: 6px; align-items: center; }
+.devmon-ha-rl > .btn { justify-self: end; }
+.devmon-table tr.devmon-drow > td { white-space: normal; overflow: visible; }
+.devmon-rule-r > .muted.small { white-space: nowrap; }
+.mon-v3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }

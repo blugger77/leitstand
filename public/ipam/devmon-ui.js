@@ -8,8 +8,8 @@ import { healthDot, healthChip, healthTiles, monitorSection, setupDialog, reason
 // Alarme landen in der gemeinsamen Alarmliste (Monitoring › Probes › Alarme).
 
 const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
-const KIND_ICON = { switch: 'mdi-switch', ap: 'mdi-access-point', gateway: 'mdi-router-network', network: 'mdi-lan', nvr: 'mdi-cctv', phone: 'mdi-phone-voip', server: 'mdi-server', host: 'mdi-server', vm: 'mdi-monitor-dashboard', lxc: 'mdi-cube-outline' };
-const KIND_LABEL = () => ({ switch: t('Switch'), ap: t('Access Point'), gateway: t('Gateway'), network: t('Netzwerkgerät'), nvr: t('Rekorder'), phone: t('Telefon'), server: t('Server'), host: t('Host'), vm: t('VM'), lxc: t('LXC') });
+const KIND_ICON = { switch: 'mdi-switch', ap: 'mdi-access-point', gateway: 'mdi-router-network', network: 'mdi-lan', nvr: 'mdi-cctv', phone: 'mdi-phone-voip', server: 'mdi-server', host: 'mdi-server', vm: 'mdi-monitor-dashboard', lxc: 'mdi-cube-outline', iot: 'mdi-home-automation', vacuum: 'mdi-robot-vacuum', sensor: 'mdi-thermometer', camera: 'mdi-cctv', printer: 'mdi-printer', other: 'mdi-devices' };
+const KIND_LABEL = () => ({ switch: t('Switch'), ap: t('Access Point'), gateway: t('Gateway'), network: t('Netzwerkgerät'), nvr: t('Rekorder'), phone: t('Telefon'), server: t('Server'), host: t('Host'), vm: t('VM'), lxc: t('LXC'), iot: t('Smart Home'), vacuum: t('Saugroboter'), sensor: t('Sensor'), camera: t('Kamera'), printer: t('Drucker'), other: t('Sonstiges') });
 const FILTER_KEY = 'leitstand.ipam.devmon';
 // Standorte, die zu einem Mandanten passen: eigene, dazu globale (außer der Mandant ist autark); global nur globale
 const locsFor = (model, tid) => [...(model.locations?.values?.() || [])]
@@ -60,7 +60,11 @@ export function createDevmonUI(ctx) {
       // Standort-Regeln: Muster auf Name/Modell/IP/Tags → Kürzel bzw. Name des Standorts aus dem Treffer, oder fester Standort
       const rules = (s.settings.loc_rules || []).map(r => ({ ...r }));
       const rulesBox = h('div', { class: 'devmon-rules' });
-      const FIELDS = [['name', t('Name')], ['model', t('Modell')], ['ip', 'IP'], ['tags', t('Tags (Proxmox)')], ['kind', t('Art')]];
+      const FIELDS = [['name', t('Name')], ['model', t('Modell')], ['ip', 'IP'], ['tags', t('Tags (Proxmox)')], ['kind', t('Art')], ...(s.kind === 'homeassistant' ? [['area', t('Bereich (HA)')]] : [])];
+      // Home Assistant: Zuordnungen je Geräteart
+      const ha = s.kind === 'homeassistant' ? JSON.parse(JSON.stringify(s.settings.ha || { on: [], patterns: {}, own: [] })) : null;
+      const haBox = ha ? h('div', { class: 'devmon-ha' }) : null;
+      if (ha) paintHa(s, ha, haBox);
       const preview = (r) => {
         let re; try { re = new RegExp(r.pattern, 'i'); } catch { return t('ungültiges Muster'); }
         const devs = data.items.filter(d => d.integration_id === s.integration_id);
@@ -86,8 +90,8 @@ export function createDevmonUI(ctx) {
       const status = !r ? h('span', { class: 'muted small' }, t('noch nicht abgefragt'))
         : r.ok ? h('span', { class: 'small' }, h('span', { class: 'ping-dot ok' }), ` ${t('{0} Geräte · {1}', r.count, ago(r.last_at))}`)
           : h('span', { class: 'small warn-text', title: r.error }, h('span', { class: 'ping-dot down' }), ` ${t(r.error)}${r.fails > 1 ? ` (${r.fails}×)` : ''}`);
-      return { s, en, every, loc, al, pal, gal, rules, el: h('div', { class: 'devmon-src' },
-        h('div', { class: 'devmon-src-h' }, h('label', { class: 'check-line' }, en, h('strong', {}, ` ${s.name}`)), h('span', { class: 'chip tiny' }, s.kind === 'unifi' ? 'UniFi Network' : 'Proxmox VE'),
+      return { s, en, every, loc, al, pal, gal, rules, ha, el: h('div', { class: 'devmon-src' },
+        h('div', { class: 'devmon-src-h' }, h('label', { class: 'check-line' }, en, h('strong', {}, ` ${s.name}`)), h('span', { class: 'chip tiny' }, SRC_LABEL[s.kind] || s.kind),
           s.integration_enabled ? null : h('span', { class: 'chip tiny warn' }, t('Integration ist aus')), h('span', { class: 'tb-space' }), status,
           s.can_write ? h('button', { class: 'btn small-btn', onclick: async e => { e.currentTarget.disabled = true; await run(() => api('POST', `${API}/devmon/sources/${s.integration_id}/poll`), x => (x.ok ? t('{0} Geräte abgefragt', x.count) : t(x.error || 'Fehler'))); m.close(); sourcesDialog(); } }, icon('mdi-refresh', '', 'sm'), ` ${t('Jetzt abfragen')}`) : null),
         h('div', { class: 'ipam-two' }, field(t('Abfragen'), every), field(t('Standard-Standort'), loc, t('für Geräte ohne eigenen Standort und ohne Rack'))),
@@ -95,25 +99,98 @@ export function createDevmonUI(ctx) {
           h('label', { class: 'check-line' }, al, ` ${t('Alarme: Gerät offline, Quelle nicht erreichbar')}`),
           h('label', { class: 'check-line' }, pal, ` ${t('Alarme: dokumentierter Port ohne Link (Rack-Doku)')}`),
           s.kind === 'proxmox' ? h('label', { class: 'check-line' }, gal, ` ${t('Alarme auch für nicht übernommene VMs/LXC')}`) : null),
+        ha ? h('details', { class: 'devmon-rules-d', open: true }, h('summary', {}, t('Zuordnungen je Geräteart')),
+          h('p', { class: 'muted small' }, t('Home Assistant kennt viele Geräte (auch Dienste, Wetter …). Überwacht werden nur Geräte, die zu einer eingeschalteten Zuordnung passen. Die Zuordnung legt fest, welche Entität in welche Dimension zählt. Erreichbarkeit kommt immer aus HA: sind alle Entitäten eines Geräts „nicht verfügbar“, ist es offline. Eigene Zuordnungen gehen vor.')),
+          haBox) : null,
         h('details', { class: 'devmon-rules-d', open: rules.length > 0 }, h('summary', {}, t('Standort-Regeln ({0})', rules.length)),
           h('p', { class: 'muted small' }, t('Für Geräte ohne Standort in der CMDB und ohne Rack. Reihenfolge: erste passende Regel gewinnt, dann das Muster am Standort (Standorte › Bearbeiten), dann der Standard-Standort. „Kürzel aus Treffer“ nimmt die erste Klammer (oder den ganzen Treffer) und sucht den Standort mit diesem Kürzel bzw. Namen – z. B. Name „GAS-SW-01“ mit ^([A-Z]+)- → Kürzel GAS.')),
           rulesBox)) };
     });
     const m = openModal({ title: t('Quellen des Geräte-Monitorings'), wide: true, body: h('div', {},
-      helpBox(h('p', {}, t('Eine Quelle ist eine Integration aus dem Abgleich (UniFi Network oder Proxmox VE). Adresse und Zugangsdaten stehen dort – verschlüsselt, sie verlassen nie den Server. Hier legst du fest, ob und wie oft sie für das Monitoring abgefragt wird, welcher Standort gilt und welche Alarme entstehen.')),
+      helpBox(h('p', {}, t('Eine Quelle ist eine Integration aus dem Abgleich (UniFi Network, Proxmox VE oder Home Assistant). Adresse und Zugangsdaten stehen dort – verschlüsselt, sie verlassen nie den Server. Hier legst du fest, ob und wie oft sie für das Monitoring abgefragt wird, welcher Standort gilt und welche Alarme entstehen.')),
         h('p', {}, h('button', { class: 'linklike', onclick: () => { m.close(); ctx.openSync(); } }, t('Neue Integration im Abgleich anbinden …')))),
-      rows.length ? h('div', { class: 'devmon-srcs' }, rows.map(r => r.el)) : h('div', { class: 'ipam-empty muted' }, t('Noch keine UniFi- oder Proxmox-Integration angebunden.'))) });
+      rows.length ? h('div', { class: 'devmon-srcs' }, rows.map(r => r.el)) : h('div', { class: 'ipam-empty muted' }, t('Noch keine UniFi-, Proxmox- oder Home-Assistant-Integration angebunden.'))) });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(m, t('Speichern'), async () => {
       for (const r of rows.filter(x => x.s.can_write)) {
         try {
           await api('PUT', `${API}/devmon/sources/${r.s.integration_id}`, { enabled: r.en.checked, every_min: Number(r.every.value), location_id: r.loc.value ? Number(r.loc.value) : null, alarms: r.al.checked, port_alarms: r.pal.checked, guest_alarms: r.gal.checked,
-            loc_rules: r.rules.filter(x => x.pattern) });
+            loc_rules: r.rules.filter(x => x.pattern), ...(r.ha ? { ha: r.ha } : {}) });
         } catch (err) { toast(`${r.s.name}: ${err.message}`, 'error'); return; }
       }
       m.close();
       toast(t('Quellen gespeichert'));
       for (const r of rows) if (r.en.checked && !r.s.settings.enabled) api('POST', `${API}/devmon/sources/${r.s.integration_id}/poll`).then(load).catch(() => {});
       load();
+    })));
+  }
+
+  // ---------- Home Assistant: Zuordnungen je Geräteart ----------
+  const SRC_LABEL = { unifi: 'UniFi Network', proxmox: 'Proxmox VE', homeassistant: 'Home Assistant' };
+  const HA_FIELDS = () => [['vendor', t('Hersteller')], ['model', t('Modell')], ['integration', t('Integration (HA)')], ['name', t('Name')], ['area', t('Bereich (HA)')]];
+  const DIM_OPTS = () => [['reach', t('Erreichbarkeit')], ['res', t('Ressourcen')], ['ports', t('Schnittstellen')], ['func', t('Funktion')], ['care', t('Pflege')]];
+  const HA_KIND_OPTS = () => [['iot', t('Smart Home')], ['vacuum', t('Saugroboter')], ['sensor', t('Sensor')], ['camera', t('Kamera')], ['printer', t('Drucker')], ['other', t('Sonstiges')]];
+  const ruleText = r => `${t(r.label)}: ${[r.domain, r.dc, r.id && `/${r.id}/`].filter(Boolean).join(' · ') || t('alle Entitäten')}${r.type === 'num' ? `${r.warn !== null ? ` · ${r.dir === 'below' ? '≤' : '≥'} ${r.warn}` : ''}${r.crit !== null ? ` / ${r.crit}` : ''}` : r.type === 'update' ? ` · ${t('Update')}` : ''} → ${DIM_OPTS().find(x => x[0] === r.dim)?.[1] || r.dim}`;
+  function paintHa(s, ha, box) {
+    const ro = !s.can_write;
+    const counted = name => data.items.filter(d => d.integration_id === s.integration_id && d.map === name).length;
+    const builtin = data.ha_builtin || [];
+    const row = (m, own, i) => {
+      const isOn = own || ha.on.includes(m.key);
+      const pat = own ? m.match : ha.patterns[m.key] || m.match;
+      const on = h('input', { type: 'checkbox', checked: isOn, disabled: ro || own, onchange: e => { ha.on = e.target.checked ? [...new Set([...ha.on, m.key])] : ha.on.filter(k => k !== m.key); } });
+      const fs = selectEl(HA_FIELDS(), pat.field || 'vendor');
+      const pt = input(pat.pattern || '', { class: 'mono', placeholder: t('Muster, z. B. ^shelly') });
+      const sync = () => { const v = { field: fs.value, pattern: pt.value.trim() }; if (own) m.match = v; else if (v.field === m.match.field && v.pattern === m.match.pattern) delete ha.patterns[m.key]; else ha.patterns[m.key] = v; };
+      fs.addEventListener('change', sync); pt.addEventListener('input', sync);
+      fs.disabled = pt.disabled = ro;
+      const n = counted(t(m.name)) || counted(m.name);
+      return h('div', { class: 'devmon-ha-row' },
+        h('div', { class: 'devmon-ha-h' }, own ? icon('mdi-account-edit-outline', '', 'xs') : on, h('strong', {}, own ? m.name : t(m.name)), own ? h('span', { class: 'chip tiny' }, t('eigene')) : null,
+          h('span', { class: 'muted small' }, n ? t('{0} Geräte', n) : ''), h('span', { class: 'tb-space' }),
+          ro ? null : h('button', { class: 'link-btn small', onclick: () => haMapDialog(own ? m : { ...JSON.parse(JSON.stringify(m)), key: null, name: t('{0} (Kopie)', t(m.name)) }, own ? i : null, ha, () => paintHa(s, ha, box)) }, own ? t('Bearbeiten …') : t('Kopieren …')),
+          own && !ro ? h('button', { class: 'link-btn small', onclick: async () => { if (!(await confirmDialog({ title: t('Zuordnung entfernen'), message: t('Zuordnung „{0}“ entfernen? Gilt nach dem Speichern.', m.name), confirmText: t('Entfernen'), danger: true }))) return; ha.own.splice(i, 1); paintHa(s, ha, box); } }, t('Entfernen')) : null),
+        h('div', { class: 'devmon-rule-r' }, h('span', { class: 'muted small' }, t('passt, wenn')), fs, pt),
+        h('div', { class: 'muted small devmon-ha-rules' }, m.rules.map(r => h('div', {}, ruleText(r)))));
+    };
+    put(box, ...(ha.own || []).map((m, i) => row(m, true, i)), ...builtin.map(m => row(m, false)),
+      ro ? null : h('button', { class: 'btn small-btn', onclick: () => haMapDialog({ name: '', match: { field: 'vendor', pattern: '' }, kind: 'iot', rules: [] }, null, ha, () => paintHa(s, ha, box)) }, icon('mdi-plus', '', 'xs'), ` ${t('Eigene Zuordnung …')}`));
+  }
+  function haMapDialog(m, idx, ha, done) {
+    const name = input(m.name || '');
+    const kind = selectEl(HA_KIND_OPTS(), m.kind || 'iot');
+    const fs = selectEl(HA_FIELDS(), m.match?.field || 'vendor');
+    const pt = input(m.match?.pattern || '', { class: 'mono', placeholder: t('Muster, z. B. ^shelly') });
+    const rules = (m.rules || []).map(r => ({ ...r, label: t(r.label) }));
+    const box = h('div', { class: 'devmon-ha-redit' });
+    const paint = () => put(box, ...rules.map((r, i) => {
+      const f = (k, ph, cls = '') => { const el = input(r[k] ?? '', { placeholder: ph, class: cls }); el.addEventListener('input', () => { r[k] = el.value; }); return el; };
+      const nf2 = k => { const el = input(r[k] ?? '', { type: 'number', step: 'any', placeholder: k === 'warn' ? t('Warnung') : t('Fehler') }); el.addEventListener('input', () => { r[k] = el.value === '' ? null : Number(el.value); }); return el; };
+      const sel = (k, opts) => { const el = selectEl(opts, r[k]); el.addEventListener('change', () => { r[k] = el.value; paint(); }); return el; };
+      const chk2 = (k, label) => h('label', { class: 'check-line small' }, h('input', { type: 'checkbox', checked: !!(k === 'col' ? r.col === 'temp' : r[k]), onchange: e => { r[k] = k === 'col' ? (e.target.checked ? 'temp' : '') : e.target.checked; } }), ` ${label}`);
+      return h('div', { class: 'devmon-ha-rule' },
+        h('div', { class: 'devmon-ha-rl' }, h('span', { class: 'muted small' }, `${i + 1}.`), f('label', t('Bezeichnung')), sel('type', [['num', t('Zahl mit Grenzen')], ['state', t('Zustand')], ['update', t('Update-Entität')]]), sel('dim', DIM_OPTS()),
+          h('button', { class: 'btn small-btn', title: t('Regel entfernen'), onclick: () => { rules.splice(i, 1); paint(); } }, icon('mdi-close', '', 'xs'))),
+        h('div', { class: 'devmon-ha-rl' }, h('span', { class: 'muted small' }, t('Entität')), f('domain', t('Domäne, z. B. sensor')), f('dc', t('Geräteklasse, z. B. battery')), f('id', t('Entitäts-ID (Muster)'), 'mono'), f('unit', t('Einheit'))),
+        r.type === 'num' ? h('div', { class: 'devmon-ha-rl' }, h('span', { class: 'muted small' }, t('Grenzen')), sel('dir', [['above', t('ab (≥)')], ['below', t('bis (≤)')]]), nf2('warn'), nf2('crit'), chk2('each', t('jede Entität einzeln')), chk2('col', t('als Temperatur zeigen'))) : null,
+        r.type === 'state' ? h('div', { class: 'devmon-ha-rl' }, h('span', { class: 'muted small' }, t('Zustände')), f('warn_states', t('Warnung bei, z. B. on,error')), f('crit_states', t('Fehler bei')), f('ok_states', t('nur OK bei (sonst Warnung)')), chk2('each', t('jede Entität einzeln'))) : null);
+    }), h('button', { class: 'btn small-btn', onclick: () => { rules.push({ label: '', domain: 'sensor', dc: '', id: '', unit: '', type: 'num', dim: 'res', warn: null, crit: null, dir: 'above', warn_states: '', crit_states: '', ok_states: '', each: false, col: '' }); paint(); } }, icon('mdi-plus', '', 'xs'), ` ${t('Regel')}`));
+    paint();
+    const err = h('div', { class: 'kv-error' });
+    const mm = openModal({ title: idx === null ? t('Zuordnung anlegen') : t('Zuordnung bearbeiten'), wide: true, body: h('div', { class: 'dns-form' },
+      h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Art'), kind)),
+      field(t('Passt, wenn'), h('div', { class: 'devmon-rule-r' }, fs, pt), t('regulärer Ausdruck, Groß/Klein egal – z. B. Hersteller ^shelly oder Integration ^dreame')),
+      h('div', { class: 'small strong' }, t('Regeln')),
+      h('p', { class: 'muted small' }, t('Jede Regel wählt Entitäten des Geräts (Domäne, Geräteklasse, Muster auf die Entitäts-ID, Einheit – leer = egal) und sagt, wie ihr Wert zählt. Ohne „jede Entität einzeln“ zählt die schlechteste.')),
+      box, err) });
+    mm.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(mm, t('Übernehmen'), async () => {
+      const v = { name: name.value.trim(), kind: kind.value, match: { field: fs.value, pattern: pt.value.trim() }, rules: rules.filter(r => r.label) };
+      if (!v.name) { put(err, t('Name der Zuordnung fehlt')); return; }
+      if (!v.match.pattern) { put(err, t('Muster der Zuordnung „{0}“ fehlt', v.name)); return; }
+      try { new RegExp(v.match.pattern, 'i'); } catch { put(err, t('Ungültiges Muster: {0}', v.match.pattern)); return; }
+      ha.own = ha.own || [];
+      if (idx === null) ha.own.push(v); else ha.own[idx] = v;
+      mm.close(); done();
+      toast(t('Gilt nach dem Speichern der Quellen'));
     })));
   }
 
@@ -168,6 +245,18 @@ export function createDevmonUI(ctx) {
   }
 
   // ---------- Detail ----------
+  // Proxmox-Host: Speicher, ZFS-Pools, Platten – kompakt nebeneinander
+  function pveBlock(d) {
+    const x = d.extra || {};
+    if (!x.storages?.length && !x.zfs?.length && !x.smart?.length) return null;
+    const bar = v => h('div', { class: `dm-meter ${v >= 95 ? 'crit' : v >= 85 ? 'warn' : 'ok'}` }, h('div', { class: 'dm-meter-bar' }, h('span', { style: { width: `${Math.max(2, Math.min(100, v || 0))}%` } })), h('span', { class: 'dm-meter-v' }, v === null ? '–' : `${nf(v)} %`));
+    const col = (title, rows) => (rows.length ? h('div', { class: 'pve-col' }, h('div', { class: 'small strong' }, title), ...rows) : null);
+    return h('div', { class: 'pve-block' },
+      col(t('Speicher'), (x.storages || []).map(st => h('div', { class: 'pve-row' }, h('span', { class: 'small' }, st.name, h('span', { class: 'muted' }, ` · ${st.type}${st.shared ? ` · ${t('geteilt')}` : ''}`)), bar(st.pct)))),
+      col(t('ZFS-Pools'), (x.zfs || []).map(z => h('div', { class: 'pve-row' }, h('span', { class: 'small' }, z.name), h('span', { class: `chip tiny ${z.health === 'ONLINE' ? '' : z.health === 'DEGRADED' ? 'warn' : 'bad'}` }, z.health || '?')))),
+      col(t('Platten'), (x.smart || []).map(z => h('div', { class: 'pve-row' }, h('span', { class: 'small mono' }, z.dev, h('span', { class: 'muted' }, z.model ? ` · ${z.model}` : '')),
+        h('span', { class: 'small' }, h('span', { class: `chip tiny ${z.health === 'FAILED' ? 'bad' : ''}` }, z.health || '?'), z.wearout !== null && z.wearout !== undefined ? h('span', { class: 'muted' }, ` ${t('Lebensdauer {0} %', z.wearout)}`) : null)))));
+  }
   function detail(d) {
     const src = data.sources.find(s => s.integration_id === d.integration_id);
     const can = !!src?.can_write;
@@ -210,7 +299,14 @@ export function createDevmonUI(ctx) {
         kv(t('Standort'), d.location ? `${d.location} (${LOC_FROM()[d.loc_from] || ''})` : t('ohne Standort')),
         kv(t('Status'), lifeTxt ? `${lifeTxt} – ${t('keine Alarme')}` : ''),
         kv(t('CMDB'), d.device ? h('button', { class: 'linklike', onclick: () => ctx.openDevice(d.device.id) }, d.device.name) : d.match === 'ignored' ? t('ignoriert') : t('nicht in der CMDB')),
-        kv(t('Rack'), rk ? h('button', { class: 'linklike', onclick: () => ctx.openRack(rk.rack_id) }, `${rk.rack} · ${rk.item}`) : d.device ? t('nicht im Rack – im Rack-Einbau das Gerät wählen') : '')),
+        kv(t('Rack'), rk ? h('button', { class: 'linklike', onclick: () => ctx.openRack(rk.rack_id) }, `${rk.rack} · ${rk.item}`) : d.device ? t('nicht im Rack – im Rack-Einbau das Gerät wählen') : ''),
+        // Home Assistant: Zuordnung, Bereich, Entitäten
+        kv(t('Zuordnung (HA)'), d.extra?.map ? t(d.extra.map) : ''), kv(t('Bereich (HA)'), d.extra?.area || ''), kv(t('Integration (HA)'), d.extra?.integration || ''),
+        kv(t('Entitäten'), d.extra?.entities ? (d.extra.unavailable ? t('{0}, davon {1} nicht verfügbar', d.extra.entities, d.extra.unavailable) : String(d.extra.entities)) : ''),
+        // Proxmox-Host: Backup, Updates
+        kv(t('Letztes Backup'), d.extra?.backup ? h('span', { class: d.extra.backup.status === 'OK' ? '' : 'warn-text', title: d.extra.backup.status }, `${d.extra.backup.status === 'OK' ? t('erfolgreich') : t('fehlgeschlagen')} · ${ago(d.extra.backup.at)}`) : ''),
+        kv(t('Paket-Updates'), d.extra?.updates === undefined || d.extra?.updates === null ? '' : d.extra.updates ? t('{0} verfügbar', d.extra.updates) : t('aktuell'))),
+      pveBlock(d),
       h('div', { class: 'devmon-btns' },
         can && !d.device && d.match !== 'ignored' ? h('button', { class: 'btn small-btn primary', onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'sm'), ` ${t('In die CMDB übernehmen …')}`) : null,
         can && d.match !== 'ignored' ? h('button', { class: 'btn small-btn', onclick: () => linkDialog(d) }, icon('mdi-link-variant', '', 'sm'), ` ${t('Mit CMDB verknüpfen …')}`) : null,
@@ -323,7 +419,7 @@ export function createDevmonUI(ctx) {
             d.device ? h('button', { class: 'linklike dm-cmdb', title: d.match === 'cmdb' ? t('Gerät in der CMDB') : t('verknüpft über {0}', { link: t('feste Verknüpfung'), mac: 'MAC', ip: 'IP', name: t('Name') }[d.match] || d.match), onclick: () => ctx.openDevice(d.device.id) }, icon('mdi-database-outline', '', 'xs'), ` ${d.device.name}`)
               : d.match === 'ignored' ? h('span', { class: 'muted' }, t('ignoriert'))
                 : can ? h('button', { class: 'link-btn small dm-add', title: t('In die CMDB übernehmen …'), onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'xs'), ` ${t('CMDB')}`) : h('span', { class: 'muted' }, '–'),
-            d.source_kind === 'cmdb' && st === 'unmonitored' && can ? h('div', {}, h('button', { class: 'link-btn small dm-add', onclick: () => openSetup(d) }, icon('mdi-radar', '', 'xs'), ` ${t('Überwachung einrichten …')}`)) : null),
+            d.source_kind === 'cmdb' && st === 'unmonitored' && can ? h('div', {}, h('button', { class: 'link-btn small dm-add', title: t('Überwachung einrichten …'), onclick: () => openSetup(d) }, icon('mdi-radar', '', 'xs'), ` ${t('Überwachen …')}`)) : null),
           h('td', { class: `num small nowrap dm-c-seen${old ? ' warn-text' : ' muted'}`, title: d.run_ok_at ? t('Stand der Abfrage: {0}', new Date(d.run_ok_at).toLocaleString(locale())) : '' }, d.run_ok_at ? ago(d.run_ok_at) : d.probes?.length ? t('Probe') : '–')),
         isOpen ? h('tr', { class: 'devmon-drow' }, h('td', { colspan: cols }, detail(d))) : null];
       };

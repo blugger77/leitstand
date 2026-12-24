@@ -1441,7 +1441,23 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         V('CPU', '1.3.6.1.2.1.25.3.3.1.2', { mode: 'walk', agg: 'avg', unit: '%', warn: 80, crit: 95, dim: 'res' }),
         V('Last 1 min', '1.3.6.1.4.1.2021.10.1.3.1', { mode: 'get', dim: 'res' }),
         V('RAM frei', '1.3.6.1.4.1.2021.4.6.0', { mode: 'get', div: '1.3.6.1.4.1.2021.4.5.0', scale: 100, unit: '%', dir: 'below', warn: 15, crit: 5, dim: 'res' }),
-        V('Routen', '1.3.6.1.2.1.4.24.4.1.1', { mode: 'walk', agg: 'count', dir: 'below', dim: 'func' })] } }
+        V('Routen', '1.3.6.1.2.1.4.24.4.1.1', { mode: 'walk', agg: 'count', dir: 'below', dim: 'func' })] } },
+    // Synology DSM (SYNOLOGY-SYSTEM/DISK/RAID-MIB): Zustand der Hardware, Platten und Speicherpools.
+    // Status-Werte: 1 = normal; Platten 4/5 = Systempartition defekt/abgestürzt; RAID 2–10 = Reparatur/Sync, 11 = degradiert, 12 = abgestürzt
+    { key: 'snmp-synology', kind: 'snmp', name: 'Synology DSM', data: {
+      hint: 'DSM: Systemsteuerung › Terminal & SNMP › SNMP (SNMPv3 empfohlen, nur lesen)', values: [
+        V('System-Status', '1.3.6.1.4.1.6574.1.1.0', { mode: 'get', crit: 2, dim: 'func' }),
+        V('Netzteil', '1.3.6.1.4.1.6574.1.3.0', { mode: 'get', crit: 2, dim: 'res' }),
+        V('Systemlüfter', '1.3.6.1.4.1.6574.1.4.1.0', { mode: 'get', warn: 2, dim: 'res' }),
+        V('Temperatur', '1.3.6.1.4.1.6574.1.2.0', { mode: 'get', unit: '°C', warn: 60, crit: 70, dim: 'res' }),
+        V('Platten-Status (schlechtester)', '1.3.6.1.4.1.6574.2.1.1.5', { mode: 'walk', agg: 'max', warn: 4, crit: 5, dim: 'res' }),
+        V('Platten-Temperatur (höchste)', '1.3.6.1.4.1.6574.2.1.1.6', { mode: 'walk', agg: 'max', unit: '°C', warn: 50, crit: 60, dim: 'res' }),
+        V('Speicherpool-Status (schlechtester)', '1.3.6.1.4.1.6574.3.1.1.3', { mode: 'walk', agg: 'max', warn: 2, crit: 12, dim: 'res' }),
+        V('Speicher frei', '1.3.6.1.4.1.6574.3.1.1.4', { mode: 'walk', agg: 'sum', div: '1.3.6.1.4.1.6574.3.1.1.5', scale: 100, unit: '%', dir: 'below', warn: 15, crit: 5, dim: 'res' }),
+        V('CPU', '1.3.6.1.2.1.25.3.3.1.2', { mode: 'walk', agg: 'avg', unit: '%', warn: 80, crit: 95, dim: 'res' }),
+        V('RAM frei', '1.3.6.1.4.1.2021.4.6.0', { mode: 'get', div: '1.3.6.1.4.1.2021.4.5.0', scale: 100, unit: '%', dir: 'below', warn: 10, crit: 3, dim: 'res' }),
+        V('DSM-Update verfügbar', '1.3.6.1.4.1.6574.1.5.4.0', { mode: 'get', dir: 'below', warn: 1, dim: 'care' }),
+        V('DSM-Version', '1.3.6.1.4.1.6574.1.5.3.0', { mode: 'get', kind: 'text', dim: 'care' })] } }
   ];
   {
     const up = db.prepare(`INSERT INTO probe_profiles (builtin, tenant_id, kind, name, data, updated_at) VALUES (?, NULL, ?, ?, ?, ?)
@@ -1459,6 +1475,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     { key: 'fw-paloalto', name: 'Firewall Palo Alto', kinds: ['network'], ping: true, snmp: 'snmp-paloalto', api: null },
     { key: 'cisco', name: 'Router / Switch Cisco', kinds: ['network'], ping: true, snmp: 'snmp-cisco', api: null },
     { key: 'linux', name: 'Linux-Server', kinds: ['server', 'vm'], ping: true, snmp: 'snmp-netsnmp', api: null },
+    { key: 'nas-synology', name: 'NAS Synology', kinds: ['server'], ping: true, snmp: 'snmp-synology', api: null },
     { key: 'proxmox-host', name: 'Proxmox-Host', kinds: ['server'], ping: true, snmp: null, api: { profile: 'proxmox', url: 'https://{host}:8006', auth: 'header', auth_name: 'Authorization', auth_prefix: 'PVEAPIToken=', verify_tls: false } },
     { key: 'docker', name: 'Docker-Host (Portainer)', kinds: ['server', 'vm'], ping: true, snmp: null, api: { profile: 'portainer', url: 'https://{host}:9443', auth: 'header', auth_name: 'X-API-Key', verify_tls: false } }
   ];
@@ -1546,6 +1563,24 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const made = todo.map(sp => saveTest(acc, null, { ...sp, tenant_id: tid, device_id: dev.id, target: { probes: probeIds }, origin: { type: 'tpl', name: dp.name } }));
     note('Gerät überwachen', `${dev.name}: ${dp.name} (${made.length} Tests)`, tid);
     return { tests: made, skipped };
+  }
+  // Mehrere Geräte auf einmal: je Gerät seine erste Adresse und die Probes an seinem Standort (oder die gewählten)
+  function setupDevices(acc, b = {}) {
+    const ids = [...new Set((Array.isArray(b.device_ids) ? b.device_ids : []).map(Number).filter(Boolean))].slice(0, 200);
+    if (!ids.length) fail(T('Keine Geräte gewählt'));
+    const results = [];
+    for (const id of ids) {
+      const name = deviceOf(id)?.name || `#${id}`;
+      if (!db.prepare('SELECT 1 FROM addresses WHERE device_id = ? LIMIT 1').get(id)) { results.push({ id, name, tests: 0, error: T('keine Adresse in der CMDB') }); continue; }
+      try {
+        const r = setupDevice(acc, { ...b, device_id: id, host: '' });
+        results.push({ id, name, tests: r.tests.length, skipped: r.skipped });
+      } catch (err) {
+        if (!isUserError(err) && !(err instanceof AccessError)) throw err;
+        results.push({ id, name, tests: 0, error: err.message });
+      }
+    }
+    return { results };
   }
   // Ziel-Adresse eines Tests (für Vorschläge „gehört zu Gerät …“)
   const hostOfTest = t => { const pr = json(t.params, {}); return String(pr.host || pr.target || (pr.url ? String(pr.url).replace(/^https?:\/\//i, '').split(/[/:]/)[0] : '') || '').trim().toLowerCase(); };
@@ -3201,7 +3236,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setTimeout(() => { try { if (!db.prepare('SELECT 1 FROM probe_daily LIMIT 1').get()) rollupDaily(0); } catch (err) { logger.warn?.('Probes Tageswerte:', err.message); } }, 5000).unref?.();
 
   return {
-    ackAlerts, unackedCount, mutes, addMute, removeMute, deviceProfiles, saveDeviceProfile, removeDeviceProfile, setupDevice, deviceHealth, deviceTests, deviceOptions,
+    ackAlerts, unackedCount, mutes, addMute, removeMute, deviceProfiles, saveDeviceProfile, removeDeviceProfile, setupDevice, setupDevices, deviceHealth, deviceTests, deviceOptions,
     settings, putSettings, list, dataFrom, leitstandTz, probeTz, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
