@@ -6610,5 +6610,9 @@ export default {
   'Systemname': 'System name',
   'Interfaces ({0}, {1} verbunden)': 'Interfaces ({0}, {1} connected)',
   '{0} ohne Link': '{0} without link',
-  'Alias': 'Alias'
+  'Alias': 'Alias',
+  '{0}/{1} Interfaces': '{0}/{1} interfaces',
+  'Probe steht an einem anderen Standort': 'Probe is at a different location',
+  'Noch kein Ergebnis – die Probe misst beim nächsten Durchlauf.': 'No result yet – the probe measures on its next run.',
+  'Der Test läuft nicht auf dieser Probe.': 'The test does not run on this probe.'
 };

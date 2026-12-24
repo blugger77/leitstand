@@ -72,6 +72,56 @@ function testResults(ctx, x) {
           h('td', { class: `num small${i.err ? ' warn-text' : ''}` }, i.err || i.disc ? `${i.err}${i.disc ? ` / ${i.disc}` : ''}` : '–'))))))) : null)));
 }
 
+// Geräte-Tests als Tabelle – Format wie Probes › Tests; ein Klick klappt den Verlauf auf (eingebettet aus der Probes-Oberfläche)
+const openMon = new Set();
+const mainValueOf = l => {
+  if (!l || l.error) return l?.error ? t('Fehler') : '–';
+  if (l.ping) return `${nfmt(l.ping.avg, 2)} ms`;
+  const vs = l.values.filter(v => !v.error);
+  const v = vs.find(q => q.level === 'bad') || vs.find(q => q.level === 'warn') || vs[0];
+  if (!v) return l.interfaces.length ? t('{0}/{1} Interfaces', l.interfaces.filter(i => i.oper === 'up').length, l.interfaces.length) : '–';
+  return `${t(v.label)} ${v.text !== null && v.text !== undefined ? v.text : `${nfmt(v.value, 2)}${v.unit ? ` ${v.unit}` : ''}`}`;
+};
+function testTable(ctx, info, unlink) {
+  const { h, ago, icon } = ctx;
+  if (!info.linked.length) return null;
+  const wrap = h('div', { class: 'ipam-table-wrap mon-ttable' });
+  const draw = () => {
+    const rows = info.linked.flatMap(x => {
+      const worst = x.health.reduce((a, b) => (RANK[b.state] > RANK[a?.state] ? b : a), x.health[0] || null);
+      const hl = worst || { state: x.enabled ? 'unknown' : 'maint', reason: { k: x.enabled ? 'noch kein Ergebnis' : 'pausiert', a: [] } };
+      const l = (x.last || [])[0] || null;
+      const open = openMon.has(x.id);
+      const elsewhere = info.device.location_id && x.health.some(hh => hh.probe_location_id && hh.probe_location_id !== info.device.location_id);
+      const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openMon.delete(x.id); else openMon.add(x.id); draw(); } },
+        h('td', { class: 'pick' }, healthDot(h, hl, ago)),
+        h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}` }, open ? '▾' : '▸'), h('span', { class: 'probe-tname-t' }, x.name))),
+        h('td', { class: 'nowrap small' }, KIND_LABEL()[x.kind] || x.kind),
+        h('td', { class: 'mono small' }, x.host || '–'),
+        h('td', { class: 'num mono small' }, mainValueOf(l)),
+        h('td', { class: 'small' }, h('div', {}, reasonText(hl.reason, ago)), elsewhere ? h('div', { class: 'warn-text' }, t('Probe steht an einem anderen Standort')) : null),
+        h('td', { class: 'small nowrap' }, (x.last || []).map(q => q.probe).join(', ') || '–'),
+        h('td', { class: 'num muted small nowrap' }, l ? ago(l.at) : '–'),
+        h('td', { class: 'nowrap', onclick: e => e.stopPropagation() }, info.can_write ? h('button', { class: 'link-btn small', title: t('Der Test läuft danach als eigenständiger Dienst-Test weiter'), onclick: unlink(x) }, t('Lösen')) : null));
+      if (!open) return [tr];
+      // je Probe, die den Test misst, dieselbe Ansicht wie unter Probes
+      const probesOf = (x.last || []).length ? x.last : [];
+      const body = h('td', { colspan: 9 }, probesOf.length ? probesOf.map(q => {
+        const box = h('div', { class: 'mon-embed' });
+        ctx.probesUI().then(ui => ui.embedTest(box, q.probe_id, x.id)).catch(err => put(box, h('div', { class: 'kv-error' }, err.message)));
+        return h('div', {}, probesOf.length > 1 ? h('div', { class: 'small muted mon-res-h' }, icon('mdi-radar', '', 'xs'), h('span', {}, t('Probe {0}', q.probe))) : null, box);
+      }) : h('div', { class: 'muted small' }, t('Noch kein Ergebnis – die Probe misst beim nächsten Durchlauf.')),
+      h('div', { class: 'probe-detail-foot' }, h('button', { class: 'link-btn small', onclick: e => { e.stopPropagation(); openMon.delete(x.id); draw(); } }, t('▴ {0} schließen', x.name))));
+      return [tr, h('tr', { class: 'probe-detail-row' }, body)];
+    });
+    put(wrap, h('table', { class: 'ipam-table probe-tests' },
+      h('thead', {}, h('tr', {}, h('th', { class: 'pick' }), ...[t('Test'), t('Art'), t('Ziel')].map(c => h('th', {}, c)), h('th', { class: 'num' }, t('Wert')), h('th', {}, t('Zustand')), h('th', {}, t('Probe')), h('th', { class: 'num' }, t('Stand')), h('th', {}))),
+      h('tbody', {}, rows)));
+  };
+  draw();
+  return wrap;
+}
+
 // ---------- Überwachung eines CMDB-Geräts ----------
 // Liefert einen Abschnitt mit den verknüpften Tests und den Knöpfen „Überwachung einrichten …“ / „Vorhandenen Test verknüpfen …“.
 export function monitorSection(ctx, deviceId, onChange) {
@@ -81,7 +131,14 @@ export function monitorSection(ctx, deviceId, onChange) {
     let info;
     try { info = await api('GET', `${API}/probe-device-tests/${deviceId}`); } catch (err) { put(box, h('div', { class: 'kv-error' }, err.message)); return; }
     const probeAt = info.probes.filter(p => info.device.location_id && p.location_id === info.device.location_id);
-    const rows = info.linked.map(x => {
+    const unlink = x => async e => {
+      e?.stopPropagation();
+      if (!await confirmDialog({ title: t('Verknüpfung lösen'), message: t('„{0}“ vom Gerät lösen? Der Test läuft als eigenständiger Dienst-Test weiter. (Rückgängig möglich)', x.name), confirmText: t('Lösen') })) return;
+      try { await api('PUT', `${API}/probe-tests/${x.id}`, { device_id: null }); toast(t('Verknüpfung gelöst')); load(); onChange?.(); } catch (err) { toast(err.message, 'error'); }
+    };
+    // Mit Probes-Oberfläche (Monitoring › Geräte): Tabelle wie unter Probes, aufklappbar mit Verlauf/Kennzahlen/Werten wie dort
+    const table = ctx.probesUI ? testTable(ctx, info, unlink) : null;
+    const rows = table ? [] : info.linked.map(x => {
       const worst = x.health.reduce((a, b) => (RANK[b.state] > RANK[a?.state] ? b : a), x.health[0] || null);
       const elsewhere = info.device.location_id && x.health.some(hh => hh.probe_location_id && hh.probe_location_id !== info.device.location_id);
       return h('div', { class: 'mon-test' }, healthDot(h, worst || { state: x.enabled ? 'unknown' : 'maint', reason: { k: x.enabled ? 'noch kein Ergebnis' : 'pausiert', a: [] } }, ago),
@@ -113,7 +170,7 @@ export function monitorSection(ctx, deviceId, onChange) {
       } }, t('IP dem Gerät zuordnen'))) : null;
     put(box,
       attachBox,
-      rows.length ? h('div', { class: 'mon-tests' }, rows) : h('div', { class: 'muted small' }, t('Noch keine Geräte-Tests. Ohne Test und ohne Quelle (UniFi, Proxmox) ist das Gerät „nicht überwacht“.')),
+      table || (rows.length ? h('div', { class: 'mon-tests' }, rows) : null) || h('div', { class: 'muted small' }, t('Noch keine Geräte-Tests. Ohne Test und ohne Quelle (UniFi, Proxmox) ist das Gerät „nicht überwacht“.')),
       info.can_write ? h('div', { class: 'mon-btns' },
         h('button', { class: 'btn small-btn primary', onclick: () => setupDialog(ctx, info, () => { load(); onChange?.(); }) }, icon('mdi-plus', '', 'sm'), ` ${t('Überwachung einrichten …')}`),
         info.candidates.length ? h('button', { class: 'btn small-btn', onclick: () => linkTestDialog(ctx, info, () => { load(); onChange?.(); }) }, icon('mdi-link-variant', '', 'sm'), ` ${t('Vorhandenen Test verknüpfen …')}`) : null,

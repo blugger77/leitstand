@@ -436,7 +436,7 @@ export function createDevmonUI(ctx) {
           d.stale ? h('span', { class: 'chip tiny' }, t('nicht mehr gemeldet')) : null,
           d.probes?.length ? h('span', { class: 'chip tiny', title: t('{0} Messungen von Probes', d.probes.length) }, icon('mdi-radar', '', 'xs'), ` ${t('Probe')}`) : null].filter(Boolean);
         const old = d.run_ok_at && d.fresh_ms && Date.now() - Date.parse(d.run_ok_at) > d.fresh_ms;
-        return [h('tr', { class: `row dm-row hl-row-${st}${isOpen ? ' open' : ''}${picked.has(k) ? ' picked' : ''}`, onclick: () => { if (isOpen) open.delete(k); else open.add(k); paintList(); } },
+        return [h('tr', { class: `row dm-row hl-row-${st}${isOpen ? ' open picked' : ''}${picked.has(k) ? ' dm-sel' : ''}`, onclick: () => { if (isOpen) open.delete(k); else open.add(k); paintList(); } },
           h('td', { class: 'pick dm-c-pick', onclick: e => e.stopPropagation() }, pickable(d) ? h('input', { type: 'checkbox', checked: picked.has(k), onchange: e => { if (e.target.checked) picked.add(k); else picked.delete(k); paintList(); } }) : null),
           h('td', { class: 'dm-c-name' }, h('div', { class: 'dm-name' }, h('span', { class: 'probe-caret' }, isOpen ? '▾' : '▸'), h('span', { class: 'dm-kicon', title: KIND_LABEL()[d.kind] || d.kind }, icon(KIND_ICON[d.kind] || 'mdi-lan', '', 'sm')),
             h('div', { class: 'dm-name-t' }, h('div', { class: 'dm-name-n' }, d.name), h('div', { class: 'muted small' }, [KIND_LABEL()[d.kind], d.model].filter(Boolean).join(' · '))))),
@@ -455,7 +455,8 @@ export function createDevmonUI(ctx) {
                 : can ? h('button', { class: 'link-btn small dm-add', title: t('In die CMDB übernehmen …'), onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'xs'), ` ${t('CMDB')}`) : h('span', { class: 'muted' }, '–'),
             d.source_kind === 'cmdb' && st === 'unmonitored' && can ? h('div', {}, h('button', { class: 'link-btn small dm-add', title: t('Überwachung einrichten …'), onclick: () => openSetup(d) }, icon('mdi-radar', '', 'xs'), ` ${t('Überwachen …')}`)) : null),
           h('td', { class: `num small nowrap dm-c-seen${old ? ' warn-text' : ' muted'}`, title: d.run_ok_at ? t('Stand der Abfrage: {0}', new Date(d.run_ok_at).toLocaleString(locale())) : '' }, d.run_ok_at ? ago(d.run_ok_at) : d.probes?.length ? t('Probe') : '–')),
-        isOpen ? h('tr', { class: 'devmon-drow' }, h('td', { colspan: cols }, detail(d))) : null];
+        isOpen ? h('tr', { class: 'devmon-drow probe-detail-row' }, h('td', { colspan: cols }, detail(d),
+          h('div', { class: 'probe-detail-foot' }, h('button', { class: 'link-btn small', onclick: e => { e.stopPropagation(); open.delete(k); paintList(); } }, t('▴ {0} schließen', d.name))))) : null];
       };
       // nach Standort gruppiert – Kopf mit Zustand je Standort
       let body;

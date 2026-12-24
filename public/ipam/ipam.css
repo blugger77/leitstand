@@ -2907,7 +2907,6 @@ button.rk-crumb.on { background: rgba(255, 255, 255, .06); }
 .devmon-table .devmon-grp td { background: var(--panel-2, rgba(255,255,255,.03)); font-weight: 600; padding-top: 9px; padding-bottom: 7px; border-top: 1px solid var(--line); }
 .devmon-table .devmon-grp .chip { margin-left: 8px; }
 .devmon-table tr.muted-row td { opacity: .5; }
-.devmon-table tr.devmon-drow > td { padding: 0; background: rgba(0,0,0,.12); }
 .devmon-detail { padding: 12px 16px 16px 22px; display: grid; gap: 12px; border-left: 3px solid var(--accent, #6f8fb0); }
 .devmon-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 18px; }
 .devmon-kv .dm-kv { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: start; min-width: 0; }
@@ -3166,3 +3165,11 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--accent-t
 .mon-ifs summary { cursor: pointer; padding: 2px 0; }
 .mon-ifs .ipam-table-wrap { margin-top: 6px; }
 .mon-res-h { display: flex; align-items: center; gap: 5px; }
+/* Monitoring › Geräte: aufgeklappt wie unter Probes; Ankreuzen nur dezent */
+.devmon-table tr.dm-sel > td { background: rgba(255, 255, 255, 0.04); }
+.devmon-table tr.devmon-drow .devmon-detail { padding: 4px 0 0; }
+.mon-ttable { margin-top: 2px; }
+.mon-ttable .probe-detail-row > td { padding: 6px 10px 10px 14px !important; }
+.mon-embed { min-height: 40px; }
+.devmon-table tr.devmon-drow th { position: static; }
+.devmon-table tr.devmon-drow .devmon-detail { border-left: 0; }

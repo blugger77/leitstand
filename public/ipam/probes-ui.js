@@ -5441,7 +5441,28 @@ export function createProbesUI(ctx) {
     if (rest.length) { out.push(head('', t('ohne Einsatzbereich'), rest)); if (!closed.has('')) out.push(...rest.map(p => rowOf(p, 2))); }
     return out;
   }
+  // Eingebettete Test-Ansichten (Monitoring › Geräte): bei jeder Änderung von Zeitraum, Ansicht, Vergleich … mitzeichnen
+  const embeds = new Set();
+  function paintEmbeds() { for (const f of [...embeds]) f(); }
+  // Dieselbe Darstellung wie beim Aufklappen eines Tests unter Probes (Verlauf bzw. Kennzahlen, Werte, Interfaces) – für einen Test auf einer Probe
+  function embedTest(el, probeId, testId) {
+    let first = true;
+    const draw = async () => {
+      if (!first && !el.isConnected) { embeds.delete(draw); return; }
+      first = false;
+      if (!data.probes?.length) { try { await load(); } catch (err) { put(el, h('div', { class: 'kv-error' }, err.message)); return; } }
+      loadInto(el, `${API}/probes/${probeId}`, d => {
+        const x = (d.tests || []).find(y => y.id === testId);
+        if (!x) { put(el, h('div', { class: 'muted small' }, t('Der Test läuft nicht auf dieser Probe.'))); return; }
+        put(el, alertLine(x), boxMode[x.id] === 'kpi' ? kpiBox(d.probe, x) : seriesBox(d.probe, x, d.tests));
+      }, err => put(el, h('div', { class: 'kv-error' }, err.message)));
+    };
+    embeds.add(draw);
+    put(el, h('div', { class: 'muted small' }, t('Lade …')));
+    draw();
+  }
   function paint() {
+    paintEmbeds();
     if (!container?.isConnected) return;
     const ps = probes();
     if (section.startsWith('p:') && !ps.some(p => `p:${p.id}` === section)) section = 'dash';
@@ -5526,6 +5547,7 @@ export function createProbesUI(ctx) {
   return {
     render: el => { if (container !== el || !el.childElementCount) el.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Lade …'))); container = el; refresh(); startTimer(); },
     isBusy: () => section === 'setup',
+    embedTest,
     showSection: s => setSection(s)
   };
 }

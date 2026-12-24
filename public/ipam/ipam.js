@@ -1522,7 +1522,8 @@ function createView(host, opts) {
   const openRackById = id => { try { localStorage.setItem('leitstand.ipam.rack', String(id)); } catch { /* egal */ } setMode('racks'); getRackUI().then(ui => ui.openRack?.(id)); };
   const getDevmonUI = () => devmonUI || (devmonUI = track(import('./devmon-ui.js')).then(m => m.createDevmonUI({
     h, api: apiJ, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, when, ago, reload,
-    model: () => model, openDevice: id => openDevice(id), openRack: openRackById, openAlerts, openSync: () => setMode('sync')
+    model: () => model, openDevice: id => openDevice(id), openRack: openRackById, openAlerts, openSync: () => setMode('sync'),
+    probesUI: () => getProbesUI()
   })));
   let probesUI = null;
   const getProbesUI = () => probesUI || (probesUI = track(import('./probes-ui.js')).then(m => m.createProbesUI({
