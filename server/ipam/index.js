@@ -824,6 +824,11 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
       res.status(500).json({ error: translate('Interner Fehler im Netzplan', langOf(req)) });
     }
   };
+  // Topologie aus OPNsense/UniFi für automatisch gezeichnete Diagramme (nur Integrationen, die der Benutzer lesen darf)
+  router.get('/diagrams/topology', slow(async req => {
+    const acc = accOf(req);
+    return sync.topology(row => acl.readScope(acc, integrationScope(row.id)));
+  }));
   router.get('/diagrams', quiet(req => ({ diagrams: diagrams.list(accOf(req)) })));
   router.post('/diagrams', quiet(req => diagrams.create(accOf(req), body(req), accOf(req).user)));
   router.put('/diagrams/:id', quiet(req => diagrams.update(accOf(req), req.params.id, body(req), accOf(req).user)));

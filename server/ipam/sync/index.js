@@ -1099,7 +1099,39 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     timer.unref?.();
   }
 
+  // Topologie aller Integrationen, die sie liefern (OPNsense, UniFi) – für automatisch gezeichnete Diagramme
+  async function topology(filter = () => true) {
+    const rows = db.prepare('SELECT * FROM integrations ORDER BY id').all().filter(r => PROVIDERS[r.kind] && filter(r));
+    const out = { firewalls: [], gateways: [], nets: [], devices: [], sources: [], errors: [] };
+    await Promise.all(rows.map(async row => {
+      const p = PROVIDERS[row.kind];
+      let client;
+      try { client = p.createClient(configOf(row), http); } catch { return; }
+      if (typeof client.topology !== 'function') return;
+      try {
+        const r = await Promise.race([client.topology(), new Promise((_, rej) => setTimeout(() => rej(new Error('Zeitüberschreitung')), 30000))]);
+        out.sources.push({ id: row.id, kind: row.kind, name: row.name });
+        if (r.firewall) out.firewalls.push({ ...r.firewall, integration: row.id });
+        for (const g of r.gateways || []) out.gateways.push({ ...g, integration: row.id });
+        for (const n of r.nets || []) out.nets.push({ ...n, integration: row.id });
+        for (const d of r.devices || []) out.devices.push({ ...d, integration: row.id });
+      } catch (err) { out.errors.push({ id: row.id, name: row.name, kind: row.kind, error: String(err.message || err).slice(0, 200) }); }
+    }));
+    // dieselbe Firewall über mehrere Integrationen: einmal (gemeinsame MAC oder gleicher Name und Adresse)
+    const seenFw = [];
+    out.firewalls = out.firewalls.filter(f => {
+      const dup = seenFw.find(g => (f.macs || []).some(m => (g.macs || []).includes(m)) || (g.name === f.name && g.ip === f.ip));
+      if (dup) return false;
+      seenFw.push(f);
+      return true;
+    });
+    const key = n => `${n.network}/${n.prefix}`;
+    out.nets = [...new Map(out.nets.map(n => [key(n), n])).values()];
+    out.devices = [...new Map(out.devices.map(d => [d.mac || `${d.name}|${d.ip}`, d])).values()];
+    return out;
+  }
   return {
+    topology,
     kinds, list, create, update, remove, test, fetchNow, findings, applyFindings, pushFindings, recordProbe, ignore, seen, adoptSources,
     schedules, createSchedule, updateSchedule, removeSchedule, runSchedule, start
   };

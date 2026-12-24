@@ -21,7 +21,8 @@ export const LINES = {
   ha: { label: 'HA / Synchronisation', c: 'ha', width: 1, dash: '1.5 3' },
   stack: { label: 'Stack', c: 'stack', width: 2.2, dash: '' },
   mgmt: { label: 'Management (Out-of-Band)', c: 'mgmt', width: 1, dash: '' },
-  internet: { label: 'Internet / Provider-Strecke', c: 'inet', width: 1, dash: '7 3 1.5 3' }
+  internet: { label: 'Internet / Provider-Strecke', c: 'inet', width: 1, dash: '7 3 1.5 3' },
+  wifi: { label: 'WLAN (Funk-Uplink)', c: 'stack', width: 1, dash: '1 2.5' }
 };
 export const THEMES = {
   dark: { bg: '#141920', text: '#d3d9e0', title: '#eef2f6', meta: '#8b95a0', role: '#7fa5ca', isp: '#cf8b84', host2: '#99a3ad', sub: '#a9b2bb', mono: '#c0c8d0', ph: '#d4a24c',
@@ -45,6 +46,11 @@ const keysIn = str => [...String(str ?? '').matchAll(/\{([a-zA-Z0-9_.-]+)\}/g)].
 // Felder (Platzhalter) des Bausteins je nach Variante – req = Pflicht für die Standard-Prüfung
 export function fieldsOf(cfg) {
   const groups = [{ title: t('Standort'), items: [{ k: 'site.name', label: t('Name'), req: true }, { k: 'site.code', label: t('Kürzel'), req: true }] }];
+  if (cfg.module === 'none') {
+    const own0 = [...new Set((cfg.items || []).flatMap(it => [it.title, it.name, it.model, it.ip, it.text, it.label, it.body].flatMap(keysIn)))].filter(k => !['site.name', 'site.code'].includes(k));
+    if (own0.length) groups.push({ title: t('Eigene Platzhalter'), items: own0.map(k => ({ k, label: `{${k}}`, req: true })) });
+    return groups;
+  }
   for (const i of range(cfg.isp)) groups.push({ title: t('Provider {0}', i), items: [{ k: `isp${i}.name`, label: t('Name des Providers'), req: true }, { k: `isp${i}.vlan`, label: t('Transit-VLAN (optional)') }, { k: `isp${i}.net`, label: t('Transit-Netz (optional)') }] });
   const dev = (p, n, title) => {
     const items = [{ k: `${p}.model`, label: t('Modell'), req: true }];
@@ -103,6 +109,7 @@ export function resolver(cfg, vals, { location, addrs }) {
 // ---------- Elemente des Bausteins ----------
 // node: x = Mitte, y = Oberkante Symbol; side = Lage der Beschriftung; lines = Zeilen aus Teilen
 function blockElements(cfg, get) {
+  if (cfg.module === 'none') return [];
   const l2 = cfg.view === 'l2';
   const has = k => !!get(k).text;
   const xs = (n, d) => (n === 1 ? [C0] : [C0 - d, C0 + d]);
@@ -192,6 +199,112 @@ export function elementsOf(cfg, get) {
   return [...gen, ...own].filter(e => e.type !== 'link' || (ids.has(e.a) && ids.has(e.b)));
 }
 
+// ---------- Plan aus den Geräten (OPNsense, UniFi) nach dem Blueprint ----------
+// Oben das Internet, darunter die WAN-Gateways (Verantwortung Provider), in der Mitte die Firewall,
+// darunter der Baum der Switches nach ihren Uplinks, unten die Access Points; rechts die Netz-Übersicht.
+// Die Elemente tragen feste IDs (aus MAC bzw. Name) – so bleibt beim Aktualisieren die Lage erhalten.
+const keyOf = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '');
+const speedTxt = mb => (!mb ? '' : mb >= 1000 ? `${mb / 1000} Gbit/s` : `${mb} Mbit/s`);
+export function buildFromTopology(topo) {
+  const SLOT = 18;
+  const fws = topo.firewalls.length ? topo.firewalls : [];
+  const uniGw = topo.devices.filter(d => d.kind === 'gateway');
+  const fwNodes = fws.length ? fws.map(f => ({ id: `fw-${keyOf(f.name)}`, sym: 'firewall', title: t('Firewall'), name: f.name, model: f.model, ip: f.ip, macs: f.macs || [] }))
+    : uniGw.map(g => ({ id: `fw-${keyOf(g.mac)}`, sym: 'firewall', title: t('Gateway / Firewall'), name: g.name, model: g.model, ip: g.ip, macs: [g.mac] }));
+  const fwMacs = new Set(fwNodes.flatMap(f => f.macs));
+  const devs = topo.devices.filter(d => d.kind !== 'gateway' || fws.length);
+  const byMac = new Map(devs.map(d => [d.mac, d]));
+  // Eltern nach Uplink; ohne bekanntes Eltern-Gerät hängt ein Gerät an der Firewall
+  const kids = new Map();
+  const roots = [];
+  for (const d of devs) {
+    const up = d.uplink?.mac;
+    if (up && byMac.has(up) && up !== d.mac) { if (!kids.has(up)) kids.set(up, []); kids.get(up).push(d); } else roots.push(d);
+  }
+  const order = (a, b) => (a.kind === 'ap') - (b.kind === 'ap') || a.name.localeCompare(b.name);
+  const width = d => Math.max(1, (kids.get(d.mac) || []).reduce((n, k) => n + width(k), 0));
+  roots.sort(order);
+  for (const l of kids.values()) l.sort(order);
+  const slots = Math.max(2, roots.reduce((n, r) => n + width(r), 0));
+  const W = Math.max(MIN_W, slots * SLOT + 24);
+  const C = Math.round(W / 2);
+  const items = [];
+  const at = (x, y, it) => items.push({ ...it, x: Math.round(x * 2) / 2, y });
+  const side = x => (Math.abs(x - C) < 1 ? 'split' : x < C ? 'left' : 'right');
+  // Kopf: Internet und Gateways (WAN)
+  const gws = topo.gateways.slice(0, 4);
+  const gx = gws.length === 1 ? [C] : gws.map((g, i) => C + (i - (gws.length - 1) / 2) * 30);
+  const yI = 9, yG = 20, yF = 38, y0 = 56, dy = 17;
+  items.push({ id: 'inet', type: 'pill', x: C - Math.max(22, (gx.length ? gx[gx.length - 1] - gx[0] : 0) + 16) / 2, y: yI, w: Math.max(22, (gx.length ? gx[gx.length - 1] - gx[0] : 0) + 16), h: 3.5, label: t('Öffentliches Internet') });
+  gws.forEach((g, i) => {
+    const id = `gw-${keyOf(g.name)}`;
+    at(gx[i], yG, { id, type: 'node', sym: 'cpe', title: gws.length > 1 ? t('Provider {0}', i + 1) : t('Provider'), name: g.name, model: g.iface ? `WAN · ${g.iface}` : 'WAN', ip: g.address, side: gws.length === 1 ? 'split' : side(gx[i]) });
+    items.push({ id: `l-inet-${id}`, type: 'link', a: 'inet', b: id, style: 'internet' });
+  });
+  // Firewall(s)
+  const fx = fwNodes.length <= 1 ? [C] : fwNodes.map((f, i) => C + (i - (fwNodes.length - 1) / 2) * 30);
+  fwNodes.forEach((f, i) => {
+    at(fx[i], yF, { id: f.id, type: 'node', sym: f.sym, title: f.title, name: f.name, model: f.model, ip: f.ip, side: fwNodes.length === 1 ? 'split' : side(fx[i]) });
+    gws.forEach((g, j) => items.push({ id: `l-gw${j}-${f.id}`, type: 'link', a: `gw-${keyOf(g.name)}`, b: f.id, style: j === 0 ? 'primary' : 'backup' }));
+  });
+  if (fwNodes.length === 2) items.push({ id: 'l-ha', type: 'link', a: fwNodes[0].id, b: fwNodes[1].id, style: 'ha', label: t('HA'), lane: 0 });
+  // Baum der Geräte
+  const KIND = { switch: t('Switch'), ap: t('Access Point'), gateway: t('Gateway'), server: t('Controller'), phone: t('Telefon') };
+  const SYM = { switch: 'switch', ap: 'ap', gateway: 'router', server: 'server', phone: 'phone' };
+  let maxDepth = 0;
+  const place = (d, depth, x0, parentId) => {
+    const w = width(d);
+    const x = x0 + (w * SLOT) / 2;
+    const id = `d-${keyOf(d.mac)}`;
+    const children = kids.get(d.mac) || [];
+    const isCore = depth === 0 && d.kind === 'switch' && children.some(k => k.kind === 'switch');
+    maxDepth = Math.max(maxDepth, depth);
+    at(x, y0 + depth * dy, { id, type: 'node', sym: isCore ? 'core' : SYM[d.kind] || 'switch', title: `${isCore ? t('Core-Switch') : KIND[d.kind] || t('Gerät')}${d.state === 'offline' ? ` · ${t('offline')}` : ''}`,
+      name: d.name, model: d.model, ip: d.ip, side: side(x), key: d.mac });
+    const up = d.uplink;
+    // Beschriftung von oben nach unten: Port am übergeordneten Gerät ↔ Port an diesem Gerät · Geschwindigkeit
+    const ports = up && (up.port || up.local) ? `${t('Port')} ${up.port ?? '?'} ↔ ${up.local ?? '?'}` : '';
+    const lbl = up ? [ports, speedTxt(up.speed)].filter(Boolean).join(' · ') : '';
+    items.push({ id: `l-${id}`, type: 'link', a: parentId, b: id, style: up?.wireless ? 'wifi' : 'primary', label: lbl });
+    let cx = x0;
+    for (const k of children) { place(k, depth + 1, cx, id); cx += width(k) * SLOT; }
+  };
+  let cx = C - (slots * SLOT) / 2;
+  const fwId = fwNodes[0]?.id;
+  for (const r of roots) { place(r, 0, cx, fwId || 'inet'); cx += width(r) * SLOT; }
+  const bottom = y0 + maxDepth * dy + ICON + 6;
+  // Verantwortungsbereiche
+  items.unshift({ id: 'fr-prov', type: 'frame', style: 'resp', x: 2, y: 16, w: W - 4, h: 13.5, label: t('Verantwortung: Provider') },
+    { id: 'fr-site', type: 'frame', style: 'resp', x: 2, y: 33, w: W - 4, h: Math.max(30, bottom - 33), label: `${t('Verantwortung: Standort')} · {site.name}` });
+  // Netz-Übersicht (Interfaces der Firewall) als Infokasten rechts oben neben dem Kopf
+  const nets = [...topo.nets].sort((a, b) => (a.vlan ?? 0) - (b.vlan ?? 0));
+  if (nets.length) {
+    const lines = nets.slice(0, 30).map(n => `${n.vlan ? `VLAN ${n.vlan}` : t('ohne VLAN')} · ${n.iface} · ${n.network}/${n.prefix} · GW ${n.gateway}`);
+    items.push({ id: 'nets', type: 'frame', style: 'info', x: W - 46, y: 36, w: 44, h: 3.4 + lines.length * 1.25, label: t('Netze (IP-Übersicht)'), body: lines.join('\n') });
+  }
+  return { items: items.map(i => ({ ...i, auto: true })), axis: C };
+}
+// Aktualisieren: Texte der automatisch erzeugten Elemente erneuern, neue Geräte ergänzen, fehlende markieren – Lage bleibt
+export function mergeTopology(cur, fresh) {
+  const old = new Map((cur || []).map(i => [i.id, i]));
+  const freshIds = new Set(fresh.map(i => i.id));
+  const out = [];
+  let added = 0, gone = 0, updated = 0;
+  for (const f of fresh) {
+    const o = old.get(f.id);
+    if (!o) { out.push(f); added++; continue; }
+    const next = { ...o, gone: false };
+    for (const k of ['title', 'name', 'model', 'ip', 'body', 'label', 'style']) if (o.type === f.type && f[k] !== undefined && o.locked?.[k] !== true && o[k] !== f[k]) { next[k] = f[k]; updated++; }
+    if (f.type === 'frame' && f.id === 'nets') next.h = Math.max(o.h, f.h);
+    out.push(next);
+  }
+  for (const o of cur || []) {
+    if (freshIds.has(o.id)) continue;
+    if (o.auto && o.type === 'node') { out.push({ ...o, gone: true }); if (!o.gone) gone++; } else if (!o.auto || o.type !== 'link') out.push(o);
+  }
+  return { items: out, added, gone, updated };
+}
+
 // ---------- Zeichnen ----------
 export function draw(cfg, get, meta = {}) {
   const u = v => +(v * G).toFixed(1);
@@ -243,7 +356,7 @@ export function draw(cfg, get, meta = {}) {
   for (const e of els.filter(x => x.type === 'node')) {
     const sym = SYMBOLS[e.sym] ? e.sym : 'server';
     usedSyms.add(sym);
-    front.push(`<g data-id="${e.id}" class="dg-node hit" transform="translate(${u(e.x - ICON / 2)},${u(e.y)})"><g transform="scale(${(ICON * G / 64).toFixed(4)})">${SYMBOLS[sym].svg()}</g></g>`);
+    front.push(`<g data-id="${e.id}" class="dg-node hit${e.gone ? ' gone-n' : ''}" transform="translate(${u(e.x - ICON / 2)},${u(e.y)})"><g transform="scale(${(ICON * G / 64).toFixed(4)})">${SYMBOLS[sym].svg()}</g></g>`);
     const all = e.lines || [];
     const cut = e.side === 'split' ? (() => { const i = all.findIndex((l, j) => j > 0 && l.right); return i < 0 ? Math.ceil(all.length / 2) : i; })() : -1;
     const groups = e.side === 'split' ? [['left', all.slice(0, cut)], ['right', all.slice(cut)]] : [[e.side || 'right', all]];
@@ -266,6 +379,10 @@ export function draw(cfg, get, meta = {}) {
     }
     grow(ext.r, ext.b);
     e._ext = ext;
+    // Live: Zustand der Probe-Tests, die dieses Gerät prüfen (Punkt oben rechts am Symbol)
+    const lv = meta.live?.get(e.id);
+    if (lv) front.push(`<circle cx="${u(e.x + ICON / 2) - 1}" cy="${u(e.y) + 1}" r="4.2" class="live ${lv}"><title>${esc(meta.liveText?.get(e.id) || '')}</title></circle>`);
+    if (e.gone) front.push(`<text x="${u(e.x)}" y="${u(e.y + ICON) + 9}" class="gone" text-anchor="middle">${esc(t('nicht mehr gefunden'))}</text>`);
     if (sel.has(e.id)) over.push(`<rect x="${u(e.x - ICON / 2) - 4}" y="${u(e.y) - 4}" width="${u(ICON) + 8}" height="${u(ICON) + 8}" rx="8" class="selbox"/>`);
   }
   // Verbindungen
@@ -293,12 +410,14 @@ export function draw(cfg, get, meta = {}) {
     const A = l._top, B = l._bot;
     const x2 = B.x + (B.type === 'pill' ? 0 : l.dx2 || 0), y2 = B.y;
     const x1 = A.type === 'pill' ? x2 : A.x + (l.dx1 || 0), y1 = A.type === 'pill' ? A.y + A.h : A.y + ICON;
-    const ym = Math.round((y1 + y2) / 2);
+    const ym = Math.min(y2 - 1, Math.max(y1 + 1, l.ym ?? Math.round((y1 + y2) / 2)));
     const r = 0.7;
     let d;
     if (Math.abs(x1 - x2) < 0.01) d = `M${u(x1)},${u(y1)} V${u(y2)}`;
     else { const s = x2 > x1 ? 1 : -1; d = `M${u(x1)},${u(y1)} V${u(ym - r)} Q${u(x1)},${u(ym)} ${u(x1 + s * r)},${u(ym)} H${u(x2 - s * r)} Q${u(x2)},${u(ym)} ${u(x2)},${u(ym + r)} V${u(y2)}`; }
     linkPath(l, d, [x2 + 0.6, (ym + y2) / 2 + 0.3, 'start']);
+    // Knick verschieben: Griff in der Mitte des waagrechten Stücks
+    if (sel.has(l.id) && sel.size === 1 && Math.abs(x1 - x2) >= 0.01) over.push(`<rect data-bend="${l.id}" x="${u((x1 + x2) / 2) - 5}" y="${u(ym) - 5}" width="10" height="10" rx="5" class="handle"/>`);
   }
   // waagrecht (gleiche Ebene): Spuren übereinander
   // je Gerät belegte Spuren: feste Spuren (Baustein) zuerst, weitere Verbindungen bekommen die nächste freie
@@ -370,9 +489,14 @@ export function draw(cfg, get, meta = {}) {
     .ln-hit{fill:none;stroke:transparent;stroke-width:9}
     .selbox{fill:none;stroke:${P.sel};stroke-width:1.2;stroke-dasharray:4 3}.selln{fill:none;stroke:${P.sel};stroke-width:5;stroke-opacity:.35;stroke-linecap:round}
     .handle{fill:${P.sel};stroke:${P.bg};stroke-width:1.5}
-    .gridpt{fill:${P.frame};fill-opacity:.55}`;
+    .gridpt{fill:${P.frame};fill-opacity:.55}
+    .guide{stroke:${P.sel};stroke-width:.8;stroke-dasharray:3 3}.band{fill:${P.sel};fill-opacity:.06;stroke:${P.sel};stroke-width:.8;stroke-dasharray:3 2}
+    .live{stroke:${P.bg};stroke-width:1.5}.live.ok{fill:#7fb08a}.live.warn{fill:#c4a66c}.live.bad{fill:#c27a72}.live.none{fill:#7e8893}
+    .gone-n{opacity:.4}.gone{font-size:8px;fill:${P.ph};font-style:italic}`;
   // Raster beim Bearbeiten
   const grid = meta.grid ? `<pattern id="dg-grid" width="${G}" height="${G}" patternUnits="userSpaceOnUse"><circle cx="0.5" cy="0.5" r="0.6" class="gridpt"/></pattern><rect x="0" y="0" width="${u(W)}" height="${u(H)}" fill="url(#dg-grid)"/>` : '';
+  for (const g of meta.guides || []) over.push(g.x !== undefined ? `<path d="M${u(g.x)},0 V${u(H)}" class="guide"/>` : `<path d="M0,${u(g.y)} H${u(W)}" class="guide"/>`);
+  if (meta.band) { const b = meta.band; over.push(`<rect x="${u(Math.min(b.x1, b.x2))}" y="${u(Math.min(b.y1, b.y2))}" width="${u(Math.abs(b.x2 - b.x1))}" height="${u(Math.abs(b.y2 - b.y1))}" class="band"/>`); }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${u(W)} ${u(H)}" width="${u(W)}" height="${u(H)}"><defs>${SYMBOL_DEFS}</defs><style>${css}</style>`
     + `<rect x="0" y="0" width="${u(W)}" height="${u(H)}" fill="${P.bg}" data-bg="1"/>${grid}${back.join('')}${linksOut.join('')}${front.join('')}${head.join('')}${leg.join('')}${over.join('')}</svg>`;
   return { svg, missing: [...missing], width: u(W), height: u(H), els };
@@ -396,6 +520,10 @@ export function createDiagramUI(ctx) {
   let hist = [], fut = [];
   let drag = null;
   let lastRender = null;
+  let guides = [];
+  let band = null;
+  let liveOn = false, live = null, liveText = null, liveTimer = null;
+  const CLIP = 'leitstand.ipam.diagram.clip';
 
   const locOf = d => (d?.location_id ? model().locations.get(d.location_id) : null);
   const cfgOf = d => ({ ...DEFAULT_CONFIG, ...(d?.config || {}) });
@@ -447,7 +575,7 @@ export function createDiagramUI(ctx) {
   // ---- Zeichenfläche
   function paintCanvas() {
     if (!els.paper || !cur) return;
-    const r = draw(cfgOf(cur), getter(cur), { name: cur.name, stamp: stamp(), theme, sel, grid: showGrid });
+    const r = draw(cfgOf(cur), getter(cur), { name: cur.name, stamp: stamp(), theme, sel, grid: showGrid, guides, band, live: liveOn ? live : null, liveText });
     lastRender = r;
     els.paper.innerHTML = r.svg;
     els.size = r;
@@ -495,6 +623,8 @@ export function createDiagramUI(ctx) {
     const idEl = ev.target.closest('[data-id]');
     const phEl = ev.target.closest('[data-ph]');
     els.canvas.focus({ preventScroll: true });
+    const bEl = ev.target.closest('[data-bend]');
+    if (bEl) { ev.preventDefault(); drag = { kind: 'bend', id: bEl.dataset.bend, pushed: false, moved: false }; return; }
     if (hEl) {
       const e = elById(hEl.dataset.handle);
       if (!e) return;
@@ -503,8 +633,11 @@ export function createDiagramUI(ctx) {
       return;
     }
     if (!idEl) {
-      if (tool === 'link') { linkFrom = null; paintTools(); }
-      if (sel.size) { sel = new Set(); paintSide(); paintCanvas(); }
+      if (tool === 'link') { linkFrom = null; paintTools(); return; }
+      // Rahmenauswahl: Bereich aufziehen
+      const p0 = toGrid(ev);
+      drag = { kind: 'band', start: p0, add: ev.shiftKey, prev: new Set(sel), moved: false };
+      if (!ev.shiftKey && sel.size) { sel = new Set(); paintSide(); paintCanvas(); }
       return;
     }
     const id = idEl.dataset.id;
@@ -530,7 +663,8 @@ export function createDiagramUI(ctx) {
     const movable = [...sel].map(elById).filter(x => x && x.type !== 'link');
     if (!movable.length) return;
     ev.preventDefault();
-    drag = { kind: 'move', start: toGrid(ev), plan: planMove(movable.map(x => x.id), ev.altKey), pushed: false, moved: false };
+    const lead = movable.find(x => x.id === id) || movable[0];
+    drag = { kind: 'move', start: toGrid(ev), plan: planMove(movable.map(x => x.id), ev.altKey), pushed: false, moved: false, lead: { id: lead.id, x: lead.x, y: lead.y, type: lead.type } };
   }
   // Was beim Verschieben mitgeht: gespiegelte Gegenstücke (Alt = nur das eine), Inhalt verschobener Rahmen;
   // Rahmen, in denen ein verschobenes Gerät stand, wachsen mit
@@ -552,8 +686,9 @@ export function createDiagramUI(ctx) {
     const mirror = {};
     if (!solo) for (const id of Object.keys(base)) {
       const n = elById(id);
-      if (n?.type !== 'node' || Math.abs(n.x - C0) < 0.01) continue;
-      const m = all.find(o => o.type === 'node' && !base[o.id] && !mirror[o.id] && Math.abs(o.y - n.y) < 0.01 && Math.abs(o.x - (2 * C0 - n.x)) < 0.01);
+      const AX = cfgOf(cur).axis ?? C0;
+      if (n?.type !== 'node' || Math.abs(n.x - AX) < 0.01) continue;
+      const m = all.find(o => o.type === 'node' && !base[o.id] && !mirror[o.id] && Math.abs(o.y - n.y) < 0.01 && Math.abs(o.x - (2 * AX - n.x)) < 0.01);
       if (m) mirror[m.id] = { x: m.x, y: m.y };
     }
     // Rahmen, die ein bewegtes Gerät enthalten (und selbst nicht bewegt werden)
@@ -585,23 +720,63 @@ export function createDiagramUI(ctx) {
     }
   }
   let raf = 0;
+  // Hilfslinien: rastet die führende Lage auf die Mitte/Höhe eines anderen Geräts (bis 0,8 Einheiten) und zeigt die Linie
+  function snapGuides(dx, dy) {
+    guides = [];
+    const L = drag.lead;
+    if (!L || L.type !== 'node') return [dx, dy];
+    const nx = L.x + dx, ny = L.y + dy;
+    const others = (lastRender?.els || []).filter(e => e.type === 'node' && !drag.plan.base[e.id] && !drag.plan.mirror[e.id]);
+    let bx = null, by = null;
+    for (const o of others) {
+      if (Math.abs(o.x - nx) < 0.8 && (bx === null || Math.abs(o.x - nx) < Math.abs(bx - nx))) bx = o.x;
+      if (Math.abs(o.y - ny) < 0.8 && (by === null || Math.abs(o.y - ny) < Math.abs(by - ny))) by = o.y;
+    }
+    const AX = cfgOf(cur).axis ?? C0;
+    if (bx === null && Math.abs(nx - AX) < 0.8) bx = AX;
+    if (bx !== null) { dx = bx - L.x; guides.push({ x: bx }); }
+    if (by !== null) { dy = by - L.y; guides.push({ y: by + ICON / 2 }); }
+    return [dx, dy];
+  }
   function onMove(ev) {
     if (!drag) return;
     const p = toGrid(ev);
-    const dx = p.x - drag.start.x, dy = p.y - drag.start.y;
+    if (drag.kind === 'band') {
+      if (!drag.moved && Math.abs(p.x - drag.start.x) < 0.4 && Math.abs(p.y - drag.start.y) < 0.4) return;
+      drag.moved = true;
+      band = { x1: drag.start.x, y1: drag.start.y, x2: p.x, y2: p.y };
+      const x1 = Math.min(band.x1, band.x2), x2 = Math.max(band.x1, band.x2), y1 = Math.min(band.y1, band.y2), y2 = Math.max(band.y1, band.y2);
+      const inside = e => (e.type === 'node' ? e.x >= x1 && e.x <= x2 && e.y + ICON / 2 >= y1 && e.y + ICON / 2 <= y2
+        : e.type === 'link' ? false : e.x >= x1 && e.y >= y1 && e.x + (e.w || 0) <= x2 && e.y + (e.h || 0) <= y2);
+      sel = new Set([...(drag.add ? drag.prev : []), ...(lastRender?.els || []).filter(inside).map(e => e.id)]);
+      cancelAnimationFrame(raf); raf = requestAnimationFrame(paintCanvas);
+      return;
+    }
+    if (drag.kind === 'bend') {
+      if (!drag.pushed) { hist.push(snap()); fut = []; drag.pushed = true; }
+      drag.moved = true;
+      const ym = snapU(p.y);
+      cur.config = { ...cfgOf(cur), items: (cfgOf(cur).items || []).map(x => (x.id === drag.id ? { ...x, ym } : x)) };
+      if (!isOwn(drag.id)) cur.config.over = { ...(cur.config.over || {}), [drag.id]: { ...(cur.config.over?.[drag.id] || {}), ym } };
+      cancelAnimationFrame(raf); raf = requestAnimationFrame(paintCanvas);
+      return;
+    }
+    let dx = p.x - drag.start.x, dy = p.y - drag.start.y;
     if (!drag.moved && Math.abs(dx) < 0.3 && Math.abs(dy) < 0.3) return;
     drag.moved = true;
     if (!drag.pushed) { hist.push(snap()); if (hist.length > 150) hist.shift(); fut = []; drag.pushed = true; }
     cur.config = { ...cfgOf(cur), layout: { ...(cfgOf(cur).layout || {}) }, items: (cfgOf(cur).items || []).map(x => ({ ...x })) };
-    if (drag.kind === 'move') applyMove(cur.config, drag.plan, dx, dy);
+    if (drag.kind === 'move') { [dx, dy] = ev.altKey ? (guides = [], [dx, dy]) : snapGuides(dx, dy); applyMove(cur.config, drag.plan, dx, dy); }
     else resizeEl(cur.config, drag.id, drag.w + dx, drag.h + dy);
     cancelAnimationFrame(raf); raf = requestAnimationFrame(paintCanvas);
   }
   function onUp() {
     if (!drag) return;
-    const moved = drag.moved;
+    const { moved, kind } = drag;
     drag = null;
-    if (moved) { queueSave(); paintSide(); paintTools(); }
+    guides = []; band = null;
+    if (kind === 'band') { paintSide(); paintCanvas(); return; }
+    if (moved) { queueSave(); paintSide(); paintTools(); paintCanvas(); }
   }
   function onKey(ev) {
     if (!cur || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
@@ -611,6 +786,9 @@ export function createDiagramUI(ctx) {
     if (mod && k.toLowerCase() === 'z') { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
     if (mod && k.toLowerCase() === 'y') { ev.preventDefault(); redo(); return; }
     if (mod && k.toLowerCase() === 'd') { ev.preventDefault(); duplicate(); return; }
+    if (mod && k.toLowerCase() === 'c') { if (sel.size) { ev.preventDefault(); copySel(); } return; }
+    if (mod && k.toLowerCase() === 'x') { if (sel.size) { ev.preventDefault(); copySel(); removeSel(); } return; }
+    if (mod && k.toLowerCase() === 'v') { ev.preventDefault(); pasteClip(); return; }
     if (mod && k.toLowerCase() === 'a') { ev.preventDefault(); sel = new Set((lastRender?.els || []).map(e => e.id)); paintSide(); paintCanvas(); return; }
     if (mod) return;
     if (k === 'Escape') { linkFrom = null; tool = 'select'; sel = new Set(); paintSide(); paintCanvas(); paintTools(); return; }
@@ -647,6 +825,30 @@ export function createDiagramUI(ctx) {
     });
     sel = new Set(Object.values(map)); paintSide(); paintCanvas();
   }
+  // Kopieren: eigene Elemente unverändert; Geräte des Bausteins werden zu eigenen Geräten mit den aufgelösten Texten
+  function copySel() {
+    const get = getter(cur);
+    const txt = parts => (parts || []).map(p => (typeof p === 'string' ? p : get(p.k).text || `{${p.k}}`)).join('');
+    const list = [...sel].map(elById).filter(Boolean).map(e => {
+      if (isOwn(e.id)) return { ...cfgOf(cur).items.find(x => x.id === e.id) };
+      if (e.type === 'node') { const L = e.lines || []; return { id: e.id, type: 'node', sym: e.sym, x: e.x, y: e.y, side: e.side, title: txt(L[0]?.parts), name: txt(L[1]?.parts), model: txt(L[2]?.parts), ip: txt(L[3]?.parts) }; }
+      if (e.type === 'frame') return { id: e.id, type: 'frame', style: e.style, x: e.x, y: e.y, w: e.w, h: e.h, label: e.label, body: e.body, color: e.color };
+      if (e.type === 'link') return { id: e.id, type: 'link', a: e.a, b: e.b, style: e.style, label: e.label };
+      return null;
+    }).filter(Boolean);
+    try { localStorage.setItem(CLIP, JSON.stringify(list)); } catch { /* egal */ }
+    toast(list.length === 1 ? t('1 Element kopiert') : t('{0} Elemente kopiert', list.length));
+  }
+  function pasteClip() {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem(CLIP) || '[]'); } catch { /* egal */ }
+    if (!list.length) return;
+    const map = {};
+    const copies = list.filter(x => x.type !== 'link').map(x => { const id = uid(); map[x.id] = id; return { ...x, id, x: x.x + 3, y: x.y + 3, auto: false, locked: undefined }; });
+    const lk = list.filter(x => x.type === 'link' && map[x.a] && map[x.b]).map(x => ({ ...x, id: uid(), a: map[x.a], b: map[x.b], auto: false }));
+    change(c => { c.items = [...(c.items || []), ...copies, ...lk]; });
+    sel = new Set(copies.map(x => x.id)); paintSide(); paintCanvas();
+  }
   // neues Element in der Mitte des sichtbaren Bereichs
   function viewCenter() {
     const box = els.canvas.getBoundingClientRect();
@@ -677,7 +879,8 @@ export function createDiagramUI(ctx) {
         sorted.forEach((e, i) => { const target = a + ((b - a) * i) / (sorted.length - 1); moveEl(c, e.id, mode === 'hdist' ? target - key(e) : 0, mode === 'vdist' ? target - key(e) : 0, base); });
       }
       if (mode === 'mirror') { // spiegeln um die Mittelachse des Bausteins
-        items.forEach(e => moveEl(c, e.id, (2 * C0 - cx(e)) - cx(e), 0, base));
+        const AX = c.axis ?? C0;
+        items.forEach(e => moveEl(c, e.id, (2 * AX - cx(e)) - cx(e), 0, base));
       }
     });
   }
@@ -689,6 +892,53 @@ export function createDiagramUI(ctx) {
     inp.classList.add('dg-flash'); setTimeout(() => inp.classList.remove('dg-flash'), 900);
   }
 
+  // ---- Live: Zustand der Probe-Tests, deren Ziel ein Gerät im Plan ist (IP oder Hostname)
+  async function loadLive() {
+    try {
+      const [pr, dash] = await Promise.all([api('GET', `${API}/probes`), api('GET', `${API}/probes/dashboard`)]);
+      const get = getter(cur);
+      const RANK = { ok: 1, warn: 2, bad: 3 };
+      const prob = new Map((dash.problems || []).filter(x => x.test_id && !x.muted).map(x => [`${x.probe_id}:${x.test_id}`, x]));
+      const probByTest = new Map();
+      for (const x of prob.values()) { const c = probByTest.get(x.test_id); if (!c || RANK[x.level] > RANK[c.level]) probByTest.set(x.test_id, x); }
+      const hostOf = tt => String(tt.params?.host || tt.params?.target || tt.params?.url || '').replace(/^\w+:\/\//, '').replace(/[:/].*$/, '').toLowerCase();
+      live = new Map(); liveText = new Map();
+      for (const e of lastRender?.els || []) {
+        if (e.type !== 'node') continue;
+        const vals = (e.lines || []).map(l => (l.parts || []).map(p => (typeof p === 'string' ? p : get(p.k).text)).join('').trim().toLowerCase()).filter(Boolean);
+        const isIp = v => /^[\d.]+$|:/.test(v);
+        // IP-Adressen nur genau; Hostnamen auch ohne Domain (host = host.example.lan)
+        const tests = (pr.tests || []).filter(tt => { const hst = hostOf(tt); return hst && vals.some(v => v === hst || (!isIp(v) && !isIp(hst) && v.split('.')[0] === hst.split('.')[0])); });
+        if (!tests.length) continue;
+        let lv = 'ok'; const why = [];
+        for (const tt of tests) { const pb = probByTest.get(tt.id); if (pb && RANK[pb.level] > RANK[lv]) lv = pb.level; why.push(`${tt.name}: ${pb ? `${pb.level === 'bad' ? t('Fehler') : t('Warnung')}${pb.error ? ` – ${pb.error}` : ''}` : 'OK'}`); }
+        live.set(e.id, lv); liveText.set(e.id, why.join('\n'));
+      }
+      paintCanvas();
+    } catch (e) { toast(e.message || String(e), 'error'); }
+  }
+  function setLive(on) {
+    liveOn = on; clearInterval(liveTimer);
+    if (on) { loadLive(); liveTimer = setInterval(() => { if (els.canvas?.isConnected && liveOn) loadLive(); else clearInterval(liveTimer); }, 60000); } else paintCanvas();
+    paintTools();
+  }
+  // ---- Aus den Geräten (OPNsense, UniFi)
+  async function fetchTopology() {
+    const topo = await api('GET', `${API}/diagrams/topology`);
+    if (topo.errors?.length) toast(topo.errors.map(e => `${e.name}: ${e.error}`).join(' · '), 'error');
+    if (!topo.sources?.length) throw new Error(t('Keine OPNsense- oder UniFi-Integration erreichbar – im Abgleich einrichten'));
+    return topo;
+  }
+  async function refreshFromDevices() {
+    try {
+      status = t('Lese Geräte …'); paintStatus();
+      const topo = await fetchTopology();
+      const { items, axis } = buildFromTopology(topo);
+      let res;
+      change(c => { res = mergeTopology(c.items, items); c.items = res.items; c.axis = c.axis ?? axis; c.synced_at = new Date().toISOString(); c.sources = topo.sources.map(x => `${x.name} (${x.kind})`); });
+      toast(t('Aus den Geräten aktualisiert: {0} neu, {1} geändert, {2} nicht mehr gefunden', res.added, res.updated, res.gone));
+    } catch (e) { toast(e.message || String(e), 'error'); status = ''; paintStatus(); }
+  }
   // ---- Werkzeugleiste über der Zeichenfläche
   function symPicker(onPick, curSym = null) {
     return h('div', { class: 'dg-sympick' }, ...SYMBOL_GROUPS.map(([g, keys]) => h('div', { class: 'dg-symgrp' }, h('div', { class: 'dg-symgrp-t' }, t(g)),
@@ -728,7 +978,8 @@ export function createDiagramUI(ctx) {
       h('div', { class: 'dg-tbg' },
         tb('mdi-undo', t('Rückgängig'), undo, { short: true, disabled: !hist.length, title: t('Rückgängig (Strg+Z)') }),
         tb('mdi-redo', t('Wiederholen'), redo, { short: true, disabled: !fut.length, title: t('Wiederholen (Strg+Y)') }),
-        tb('mdi-grid', t('Raster'), () => { showGrid = !showGrid; paintCanvas(); paintTools(); }, { short: true, on: showGrid, title: t('Raster anzeigen') })),
+        tb('mdi-grid', t('Raster'), () => { showGrid = !showGrid; paintCanvas(); paintTools(); }, { short: true, on: showGrid, title: t('Raster anzeigen') }),
+        tb('mdi-pulse', t('Live'), () => setLive(!liveOn), { on: liveOn, title: t('Zustand der Probe-Tests an den Geräten zeigen (Ziel = IP oder Hostname des Geräts)') })),
       tool === 'link' ? h('span', { class: 'dg-hint' }, linkFrom ? t('Jetzt das zweite Gerät anklicken – Esc bricht ab') : t('Erstes Gerät anklicken')) : null,
       h('span', { class: 'dg-spacer' }),
       (c.hidden || []).length ? tb('mdi-eye-outline', t('{0} ausgeblendet', c.hidden.length), () => change(cc => { cc.hidden = []; }), { title: t('Ausgeblendete Elemente des Bausteins wieder zeigen') }) : null,
@@ -756,7 +1007,7 @@ export function createDiagramUI(ctx) {
     const e = items[0];
     const own = isOwn(e.id);
     const it = own ? cfgOf(cur).items.find(x => x.id === e.id) : null;
-    const setIt = patch => change(c => { c.items = (c.items || []).map(x => (x.id === e.id ? { ...x, ...patch } : x)); });
+    const setIt = patch => change(c => { c.items = (c.items || []).map(x => (x.id === e.id ? { ...x, ...patch, ...(x.auto ? { locked: { ...(x.locked || {}), ...Object.fromEntries(Object.keys(patch).filter(k => ['title', 'name', 'model', 'ip', 'body', 'label', 'style'].includes(k)).map(k => [k, true])) } } : {}) } : x)); });
     const setOver = patch => change(c => { c.over = { ...(c.over || {}), [e.id]: { ...(c.over?.[e.id] || {}), ...patch } }; });
     const set = own ? setIt : setOver;
     const txt = (label, key, ph = '', multi = false) => {
@@ -827,14 +1078,18 @@ export function createDiagramUI(ctx) {
       selPanel(),
       h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Ansicht')),
         seg([['l3', t('Logisch (L3)')], ['l2', t('Geräte (L1/L2)')]], cfg.view, v => setCfg({ view: v }))),
-      h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Baustein: Standort-Kern')),
-        variant(t('Provider'), 'isp', [[1, t('einer')], [2, t('zwei')]]),
-        variant(t('Firewall'), 'fw', [[1, t('einzeln')], [2, t('HA-Paar')]]),
-        variant(t('Core'), 'core', [[1, t('einzeln')], [2, t('Stack')]]),
-        variant(t('Out-of-Band'), 'oob', [[0, t('aus')], [1, t('an')]])),
+      cfg.module === 'none'
+        ? h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Aus den Geräten')),
+          h('div', { class: 'muted small' }, cfg.synced_at ? t('Zuletzt gelesen {0} · {1}', new Date(cfg.synced_at).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }), (cfg.sources || []).join(', ')) : t('Frei gezeichnet – noch nicht aus Geräten gelesen')),
+          h('button', { class: 'btn small-btn', onclick: refreshFromDevices, title: t('Geräte aus OPNsense und UniFi neu lesen: Namen, Modelle, Adressen, Uplinks – deine Lage und von Hand geänderte Texte bleiben') }, icon('mdi-refresh', '', 'sm'), ` ${t('Aus den Geräten aktualisieren')}`))
+        : h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Baustein: Standort-Kern')),
+          variant(t('Provider'), 'isp', [[1, t('einer')], [2, t('zwei')]]),
+          variant(t('Firewall'), 'fw', [[1, t('einzeln')], [2, t('HA-Paar')]]),
+          variant(t('Core'), 'core', [[1, t('einzeln')], [2, t('Stack')]]),
+          variant(t('Out-of-Band'), 'oob', [[0, t('aus')], [1, t('an')]])),
       h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Werte')),
         field(t('Standort'), locSel, t('Name, Kürzel und Management-IPs kommen aus dem Netzplan')),
-        field(t('Namensmuster'), naming, t('{code} = Standort-Kürzel, {role} = FW/CS/OOB, {nr} = 01, 02 …')),
+        cfg.module === 'none' ? null : field(t('Namensmuster'), naming, t('{code} = Standort-Kürzel, {role} = FW/CS/OOB, {nr} = 01, 02 …')),
         h('div', { class: 'dg-check' }),
         ...valueRows));
     els.check = els.side.querySelector('.dg-check');
@@ -870,12 +1125,21 @@ export function createDiagramUI(ctx) {
     const locs = [...model().locations.values()].filter(x => visibleTenant(x.tenant_id ?? null)).sort((a, b) => a.name.localeCompare(b.name));
     const name = input('', { placeholder: t('z. B. Standort-Kern {0}', locs[0]?.code || 'ABC') });
     const loc = selectEl([['', t('– kein Standort –')], ...locs.map(x => [String(x.id), x.code ? `${x.name} (${x.code})` : x.name])], locs.length === 1 ? String(locs[0].id) : '');
+    const kind = selectEl([['block', t('Baustein „Standort-Kern“ (Varianten umschaltbar)')], ['devices', t('Aus den Geräten zeichnen (OPNsense, UniFi)')], ['empty', t('Leer – frei zeichnen')]], 'devices');
     const m = openModal({ title: t('Diagramm anlegen'), body: h('div', {}, field(t('Name'), name), field(t('Standort'), loc, t('Daten des Standorts füllen die Platzhalter')),
-      h('p', { class: 'muted small' }, t('Startet mit dem Baustein „Standort-Kern“ (Provider, Firewall, Core, Out-of-Band); Varianten stellst du danach um.'))) });
+      field(t('Inhalt'), kind, t('„Aus den Geräten“ liest Firewall, Gateways, Netze und den Baum der Switches und Access Points samt Uplinks und zeichnet ihn nach dem Blueprint')) ) });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Anlegen'), async () => {
       const l = loc.value ? model().locations.get(Number(loc.value)) : null;
       try {
-        const d = await api('POST', `${API}/diagrams`, { name: name.value.trim() || (l ? t('Standort-Kern {0}', l.code || l.name) : t('Neues Diagramm')), location_id: loc.value || null, config: DEFAULT_CONFIG, vals: {} });
+        let config = DEFAULT_CONFIG;
+        if (kind.value === 'empty') config = { ...DEFAULT_CONFIG, module: 'none', view: 'l2', items: [] };
+        if (kind.value === 'devices') {
+          const topo = await fetchTopology();
+          const b = buildFromTopology(topo);
+          config = { ...DEFAULT_CONFIG, module: 'none', view: 'l2', items: b.items, axis: b.axis, synced_at: new Date().toISOString(), sources: topo.sources.map(x => `${x.name} (${x.kind})`) };
+        }
+        const defName = kind.value === 'devices' ? t('Netzplan {0}', l?.code || l?.name || '') : l ? t('Standort-Kern {0}', l.code || l.name) : t('Neues Diagramm');
+        const d = await api('POST', `${API}/diagrams`, { name: name.value.trim() || defName.trim(), location_id: loc.value || null, config, vals: {} });
         list.push(d); cur = d; remember(); hist = []; fut = []; sel = new Set(); m.close(); paint();
       } catch (e) { toast(e.message || String(e), 'error'); }
     })));

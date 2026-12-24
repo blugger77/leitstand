@@ -154,6 +154,24 @@ export function createClient(cfg, { request }) {
       return { items: out, note };
     },
 
+    // Topologie für Diagramme: UniFi-Geräte (Switches, APs, Gateways) mit Uplink (an welchem Gerät und Port)
+    async topology() {
+      const rows = await get('/stat/device');
+      const TYPE = { usw: 'switch', uap: 'ap', ugw: 'gateway', udm: 'gateway', uxg: 'gateway', ucg: 'gateway', uck: 'server', uph: 'phone' };
+      const devices = rows.map(d => {
+        const up = d.uplink || {};
+        const ports = (d.port_table || []).map(pt => ({ idx: pt.port_idx, name: String(pt.name || '').slice(0, 40), up: !!pt.up, speed: Number(pt.speed) || 0, uplink: !!pt.is_uplink, poe: !!pt.poe_enable }));
+        return {
+          src: 'unifi', mac: macOf(d.mac), name: clean(d.name || d.hostname || d.model || d.mac), model: String(d.model_name || d.model || '').slice(0, 40),
+          kind: TYPE[String(d.type || '').toLowerCase()] || 'switch', ip: String(d.ip || ''), version: String(d.version || ''), state: Number(d.state) === 1 ? 'online' : 'offline',
+          uplink: up.uplink_mac || up.uplink_device_name ? { mac: macOf(up.uplink_mac), port: Number(up.uplink_remote_port) || null, local: Number(up.port_idx) || null, speed: Number(up.speed) || 0, wireless: String(up.type || '') === 'wireless', name: String(up.uplink_device_name || '') } : null,
+          ports: ports.length, ports_up: ports.filter(x => x.up).length,
+          lldp: (d.lldp_table || []).slice(0, 64).map(l => ({ mac: macOf(l.chassis_id), port: String(l.port_id || ''), local: Number(l.local_port_idx) || null, name: String(l.chassis_name || l.system_name || '') }))
+        };
+      });
+      return { devices };
+    },
+
     // Client in UniFi setzen: Name (Alias) und/oder feste IP. Ohne Client-Datensatz wird er über die MAC angelegt.
     // createName: Name nur für einen neu angelegten Client (beim Setzen einer festen IP)
     async setClient({ mac, uid = '', name, fixed_ip, network_id, createName }) {

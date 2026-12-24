@@ -24,7 +24,7 @@ export const FIELDS = [
   { key: 'dhcpAuto', label: 'DHCP-Änderungen sofort übertragen (ohne Vorschau, wenige Sekunden nach jeder Änderung im Netzplan)', type: 'checkbox' }
 ];
 
-export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases und -Reservierungen, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll.';
+export const HINT = 'Der API-Benutzer braucht nur Leserechte (DHCP-Leases und -Reservierungen, Diagnose: ARP/NDP, Interfaces) – Schreibrechte für Kea nur, wenn der Netzplan DHCP verwalten soll. Für Diagramme „aus den Geräten“ zusätzlich lesend: Systeminformationen, Firmware-Status und Gateway-Status (fehlt etwas, bleibt das Feld im Plan leer).';
 
 const pick = (row, ...keys) => {
   for (const k of keys) if (row?.[k] !== undefined && row[k] !== null && row[k] !== '') return row[k];
@@ -150,6 +150,29 @@ export function createClient(cfg, { requestJson }) {
       }
       if (!out.length && denied) throw denied;
       return { items: out, note: used.length ? used.join(', ') : 'keine Reservierungen gefunden' };
+    },
+
+    // Topologie für Diagramme: Name/Version der Firewall, Gateways (WAN), eigene MACs und Interface-Netze
+    async topology() {
+      // einzelne Abfragen dürfen fehlen (Rechte), aber nicht alle – sonst ist die Firewall nicht erreichbar
+      const errs = [];
+      const soft = pr => pr.catch(err => { errs.push(err); return {}; });
+      const [sys, fw, gw, conf, names] = await Promise.all([
+        soft(get('/api/diagnostics/system/systemInformation')),
+        soft(get('/api/core/firmware/status')),
+        soft(get('/api/routes/gateway/status')),
+        soft(get('/api/diagnostics/interface/getInterfaceConfig')),
+        soft(get('/api/diagnostics/interface/getInterfaceNames'))
+      ]);
+      if (errs.length === 5) throw errs[0];
+      const macs = [...new Set(Object.values(conf || {}).map(c => macOf(c?.macaddr || c?.['macaddr_hw'] || '')).filter(Boolean))];
+      const gateways = rowsOf(gw?.items ? gw.items : gw).map(g => ({ name: String(g.name || '').slice(0, 60), address: String(g.address || g.gateway || ''), status: String(g.status_translated || g.status || ''), iface: String(names?.[g.interface] || g.interface || '').slice(0, 60), monitor: String(g.monitor || '') })).filter(g => g.name);
+      const nets = (await this.interfaces().catch(() => ({ items: [] }))).items.filter(n => n.family === 4);
+      const name = String(sys?.name || sys?.hostname || (Array.isArray(sys) ? '' : '') || '').slice(0, 80);
+      return {
+        firewall: { src: 'opnsense', name: name || 'OPNsense', model: `OPNsense ${String(fw?.product_version || fw?.product?.product_version || '').slice(0, 30)}`.trim(), macs, ip: base.replace(/^https?:\/\//, '').replace(/[:/].*$/, '') },
+        gateways, nets
+      };
     },
 
     // Netze der Interfaces (ohne Link-Local, Host-Routen und Loopback)
