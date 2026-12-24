@@ -25,3 +25,21 @@ export function transaction(db, fn) {
     depth.set(db, 0);
   }
 }
+
+// Dasselbe für Code mit BEGIN/COMMIT/ROLLBACK in Blöcken: nur die äußerste Ebene öffnet, schließt bzw. verwirft wirklich.
+// Eine innere Ebene verwirft nichts selbst – der Fehler läuft weiter und die äußerste Ebene macht ROLLBACK.
+export function begin(db) {
+  const d = depth.get(db) || 0;
+  if (d === 0) db.exec('BEGIN');
+  depth.set(db, d + 1);
+}
+export function commit(db) {
+  const d = depth.get(db) || 1;
+  depth.set(db, d - 1);
+  if (d === 1) db.exec('COMMIT');
+}
+export function rollback(db) {
+  const d = depth.get(db) || 1;
+  depth.set(db, d - 1);
+  if (d === 1) db.exec('ROLLBACK');
+}

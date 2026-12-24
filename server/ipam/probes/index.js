@@ -6,6 +6,7 @@
 //
 // Mandanten: Probe, Tests und Standortgruppen gehören einem Mandanten (oder global). Rechte (für ein späteres IAM
 // an einer Stelle): view = lesen, tests = Tests pflegen (schreiben), admin = Probes einrichten/löschen (Verwaltung).
+import { begin, commit, rollback, transaction } from '../tx.js';
 import crypto from 'node:crypto';
 import dnsP from 'node:dns/promises';
 import net from 'node:net';
@@ -277,14 +278,14 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   {
     const old = db.prepare('SELECT id, package_id FROM probe_tests WHERE package_id IS NOT NULL').all();
     if (old.length) {
-      db.exec('BEGIN');
+      begin(db);
       try {
         for (const r of old) {
           db.prepare('INSERT OR IGNORE INTO probe_package_tests (package_id, test_id) VALUES (?, ?)').run(r.package_id, r.id);
           db.prepare("UPDATE probe_tests SET package_id = NULL, target = '{}' WHERE id = ?").run(r.id);
         }
-        db.exec('COMMIT');
-      } catch (err) { db.exec('ROLLBACK'); throw err; }
+        commit(db);
+      } catch (err) { rollback(db); throw err; }
     }
   }
 
@@ -427,7 +428,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       probes: vis.filter(p => (p.area || '').toLowerCase() === a.name.toLowerCase()).length }));
   }
   const needGlobalAdmin = acc => { if (!allowed(acc, 'admin', null)) fail(T('Keine Berechtigung')); };
-  const inTx = fn => { db.exec('BEGIN'); try { fn(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  // verschachtelbar: läuft die Aktion schon in einer Transaktion (Journal für Rückgängig/Protokoll), läuft sie darin mit
+  const inTx = fn => transaction(db, fn);
   function saveArea(acc, id, b) {
     needGlobalAdmin(acc);
     const cur = id ? db.prepare('SELECT * FROM probe_areas WHERE id = ?').get(Number(id)) || fail(T('Einsatzbereich nicht gefunden')) : null;
@@ -634,7 +636,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       : db.prepare('SELECT * FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? AND at < ? AND excluded = ?').all(p.id, t.id, new Date(f).toISOString(), new Date(e).toISOString(), exclude ? 0 : 1);
     if (!rows.length) return { changed: 0 };
     const hours = new Map();
-    db.exec('BEGIN');
+    begin(db);
     try {
       const sg = exclude ? -1 : 1;
       const inc = (m, k, v) => { m[k] = (m[k] || 0) + v; };
@@ -648,8 +650,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         if (r.a2 !== null) { inc(d, 'a2_n', sg); inc(d, 'a2_sum', sg * r.a2); }
       }
       for (const [hr, d] of hours) rebuildHour(p.id, t.id, hr, d);
-      db.exec('COMMIT');
-    } catch (err) { db.exec('ROLLBACK'); throw err; }
+      commit(db);
+    } catch (err) { rollback(db); throw err; }
     // betroffene Tage in den Tageswerten neu rechnen
     rollupDaily(Math.min(...[...hours.keys()].map(hr => Date.parse(`${hr}:00:00Z`))), p.id, t.id);
     rollCache.clear(); volCache.clear();
@@ -688,12 +690,12 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     need(acc, 'admin', p.tenant_id);
     const at = nowIso();
     const n = db.prepare('SELECT COUNT(*) AS n FROM probe_results WHERE probe_id = ?').get(p.id).n;
-    db.exec('BEGIN');
+    begin(db);
     try {
       for (const tb of ['probe_results', 'probe_hourly', 'probe_daily', 'probe_last', 'probe_health', 'probe_value_hourly', 'probe_alert_state', 'probe_alerts', 'probe_baselines', 'probe_jobs']) db.prepare(`DELETE FROM ${tb} WHERE probe_id = ?`).run(p.id);
       db.prepare('UPDATE probes SET reset_at = ? WHERE id = ?').run(at, p.id);
-      db.exec('COMMIT');
-    } catch (err) { db.exec('ROLLBACK'); throw err; }
+      commit(db);
+    } catch (err) { rollback(db); throw err; }
     rollCache.clear(); volCache.clear();
     dirty = true;
     note('Probe: Messwerte zurückgesetzt', `${p.name}: ${n} Einzelwerte gelöscht`, p.tenant_id);
@@ -1116,7 +1118,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (dup) fail(T('Ein Paket „{0}“ gibt es schon', raw(name)));
     const desc = String(b.description ?? cur?.description ?? '').slice(0, 500);
     const target = cleanTarget(b.target ?? json(cur?.target, {}), tid);
-    db.exec('BEGIN');
+    begin(db);
     try {
       let pid = cur?.id;
       if (cur) db.prepare('UPDATE probe_packages SET name = ?, description = ?, target = ?, updated_at = ? WHERE id = ?').run(name, desc, JSON.stringify(target), nowIso(), cur.id);
@@ -1131,11 +1133,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         db.prepare('INSERT OR IGNORE INTO probe_package_tests (package_id, test_id) VALUES (?, ?)').run(pkg.id, src.id);
       }
       for (const tId of listOf(b.remove_tests)) db.prepare('DELETE FROM probe_package_tests WHERE package_id = ? AND test_id = ?').run(pkg.id, tId);
-      db.exec('COMMIT');
+      commit(db);
       note(cur ? 'Testpaket geändert' : 'Testpaket angelegt', name, tid);
       dirty = true;
       return pubPkg(pkg);
-    } catch (err) { db.exec('ROLLBACK'); throw err; }
+    } catch (err) { rollback(db); throw err; }
   }
   function removePackage(acc, id, withTests) {
     const pkg = pkgRow(id);
@@ -1309,7 +1311,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const results = Array.isArray(b.results) ? b.results.slice(0, 5000) : [];
     let ack = 0;
     let stored = 0;
-    db.exec('BEGIN');
+    begin(db);
     try {
       const ir = insRes();
       const uh = upHour();
@@ -1360,8 +1362,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       db.prepare(`UPDATE probes SET ${sets.join(', ')} WHERE id = ?`).run(...vals, p.id);
       const lastH = db.prepare('SELECT MAX(at) AS at FROM probe_health WHERE probe_id = ?').get(p.id)?.at;
       if (!lastH || now - Date.parse(lastH) >= HEALTH_EVERY - 10000) db.prepare('INSERT OR REPLACE INTO probe_health (probe_id, at, data) VALUES (?, ?, ?)').run(p.id, nowIso(), hs);
-      db.exec('COMMIT');
-    } catch (err) { db.exec('ROLLBACK'); throw err; }
+      commit(db);
+    } catch (err) { rollback(db); throw err; }
     if (stored) dirty = true;
     const st = settings();
     const tl = agentTests(p);

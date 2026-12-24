@@ -8,6 +8,7 @@
 // der Abgleich nie automatisch. Jedes übernommene Feld merkt sich seine Quelle (field_src) – sichtbar in den Tabellen.
 // Übernommene Einträge merken sich ihre Herkunft (origin_id); beim Entfernen der Integration
 // lassen sie sich behalten oder wieder aufräumen. Übernahmen laufen als eigene, rückgängig machbare Aktion.
+import { begin, commit, rollback } from '../tx.js';
 import { parseAddr, keyOf, rangeLabel, maskOf, allOnes } from '../../../public/ipcore.js';
 import * as opnsense from './opnsense.js';
 import * as unifi from './unifi.js';
@@ -339,7 +340,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
         try {
           const def = p.SOURCES[source] || {};
           const r = await client[source](def.targets ? { targets: targetsOf(row.space_id) } : {});
-          db.exec('BEGIN');
+          begin(db);
           try {
             for (const e of r.items) {
               const a = parseAddr(def.type === 'nets' ? e.network : e.address);
@@ -348,8 +349,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
               if (def.type === 'nets') upsertNet.run(row.id, e.family, e.network, e.prefix, keyOf(a.value), e.iface, e.vlan, e.gateway, e.dhcp === undefined ? null : e.dhcp ? 1 : 0, e.ref || '', at, at);
               else upsertObs.run(row.id, source, e.family, e.address, keyOf(a.value), e.mac, e.hostname, e.iface, e.fixed ? 1 : 0, JSON.stringify(e.extra || {}), at, at);
             }
-            db.exec('COMMIT');
-          } catch (err) { db.exec('ROLLBACK'); throw err; }
+            commit(db);
+          } catch (err) { rollback(db); throw err; }
           // DNS-Integration: vollen Namen auch in „Reverse-DNS“ eintragen (wie beim Prüfen; ändert sonst nichts)
           if (Array.isArray(r.resolved)) {
             const upd = db.prepare('UPDATE addresses SET dns_name = ?, dns_at = ? WHERE space_id = ? AND family = ? AND skey = ?');
@@ -922,7 +923,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     }
     const at = nowIso();
     let n = 0;
-    db.exec('BEGIN');
+    begin(db);
     try {
       for (const r of results) {
         if (!r.ping?.ok) continue;
@@ -932,8 +933,8 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
         upsertObs.run(row.id, 'ping', a.fam.v, r.address, keyOf(a.value), '', host, '', 0, '{}', at, at);
         n++;
       }
-      db.exec('COMMIT');
-    } catch (err) { db.exec('ROLLBACK'); throw err; }
+      commit(db);
+    } catch (err) { rollback(db); throw err; }
     const state = json(row.state, {});
     state.sources = { ...(state.sources || {}), ping: { at, ok: true, count: n } };
     state.lastRun = at;

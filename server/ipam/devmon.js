@@ -5,6 +5,7 @@
 // Das IPAM-Gerät bleibt der eine Stammsatz. Zugangsdaten bleiben verschlüsselt in der Integration und verlassen nie den Server.
 // Konfiguration (Quellen, Zuordnungen, Stummschaltungen) läuft über das Journal (Rückgängig, Zeitmaschine, Backup);
 // Messwerte und Alarme nicht – wie bei den Probes.
+import { begin, commit, rollback } from './tx.js';
 import { cleanHost } from '../../public/ipam/dnsname.js';
 import { cleanHa, applyHa, DEFAULT_HA, BUILTIN_HA_MAPS } from './devmon-ha.js';
 
@@ -189,15 +190,15 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       const up = db.prepare(`INSERT INTO devmon_state (integration_id, ext_key, data, online, seen_at, changed_at) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT (integration_id, ext_key) DO UPDATE SET data = excluded.data, seen_at = excluded.seen_at,
         changed_at = CASE WHEN devmon_state.online IS excluded.online THEN devmon_state.changed_at ELSE excluded.changed_at END, online = excluded.online`);
-      db.exec('BEGIN');
+      begin(db);
       try {
         for (const it of items) up.run(id, String(it.key), JSON.stringify(it), it.online ? 1 : 0, at, at);
         // nicht mehr gemeldet: nach einer Frist entfernen
         db.prepare('DELETE FROM devmon_state WHERE integration_id = ? AND seen_at < ?').run(id, new Date(Date.now() - KEEP_MISSING_DAYS * 864e5).toISOString());
         db.prepare(`INSERT INTO devmon_runs (integration_id, last_at, ok_at, ok, error, fails, count, ms) VALUES (?, ?, ?, 1, '', 0, ?, ?)
           ON CONFLICT (integration_id) DO UPDATE SET last_at = excluded.last_at, ok_at = excluded.ok_at, ok = 1, error = '', fails = 0, count = excluded.count, ms = excluded.ms`).run(id, at, at, items.length, Date.now() - t0);
-        db.exec('COMMIT');
-      } catch (err) { db.exec('ROLLBACK'); throw err; }
+        commit(db);
+      } catch (err) { rollback(db); throw err; }
       evaluate(id, at);
       return { ok: true, count: items.length };
     } catch (err) {
