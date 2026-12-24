@@ -936,7 +936,7 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .dhcp-spark { display: block; }
 .dhcp-spark .line, .dhcp-chart .line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .dhcp-spark .warn-line, .dhcp-chart .warn-line { stroke: #c48f86; stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.7; vector-effect: non-scaling-stroke; }
-.dhcp-chart-wrap { position: relative; padding: 10px 12px 4px; border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.18); border: 1px solid var(--line); margin-bottom: 14px; }
+.dhcp-chart-wrap { position: relative; padding: 10px 12px 10px; border-radius: var(--radius-sm, 10px); background: rgba(0, 0, 0, 0.18); border: 1px solid var(--line); margin-bottom: 14px; }
 .dhcp-chart .area { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
 .dhcp-chart .dot { fill: var(--accent); }
 .dhcp-chart .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -1761,7 +1761,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-box .dhcp-conf-head .muted { margin-left: auto; }
 .probe-tests td { vertical-align: middle; }
 .probe-tests tr.picked > td { background: rgba(255, 255, 255, 0.035); }
-.probe-detail-row > td { padding: 4px 8px 14px !important; background: color-mix(in srgb, var(--accent) 5%, rgba(0, 0, 0, 0.18)); }
+.probe-detail-row > td { padding: 6px 12px 14px 18px !important; background: color-mix(in srgb, var(--accent) 5%, rgba(0, 0, 0, 0.18)); }
 /* geöffneter Test als Block: Akzentleiste links über Kopfzeile und Verlauf, getönt, klarer Abstand zum nächsten Test */
 .probe-osi-blocks tr.row.picked > td, .ipam-table tr.row.picked > td { background: color-mix(in srgb, var(--accent) 12%, transparent); border-top: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 .ipam-table tr.row.picked > td:first-child, .ipam-table tr.probe-detail-row > td { box-shadow: inset 4px 0 0 var(--accent); }

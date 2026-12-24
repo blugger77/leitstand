@@ -1745,6 +1745,8 @@ export function createProbesUI(ctx) {
       }
       // festgehalten ohne Punkte auf den Linien – das Tor zeigt den Abschnitt (ohne Tor wie bisher mit Punkten)
       if (!cursor.pinned || !gateOn) for (const mk of spec.marks || []) if (Number.isFinite(mk.y)) dotsG.append(S('circle', { cx: x, cy: mk.y, r: 3.5, class: `probe-cursor-dot ${mk.cls || ''}` }));
+      // Tooltip nur in der Grafik, über der die Maus steht – die anderen zeigen Linie und Punkte (sonst überlappen die Tooltips)
+      if (cursor.src && cursor.src !== box) { tip.hidden = true; return; }
       showTip(h, tip, spec, { x, top: tipTop, width: W, xa, xb });
     };
     const chart = { box, show };
@@ -1764,7 +1766,7 @@ export function createProbesUI(ctx) {
         sel.setAttribute('x', xs(a)); sel.setAttribute('width', Math.max(1, xs(b) - xs(a))); sel.setAttribute('visibility', 'visible');
         return;
       }
-      if (!cursor.pinned) broadcast(timeAt(e));
+      if (!cursor.pinned) { cursor.src = box; broadcast(timeAt(e)); }
     });
     const endDrag = e => {
       if (!drag) return;
@@ -1775,7 +1777,7 @@ export function createProbesUI(ctx) {
     };
     svg.addEventListener('mouseup', endDrag);
     svg.addEventListener('mouseleave', () => { endDrag(null); if (!cursor.pinned) broadcast(null); });
-    svg.addEventListener('click', e => { e.stopPropagation(); if (dragged) { dragged = false; return; } cursor.pinned = !cursor.pinned; if (cursor.pinned) cursor.anim = Date.now(); broadcast(timeAt(e)); });
+    svg.addEventListener('click', e => { e.stopPropagation(); if (dragged) { dragged = false; return; } cursor.pinned = !cursor.pinned; if (cursor.pinned) cursor.anim = Date.now(); cursor.src = box; broadcast(timeAt(e)); });
     // Rechtsklick: Messungen an dieser Stelle als Messfehler/Ausreißer ausblenden
     if (onExclude) svg.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); onExclude(timeAt(e), e); });
     if (cursor.t !== null) show(cursor.t);
