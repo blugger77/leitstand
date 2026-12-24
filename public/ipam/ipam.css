@@ -2738,3 +2738,45 @@ td.tz-cell:hover .tz-edit { opacity: .7; }
 .dg-color { width: 22px; height: 22px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .18); cursor: pointer; }
 .dg-color.on { outline: 2px solid rgba(224, 178, 90, .8); outline-offset: 1px; }
 .dg-selhint { line-height: 1.5; }
+
+/* ---------- Racks ---------- */
+.rk-root { height: 100%; overflow: hidden; }
+.rk-body { display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 14px; height: calc(100% - 56px); min-height: 0; }
+.rk-canvas { cursor: default; }
+.rk-canvas [data-item] { cursor: grab; }
+.rk-canvas .rk-free { cursor: copy; }
+.rk-canvas .rk-free:hover { fill: rgba(224, 178, 90, .08); }
+.rk-canvas.rk-bad [data-item] { cursor: not-allowed; }
+.rk-roomview [data-rack] { cursor: pointer; }
+.rk-roomview [data-rack]:hover { filter: brightness(1.1); }
+.rk-list { overflow: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }
+.rk-lgrp-t { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 2px 0 6px; }
+.rk-lroom { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
+.rk-lroom-t { display: flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; padding: 4px 6px; border-radius: 7px; cursor: pointer; text-align: left; }
+.rk-lroom-t:hover, .rk-lroom-t.on { color: var(--text); background: rgba(255, 255, 255, .05); }
+.rk-litem { display: grid; grid-template-columns: 1fr; gap: 2px; text-align: left; padding: 7px 10px 8px 22px; border-radius: 9px; border: 1px solid transparent; background: none; color: inherit; font: inherit; cursor: pointer; }
+.rk-litem:hover { background: rgba(255, 255, 255, .04); }
+.rk-litem.on { background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .08); }
+.rk-lname { font-weight: 600; font-size: 13px; }
+.rk-lbar { display: block; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .07); overflow: hidden; margin-top: 3px; }
+.rk-lbar > span { display: block; height: 100%; background: #6f93bf; }
+.rk-new { margin-top: 4px; }
+.rk-rlist { display: flex; flex-direction: column; gap: 2px; }
+.rk-rlist .rk-litem { padding-left: 10px; }
+.rk-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: rgba(255, 255, 255, .025); border: 1px solid var(--border, rgba(255,255,255,.07)); }
+.rk-name { font-size: 16px; font-weight: 700; }
+.rk-kv { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.rk-kv > span:last-child { text-align: right; }
+.rk-notes { white-space: pre-wrap; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, .18); }
+.rk-bars { display: flex; flex-direction: column; gap: 8px; margin: 4px 0; }
+.rk-bar-l { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 3px; }
+.rk-bar-t { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .07); overflow: hidden; }
+.rk-bar-t > div { height: 100%; background: #7fa889; border-radius: 3px; }
+.rk-bar-t.warn > div { background: #c9ad72; }
+.rk-bar-t.bad > div { background: #c0817a; }
+.rk-crumbs { display: flex; align-items: center; gap: 6px; margin-left: 10px; }
+.rk-crumb { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 7px; cursor: pointer; }
+.rk-crumb:hover, .rk-crumb.on { color: var(--text); }
+button.rk-crumb.on { background: rgba(255, 255, 255, .06); }
+.ipam-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1200px) { .rk-body { grid-template-columns: 200px minmax(0, 1fr); } .rk-body > .dg-side { grid-column: 1 / -1; } }

@@ -17,6 +17,7 @@ import { createDevices, DEVICE_SCHEMA, DEVICE_COLUMNS } from './devices.js';
 import { createProbes } from './probes/index.js';
 import { createGeo } from './geo.js';
 import { createDiagrams } from './diagrams.js';
+import { createRacks } from './racks.js';
 import { translate, langOf, T } from './i18n.js';
 import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 import { parseCidr, parseAddr } from '../../public/ipcore.js';
@@ -201,6 +202,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   dns.start();
   const acl = createAccess(db);
   const diagrams = createDiagrams({ db, acl, fail: store.internal.fail, T, AccessError });
+  const racks = createRacks({ db, acl, fail: store.internal.fail, T, AccessError });
   const geo = createGeo({ fail: store.internal.fail, T, logger, isUserError: e => store.isUserError(e) });
   const probes = createProbes({ db, logger, accounting, acl, AccessError, fail: store.internal.fail, isUserError: e => store.isUserError(e), secrets });
   journal.setScoper(id => { const sc = acl.scopesOfBatch(id); accounting?.addScopes(sc); return sc; });
@@ -829,6 +831,15 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const acc = accOf(req);
     return sync.topology(row => acl.readScope(acc, integrationScope(row.id)));
   }));
+  // Rack-Dokumentation
+  router.get('/racks', quiet(req => ({ racks: racks.list(accOf(req)) })));
+  router.post('/racks', quiet(req => racks.create(accOf(req), body(req), accOf(req).user)));
+  router.put('/racks/:id', quiet(req => racks.update(accOf(req), req.params.id, body(req), accOf(req).user)));
+  router.delete('/racks/:id', quiet(req => racks.remove(accOf(req), req.params.id)));
+  router.post('/racks-order', quiet(req => racks.reorder(accOf(req), body(req).ids)));
+  router.post('/racks/:id/items', quiet(req => racks.addItem(accOf(req), req.params.id, body(req))));
+  router.put('/rack-items/:id', quiet(req => racks.updateItem(accOf(req), req.params.id, body(req))));
+  router.delete('/rack-items/:id', quiet(req => racks.removeItem(accOf(req), req.params.id)));
   router.get('/diagrams', quiet(req => ({ diagrams: diagrams.list(accOf(req)) })));
   router.post('/diagrams', quiet(req => diagrams.create(accOf(req), body(req), accOf(req).user)));
   router.put('/diagrams/:id', quiet(req => diagrams.update(accOf(req), req.params.id, body(req), accOf(req).user)));

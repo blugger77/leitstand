@@ -573,6 +573,20 @@ Netzwerk-Diagramme entstehen aus **Bausteinen** und lassen sich frei **bearbeite
 - **Farbgebung und Ausgabe:** *Dunkel* oder *Hell*; SVG und PNG (vierfache Auflösung) folgen der Wahl, **Drucken** ist immer hell (A4 quer). Raster und Auswahl erscheinen nicht in der Ausgabe.
 - Gespeichert wird beim Bearbeiten automatisch. Löschen eines Diagramms fragt nach und lässt sich nicht rückgängig machen.
 
+## Racks
+
+Unter **Racks** dokumentierst du Schränke und was darin steckt – maßstabsgetreu, vorne und hinten.
+
+- **Rack anlegen:** Name, Standort, Raum, Position in der Reihe, Höhe in HE, Zählung (HE 1 unten oder oben), Breite und Tiefe, Montage (**Standrack** oder **Wandrack** mit Höhe der Unterkante über dem Boden), Lastgrenze und Leistungsbudget.
+- **Einbauten:** Klick auf eine freie HE baut dort ein. Art (Server, Switch, Firewall, Patchfeld, Storage, USV, PDU, Fachboden, Blende …), Seite, Tiefe, Höhe in HE und Angaben wie Hersteller, Seriennummer, IP oder Leistung. Ein Einbau lässt sich mit einem Gerät im Netzplan verknüpfen.
+- **Tiefe:** Volle Tiefe belegt Vorder- und Rückseite und erscheint auf der anderen Seite schattiert. Halbe Tiefe belegt nur ihre Seite, dahinter ist noch Platz.
+- **Teilbreite und Fachboden:** Mit **Breite** und **Abstand links** (oder der Schnellwahl halb, Drittel, Viertel) stehen Geräte nebeneinander. Ein **Fachboden** darf **0 HE** hoch sein: Dann ist er nur ein Boden an der Unterkante der HE und belegt keinen Platz; die Geräte darauf bekommen ihre eigene Höhe und Lage.
+- **0 HE seitlich:** Senkrechte PDUs und Kabelführungen sitzen im Seitenkanal links oder rechts.
+- **Verschieben:** Geräte auf der HE-Skala ziehen; Geräte mit Teilbreite auch waagrecht. Belegte Plätze werden rot abgelehnt.
+- **Raumansicht:** Ein Klick auf den Raum (in der Liste oder oben in der Pfadleiste) zeigt alle Racks des Raums in der Frontansicht nebeneinander, maßstabsgetreu mit Boden und Höhenskala. Wandracks hängen in ihrer Montagehöhe. Klick auf ein Rack zoomt hinein, die Pfeile neben dem Namen blättern zum Nachbar-Rack, Ziehen ändert die Reihenfolge.
+- **Auswertung:** Rechts siehst du belegte HE vorne und hinten, Leistung gegen das Budget und Gewicht gegen die Lastgrenze.
+- **Ausgabe:** Dunkel oder Hell, Drucken (immer hell, A4), SVG und PNG – für ein Rack oder den ganzen Raum.
+
 ## Rechte
 
 Wer was im Netzplan darf, legt ein Admin unter **Konto → Benutzer & Rechte** fest:

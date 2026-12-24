@@ -373,7 +373,7 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+  const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['racks', t('Racks')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   const modeSeg = h('div', { class: 'seg ipam-modes' });
@@ -1317,6 +1317,12 @@ function createView(host, opts) {
   const getDiagramUI = () => diagramUI || (diagramUI = track(import('./diagram-ui.js')).then(m => m.createDiagramUI({
     h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model
   })).then(ui => { diagramBusy = ui.isBusy; return ui; }));
+  // Racks (eigene Datei, erst bei Bedarf geladen)
+  let rackUI = null, rackBusy = () => false;
+  const getRackUI = () => rackUI || (rackUI = track(import('./rack-ui.js')).then(m => m.createRackUI({
+    h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model,
+    canWrite: tid => canWriteT(tid ?? null)
+  })).then(ui => { rackBusy = ui.isBusy; return ui; }));
   // Probes (eigene Datei, erst bei Bedarf geladen)
   let probesUI = null;
   const getProbesUI = () => probesUI || (probesUI = track(import('./probes-ui.js')).then(m => m.createProbesUI({
@@ -4342,6 +4348,7 @@ function createView(host, opts) {
       else if (mode === 'dns') modeRoot('dns', getDnsUI);
       else if (mode === 'probes') modeRoot('probes', getProbesUI);
       else if (mode === 'diagrams') modeRoot('diagrams', getDiagramUI);
+      else if (mode === 'racks') modeRoot('racks', getRackUI);
       else if (mode === 'devices') modeRoot('devices', getDevicesUI);
       else getRegistryUI().renderAsns(mainOther);
     }
@@ -6023,6 +6030,7 @@ function createView(host, opts) {
     if (mode === 'dns' && dnsUI && dnsBusy()) return true;
     if (mode === 'probes' && probesUI && probesBusy()) return true;
     if (mode === 'diagrams' && diagramUI && diagramBusy()) return true;
+    if (mode === 'racks' && rackUI && rackBusy()) return true;
     if (mode === 'devices' && devicesUI && devicesBusy()) return true;
     if (mode === 'sync' && overlay.querySelector('.ipam-main.other .bulk-bar')) return true;
     return false;

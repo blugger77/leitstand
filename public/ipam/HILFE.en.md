@@ -575,6 +575,20 @@ Network diagrams are built from **building blocks** and can be **edited** freely
 - **Colours and output:** *dark* or *light*; SVG and PNG (four-fold resolution) follow the choice, **print** is always light (A4 landscape). Grid and selection do not appear in the output.
 - Changes are saved automatically. Deleting a diagram asks first and cannot be undone.
 
+## Racks
+
+Under **Racks** you document cabinets and what is inside them – to scale, front and rear.
+
+- **Create a rack:** name, location, room, position in the row, height in U, numbering (U 1 at the bottom or top), width and depth, mounting (**floor rack** or **wall rack** with the height of its bottom edge above the floor), load limit and power budget.
+- **Equipment:** click a free U to mount there. Kind (server, switch, firewall, patch panel, storage, UPS, PDU, shelf, blank …), side, depth, height in U and details such as vendor, serial, IP or power. Equipment can be linked to a device in the Network plan.
+- **Depth:** full depth occupies front and rear and is shown hatched on the other side. Half depth only occupies its own side, leaving room behind.
+- **Partial width and shelves:** with **Width** and **Offset left** (or the quick pick half, third, quarter) devices sit side by side. A **shelf** may be **0U** high: it is then just a tray at the bottom edge of the U and takes no space; the devices on it get their own height and position.
+- **0U on the side:** vertical PDUs and cable managers sit in the left or right side channel.
+- **Moving:** drag devices along the U scale; partial-width devices also horizontally. Occupied places are refused in red.
+- **Room view:** a click on the room (in the list or in the path bar) shows all racks of the room side by side in front view, to scale with floor and height scale. Wall racks hang at their mounting height. Click a rack to zoom in, the arrows next to its name go to the neighbouring rack, dragging changes the order.
+- **Figures:** on the right you see used U front and rear, power against the budget and weight against the load limit.
+- **Output:** dark or light, print (always light, A4), SVG and PNG – for one rack or the whole room.
+
 ## Permissions
 
 An admin sets who may do what in the network plan under **Account → Users & permissions**:
