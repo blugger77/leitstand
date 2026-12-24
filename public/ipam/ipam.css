@@ -2821,3 +2821,13 @@ button.rk-crumb.on { background: rgba(255, 255, 255, .06); }
 .rk-cat-info { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rk-cat-tag { position: absolute; top: 8px; right: 8px; font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: rgba(0, 0, 0, .45); color: var(--muted); }
 .rk-cat-pick { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+/* Rack: Einbau-Dialog mit Vorschau und Datenblatt */
+.rk-itemdlg { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 22px; align-items: start; }
+.rk-itemside { position: sticky; top: 0; display: flex; flex-direction: column; gap: 10px; }
+.rk-prev { display: grid; place-items: center; min-height: 140px; padding: 14px; border-radius: 12px; background: rgba(0, 0, 0, .3); border: 1px solid rgba(255, 255, 255, .06); }
+.rk-prev svg { max-width: 100%; height: auto; }
+.rk-spec { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 12px; background: rgba(255, 255, 255, .025); border: 1px solid rgba(255, 255, 255, .06); }
+.rk-spec-list { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; display: flex; flex-direction: column; gap: 2px; }
+.rk-pickcard { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .03); }
+.rk-pickcard-b { display: flex; gap: 6px; flex-shrink: 0; }
+@media (max-width: 1000px) { .rk-itemdlg { grid-template-columns: 1fr; } .rk-itemside { position: static; } }

@@ -3,7 +3,7 @@
 import { t, locale } from './i18n.js';
 import { attachZoomPan, ZMIN, ZMAX } from './zoom-pan.js';
 import { deviceFace, sticker, FACE_DEFS, FACE_CSS } from './rack-faces.js';
-import { CATALOG, catalogOptions, catalogFace, CATALOG_CSS, portMapOf } from './rack-catalog.js';
+import { CATALOG, catalogFace, CATALOG_CSS, portMapOf } from './rack-catalog.js';
 // Stilregeln der Zeichnung nur für diese Zeichnung: sonst gelten .mono, .seg … im ganzen Netzplan
 const scopeCss = (css, cls) => css.replace(/(^|\})\s*([^{}@]+)\{/g, (m, b, sel) => `${b}${sel.split(',').map(x => `.${cls} ${x.trim()}`).join(',')}{`);
 
@@ -407,7 +407,7 @@ export function createRackUI(ctx) {
     const v = { ...defaults, ...(it || {}) };
     const devs = (model().devices || []).slice().sort((a, b) => a.name.localeCompare(b.name));
     const f = {
-      cat: selectEl([['', t('– Standardgerät –')], ...catalogOptions()], v.model_key || ''),
+      cat: h('input', { type: 'hidden', value: v.model_key || '' }),
       kind: selectEl(Object.entries(KINDS).map(([k, x]) => [k, t(x.label)]), v.kind || 'server'),
       name: input(v.name || '', { placeholder: t('z. B. SW-CORE-01') }),
       showName: h('input', { type: 'checkbox', checked: v.show_name !== 0 }),
@@ -477,15 +477,53 @@ export function createRackUI(ctx) {
       f.free.checked = !!m.stand;
       if (m.stand) { f.hmm.value = String(m.height_mm); f.wpct.value = String(Math.round(Math.min(100, m.width_mm / 450 * 100))); }
       syncFree();
-      if (!f.name.value.trim()) f.name.value = m.model;
-      catInfo.textContent = m.info ? t(m.info) : '';
+      if (!f.name.value.trim() || Object.values(CATALOG).some(x => x.model === f.name.value.trim())) f.name.value = m.model;
+      paintPick();
+      paintPrev();
     });
     f.preset.addEventListener('change', () => { if (!f.preset.value) return; const [w, x] = f.preset.value.split('|').map(Number); f.wpct.value = String(Math.round(w * 100)); f.xpct.value = String(Math.round(x * 100)); f.preset.value = ''; });
     f.hu.addEventListener('input', () => { f.hu.dataset.touched = '1'; });
-    const catInfo = h('div', { class: 'muted small' }, CATALOG[v.model_key] ? t(CATALOG[v.model_key].info) : '');
-    const body = h('div', {},
-      field(t('Gerät aus dem Hersteller-Katalog'), h('div', { class: 'rk-cat-pick' }, f.cat, h('button', { type: 'button', class: 'btn small-btn', onclick: () => catalogPicker(k => { f.cat.value = k; f.cat.dispatchEvent(new Event('change')); }) }, icon('mdi-view-grid-outline', '', 'sm'), ` ${t('Auswählen …')}`)), t('Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht und die originale Anordnung der Front')),
-      catInfo,
+    // Gerätekarte (statt Liste – skaliert für beliebig viele Katalog-Geräte)
+    const pick = h('div', { class: 'rk-pickcard' });
+    const choose = () => catalogPicker(k => { f.cat.value = k; f.cat.dispatchEvent(new Event('change')); });
+    function paintPick() {
+      const m = CATALOG[f.cat.value];
+      pick.replaceChildren(
+        h('div', { class: 'rk-pickcard-t' }, m ? h('div', {}, h('div', { class: 'rk-cat-name' }, m.model), h('div', { class: 'muted small' }, `${m.vendor === 'Allgemein' ? t('Allgemein') : m.vendor} · ${m.sku}`))
+          : h('div', {}, h('div', { class: 'rk-cat-name' }, t('Standardgerät')), h('div', { class: 'muted small' }, t('Eigene Angaben, Front nach Geräteart')))),
+        h('div', { class: 'rk-pickcard-b' },
+          h('button', { type: 'button', class: 'btn small-btn', onclick: choose }, icon('mdi-view-grid-outline', '', 'sm'), ` ${m ? t('Ändern …') : t('Aus Katalog wählen …')}`),
+          m ? h('button', { type: 'button', class: 'btn small-btn', onclick: () => { f.cat.value = ''; paintPick(); paintPrev(); } }, icon('mdi-close', '', 'sm'), ` ${t('Standardgerät')}`) : null));
+    }
+    // Vorschau und Datenblatt (rechts), folgen jeder Eingabe
+    const prevBox = h('div', { class: 'rk-prev' });
+    const specBox = h('div', { class: 'rk-spec' });
+    function paintPrev() {
+      const m = CATALOG[f.cat.value];
+      const wf = Math.max(0.05, Math.min(1, Number(f.wpct.value || 100) / 100));
+      const freeOn = f.free.checked, hmm = Number(f.hmm.value) || 0;
+      const dev = { name: f.name.value.trim(), show_name: f.showName.checked ? 1 : 0, kind: f.kind.value, ports: Number(f.ports.value) || 0, h_mm: freeOn ? hmm : null, model: f.model.value, ip: f.ip.value, power_w: Number(f.pw.value) || 0, status: f.status.value };
+      const full = !freeOn && wf >= .99;
+      const W = full ? DW + (RAIL - 2) * 2 : wf * (DW - 2);
+      const H = freeOn && hmm > 0 ? hmm * UH / MMU : Math.max(1, Number(f.hu.value) || 1) * UH;
+      const face = m ? catalogFace(m, dev, W, H, { onRails: full, ear: RAIL - 2, opening: DW - 2 }) : deviceFace(dev, W, H, { view: 'front', full, ear: RAIL - 2 });
+      const sc = Math.min(1.6, 420 / W, 240 / H);
+      prevBox.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="-3 -3 ${W + 6} ${H + 6}" width="${Math.round((W + 6) * sc)}" height="${Math.round((H + 6) * sc)}"><defs>${FACE_DEFS}</defs><style>${scopeCss(`${FACE_CSS}${CATALOG_CSS}`, 'rksvg')}</style>${face}</svg>`;
+      // Datenblatt: Katalog-Werte oder die eigenen Angaben
+      const rows = m ? [
+        [t('Hersteller'), m.vendor === 'Allgemein' ? t('Allgemein') : m.vendor], [t('Modell'), `${m.model} (${m.sku})`],
+        [t('Maße'), m.stand ? `${m.width_mm} × ${m.height_mm} × ${m.depth_mm} mm (${t('B × H × T')})` : `${m.u} ${t('HE')} · ${m.width_mm} mm ${t('breit')} · ${m.depth_mm} mm ${t('tief')}`],
+        [t('Gewicht'), m.weight_kg ? `${fmtN(m.weight_kg, 2)} kg` : ''], [t('Leistung'), m.power_w ? `${m.power_w} W` : ''], [t('PoE'), m.poe_w ? `${m.poe_w} W` : ''],
+        [t('Ports'), m.ports ? String(m.ports) : ''], [t('Bauform'), m.stand ? t('zum Aufstellen') : t('19" Einbau')]
+      ] : [
+        [t('Art'), t(KINDS[f.kind.value]?.label || '')], [t('Höhe'), freeOn && hmm ? `${hmm} mm` : `${f.hu.value || 1} ${t('HE')}`], [t('Breite'), `${Math.round(wf * 100)} %`],
+        [t('Ports'), f.ports.value], [t('Leistung'), f.pw.value ? `${f.pw.value} W` : ''], [t('Gewicht'), f.kg.value ? `${f.kg.value} kg` : '']
+      ];
+      specBox.replaceChildren(h('div', { class: 'section-title' }, t('Datenblatt')), ...rows.filter(r => r[1]).map(([k, x]) => h('div', { class: 'rk-kv' }, h('span', { class: 'muted' }, k), h('span', {}, x))),
+        m?.info ? h('ul', { class: 'rk-spec-list' }, ...t(m.info).split(' · ').map(x => h('li', {}, x))) : null);
+    }
+    const formCol = h('div', { class: 'rk-form' },
+      field(t('Gerät'), pick, t('Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht, Hersteller, Modell und die originale Anordnung der Front')),
       h('div', { class: 'ipam-two' }, field(t('Art'), f.kind), field(t('Name'), f.name)),
       h('label', { class: 'check' }, f.showName, h('span', {}, t('Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)'))),
       h('div', { class: 'ipam-three' }, field(t('Unterste HE'), f.u), field(t('Höhe (HE)'), f.hu), field(t('Einbau'), f.side)),
@@ -501,7 +539,12 @@ export function createRackUI(ctx) {
       h('div', { class: 'ipam-two' }, field(t('Status'), f.status), field(t('Gerät im Netzplan'), f.dev)),
       pmBox,
       field(t('Notiz'), f.notes));
+    const body = h('div', { class: 'rk-itemdlg' }, formCol, h('div', { class: 'rk-itemside' }, h('div', { class: 'section-title' }, t('Vorschau')), prevBox, specBox));
+    formCol.addEventListener('input', () => paintPrev());
+    formCol.addEventListener('change', () => paintPrev());
     syncFree();
+    paintPick();
+    paintPrev();
     const value = () => {
       const hu = f.hu.value === '' ? 1 : Number(f.hu.value);
       if (hu === 0 && f.kind.value !== 'shelf') throw new Error(t('0 HE gibt es nur für Fachböden'));
@@ -526,7 +569,7 @@ export function createRackUI(ctx) {
   }
   function addDialog(defaults = {}) {
     const fm = itemForm(null, { u_pos: defaults.u ?? '', face: defaults.face || 'front' });
-    const m = openModal({ title: t('Einbau hinzufügen'), body: fm.body });
+    const m = openModal({ title: t('Einbau hinzufügen'), body: fm.body, wide: 'xl' });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Einbauen'), async () => {
       let v; try { v = fm.value(); } catch (e) { return toast(e.message, 'error'); }
       const r = await run(() => api('POST', `${API}/racks/${cur.id}/items`, v), t('Eingebaut'));
@@ -536,7 +579,7 @@ export function createRackUI(ctx) {
   }
   function editDialog(it) {
     const fm = itemForm(it);
-    const m = openModal({ title: t('Einbau bearbeiten'), body: fm.body });
+    const m = openModal({ title: t('Einbau bearbeiten'), body: fm.body, wide: 'xl' });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), async () => {
       let v; try { v = fm.value(); } catch (e) { return toast(e.message, 'error'); }
       const r = await run(() => api('PUT', `${API}/rack-items/${it.id}`, v), t('Gespeichert'));

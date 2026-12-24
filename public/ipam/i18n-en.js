@@ -5667,5 +5667,16 @@ export default {
   'Aus Katalog …': 'From catalogue …',
   'alle Arten': 'all kinds',
   'Allgemein': 'Generic',
-  'B × H × T': 'W × H × D'
+  'B × H × T': 'W × H × D',
+  'Standardgerät': 'Standard device',
+  'Eigene Angaben, Front nach Geräteart': 'Own details, front by device kind',
+  'Ändern …': 'Change …',
+  'Aus Katalog wählen …': 'Choose from catalogue …',
+  'breit': 'wide',
+  'tief': 'deep',
+  'PoE': 'PoE',
+  'Bauform': 'Form factor',
+  'Höhe': 'Height',
+  'Datenblatt': 'Datasheet',
+  'Übernimmt Höhe, Tiefe, Ports, Leistung, Gewicht, Hersteller, Modell und die originale Anordnung der Front': 'Takes over height, depth, ports, power, weight, vendor, model and the original front layout'
 };

@@ -125,8 +125,6 @@ export const CATALOG = {
     ]
   }
 };
-// Auswahlliste: Hersteller › Modell
-export const catalogOptions = () => Object.entries(CATALOG).sort((a, b) => `${a[1].vendor} ${a[1].model}`.localeCompare(`${b[1].vendor} ${b[1].model}`)).map(([k, m]) => [k, `${m.vendor} › ${m.model} (${m.sku})`]);
 
 // Gehäusefarben
 const BODY = {
