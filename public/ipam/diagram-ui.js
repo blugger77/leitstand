@@ -1459,6 +1459,8 @@ export function createDiagramUI(ctx) {
       if (drag) return;
       paintCanvas(); if (els.side && !els.side.contains(document.activeElement)) paintSide(); else if (els.side) refreshHints();
     },
-    isBusy: () => saving || !!saveTimer || !!drag || !!(els.side && els.side.contains(document.activeElement)) || !!pop
+    isBusy: () => saving || !!saveTimer || !!drag || !!(els.side && els.side.contains(document.activeElement)) || !!pop,
+    // nach Rückgängig/Zeitmaschine: Pläne neu laden
+    async reload() { if (list === null || !root) return; await load(); paint(); }
   };
 }

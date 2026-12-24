@@ -82,6 +82,12 @@ export function createAccess(db) {
             break;
           }
           case 'tenants': keys.add(r.op === 'U' ? `A:t:${v.id}` : 'su'); break;
+          case 'rack_items': {
+            const rk = parsed.find(x => x.tbl === 'racks' && (x.old?.id === v.rack_id || x.new?.id === v.rack_id));
+            keys.add(tScope((rk?.old || rk?.new || db.prepare('SELECT tenant_id FROM racks WHERE id = ?').get(v.rack_id))?.tenant_id ?? null));
+            break;
+          }
+          case 'integrations': keys.add(v.space_id ? holderScope(v) : 'g'); break;
           case 'custom_fields': keys.add(`A:${tScope(v.tenant_id)}`); break;
           default: keys.add(tScope(v.tenant_id ?? null));
         }

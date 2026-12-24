@@ -2,6 +2,12 @@
 
 The network plan is the IP address management in Leitstand: plan, split and document networks, maintain addresses, plus locations, VLANs, ASNs, AD sites and VRFs – and reconcile with what is really going on in the network (OPNsense). It is only visible after signing in.
 
+## Undo and time machine
+
+- **Undo/redo (Ctrl+Z / Ctrl+Y)** covers all areas: IPAM, DHCP, DNS records and zones, devices, locations – and now also **racks and items**, **plans**, the **monitoring configuration** (probes, tests, packages, groups, areas, boards, charts, thresholds, mutes, baselines), **sync** (integrations, schedules, ignored deviations) and **import profiles**. The button names the action, e.g. “Rack deleted: Home Rack”.
+- The **time machine** saves the same data. Excluded are probe registrations, monitoring settings and integration credentials – an old state would otherwise roll back keys and lock out enrolled probes (undo still works for them). Older states without rack or monitoring data leave these unchanged when restored.
+- Not included are measurements, alert states and statistics – the system writes those continuously itself.
+
 ## Navigation
 
 - **Areas at the top:** IPAM · DHCP · DNS | Infrastructure · Plans | Monitoring – set apart on the right is **Sync** (covers several areas, with the number of open items).

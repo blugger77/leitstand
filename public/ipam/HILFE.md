@@ -2,6 +2,12 @@
 
 Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen und dokumentieren, Adressen pflegen, dazu Standorte, VLANs, ASNs, AD-Sites und VRFs – und der Abgleich mit dem, was im Netz wirklich los ist (OPNsense). Er ist nur nach der Anmeldung sichtbar.
 
+## Rückgängig und Zeitmaschine
+
+- **Rückgängig/Wiederholen (Strg+Z / Strg+Y)** gilt für alle Bereiche: IPAM, DHCP, DNS-Einträge und -Zonen, Geräte, Standorte – und jetzt auch **Racks und Einbauten**, **Pläne**, die **Monitoring-Konfiguration** (Probes, Tests, Pakete, Gruppen, Bereiche, Boards, Diagramme, Schwellwerte, Stummschaltungen, Basislinien), **Abgleich** (Integrationen, Zeitpläne, ignorierte Abweichungen) und **Import-Profile**. Der Knopf nennt die Aktion, z. B. „Rack gelöscht: Home Rack“.
+- **Zeitmaschine** sichert dieselben Daten. Ausgenommen sind Probe-Registrierungen, Monitoring-Einstellungen und Zugangsdaten von Integrationen – ein alter Stand würde sonst Schlüssel zurückdrehen und eingerichtete Probes aussperren (Rückgängig geht für sie trotzdem). Ältere Stände ohne Rack- oder Monitoring-Daten lassen diese beim Zurückspringen unverändert.
+- Nicht dazu gehören Messwerte, Alarm-Zustände und Statistiken – die schreibt das System laufend selbst.
+
 ## Navigation
 
 - **Bereiche oben:** IPAM · DHCP · DNS | Infrastruktur · Pläne | Monitoring – rechts abgesetzt der **Abgleich** (betrifft mehrere Bereiche, mit Zahl offener Punkte).

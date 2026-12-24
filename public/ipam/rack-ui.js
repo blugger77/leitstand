@@ -1675,6 +1675,8 @@ export function createRackUI(ctx) {
       if (!drag && !busy) paint();
     },
     isBusy: () => busy || !!drag || !!roomDrag,
+    // nach Rückgängig/Zeitmaschine: Racks neu laden (gelöschtes Rack kommt zurück, Auswahl bleibt, wenn möglich)
+    async reload() { if (racks === null) return; await load(); sel = sel && cur?.items.some(x => x.id === sel) ? sel : null; paint(); },
     // aus dem Schnellsprung: Rack öffnen (vor dem ersten Laden genügt der gemerkte Schlüssel)
     openRack(id) { const r = racks?.find(x => x.id === Number(id)); if (!r) return; cur = r; view = 'rack'; sel = null; remember(); paint(); }
   };

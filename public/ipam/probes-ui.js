@@ -1127,9 +1127,9 @@ export function createProbesUI(ctx) {
             : [lineChart(s, x, overlay), x.kind === 'trace' ? traceChart(s, x, hopShades(s)) : null]),
         x.kind === 'ntp' ? barChart(s, 'off', t('Zeitabweichung (Betrag)'), v => msText(v)) : null,
         x.kind === 'dhcp' ? dhcpOffers(s.last?.data) : null,
-        x.kind === 'ping' || x.kind === 'smoke' || x.kind === 'p2p' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v), 'bad') : null,
-        x.kind === 'tcp' ? barChart(s, 'a1', t('Fehlgeschlagene Verbindungen je Abschnitt'), v => pctText(v), 'bad') : null,
-        x.kind === 'http' ? barChart(s, 'a1', t('Zeit bis zum ersten Byte'), v => msText(v)) : null);
+        x.kind === 'ping' || x.kind === 'smoke' || x.kind === 'p2p' ? barChart(s, 'a1', t('Paketverlust je Abschnitt'), v => pctText(v), 'bad', x) : null,
+        x.kind === 'tcp' ? barChart(s, 'a1', t('Fehlgeschlagene Verbindungen je Abschnitt'), v => pctText(v), 'bad', x) : null,
+        x.kind === 'http' ? barChart(s, 'a1', t('Zeit bis zum ersten Byte'), v => msText(v), '', x) : null);
       }
       if (x.kind === 'trace' && s.last?.data?.hops) {
         const sh = hopShades(s);
@@ -2687,7 +2687,7 @@ export function createProbesUI(ctx) {
   };
 
   // tone 'bad': Verlust/Fehler – gedämpftes Rot statt der normalen Balkenfarbe
-  function barChart(s, key, title, fmtV, tone = '') {
+  function barChart(s, key, title, fmtV, tone = '', x = null) {
     if (!s.points.some(q => q[key] !== null && q[key] !== undefined)) return null;
     // alles 0 (z. B. kein Paketverlust): nur eine Zeile statt einer leeren Achse
     if (!s.points.some(q => q[key])) return h('div', { class: 'dhcp-chart-wrap dhcp-days probe-zero' }, h('span', { class: 'section-title dash-chart-title' }, title), h('span', { class: 'muted small' }, ` ${t('– im ganzen Zeitraum 0')}`));
@@ -2715,12 +2715,17 @@ export function createProbesUI(ctx) {
         if (v + step <= top + step * 1e-6) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v + step / 2), y2: y(v + step / 2), class: 'grid h-fine' }));
       }
       timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false, s);
+      // wie die Zeitanteile darüber: bis 7 Stunden schmale Säulen je Messung (gleiche Breite, mittig auf dem Messzeitpunkt),
+      // bei längeren Zeiträumen Balken über das ganze Zeitfenster
+      const narrow = t1 - t0 <= 7 * 3600000;
+      const slot = Math.max(s.bucketMs, (s.test?.interval || x?.interval || 0) * 1000);
+      const nbw = barWidth(Math.max(2, xs(t0 + slot) - xs(t0) - 1), t1 - t0, 0.5);
       for (const q of s.points) {
         const v = q[key];
         if (v === null || v <= 0) continue;
         const tt = Date.parse(q.t);
-        const x0 = xs(tt);
-        const bw = Math.max(1.5, xs(tt + s.bucketMs) - x0 - 1);
+        const x0 = narrow ? xs(barTime(q, slot, s.bucketMs)) - nbw / 2 : xs(tt);
+        const bw = narrow ? nbw : Math.max(1.5, xs(tt + s.bucketMs) - x0 - 1);
         kids.push(S('rect', { x: x0, width: bw, y: y(v), height: Math.max(1, y(0) - y(v)), class: `b ${tone === 'bad' ? 'loss' : key === 'a1' && fmtV === pctText ? 'warn' : 'ok'}` }));
       }
       // ganze Fläche nimmt die Maus an (auch zwischen den Balken)

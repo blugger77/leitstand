@@ -56,7 +56,8 @@ export function createJournal(db, tables) {
   const allowed = b => !ctx || ctx.allowed(scopeList(b));
 
   // Trigger bei jedem Start neu anlegen, damit neue Spalten automatisch mitgeschrieben werden
-  for (const tbl of tables) {
+  tables = [...tables];
+  const addTriggers = list => { for (const tbl of list) {
     const cols = columns(tbl);
     const obj = prefix => `json_object(${cols.map(c => `'${c}', ${prefix}.${c}`).join(', ')})`;
     const when = 'WHEN (SELECT batch FROM cur_batch) IS NOT NULL';
@@ -67,7 +68,18 @@ export function createJournal(db, tables) {
       CREATE TRIGGER j_${tbl}_u AFTER UPDATE ON ${tbl} ${when} BEGIN ${ins}, 'U', ${obj('OLD')}, ${obj('NEW')}); END;
       CREATE TRIGGER j_${tbl}_d AFTER DELETE ON ${tbl} ${when} BEGIN ${ins}, 'D', ${obj('OLD')}, NULL); END;
     `);
+  } };
+  addTriggers(tables);
+  // weitere Tabellen später aufnehmen (z. B. Rack-Doku, deren Tabellen erst nach dem Journal entstehen)
+  // snapshot: false – nur Rückgängig, nicht Zeitmaschine (z. B. Probe-Registrierung, Zugangsdaten: ein alter Stand würde Schlüssel zurückdrehen)
+  const noSnap = new Set();
+  function addTables(list, { snapshot = true } = {}) {
+    const fresh = list.filter(tb => !tables.includes(tb));
+    addTriggers(fresh);
+    tables.push(...fresh);
+    if (!snapshot) for (const tb of list) noSnap.add(tb);
   }
+  const snapTables = () => tables.filter(tb => !noSnap.has(tb));
 
   const setBatch = id => db.prepare('UPDATE cur_batch SET batch = ?').run(id);
   const currentBatch = () => db.prepare('SELECT batch FROM cur_batch').get().batch;
@@ -104,12 +116,12 @@ export function createJournal(db, tables) {
   // ---------- Zeitmaschine ----------
 
   function dumpAll() {
-    return Object.fromEntries(tables.map(t => [t, db.prepare(`SELECT * FROM ${t}`).all()]));
+    return Object.fromEntries(snapTables().map(t => [t, db.prepare(`SELECT * FROM ${t}`).all()]));
   }
 
   function createSnapshot(name, auto = false) {
     const data = dumpAll();
-    const counts = Object.fromEntries(tables.map(t => [t, data[t].length]));
+    const counts = Object.fromEntries(snapTables().map(t => [t, data[t].length]));
     const info = db.prepare('INSERT INTO snapshots (at, name, auto, counts, data) VALUES (?, ?, ?, ?, ?)')
       .run(new Date().toISOString(), String(name || '').trim().slice(0, 120) || 'Gesicherter Stand', auto ? 1 : 0, JSON.stringify(counts), JSON.stringify(data));
     if (auto) {
@@ -244,8 +256,9 @@ export function createJournal(db, tables) {
     createSnapshot(`Automatisch vor Rückkehr zu „${snap.name}“`, true);
     run(`Zeitmaschine: zurück zu „${snap.name}“`, () => {
       db.exec('PRAGMA defer_foreign_keys = ON');
-      for (const t of [...tables].reverse()) db.prepare(`DELETE FROM ${t}`).run();
-      for (const t of tables) for (const row of data[t] || []) insertRow(t, row);
+      const inSnap = snapTables().filter(t => Array.isArray(data[t]));
+      for (const t of [...inSnap].reverse()) db.prepare(`DELETE FROM ${t}`).run();
+      for (const t of inSnap) for (const row of data[t]) insertRow(t, row);
     });
     return { restored: snap.name };
   }
@@ -257,7 +270,7 @@ export function createJournal(db, tables) {
 
   return {
     run, setLabel, touchedSpaces, undo, redo, history, withContext, setScoper, currentUser: () => ctx?.user || '',
-    createSnapshot, listSnapshots, restoreSnapshot, removeSnapshot,
+    createSnapshot, listSnapshots, restoreSnapshot, removeSnapshot, addTables,
     isUserError: e => e instanceof JournalError
   };
 }

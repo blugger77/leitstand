@@ -1348,8 +1348,13 @@ function createView(host, opts) {
   // Abgleich/Integrationen/Zeitpläne (eigene Datei, erst bei Bedarf geladen)
   let syncOpen = 0;
   let syncUI = null;
+  // Teilbereiche (Racks, Pläne, Monitoring, Abgleich …) schreiben selbst: danach Rückgängig/Wiederholen auffrischen
+  let histTimer = 0;
+  const apiJ = (...a) => api(...a).then(r => { if (String(a[0]).toUpperCase() !== 'GET') { clearTimeout(histTimer); histTimer = setTimeout(() => refreshHistory(), 250); } return r; });
+  // nach Rückgängig/Wiederholen/Zeitmaschine: Bereiche mit eigenem Datenstand neu laden
+  const reloadSubs = () => { rackUI?.then(u => u.reload?.()); diagramUI?.then(u => u.reload?.()); };
   const getSyncUI = () => syncUI || (syncUI = track(import('./sync-ui.js')).then(m => m.createSyncUI({
-    h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, menuAt, showMenu, goToNet,
+    h, api: apiJ, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, menuAt, showMenu, goToNet,
     model: () => model, fromLabel, when, ago, setOpen: n => { syncOpen = n; paintModes(); },
     spaceVisible: id => spaceVisible(model.spaceById.get(id)),
     // Abweichung → Reservierung (nur bei Adressen mit MAC in Netzen mit Scope)
@@ -1360,7 +1365,7 @@ function createView(host, opts) {
   // DHCP (eigene Datei, erst bei Bedarf geladen)
   let dhcpUI = null;
   const getDhcpUI = () => dhcpUI || (dhcpUI = track(import('./dhcp-ui.js')).then(m => m.createDhcpUI({
-    h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, goToNet, when, ago,
+    h, api: apiJ, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, goToNet, when, ago,
     model: () => model, mode: () => mode, writable: n => writable(n), canWriteSpace: sp => writable(sp), scopeOfAddr: a => scopeOfAddr(a),
     spaceVisible: id => spaceVisible(model.spaceById.get(id))
   })).then(ui => { dhcpBusy = ui.isBusy; return ui; }));
@@ -1368,7 +1373,7 @@ function createView(host, opts) {
   let devicesUI = null;
   let devFocus = null;
   const getDevicesUI = () => devicesUI || (devicesUI = track(import('./devices-ui.js')).then(m => m.createDevicesUI({
-    h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, when, ago, reload,
+    h, api: apiJ, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, when, ago, reload,
     model: () => model, spaceVisible: id => spaceVisible(model.spaceById.get(id)),
     vendorText: mac => vendorText(mac),
     focus: () => { const f = devFocus; devFocus = null; return f; },
@@ -1389,7 +1394,7 @@ function createView(host, opts) {
   // DNS (eigene Datei, erst bei Bedarf geladen)
   let dnsUI = null;
   const getDnsUI = () => dnsUI || (dnsUI = track(import('./dns-ui.js')).then(m => m.createDnsUI({
-    h, api, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago, reload,
+    h, api: apiJ, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago, reload,
     model: () => model, spaceVisible: id => spaceVisible(model.spaceById.get(id)), visibleTenant,
     openAddress: id => {
       const a = model.addrs.get(id);
@@ -1404,18 +1409,18 @@ function createView(host, opts) {
   // Diagramme (eigene Datei, erst bei Bedarf geladen)
   let diagramUI = null, diagramBusy = () => false;
   const getDiagramUI = () => diagramUI || (diagramUI = track(import('./diagram-ui.js')).then(m => m.createDiagramUI({
-    h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model, showMenu
+    h, api: apiJ, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model, showMenu
   })).then(ui => { diagramBusy = ui.isBusy; return ui; }));
   // Racks (eigene Datei, erst bei Bedarf geladen)
   let rackUI = null, rackBusy = () => false;
   const getRackUI = () => rackUI || (rackUI = track(import('./rack-ui.js')).then(m => m.createRackUI({
-    h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model, showMenu,
+    h, api: apiJ, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model, showMenu,
     canWrite: tid => canWriteT(tid ?? null)
   })).then(ui => { rackBusy = ui.isBusy; return ui; }));
   // Probes (eigene Datei, erst bei Bedarf geladen)
   let probesUI = null;
   const getProbesUI = () => probesUI || (probesUI = track(import('./probes-ui.js')).then(m => m.createProbesUI({
-    h, api, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago,
+    h, api: apiJ, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago,
     model: () => model, visibleTenant, tenantOptions, tenantNameOf, viewTenant: () => tenantView || '', busy: () => busyNow()
   })).then(ui => { probesBusy = ui.isBusy; return ui; }));
   const netOfAddr = a => { const chain = chainFor(a.space.roots[a.family], a.v); return chain[chain.length - 1] || null; };
@@ -1774,8 +1779,8 @@ function createView(host, opts) {
   // ---------- Rückgängig / Wiederholen / Zeitmaschine ----------
 
   const undo = (to = null) => act(() => api('POST', `${API}/undo`, to ? { to } : {}),
-    r => (r.undone > 1 ? t('{0} Aktionen rückgängig gemacht', r.undone) : t('Rückgängig: {0}', model.history.undo?.label || t('letzte Aktion'))));
-  const redo = () => act(() => api('POST', `${API}/redo`), () => t('Wiederholt: {0}', model.history.redo?.label || t('Aktion')));
+    r => (r.undone > 1 ? t('{0} Aktionen rückgängig gemacht', r.undone) : t('Rückgängig: {0}', trLabel(model.history.undo?.label) || t('letzte Aktion')))).then(r => { reloadSubs(); return r; });
+  const redo = () => act(() => api('POST', `${API}/redo`), () => t('Wiederholt: {0}', trLabel(model.history.redo?.label) || t('Aktion'))).then(r => { reloadSubs(); return r; });
 
   // Nach Änderungen ohne Neuladen (direkt in der Tabelle) die Rückgängig-Knöpfe aktualisieren
   async function refreshHistory() {
@@ -1811,7 +1816,7 @@ function createView(host, opts) {
       h('button', {
         class: 'btn small-btn', onclick: async () => {
           if (!await confirmDialog({ message: t('Zum Stand „{0}“ vom {1} zurückkehren? Der aktuelle Stand wird vorher automatisch gesichert, und die Rückkehr lässt sich rückgängig machen.', sn.name, when(sn.at)), confirmText: t('Zurückkehren') })) return;
-          act(() => api('POST', `${API}/snapshots/${sn.id}/restore`), t('Zurück zu „{0}“', sn.name), () => { modal.close(); return null; });
+          act(() => api('POST', `${API}/snapshots/${sn.id}/restore`), t('Zurück zu „{0}“', sn.name), () => { modal.close(); return null; }).then(() => reloadSubs());
         }
       }, t('Zurückkehren')),
       h('button', {

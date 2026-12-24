@@ -206,6 +206,10 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const geo = createGeo({ fail: store.internal.fail, T, logger, isUserError: e => store.isUserError(e) });
   const probes = createProbes({ db, logger, accounting, acl, AccessError, fail: store.internal.fail, isUserError: e => store.isUserError(e), secrets });
   journal.setScoper(id => { const sc = acl.scopesOfBatch(id); accounting?.addScopes(sc); return sc; });
+  // Rack-Doku, Pläne, Monitoring, Abgleich, Import-Profile in Rückgängig/Wiederholen und Zeitmaschine (Tabellen gibt es ab hier)
+  journal.addTables(['racks', 'rack_items', 'diagrams', 'dns_zones', 'schedules', 'sync_ignores', 'import_profiles',
+    'probe_areas', 'probe_groups', 'probe_tests', 'probe_packages', 'probe_package_tests', 'probe_profiles', 'probe_thresholds', 'probe_mutes', 'probe_boards', 'probe_charts', 'probe_baselines']);
+  journal.addTables(['probes', 'probe_settings', 'integrations'], { snapshot: false });
   const router = express.Router();
 
   // Rechte der Anfrage für das Journal (Prüfung je Aktion, Rückgängig/Verlauf je Benutzer)
@@ -269,6 +273,8 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     }
   };
   const route = fn => handle(fn, true);
+  // Konfiguration (Diagramme, Monitoring, Abgleich, Import-Profile): als rückgängig machbare Aktion mit Bezeichnung
+  const logged = (label, fn) => read(req => journal.run(typeof label === 'function' ? label(req) : label, () => fn(req)));
   const read = fn => handle(fn, false);
   const body = req => req.body || {};
 
@@ -365,18 +371,18 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
       schedules: sync.schedules().filter(sc => scheduleScopes(sc.target).every(k => (k === 'su' ? acc.superuser : acl.readScope(acc, k))))
     };
   }));
-  router.post('/sync/integrations', read(req => { need(req, `A:${acl.scopeOfSpace(body(req).space_id)}`); return sync.create(body(req)); }));
+  router.post('/sync/integrations', logged('Integration angelegt', req => { need(req, `A:${acl.scopeOfSpace(body(req).space_id)}`); return sync.create(body(req)); }));
   router.post('/sync/test', slow(req => {
     const acc = accOf(req);
     if (!acc.superuser && acc.global !== 'rw' && !Object.values(acc.tenants).includes('admin')) throw new AccessError(T('Nur für Admins'));
     return sync.test(body(req));
   }));
-  router.put('/sync/integrations/:id', read(req => {
+  router.put('/sync/integrations/:id', logged('Integration geändert', req => {
     need(req, `A:${integrationScope(req.params.id)}`);
     if ('space_id' in body(req)) need(req, `A:${acl.scopeOfSpace(body(req).space_id)}`);
     return sync.update(req.params.id, body(req));
   }));
-  router.delete('/sync/integrations/:id', read(req => { need(req, `A:${integrationScope(req.params.id)}`); return sync.remove(req.params.id, req.query.mode === 'cleanup' ? 'cleanup' : 'keep'); }));
+  router.delete('/sync/integrations/:id', logged('Integration entfernt', req => { need(req, `A:${integrationScope(req.params.id)}`); return sync.remove(req.params.id, req.query.mode === 'cleanup' ? 'cleanup' : 'keep'); }));
   router.post('/sync/integrations/:id/fetch', slow(req => { need(req, integrationScope(req.params.id)); return sync.fetchNow(req.params.id, body(req).sources || null); }));
   router.get('/sync/integrations/:id/findings', read(req => { needRead(req, integrationScope(req.params.id)); return sync.findings(req.params.id); }));
   router.post('/sync/integrations/:id/apply', read(req => {
@@ -391,16 +397,16 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     return { ...r, errors: (r.errors || []).map(e => translate(e, langOf(req))) };
   }));
   router.post('/sync/integrations/:id/adopt', read(req => { need(req, integrationScope(req.params.id)); return sync.adoptSources(req.params.id); }));
-  router.post('/sync/integrations/:id/ignore', read(req => { need(req, integrationScope(req.params.id)); return sync.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
+  router.post('/sync/integrations/:id/ignore', logged('Abweichungen ignoriert', req => { need(req, integrationScope(req.params.id)); return sync.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
   const scheduleOf = id => db.prepare('SELECT target FROM schedules WHERE id = ?').get(Number(id));
   const needSchedule = (req, target) => { for (const k of scheduleScopes(target)) (k === 'su' ? needSuper(req) : need(req, k)); };
-  router.post('/sync/schedules', read(req => { needSchedule(req, body(req).target || { all: true }); return sync.createSchedule(body(req)); }));
-  router.put('/sync/schedules/:id', read(req => {
+  router.post('/sync/schedules', logged('Zeitplan angelegt', req => { needSchedule(req, body(req).target || { all: true }); return sync.createSchedule(body(req)); }));
+  router.put('/sync/schedules/:id', logged('Zeitplan geändert', req => {
     needSchedule(req, JSON.parse(scheduleOf(req.params.id)?.target || '{}'));
     if ('target' in body(req)) needSchedule(req, body(req).target);
     return sync.updateSchedule(req.params.id, body(req));
   }));
-  router.delete('/sync/schedules/:id', read(req => { needSchedule(req, JSON.parse(scheduleOf(req.params.id)?.target || '{}')); return sync.removeSchedule(req.params.id); }));
+  router.delete('/sync/schedules/:id', logged('Zeitplan entfernt', req => { needSchedule(req, JSON.parse(scheduleOf(req.params.id)?.target || '{}')); return sync.removeSchedule(req.params.id); }));
   router.post('/sync/schedules/:id/run', slow(req => { needSchedule(req, JSON.parse(scheduleOf(req.params.id)?.target || '{}')); return sync.runSchedule(req.params.id); }));
 
   // VLANs und ASNs
@@ -783,7 +789,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   };
   const profileOut = p => ({ id: p.id, name: p.name, kind: p.kind, headers: JSON.parse(p.headers || '[]'), mapping: JSON.parse(p.mapping || '{}'), updated_at: p.updated_at });
   router.get('/import/profiles', read(() => db.prepare('SELECT * FROM import_profiles ORDER BY lower(name)').all().map(profileOut)));
-  router.post('/import/profiles', read(req => {
+  router.post('/import/profiles', logged('Import-Profil gespeichert', req => {
     const b = body(req);
     needProfileWrite(req);
     const name = String(b.name || '').trim().slice(0, 80);
@@ -797,7 +803,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
       .run(name, b.kind === 'addresses' ? 'addresses' : 'nets', JSON.stringify(headers), mapping, at);
     return profileOut(db.prepare('SELECT * FROM import_profiles WHERE name = ?').get(name));
   }));
-  router.delete('/import/profiles/:id', read(req => {
+  router.delete('/import/profiles/:id', logged('Import-Profil gelöscht', req => {
     needProfileWrite(req);
     db.prepare('DELETE FROM import_profiles WHERE id = ?').run(Number(req.params.id));
     return { ok: true };
@@ -833,19 +839,23 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   }));
   // Rack-Dokumentation
   router.get('/racks', quiet(req => ({ racks: racks.list(accOf(req)) })));
-  router.post('/racks', quiet(req => racks.create(accOf(req), body(req), accOf(req).user)));
-  router.put('/racks/:id', quiet(req => racks.update(accOf(req), req.params.id, body(req), accOf(req).user)));
-  router.delete('/racks/:id', quiet(req => racks.remove(accOf(req), req.params.id)));
-  router.post('/racks/:id/clone', quiet(req => racks.clone(accOf(req), req.params.id, body(req), accOf(req).user)));
-  router.post('/racks/:id/shift', quiet(req => racks.shiftItems(accOf(req), req.params.id, body(req))));
-  router.post('/racks-order', quiet(req => racks.reorder(accOf(req), body(req).ids)));
-  router.post('/racks/:id/items', quiet(req => racks.addItem(accOf(req), req.params.id, body(req))));
-  router.put('/rack-items/:id', quiet(req => racks.updateItem(accOf(req), req.params.id, body(req))));
-  router.delete('/rack-items/:id', quiet(req => racks.removeItem(accOf(req), req.params.id)));
+  // schreibende Rack-Aufrufe laufen als Aktion im Journal (Strg+Z, Zeitmaschine)
+  const rackName = id => db.prepare('SELECT name FROM racks WHERE id = ?').get(Number(id))?.name || `#${id}`;
+  const itemName = id => db.prepare('SELECT name FROM rack_items WHERE id = ?').get(Number(id))?.name || `#${id}`;
+  const rackAct = (label, fn) => quiet(req => journal.withContext(ctxOf(req), () => journal.run(label(req), () => fn(req))));
+  router.post('/racks', rackAct(req => `Rack angelegt: ${body(req).name || ''}`, req => racks.create(accOf(req), body(req), accOf(req).user)));
+  router.put('/racks/:id', rackAct(req => `Rack geändert: ${rackName(req.params.id)}`, req => racks.update(accOf(req), req.params.id, body(req), accOf(req).user)));
+  router.delete('/racks/:id', rackAct(req => `Rack gelöscht: ${rackName(req.params.id)}`, req => racks.remove(accOf(req), req.params.id)));
+  router.post('/racks/:id/clone', rackAct(req => `Rack geklont: ${rackName(req.params.id)}`, req => racks.clone(accOf(req), req.params.id, body(req), accOf(req).user)));
+  router.post('/racks/:id/shift', rackAct(req => `Einbauten verschoben: ${rackName(req.params.id)}`, req => racks.shiftItems(accOf(req), req.params.id, body(req))));
+  router.post('/racks-order', rackAct(() => 'Racks umsortiert', req => racks.reorder(accOf(req), body(req).ids)));
+  router.post('/racks/:id/items', rackAct(req => `Einbau hinzugefügt: ${body(req).name || ''}`, req => racks.addItem(accOf(req), req.params.id, body(req))));
+  router.put('/rack-items/:id', rackAct(req => `Einbau geändert: ${itemName(req.params.id)}`, req => racks.updateItem(accOf(req), req.params.id, body(req))));
+  router.delete('/rack-items/:id', rackAct(req => `Einbau entfernt: ${itemName(req.params.id)}`, req => racks.removeItem(accOf(req), req.params.id)));
   router.get('/diagrams', quiet(req => ({ diagrams: diagrams.list(accOf(req)) })));
-  router.post('/diagrams', quiet(req => diagrams.create(accOf(req), body(req), accOf(req).user)));
-  router.put('/diagrams/:id', quiet(req => diagrams.update(accOf(req), req.params.id, body(req), accOf(req).user)));
-  router.delete('/diagrams/:id', quiet(req => diagrams.remove(accOf(req), req.params.id)));
+  router.post('/diagrams', logged('Plan angelegt', req => diagrams.create(accOf(req), body(req), accOf(req).user)));
+  router.put('/diagrams/:id', logged('Plan geändert', req => diagrams.update(accOf(req), req.params.id, body(req), accOf(req).user)));
+  router.delete('/diagrams/:id', logged('Plan gelöscht', req => diagrams.remove(accOf(req), req.params.id)));
 
   // Zeitzone aus Adresse (Standorte) – fragt den Adressdienst, schreibt nichts
   router.get('/geo/timezone', slow(async req => { accOf(req); return geo.timezoneOf(req.query.q, langOf(req) === 'en' ? 'en' : 'de'); }));
@@ -864,17 +874,17 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   });
   router.get('/probes/dashboard', read(req => probes.dashboard(accOf(req))));
   router.get('/probes/settings', read(req => { if (!probes.allowed(accOf(req), 'admin', null)) throw new AccessError(T('Keine Berechtigung')); return probes.settings(); }));
-  router.put('/probes/settings', read(req => probes.putSettings(accOf(req), body(req))));
-  router.post('/probes', read(req => probes.create(accOf(req), body(req))));
+  router.put('/probes/settings', logged('Monitoring-Einstellungen geändert', req => probes.putSettings(accOf(req), body(req))));
+  router.post('/probes', logged('Probe angelegt', req => probes.create(accOf(req), body(req))));
   router.get('/probes/:id', read(req => probes.probeDetail(accOf(req), req.params.id)));
   router.get('/probe-areas', read(req => probes.areas(accOf(req))));
-  router.post('/probe-areas', read(req => probes.saveArea(accOf(req), null, body(req))));
-  router.post('/probe-areas/order', read(req => probes.orderAreas(accOf(req), body(req).ids)));
-  router.put('/probe-areas/:id', read(req => probes.saveArea(accOf(req), req.params.id, body(req))));
-  router.delete('/probe-areas/:id', read(req => probes.removeArea(accOf(req), req.params.id)));
-  router.post('/probes/bulk', read(req => probes.bulkProbes(accOf(req), body(req))));
-  router.put('/probes/:id', read(req => probes.update(accOf(req), req.params.id, body(req))));
-  router.delete('/probes/:id', read(req => probes.remove(accOf(req), req.params.id)));
+  router.post('/probe-areas', logged('Bereich angelegt', req => probes.saveArea(accOf(req), null, body(req))));
+  router.post('/probe-areas/order', logged('Bereiche umsortiert', req => probes.orderAreas(accOf(req), body(req).ids)));
+  router.put('/probe-areas/:id', logged('Bereich geändert', req => probes.saveArea(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-areas/:id', logged('Bereich entfernt', req => probes.removeArea(accOf(req), req.params.id)));
+  router.post('/probes/bulk', logged('Probes geändert', req => probes.bulkProbes(accOf(req), body(req))));
+  router.put('/probes/:id', logged('Probe geändert', req => probes.update(accOf(req), req.params.id, body(req))));
+  router.delete('/probes/:id', logged('Probe entfernt', req => probes.remove(accOf(req), req.params.id)));
   router.post('/probes/:id/enroll', read(req => probes.reEnroll(accOf(req), req.params.id, { revoke: !!body(req).revoke })));
   router.post('/probes/:id/update', read(req => probes.requestUpdate(accOf(req), req.params.id)));
   router.post('/probes/:id/reset-stats', read(req => probes.resetStats(accOf(req), req.params.id)));
@@ -889,41 +899,41 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/probe-profiles', read(req => probes.profiles(accOf(req))));
   router.get('/probes/:id/kpi/:test', read(req => probes.kpi(accOf(req), req.params.id, req.params.test, req.query)));
   router.get('/probe-mutes', read(req => ({ mutes: probes.mutes(accOf(req)) })));
-  router.post('/probe-mutes', read(req => probes.addMute(accOf(req), body(req), accOf(req).user)));
-  router.delete('/probe-mutes/:id', read(req => probes.removeMute(accOf(req), req.params.id)));
+  router.post('/probe-mutes', logged('Stummschaltung angelegt', req => probes.addMute(accOf(req), body(req), accOf(req).user)));
+  router.delete('/probe-mutes/:id', logged('Stummschaltung entfernt', req => probes.removeMute(accOf(req), req.params.id)));
   router.post('/probe-alerts/ack', read(req => probes.ackAlerts(accOf(req), body(req), accOf(req).user)));
   router.get('/probe-alerts', read(req => probes.alerts(accOf(req), req.query).map(a => ({ ...a, message: translate(a.message || '', langOf(req)) }))));
   router.get('/probe-charts', read(req => probes.charts(accOf(req))));
-  router.post('/probe-charts', read(req => probes.saveChart(accOf(req), null, body(req))));
+  router.post('/probe-charts', logged('Diagramm angelegt', req => probes.saveChart(accOf(req), null, body(req))));
   router.post('/probe-charts/preview', read(req => probes.chartData(accOf(req), null, body(req).hours, body(req))));
-  router.put('/probe-charts/:id', read(req => probes.saveChart(accOf(req), req.params.id, body(req))));
-  router.delete('/probe-charts/:id', read(req => probes.removeChart(accOf(req), req.params.id)));
+  router.put('/probe-charts/:id', logged('Diagramm geändert', req => probes.saveChart(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-charts/:id', logged('Diagramm entfernt', req => probes.removeChart(accOf(req), req.params.id)));
   router.get('/probe-charts/:id/data', read(req => probes.chartData(accOf(req), req.params.id, req.query.hours, null, req.query.from, req.query.to)));
-  router.post('/probe-boards', read(req => probes.saveBoard(accOf(req), null, body(req))));
-  router.put('/probe-boards/:id', read(req => probes.saveBoard(accOf(req), req.params.id, body(req))));
-  router.delete('/probe-boards/:id', read(req => probes.removeBoard(accOf(req), req.params.id)));
+  router.post('/probe-boards', logged('Board angelegt', req => probes.saveBoard(accOf(req), null, body(req))));
+  router.put('/probe-boards/:id', logged('Board geändert', req => probes.saveBoard(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-boards/:id', logged('Board entfernt', req => probes.removeBoard(accOf(req), req.params.id)));
   router.get('/probe-results', read(req => probes.testResults(accOf(req), req.query.tests, req.query.hours, req.query.from, req.query.to)));
   router.get('/probe-boards/:id/data', read(req => probes.boardData(accOf(req), req.params.id, req.query.scope, req.query.hours, req.query.from, req.query.to)));
   router.get('/probe-thresholds', read(req => probes.thProfiles(accOf(req))));
-  router.post('/probe-thresholds', read(req => probes.saveThProfile(accOf(req), null, body(req))));
-  router.put('/probe-thresholds/:id', read(req => probes.saveThProfile(accOf(req), req.params.id, body(req))));
-  router.delete('/probe-thresholds/:id', read(req => probes.removeThProfile(accOf(req), req.params.id)));
-  router.post('/probe-profiles', read(req => probes.saveProfile(accOf(req), null, body(req))));
-  router.put('/probe-profiles/:id', read(req => probes.saveProfile(accOf(req), req.params.id, body(req))));
-  router.delete('/probe-profiles/:id', read(req => probes.removeProfile(accOf(req), req.params.id)));
-  router.post('/probe-tests', read(req => probes.saveTest(accOf(req), null, body(req))));
-  router.put('/probe-tests/:id', read(req => probes.saveTest(accOf(req), req.params.id, body(req))));
-  router.delete('/probe-tests/:id', read(req => probes.removeTest(accOf(req), req.params.id)));
+  router.post('/probe-thresholds', logged('Schwellwerte angelegt', req => probes.saveThProfile(accOf(req), null, body(req))));
+  router.put('/probe-thresholds/:id', logged('Schwellwerte geändert', req => probes.saveThProfile(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-thresholds/:id', logged('Schwellwerte entfernt', req => probes.removeThProfile(accOf(req), req.params.id)));
+  router.post('/probe-profiles', logged('Probe-Profil angelegt', req => probes.saveProfile(accOf(req), null, body(req))));
+  router.put('/probe-profiles/:id', logged('Probe-Profil geändert', req => probes.saveProfile(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-profiles/:id', logged('Probe-Profil entfernt', req => probes.removeProfile(accOf(req), req.params.id)));
+  router.post('/probe-tests', logged('Test angelegt', req => probes.saveTest(accOf(req), null, body(req))));
+  router.put('/probe-tests/:id', logged('Test geändert', req => probes.saveTest(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-tests/:id', logged('Test entfernt', req => probes.removeTest(accOf(req), req.params.id)));
   router.get('/probes/:id/baseline/:test', read(req => probes.baselineInfo(accOf(req), req.params.id, req.params.test)));
-  router.post('/probes/:id/baseline/:test', read(req => probes.setBaseline(accOf(req), req.params.id, req.params.test, body(req))));
-  router.delete('/probes/:id/baseline/:test', read(req => probes.removeBaseline(accOf(req), req.params.id, req.params.test)));
-  router.post('/probe-tests/:id/detach', read(req => probes.detachTest(accOf(req), req.params.id, body(req).package_id)));
-  router.post('/probe-packages', read(req => probes.savePackage(accOf(req), null, body(req))));
-  router.put('/probe-packages/:id', read(req => probes.savePackage(accOf(req), req.params.id, body(req))));
-  router.delete('/probe-packages/:id', read(req => probes.removePackage(accOf(req), req.params.id, req.query.tests === '1')));
-  router.post('/probe-groups', read(req => probes.saveGroup(accOf(req), null, body(req))));
-  router.put('/probe-groups/:id', read(req => probes.saveGroup(accOf(req), req.params.id, body(req))));
-  router.delete('/probe-groups/:id', read(req => probes.removeGroup(accOf(req), req.params.id)));
+  router.post('/probes/:id/baseline/:test', logged('Basislinie gesetzt', req => probes.setBaseline(accOf(req), req.params.id, req.params.test, body(req))));
+  router.delete('/probes/:id/baseline/:test', logged('Basislinie entfernt', req => probes.removeBaseline(accOf(req), req.params.id, req.params.test)));
+  router.post('/probe-tests/:id/detach', logged('Test aus Paket gelöst', req => probes.detachTest(accOf(req), req.params.id, body(req).package_id)));
+  router.post('/probe-packages', logged('Testpaket angelegt', req => probes.savePackage(accOf(req), null, body(req))));
+  router.put('/probe-packages/:id', logged('Testpaket geändert', req => probes.savePackage(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-packages/:id', logged('Testpaket entfernt', req => probes.removePackage(accOf(req), req.params.id, req.query.tests === '1')));
+  router.post('/probe-groups', logged('Gruppe angelegt', req => probes.saveGroup(accOf(req), null, body(req))));
+  router.put('/probe-groups/:id', logged('Gruppe geändert', req => probes.saveGroup(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-groups/:id', logged('Gruppe entfernt', req => probes.removeGroup(accOf(req), req.params.id)));
 
   // Mandanten für die Benutzerverwaltung des Gastgebers
   const tenants = () => db.prepare('SELECT id, name, autark FROM tenants ORDER BY sort, id').all().map(x => ({ ...x, autark: !!x.autark }));
