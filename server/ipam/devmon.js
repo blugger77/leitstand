@@ -521,13 +521,40 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     return journal.run(`Monitoring: Gerät übernommen: ${String(b.name || d.name).slice(0, 80)}`, () => {
       const dev = devices.create({
         space_id: intg.space_id, name: String(b.name || d.name || d.key).trim(), kind: KIND_MAP[d.kind] || 'other', macs: d.mac ? [d.mac] : [],
-        description: '', location_id: 'location_id' in b ? b.location_id || null : s.location_id, vendor: d.vendor || '', model: d.model || '', serial: d.serial || ''
+        description: '', location_id: 'location_id' in b ? b.location_id || null : locationOf(null, s, d, tenantOfSpace(intg.space_id)).id ?? s.location_id, vendor: d.vendor || '', model: d.model || '', serial: d.serial || ''
       });
       db.prepare(`INSERT INTO devmon_links (integration_id, ext_key, device_id, space_id, ignored, created_at) VALUES (?, ?, ?, ?, 0, ?)
         ON CONFLICT (integration_id, ext_key) DO UPDATE SET device_id = excluded.device_id, ignored = 0`).run(intg.id, String(b.ext_key), dev.id, intg.space_id, nowIso());
       note('Monitoring: Gerät übernommen', `${dev.name} (${intg.name})`, intg.space_id);
       return dev;
     });
+  }
+  // Gemeldetes Gerät für Sammelaktionen: zugeordnetes CMDB-Gerät (falls vorhanden), gemeldete IP, Name
+  function reported(acc, iid, key) {
+    const intg = intgOf(iid);
+    if (!canRead(acc, intg.space_id)) throw new AccessError(T('Keine Berechtigung'));
+    const st = stateOf(intg.id, key);
+    const m = matcher(intg.space_id)(intg.id, st.d);
+    return { integration_id: intg.id, ext_key: String(key), name: st.d.name, ip: String(st.d.ip || ''), device_id: m.how === 'ignored' ? null : m.device_id || null, ignored: m.how === 'ignored' };
+  }
+  // Mehrere gemeldete Geräte in die CMDB übernehmen; schon zugeordnete bleiben, Fehler je Gerät (z. B. Name schon vergeben)
+  function adoptMany(acc, b = {}) {
+    const list = (Array.isArray(b.items) ? b.items : []).slice(0, 300);
+    if (!list.length) fail(T('Keine Geräte gewählt'));
+    const results = [];
+    for (const x of list) {
+      try {
+        const r = reported(acc, x.integration_id, x.ext_key);
+        if (r.ignored) { results.push({ ...r, error: T('ignoriert') }); continue; }
+        if (r.device_id) { results.push({ ...r, adopted: false }); continue; }
+        const dev = adopt(acc, { integration_id: r.integration_id, ext_key: r.ext_key });
+        results.push({ ...r, device_id: dev.id, adopted: true });
+      } catch (err) {
+        if (!(err instanceof AccessError)) logger.warn?.(`devmon: Übernahme ${x.ext_key}: ${err.message}`);
+        results.push({ integration_id: x.integration_id, ext_key: x.ext_key, name: String(x.name || x.ext_key), error: err.message });
+      }
+    }
+    return { results };
   }
   // fest zuordnen (device_id), Zuordnung lösen (null) oder ignorieren (ignored: true)
   function link(acc, b = {}) {
@@ -628,5 +655,5 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
   }
   setInterval(cleanup, 3600 * 1000).unref?.();
 
-  return { start, poll, overview, healthByDevice, setProbeHealth, liveByDevice, saveSource, adopt, link, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
+  return { start, poll, overview, healthByDevice, setProbeHealth, reported, adoptMany, liveByDevice, saveSource, adopt, link, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
 }

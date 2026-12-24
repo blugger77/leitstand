@@ -777,6 +777,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.put('/probe-device-profiles/:id', logged('Geräteprofil geändert', req => probes.saveDeviceProfile(accOf(req), req.params.id, body(req))));
   router.delete('/probe-device-profiles/:id', logged('Geräteprofil gelöscht', req => probes.removeDeviceProfile(accOf(req), req.params.id)));
   router.get('/probe-device-tests/:id', read(req => probes.deviceTests(accOf(req), req.params.id)));
+  router.get('/probe-choices', read(req => probes.probeChoices(accOf(req))));
   router.get('/probe-device-options', read(req => probes.deviceOptions(accOf(req), req.query.tenant_id)));
   router.post('/probe-device-setup-bulk', logged(req => `Geräte überwachen: ${(body(req).device_ids || []).length} Geräte`, req => probes.setupDevices(accOf(req), body(req))));
   router.post('/probe-device-setup', logged(req => `Gerät überwachen: ${devices.requireDevice(body(req).device_id).name}`, req => probes.setupDevice(accOf(req), body(req))));
@@ -959,6 +960,18 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.put('/devmon/sources/:id', logged(req => `Monitoring: Quelle geändert`, req => devmon.saveSource(accOf(req), req.params.id, body(req))));
   router.post('/devmon/sources/:id/poll', slow(req => { devmon.needWrite(accOf(req), req.params.id); return devmon.poll(req.params.id); }));
   router.post('/devmon/adopt', read(req => devmon.adopt(accOf(req), body(req))));
+  router.post('/devmon/adopt-bulk', logged(req => `Monitoring: ${(body(req).items || []).length} Geräte übernommen`, req => devmon.adoptMany(accOf(req), body(req))));
+  // Aus Monitoring › Geräte: nicht übernommene Geräte zuerst in die CMDB, dann Überwachung einrichten – mit der gemeldeten IP als Rückfall
+  router.post('/devmon/setup-bulk', logged(req => `Geräte überwachen: ${(body(req).items || []).length} Geräte`, req => {
+    const acc = accOf(req);
+    const b = body(req);
+    const ad = devmon.adoptMany(acc, { items: b.items });
+    const ok = ad.results.filter(x => x.device_id && !x.error);
+    const hosts = Object.fromEntries(ok.filter(x => x.ip).map(x => [x.device_id, x.ip]));
+    const st = ok.length ? probes.setupDevices(acc, { ...b, device_ids: ok.map(x => x.device_id), hosts }) : { results: [] };
+    const byDev = new Map(st.results.map(x => [x.id, x]));
+    return { results: ad.results.map(x => ({ name: x.name, adopted: !!x.adopted, ...(x.error ? { tests: 0, error: x.error } : byDev.get(x.device_id) || {}) })) };
+  }));
   // Inventar: „nicht mehr gemeldet“ zur Kenntnis nehmen und behalten (bis die Quelle es wieder meldet)
   router.post('/devices/:id/keep', read(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); db.prepare('UPDATE devices SET mon_seen = NULL WHERE id = ?').run(Number(req.params.id)); return { ok: true }; }));
   router.put('/devmon/link', logged(req => `Monitoring: Zuordnung geändert`, req => devmon.link(accOf(req), body(req))));

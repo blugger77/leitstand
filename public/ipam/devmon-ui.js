@@ -1,5 +1,5 @@
 import { t, locale } from './i18n.js';
-import { healthDot, healthChip, healthTiles, monitorSection, setupDialog, reasonText, HEALTH_LABEL as HL } from './monitor-setup.js';
+import { healthDot, healthChip, healthTiles, monitorSection, setupDialog, bulkSetupDialog, reasonText, HEALTH_LABEL as HL } from './monitor-setup.js';
 
 // Monitoring › Geräte: die eine Liste für den Gesundheitszustand (Health) aller Geräte.
 // Quellen: UniFi Network und Proxmox VE (zentral abgefragt) sowie Geräte-Tests der Probes (am Standort gemessen).
@@ -41,6 +41,9 @@ export function createDevmonUI(ctx) {
   const hsOf = d => (d.match === 'ignored' ? 'ignored' : d.health?.state || 'unmonitored');
   const dot = d => healthDot(h, d.health, ago);
   const healthReason = d => reasonText(d.health?.reason, ago);
+  // Mehrfachauswahl: mehrere Geräte übernehmen bzw. Überwachung einrichten (Schlüssel wie keyOf)
+  const picked = new Set();
+  const CMDB_KIND = { switch: 'network', ap: 'network', gateway: 'network', network: 'network', nvr: 'camera', host: 'server', server: 'server', vm: 'vm', lxc: 'vm', iot: 'iot', vacuum: 'iot', sensor: 'iot', camera: 'camera', printer: 'printer' };
   const isProblem = d => ['crit', 'warn', 'unknown'].includes(hsOf(d));
   const locName = id => ctx.model().locations?.get?.(id)?.name || '';
   const LOC_FROM = () => ({ device: t('in der CMDB eingetragen'), rack: t('vom Rack'), rule: t('Regel der Quelle'), pattern: t('Muster am Standort'), source: t('Standard der Quelle') });
@@ -239,6 +242,32 @@ export function createDevmonUI(ctx) {
     run(() => api('DELETE', `${API}/devmon/mutes/${d.muted.id}`), t('Stummschaltung aufgehoben'));
   }
 
+  // Mehrere gemeldete Geräte in die CMDB übernehmen (Name, MAC, Hersteller, Modell, Standort aus den Regeln)
+  async function bulkAdopt(list) {
+    if (!(await confirmDialog({ title: t('In die CMDB übernehmen'), message: t('{0} Geräte in die CMDB übernehmen – mit Name, MAC, Hersteller, Modell und Standort? (Rückgängig möglich)', list.length), confirmText: t('Übernehmen') }))) return;
+    try {
+      const r = await api('POST', `${API}/devmon/adopt-bulk`, { items: list.map(d => ({ integration_id: d.integration_id, ext_key: d.ext_key, name: d.name })) });
+      const bad = r.results.filter(x => x.error);
+      toast(bad.length ? t('{0} übernommen, {1} nicht: {2}', r.results.filter(x => x.adopted).length, bad.length, bad.slice(0, 3).map(x => `${x.name} (${x.error})`).join(', ')) : t('{0} Geräte übernommen', r.results.filter(x => x.adopted).length), bad.length ? 'error' : undefined);
+      picked.clear(); ctx.reload?.(); load();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  // Überwachung für mehrere Geräte: nicht übernommene zuerst in die CMDB, Adresse aus der CMDB oder – falls keine – die gemeldete IP
+  function bulkSetup(list) {
+    const devs = list.map(d => ({ id: d.device?.id || null, name: d.name, kind: d.device?.kind || CMDB_KIND[d.kind] || 'other' }));
+    const notIn = list.filter(d => !d.device && d.source_kind !== 'cmdb').length;
+    bulkSetupDialog(ctx, devs, () => { picked.clear(); ctx.reload?.(); load(); }, {
+      note: [notIn ? t('{0} Geräte sind noch nicht in der CMDB und werden dabei übernommen (Name, MAC, Hersteller, Modell, Standort).', notIn) : '', t('Hat ein Gerät in der CMDB keine Adresse, wird die IP genommen, die die Quelle meldet (z. B. aus Home Assistant).')].filter(Boolean).join(' '),
+      submit: async body => {
+        // gemeldete Geräte: Übernahme + Einrichtung; reine CMDB-Einträge (ohne Quelle): normale Mehrfach-Einrichtung
+        const fromSrc = list.filter(d => d.source_kind !== 'cmdb');
+        const own = list.filter(d => d.source_kind === 'cmdb');
+        const r1 = fromSrc.length ? await api('POST', `${API}/devmon/setup-bulk`, { items: fromSrc.map(d => ({ integration_id: d.integration_id, ext_key: d.ext_key, name: d.name })), ...body }) : { results: [] };
+        const r2 = own.length ? await api('POST', `${API}/probe-device-setup-bulk`, { device_ids: own.map(d => d.device.id), ...body }) : { results: [] };
+        return { results: [...r1.results, ...r2.results] };
+      }
+    });
+  }
   // „Überwachung einrichten“ direkt aus der Liste
   async function openSetup(d) {
     try { const info = await api('GET', `${API}/probe-device-tests/${d.device.id}`); setupDialog(ctx, info, load); } catch (err) { toast(err.message, 'error'); }
@@ -370,7 +399,10 @@ export function createDevmonUI(ctx) {
       const cmp = (a, b) => { const va = key(a), vb = key(b); return (va < vb ? -1 : va > vb ? 1 : a.name.localeCompare(b.name)) * (f.dir || 1); };
       const th = (k, label, cls = '') => h('th', { class: `${cls}${k ? ' sortable' : ''}${k && f.sort === k ? ' on' : ''}`, onclick: k ? () => { if (f.sort === k) f.dir = -(f.dir || 1); else { f.sort = k; f.dir = 1; } saveF(); paintList(); } : null },
         label, k && f.sort === k ? h('span', { class: 'sort-mark' }, f.dir > 0 ? ' ▴' : ' ▾') : null);
-      const thead = h('thead', {}, h('tr', {}, th('name', t('Gerät'), 'dm-c-name'), th('state', t('Zustand'), 'dm-c-state'), f.group ? null : th(null, t('Standort'), 'dm-c-loc'),
+      const pickable = d => d.match !== 'ignored' && (d.source_kind === 'cmdb' ? !!d.can_write && !!d.device : !!srcs.find(s => s.integration_id === d.integration_id)?.can_write);
+      const pickAll = list.filter(pickable);
+      const thead = h('thead', {}, h('tr', {}, h('th', { class: 'pick dm-c-pick' }, h('input', { type: 'checkbox', title: t('Alle angezeigten auswählen'), checked: pickAll.length > 0 && pickAll.every(d => picked.has(keyOf(d))),
+          onchange: e => { pickAll.forEach(d => (e.target.checked ? picked.add(keyOf(d)) : picked.delete(keyOf(d)))); paintList(); } })), th('name', t('Gerät'), 'dm-c-name'), th('state', t('Zustand'), 'dm-c-state'), f.group ? null : th(null, t('Standort'), 'dm-c-loc'),
         th('ip', t('IP'), 'dm-c-ip'), th(null, t('Firmware'), 'dm-c-fw'), th('up', t('Läuft seit'), 'num dm-c-up'), th('cpu', t('CPU'), 'dm-c-meter'), th('mem', t('RAM'), 'dm-c-meter'),
         th('temp', t('Temp.'), 'num dm-c-temp'), th(null, t('Ports / Clients'), 'dm-c-ports'), th(null, t('CMDB'), 'dm-c-cmdb'), th('seen', t('Stand'), 'num dm-c-seen')));
       const cols = thead.querySelectorAll('th').length;
@@ -403,7 +435,8 @@ export function createDevmonUI(ctx) {
           d.stale ? h('span', { class: 'chip tiny' }, t('nicht mehr gemeldet')) : null,
           d.probes?.length ? h('span', { class: 'chip tiny', title: t('{0} Messungen von Probes', d.probes.length) }, icon('mdi-radar', '', 'xs'), ` ${t('Probe')}`) : null].filter(Boolean);
         const old = d.run_ok_at && d.fresh_ms && Date.now() - Date.parse(d.run_ok_at) > d.fresh_ms;
-        return [h('tr', { class: `row dm-row hl-row-${st}${isOpen ? ' open' : ''}`, onclick: () => { if (isOpen) open.delete(k); else open.add(k); paintList(); } },
+        return [h('tr', { class: `row dm-row hl-row-${st}${isOpen ? ' open' : ''}${picked.has(k) ? ' picked' : ''}`, onclick: () => { if (isOpen) open.delete(k); else open.add(k); paintList(); } },
+          h('td', { class: 'pick dm-c-pick', onclick: e => e.stopPropagation() }, pickable(d) ? h('input', { type: 'checkbox', checked: picked.has(k), onchange: e => { if (e.target.checked) picked.add(k); else picked.delete(k); paintList(); } }) : null),
           h('td', { class: 'dm-c-name' }, h('div', { class: 'dm-name' }, h('span', { class: 'probe-caret' }, isOpen ? '▾' : '▸'), h('span', { class: 'dm-kicon', title: KIND_LABEL()[d.kind] || d.kind }, icon(KIND_ICON[d.kind] || 'mdi-lan', '', 'sm')),
             h('div', { class: 'dm-name-t' }, h('div', { class: 'dm-name-n' }, d.name), h('div', { class: 'muted small' }, [KIND_LABEL()[d.kind], d.model].filter(Boolean).join(' · '))))),
           h('td', { class: 'dm-c-state' }, h('div', { class: 'dm-state' }, healthChip(h, d.health, ago), hints), d.health?.reason ? h('div', { class: 'dm-reason small muted' }, healthReason(d)) : null),
@@ -437,7 +470,16 @@ export function createDevmonUI(ctx) {
             h('span', { class: 'muted small' }, t('{0} Geräte', ds.length)), h('span', { class: 'tb-space' }), summary(ds)))),
           ...ds.sort(cmp).flatMap(row)]);
       } else body = list.sort(cmp).flatMap(row);
-      put(listBox, list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table devmon-table dm-fixed' }, thead, h('tbody', {}, body.filter(Boolean))))
+      const sel = items.filter(d => picked.has(keyOf(d)));
+      const notIn = sel.filter(d => !d.device && d.source_kind !== 'cmdb');
+      const bar = sel.length ? h('div', { class: 'bulk-bar' },
+        h('span', { class: 'bulk-count' }, t('{0} ausgewählt', sel.length)),
+        h('span', { class: 'muted small bulk-hint' }, notIn.length ? t('{0} davon noch nicht in der CMDB – werden beim Einrichten übernommen', notIn.length) : t('Überwachung für alle markierten Geräte einrichten')),
+        h('span', { class: 'tb-space' }),
+        notIn.length ? h('button', { class: 'btn small-btn', onclick: () => bulkAdopt(notIn) }, t('In die CMDB übernehmen ({0})', notIn.length)) : null,
+        h('button', { class: 'btn small-btn primary', onclick: () => bulkSetup(sel) }, t('Überwachung einrichten …')),
+        h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { picked.clear(); paintList(); } }, icon('mdi-close', '', 'sm'))) : null;
+      put(listBox, bar, list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table devmon-table dm-fixed' }, thead, h('tbody', {}, body.filter(Boolean))))
         : h('div', { class: 'ipam-empty muted' }, items.length ? t('Kein Gerät passt zum Filter.') : t('Die Quellen haben noch keine Geräte gemeldet.')));
     }
     put(container, h('div', { class: 'ipam-detail full devmon-page' }, head,

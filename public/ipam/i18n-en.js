@@ -6563,5 +6563,15 @@ export default {
   'Verbindung beendet': 'Connection closed',
   'Token abgelehnt – Zugangs-Token prüfen': 'Token rejected – check the access token',
   'Keine Rechte für die Geräteverwaltung – Benutzer braucht ggf. Administrator-Rechte': 'No rights for the device registry – the user may need administrator rights',
-  'Proxmox: Datacenter → Permissions → API Tokens. Eigenen Benutzer (z. B. leitstand@pve) mit Token anlegen und am Pfad „/“ die Rolle PVEAuditor (nur lesen) geben, Propagate an. Ohne Rechte am Pfad „/“ liefert Proxmox leere Listen. Mit PVEAuditor kommen auch Speicher, ZFS, SMART und Backups; verfügbare Updates zeigt Proxmox erst mit mehr Rechten – dann fehlen sie einfach.': 'Proxmox: Datacenter → Permissions → API Tokens. Create your own user (e.g. leitstand@pve) with a token and give it the role PVEAuditor (read-only) on path “/”, propagate on. Without rights on “/” Proxmox returns empty lists. With PVEAuditor you also get storage, ZFS, SMART and backups; available updates require more rights – otherwise they are simply missing.'
+  'Proxmox: Datacenter → Permissions → API Tokens. Eigenen Benutzer (z. B. leitstand@pve) mit Token anlegen und am Pfad „/“ die Rolle PVEAuditor (nur lesen) geben, Propagate an. Ohne Rechte am Pfad „/“ liefert Proxmox leere Listen. Mit PVEAuditor kommen auch Speicher, ZFS, SMART und Backups; verfügbare Updates zeigt Proxmox erst mit mehr Rechten – dann fehlen sie einfach.': 'Proxmox: Datacenter → Permissions → API Tokens. Create your own user (e.g. leitstand@pve) with a token and give it the role PVEAuditor (read-only) on path “/”, propagate on. Without rights on “/” Proxmox returns empty lists. With PVEAuditor you also get storage, ZFS, SMART and backups; available updates require more rights – otherwise they are simply missing.',
+  '{0} Geräte in die CMDB übernehmen – mit Name, MAC, Hersteller, Modell und Standort? (Rückgängig möglich)': 'Add {0} devices to the CMDB – with name, MAC, vendor, model and location? (Can be undone)',
+  '{0} übernommen, {1} nicht: {2}': '{0} added, {1} not: {2}',
+  '{0} Geräte übernommen': '{0} devices added',
+  '{0} Geräte sind noch nicht in der CMDB und werden dabei übernommen (Name, MAC, Hersteller, Modell, Standort).': '{0} devices are not in the CMDB yet and will be added (name, MAC, vendor, model, location).',
+  'Hat ein Gerät in der CMDB keine Adresse, wird die IP genommen, die die Quelle meldet (z. B. aus Home Assistant).': 'If a device has no address in the CMDB, the IP reported by the source is used (e.g. from Home Assistant).',
+  '{0} davon noch nicht in der CMDB – werden beim Einrichten übernommen': '{0} of them not in the CMDB yet – added during setup',
+  'Überwachung für alle markierten Geräte einrichten': 'Set up monitoring for all selected devices',
+  'In die CMDB übernehmen ({0})': 'Add to the CMDB ({0})',
+  '{0} in die CMDB übernommen': '{0} added to the CMDB',
+  '{0}× IP aus der Quelle': '{0}× IP from the source'
 };

@@ -1564,6 +1564,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     note('Gerät überwachen', `${dev.name}: ${dp.name} (${made.length} Tests)`, tid);
     return { tests: made, skipped };
   }
+  // Probes zur Auswahl als Messpunkt (Name, Standort, online)
+  const probeChoices = acc => db.prepare('SELECT * FROM probes ORDER BY name').all().filter(p => allowed(acc, 'view', p.tenant_id ?? null)).map(p => ({ id: p.id, name: p.name, location_id: p.location_id ?? null, online: online(p) }));
   // Mehrere Geräte auf einmal: je Gerät seine erste Adresse und die Probes an seinem Standort (oder die gewählten)
   function setupDevices(acc, b = {}) {
     const ids = [...new Set((Array.isArray(b.device_ids) ? b.device_ids : []).map(Number).filter(Boolean))].slice(0, 200);
@@ -1571,13 +1573,17 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const results = [];
     for (const id of ids) {
       const name = deviceOf(id)?.name || `#${id}`;
-      if (!db.prepare('SELECT 1 FROM addresses WHERE device_id = ? LIMIT 1').get(id)) { results.push({ id, name, tests: 0, error: T('keine Adresse in der CMDB') }); continue; }
+      // Adresse: zuerst aus der CMDB, sonst die von der Quelle gemeldete IP (z. B. Shelly aus Home Assistant)
+      const hasAddr = !!db.prepare('SELECT 1 FROM addresses WHERE device_id = ? LIMIT 1').get(id);
+      const fallback = String(b.hosts?.[id] ?? '').trim();
+      if (!hasAddr && !hostOk(fallback)) { results.push({ id, name, tests: 0, error: T('keine Adresse in der CMDB') }); continue; }
       try {
-        const r = setupDevice(acc, { ...b, device_id: id, host: '' });
-        results.push({ id, name, tests: r.tests.length, skipped: r.skipped });
+        const r = setupDevice(acc, { ...b, device_id: id, host: hasAddr ? '' : fallback });
+        results.push({ id, name, tests: r.tests.length, skipped: r.skipped, host_from: hasAddr ? 'cmdb' : 'source', host: hasAddr ? '' : fallback });
       } catch (err) {
         if (!isUserError(err) && !(err instanceof AccessError)) throw err;
-        results.push({ id, name, tests: 0, error: err.message });
+        if (err.message === T('Diese Tests gibt es für das Gerät schon')) results.push({ id, name, tests: 0, skipped: 1, already: true });
+        else results.push({ id, name, tests: 0, error: err.message });
       }
     }
     return { results };
@@ -3236,7 +3242,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setTimeout(() => { try { if (!db.prepare('SELECT 1 FROM probe_daily LIMIT 1').get()) rollupDaily(0); } catch (err) { logger.warn?.('Probes Tageswerte:', err.message); } }, 5000).unref?.();
 
   return {
-    ackAlerts, unackedCount, mutes, addMute, removeMute, deviceProfiles, saveDeviceProfile, removeDeviceProfile, setupDevice, setupDevices, deviceHealth, deviceTests, deviceOptions,
+    ackAlerts, unackedCount, mutes, addMute, removeMute, deviceProfiles, saveDeviceProfile, removeDeviceProfile, setupDevice, setupDevices, probeChoices, deviceHealth, deviceTests, deviceOptions,
     settings, putSettings, list, dataFrom, leitstandTz, probeTz, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,

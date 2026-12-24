@@ -3144,3 +3144,4 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--accent-t
 .devmon-table tr.devmon-drow > td { white-space: normal; overflow: visible; }
 .devmon-rule-r > .muted.small { white-space: nowrap; }
 .mon-v3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.devmon-table .dm-c-pick { width: 34px; }

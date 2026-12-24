@@ -139,10 +139,12 @@ export async function setupDialog(ctx, info, onDone) {
 }
 
 // Mehrere CMDB-Geräte auf einmal: gleiches Geräteprofil, Adresse je Gerät aus der CMDB, Probe je Standort
-export async function bulkSetupDialog(ctx, devs, onDone) {
+// opts.submit: eigener Aufruf (Monitoring › Geräte: erst in die CMDB übernehmen, gemeldete IP als Rückfall); opts.note: Zusatzhinweis
+export async function bulkSetupDialog(ctx, devs, onDone, opts = {}) {
   const { h, api, API, openModal, toast, field, selectEl } = ctx;
-  let profiles, info;
-  try { [profiles, info] = await Promise.all([api('GET', `${API}/probe-device-profiles`), api('GET', `${API}/probe-device-tests/${devs[0].id}`)]); } catch (err) { toast(err.message, 'error'); return; }
+  let profiles, probeList;
+  try { [profiles, probeList] = await Promise.all([api('GET', `${API}/probe-device-profiles`), api('GET', `${API}/probe-choices`)]); } catch (err) { toast(err.message, 'error'); return; }
+  const info = { probes: probeList };
   const kinds = new Set(devs.map(d => d.kind));
   const fits = profiles.filter(p => !p.kinds.length || [...kinds].every(k => p.kinds.includes(k)));
   const prof = selectEl([...fits, ...profiles.filter(p => !fits.includes(p))].map(p => [p.key, t(p.name)]), 'reach');
@@ -156,6 +158,7 @@ export async function bulkSetupDialog(ctx, devs, onDone) {
   const err = h('div', { class: 'kv-error' });
   const m = openModal({ title: t('Überwachung einrichten: {0} Geräte', devs.length), wide: true, body: h('div', { class: 'dns-form' },
     h('p', { class: 'muted small' }, t('Jedes Gerät bekommt die Tests des Geräteprofils – mit seiner ersten Adresse aus der CMDB und auf der Probe an seinem Standort. Geräte ohne Adresse oder ohne Probe werden übersprungen und unten genannt; schon vorhandene gleichartige Tests werden nicht doppelt angelegt.')),
+    opts.note ? h('p', { class: 'muted small' }, opts.note) : null,
     h('div', { class: 'small' }, devs.map(d => d.name).join(', ')),
     h('div', { class: 'ipam-two' }, field(t('Geräteprofil'), prof), field(t('Messpunkt (Probe)'), probe)),
     h('div', { class: 'small strong' }, t('Je Gerät wird angelegt:')), list, cred.snmpBox, cred.apiBox, result, err),
@@ -163,10 +166,13 @@ export async function bulkSetupDialog(ctx, devs, onDone) {
       const btn = e.currentTarget;
       btn.disabled = true;
       try {
-        const r = await api('POST', `${API}/probe-device-setup-bulk`, { device_ids: devs.map(d => d.id), profile: prof.value, probes: probe.value ? [Number(probe.value)] : [], ...cred.values() });
+        const body = { profile: prof.value, probes: probe.value ? [Number(probe.value)] : [], ...cred.values() };
+        const r = opts.submit ? await opts.submit(body) : await api('POST', `${API}/probe-device-setup-bulk`, { device_ids: devs.map(d => d.id), ...body });
         const made = r.results.reduce((a, x) => a + (x.tests || 0), 0);
         const bad = r.results.filter(x => x.error);
-        toast(t('{0} Tests für {1} Geräte angelegt', made, r.results.filter(x => x.tests).length));
+        const adopted = r.results.filter(x => x.adopted).length;
+        const fromSrc = r.results.filter(x => x.host_from === 'source').length;
+        toast([t('{0} Tests für {1} Geräte angelegt', made, r.results.filter(x => x.tests).length), adopted ? t('{0} in die CMDB übernommen', adopted) : '', fromSrc ? t('{0}× IP aus der Quelle', fromSrc) : ''].filter(Boolean).join(' · '));
         onDone?.();
         if (!bad.length) { m.close(); return; }
         put(result, h('div', { class: 'mon-cred' }, h('div', { class: 'small strong' }, t('Nicht eingerichtet ({0})', bad.length)), h('ul', { class: 'small' }, bad.map(x => h('li', {}, `${x.name}: ${x.error}`)))));
