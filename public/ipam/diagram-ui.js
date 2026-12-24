@@ -4,6 +4,9 @@
 // Texte enthalten Platzhalter {name}; Werte kommen von Hand, aus dem Netzplan oder aus dem Namensmuster.
 import { t, locale } from './i18n.js';
 import { SYMBOLS, SYMBOL_NAMES, SYMBOL_GROUPS, SYMBOL_DEFS } from './diagram-symbols.js';
+import { attachZoomPan, ZMIN, ZMAX } from './zoom-pan.js';
+// Stilregeln der Zeichnung nur für diese Zeichnung: sonst gelten .mono, .seg … im ganzen Netzplan
+const scopeCss = (css, cls) => css.replace(/(^|\})\s*([^{}@]+)\{/g, (m, b, sel) => `${b}${sel.split(',').map(x => `.${cls} ${x.trim()}`).join(',')}{`);
 
 const G = 10; // Rastermaß in Pixeln
 const ICON = 5; // Symbolgröße in Rastereinheiten
@@ -235,7 +238,7 @@ const toneOf = n => { const s = `${n.iface || ''} ${n.alias || ''}`.toLowerCase(
 export const netLine = n => `${n.vlan ? `VLAN ${n.vlan}` : t('untagged')} · ${netName(n)} · ${n.network}/${n.prefix} · GW ${n.gateway}`;
 
 export function buildFromTopology(topo) {
-  const SLOT = 18, SLOT3 = 27, SEG_W = 24;
+  const SLOT = 16, SLOT3 = 24.5, SEG_W = 22;
   const { providers, routers, lan, wan } = classify(topo);
   const fws = topo.firewalls.length ? topo.firewalls : [];
   const uniGw = topo.devices.filter(d => d.kind === 'gateway');
@@ -264,7 +267,8 @@ export function buildFromTopology(topo) {
   const items = [];
   const at = (x, y, it) => items.push({ ...it, x: Math.round(x * 2) / 2, y });
   const side = x => (Math.abs(x - C) < 1 ? 'split' : x < C ? 'left' : 'right');
-  const yI = 9, yG = 20, yF = 37, y0 = 53, dy = 15;
+  // dicht gesetzt: Provider-Band nur so hoch wie das Symbol, kurze Wege zwischen den Ebenen
+  const yI = 8.5, yG = 15.5, yF = 28, y0 = 41, dy = 13;
   const gws = providers.slice(0, 4);
   let gx = [], pillW = 22;
   const setAxis = () => { gx = gws.length === 1 ? [C] : gws.map((g, i) => C + (i - (gws.length - 1) / 2) * 30); pillW = Math.max(22, (gx.length ? gx[gx.length - 1] - gx[0] : 0) + 16); };
@@ -315,20 +319,20 @@ export function buildFromTopology(topo) {
   for (const r of roots) { place(r, 0, cx, fwId || 'inet'); cx += width(r) * SLOT; }
   const lines2 = lan.slice(0, 30).map(netLine);
   const boxW = Math.min(W - 8, Math.max(44, Math.max(0, ...lines2.map(l => l.length)) * 0.5 + 4));
-  const yBox = y0 + maxDepth * dy + ICON + 8;
-  const bottom = (lines2.length ? yBox + 3.4 + lines2.length * 1.25 : y0 + maxDepth * dy + ICON) + 6;
-  items.unshift({ id: 'fr-prov', type: 'frame', style: 'resp', view: 'l2', x: 2, y: 16, w: W - 4, h: 13.5, label: t('Verantwortung: Provider') },
-    { id: 'fr-site', type: 'frame', style: 'resp', view: 'l2', x: 2, y: 33, w: W - 4, h: Math.max(30, bottom - 33), label: `${t('Verantwortung: Standort')} · {site.name}` });
+  const yBox = y0 + maxDepth * dy + ICON + 6;
+  const bottom = (lines2.length ? yBox + 3.4 + lines2.length * 1.25 : y0 + maxDepth * dy + ICON + 4) + 2.5;
+  items.unshift({ id: 'fr-prov', type: 'frame', style: 'resp', view: 'l2', x: 2, y: 13.5, w: W - 4, h: 9.5, label: t('Verantwortung: Provider') },
+    { id: 'fr-site', type: 'frame', style: 'resp', view: 'l2', x: 2, y: 25, w: W - 4, h: Math.max(20, bottom - 25), label: `${t('Verantwortung: Standort')} · {site.name}` });
   // Netz-Übersicht (nur interne Netze) als Infokasten
   if (lines2.length) items.push({ id: 'nets', type: 'frame', style: 'info', view: 'l2', x: Math.round((C - boxW / 2) * 2) / 2, y: yBox, w: Math.round(boxW * 2) / 2, h: 3.4 + lines2.length * 1.25, label: t('Netze (IP-Übersicht)'), body: lines2.join('\n') });
   // ---- L3: Firewall routet die Segmente; interne Router hängen unter ihrem Segment
   W = W3; C = Math.round(W3 / 2); setAxis();
   items.push(...head('l3-', 'l3'));
-  const yS1 = 54, SEG_H = 6.2, yS2 = yS1 + SEG_H + 5;
+  const yS1 = 38, SEG_H = 6.2, yS2 = yS1 + SEG_H + 3.5;
   const rows = lan.length <= 6 ? 1 : 2;
   const x0 = C - (cols3 * SLOT3) / 2 + SLOT3 / 2;
   const segAt = i => (i < cols3 ? { x: x0 + i * SLOT3, y: yS1 } : { x: x0 + (i - cols3) * SLOT3 + SLOT3 / 2, y: yS2 });
-  const trunk = yF + ICON + 4;
+  const trunk = yF + ICON + 2.5;
   const segId = n => `l3-net-${keyOf(`${n.network}-${n.prefix}`)}`;
   lan.forEach((n, i) => {
     const p = segAt(i);
@@ -338,7 +342,7 @@ export function buildFromTopology(topo) {
     if (fwId) items.push({ id: `l3-l-${id}`, type: 'link', view: 'l3', a: `l3-${fwId}`, b: id, style: n.role === 'vpn' ? 'vpn' : 'primary', trunk: true, ym: trunk });
   });
   // interne Router (Gateways im eigenen Netz) unter dem Segment
-  const yR = (rows === 2 ? yS2 : yS1) + SEG_H + 6;
+  const yR = (rows === 2 ? yS2 : yS1) + SEG_H + 4.5;
   const perNet = new Map();
   for (const r of routers) { const k = r.net ? segId(r.net) : ''; if (!perNet.has(k)) perNet.set(k, []); perNet.get(k).push(r); }
   let maxR = 0;
@@ -354,9 +358,9 @@ export function buildFromTopology(topo) {
       maxR = 1;
     });
   }
-  const bottom3 = (maxR ? yR + ICON + 5.5 : (rows === 2 ? yS2 : yS1) + SEG_H) + 3;
-  items.unshift({ id: 'l3-fr-prov', type: 'frame', style: 'resp', view: 'l3', x: 2, y: 16, w: W - 4, h: 13.5, label: t('Verantwortung: Provider') },
-    { id: 'l3-fr-site', type: 'frame', style: 'resp', view: 'l3', x: 2, y: 33, w: W - 4, h: Math.max(30, bottom3 - 33), label: `${t('Verantwortung: Standort')} · {site.name}` });
+  const bottom3 = (maxR ? yR + ICON + 5.5 : (rows === 2 ? yS2 : yS1) + SEG_H) + 2;
+  items.unshift({ id: 'l3-fr-prov', type: 'frame', style: 'resp', view: 'l3', x: 2, y: 13.5, w: W - 4, h: 9.5, label: t('Verantwortung: Provider') },
+    { id: 'l3-fr-site', type: 'frame', style: 'resp', view: 'l3', x: 2, y: 25, w: W - 4, h: Math.max(20, bottom3 - 25), label: `${t('Verantwortung: Standort')} · {site.name}` });
   return { items: items.map(i => ({ ...i, auto: true })), axis: Math.round(W2 / 2), axis3: C };
 }
 // Aktualisieren: Texte der automatisch erzeugten Elemente erneuern, neue Geräte ergänzen, fehlende markieren – Lage bleibt
@@ -615,7 +619,7 @@ export function draw(cfg, get, meta = {}) {
   if (meta.band) { const b = meta.band; over.push(`<rect x="${u(Math.min(b.x1, b.x2))}" y="${u(Math.min(b.y1, b.y2))}" width="${u(Math.abs(b.x2 - b.x1))}" height="${u(Math.abs(b.y2 - b.y1))}" class="band"/>`); }
   // auf dem Bildschirm (dunkel) halb durchsichtig schwarz, damit der Hintergrund durchschimmert; Export und Druck deckend
   const bgFill = meta.glass && meta.theme !== 'light' ? 'rgba(0,0,0,0.55)' : P.bg;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${u(-ox)} ${u(-oy)} ${u(W1)} ${u(H)}" width="${u(W1)}" height="${u(H)}"><defs>${SYMBOL_DEFS}</defs><style>${css}</style>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="dgsvg" viewBox="${u(-ox)} ${u(-oy)} ${u(W1)} ${u(H)}" width="${u(W1)}" height="${u(H)}"><defs>${SYMBOL_DEFS}</defs><style>${scopeCss(css, 'dgsvg')}</style>`
     + `<rect x="${u(-ox)}" y="${u(-oy)}" width="${u(W1)}" height="${u(H)}" fill="${bgFill}" data-bg="1"/>${grid}${back.join('')}${linksOut.join('')}${front.join('')}${head.join('')}${leg.join('')}${over.join('')}</svg>`;
   // kleinste Schrift (8,5 px) auf dem Papier in pt – Hinweis, wenn das Blatt zu klein ist
   // je Format: Blatt (abzüglich 10 mm Rand) passt die Zeichenfläche ein
@@ -706,7 +710,6 @@ export function createDiagramUI(ctx) {
     els.size = r;
     els.missing = r.missing;
     fit();
-    els.zoomLbl.textContent = zoom === 'fit' ? t('Einpassen') : `${Math.round(zoom * 100)} %`;
     paintCheck();
   }
   function fit() {
@@ -715,8 +718,11 @@ export function createDiagramUI(ctx) {
     const box = els.paper.parentElement;
     const cw = box.clientWidth - 36, ch = box.clientHeight - 36;
     const z = zoom === 'fit' ? Math.max(0.2, Math.min(cw / els.size.width, ch / els.size.height)) : zoom;
+    els.z = z;
     svg.style.width = `${Math.round(els.size.width * z)}px`;
     svg.style.height = `${Math.round(els.size.height * z)}px`;
+    if (els.zoomLbl) els.zoomLbl.textContent = `${Math.round(z * 100)} %`;
+    els.fitBtn?.classList.toggle('on', zoom === 'fit');
   }
   const ro = new ResizeObserver(() => { if (zoom === 'fit') fit(); });
   // Bildschirm → Rastereinheiten
@@ -916,6 +922,7 @@ export function createDiagramUI(ctx) {
     if (mod && k.toLowerCase() === 'v') { ev.preventDefault(); pasteClip(); return; }
     if (mod && k.toLowerCase() === 'a') { ev.preventDefault(); sel = new Set((lastRender?.els || []).map(e => e.id)); paintSide(); paintCanvas(); return; }
     if (mod) return;
+    if (zp?.key(ev, () => setZoom('fit'))) { ev.preventDefault(); return; }
     if (k === 'Escape') { linkFrom = null; tool = 'select'; sel = new Set(); paintSide(); paintCanvas(); paintTools(); return; }
     if (k === 'Delete' || k === 'Backspace') { if (sel.size) { ev.preventDefault(); removeSel(); } return; }
     if (k === 'v' || k === 'V') { tool = 'select'; linkFrom = null; paintTools(); return; }
@@ -1346,8 +1353,10 @@ export function createDiagramUI(ctx) {
     d.open(); d.write(`<!DOCTYPE html><html><head><title>${cur.name.replace(/[<&]/g, '')}</title><style>@page{size:${fm} ${pg.orient};margin:10mm}html,body{margin:0}svg{display:block;width:${pw - 20}mm;height:${ph - 20}mm}</style></head><body>${svg}</body></html>`); d.close();
     setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 1000); }, 150);
   }
-  const setZoom = z => { zoom = z; paintCanvas(); };
-  const zoomStep = d => { const curZ = zoom === 'fit' ? (els.paper.firstElementChild?.getBoundingClientRect().width || MIN_W * G) / (els.size?.width || MIN_W * G) : zoom; setZoom(Math.min(4, Math.max(0.3, Math.round((curZ + d) * 10) / 10))); };
+  // Zoom nur anpassen, nicht neu zeichnen
+  const setZoom = z => { zoom = z; fit(); };
+  let zp = null;
+  const zoomStep = f => zp?.zoomAt((els.z || 1) * f);
 
   // ---- Aufbau
   function paint() {
@@ -1363,11 +1372,13 @@ export function createDiagramUI(ctx) {
     const pick = selectEl(list.map(d => [String(d.id), d.name]), String(cur.id));
     pick.addEventListener('change', async () => { if (saveTimer) await saveNow(); cur = list.find(d => d.id === Number(pick.value)); remember(); status = ''; hist = []; fut = []; sel = new Set(); paint(); });
     els.status = h('span', { class: 'muted small dg-status' }, status);
-    els.zoomLbl = h('span', { class: 'dg-zoom-l' });
+    els.zoomLbl = h('button', { class: 'btn small-btn dg-zoom-l', onclick: () => zp?.zoomAt(1), title: t('Auf 100 % (Taste 1)') }, '');
+    els.fitBtn = h('button', { class: 'icon-btn', onclick: () => setZoom('fit'), title: t('Ganzes Blatt einpassen (Taste 0)') }, icon('mdi-fit-to-page-outline', '', 'sm'));
     els.paper = h('div', { class: 'dg-paper' });
     els.canvas = h('div', { class: `dg-canvas${tool === 'link' ? ' linking' : ''}`, tabindex: '0' }, els.paper);
     els.canvas.addEventListener('pointerdown', onDown);
-    els.canvas.addEventListener('wheel', ev => { if (!ev.ctrlKey) return; ev.preventDefault(); zoomStep(ev.deltaY < 0 ? 0.1 : -0.1); }, { passive: false });
+    zp?.detach();
+    zp = attachZoomPan(els.canvas, { svg: () => els.paper.firstElementChild, get: () => els.z || 1, set: z => setZoom(Math.min(ZMAX, Math.max(ZMIN, z))) });
     els.tools = h('div', { class: 'dg-tools' });
     els.side = h('div', { class: 'dg-side' });
     const btn = (ic, title, on) => h('button', { class: 'icon-btn', title, onclick: on }, icon(ic, '', 'sm'));
@@ -1380,7 +1391,7 @@ export function createDiagramUI(ctx) {
         btn('mdi-trash-can-outline', t('Löschen …'), remove),
         els.status,
         h('span', { class: 'dg-spacer' }),
-        h('div', { class: 'dg-zoom' }, btn('mdi-minus', t('Verkleinern'), () => zoomStep(-0.1)), h('button', { class: 'btn small-btn', onclick: () => setZoom('fit'), title: t('Ganzes Blatt einpassen') }, els.zoomLbl), btn('mdi-plus', t('Vergrößern'), () => zoomStep(0.1))),
+        h('div', { class: 'dg-zoom', title: t('Mausrad zoomt an der Mausposition · mittlere Maustaste oder Leertaste + Ziehen verschiebt') }, btn('mdi-minus', t('Verkleinern (−)'), () => zoomStep(1 / 1.2)), els.zoomLbl, btn('mdi-plus', t('Vergrößern (+)'), () => zoomStep(1.2)), els.fitBtn),
         h('div', { class: 'seg small', title: t('Farbgebung des Diagramms – gilt auch für den Export') }, ...[['dark', t('Dunkel')], ['light', t('Hell')]].map(([v, l]) => h('button', { class: v === theme ? 'on' : '', onclick: () => setTheme(v) }, l))),
         h('button', { class: 'btn small-btn', onclick: printIt, title: t('Druckt immer hell auf weißem Papier') }, icon('mdi-printer-outline', '', 'sm'), ` ${t('Drucken')}`),
         h('button', { class: 'btn small-btn', onclick: exportSvg }, icon('mdi-download', '', 'sm'), ' SVG'),

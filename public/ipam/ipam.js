@@ -1845,17 +1845,16 @@ function createView(host, opts) {
   // Zeitzone der Anzeige für den ganzen Netzplan: Ortszeit (Leitstand bzw. Standort der Probe), Browser oder UTC
   let tzLabelEl = null;
   onTzChange(() => { if (tzLabelEl?.isConnected) { tzLabelEl.textContent = zAbbr(); tzLabelEl.parentElement.title = `${t('Zeitzone der Anzeige – alle Zeiten im Netzplan')}: ${zName()}`; } });
-  // Hintergrund: schwarz; das Hintergrundvideo schimmert durch oder ist aus (dann pausiert, spart Leistung)
+  // Hintergrundvideo: an (Deckkraft und Abdunklung laut Einstellungen) oder aus (ganz schwarz, Video pausiert)
   const VIDEO_KEY = 'leitstand.ipam.video';
   let videoOn = (() => { try { return localStorage.getItem(VIDEO_KEY) !== 'off'; } catch { return true; } })();
   const applyVideo = () => {
-    overlay.classList.add('bg-black');
     overlay.classList.toggle('video-off', !videoOn);
     const v = document.querySelector('#bg-media video');
     if (v) { if (videoOn && overlay.isConnected) v.play().catch(() => {}); else v.pause(); }
   };
   function videoButton() {
-    return h('button', { class: `ipam-tb${videoOn ? '' : ' on'}`, title: videoOn ? t('Hintergrundvideo ausschalten (schwarzer Hintergrund)') : t('Hintergrundvideo einschalten (schimmert durch)'),
+    return h('button', { class: `ipam-tb${videoOn ? '' : ' on'}`, title: videoOn ? t('Hintergrundvideo ausschalten (schwarzer Hintergrund)') : t('Hintergrundvideo einschalten (scheint laut Deckkraft-Einstellung durch)'),
       onclick: () => { videoOn = !videoOn; try { localStorage.setItem(VIDEO_KEY, videoOn ? 'on' : 'off'); } catch { /* egal */ } applyVideo(); renderToolbar(); } },
       icon(videoOn ? 'mdi-video-outline' : 'mdi-video-off-outline', 'Video', 'sm'), h('span', {}, videoOn ? t('Video') : t('Video aus')));
   }

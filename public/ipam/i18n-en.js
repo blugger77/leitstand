@@ -5579,5 +5579,11 @@ export default {
   'Video': 'Video',
   'Video aus': 'Video off',
   'frei': 'free',
-  'Automatisch': 'Automatic'
+  'Automatisch': 'Automatic',
+  'Hintergrundvideo einschalten (scheint laut Deckkraft-Einstellung durch)': 'Turn background video on (shows through according to the opacity setting)',
+  'Auf 100 % (Taste 1)': 'To 100 % (key 1)',
+  'Ganzes Blatt einpassen (Taste 0)': 'Fit the whole sheet (key 0)',
+  'Mausrad zoomt an der Mausposition · mittlere Maustaste oder Leertaste + Ziehen verschiebt': 'Mouse wheel zooms at the pointer · middle mouse button or space + drag pans',
+  'Verkleinern (−)': 'Zoom out (−)',
+  'Vergrößern (+)': 'Zoom in (+)'
 };

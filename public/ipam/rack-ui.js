@@ -1,6 +1,9 @@
 // Rack-Dokumentation: Racks mit Vorder- und Rückansicht, Einbauten mit detailreicher Front je Geräteart,
 // Ziehen auf der HE-Skala, Kennzahlen (HE, Leistung, Gewicht), Export und Druck.
 import { t, locale } from './i18n.js';
+import { attachZoomPan, ZMIN, ZMAX } from './zoom-pan.js';
+// Stilregeln der Zeichnung nur für diese Zeichnung: sonst gelten .mono, .seg … im ganzen Netzplan
+const scopeCss = (css, cls) => css.replace(/(^|\})\s*([^{}@]+)\{/g, (m, b, sel) => `${b}${sel.split(',').map(x => `.${cls} ${x.trim()}`).join(',')}{`);
 
 const UH = 24; // Höhe einer HE in Pixeln
 const DW = 270; // Breite der 19"-Einbaufläche
@@ -198,7 +201,7 @@ export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title 
     .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}`;
   const hatch = '<pattern id="rk-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="6" fill="#ffffff" fill-opacity=".08"/></pattern>';
   const meta = [rack.room && `${t('Raum')} ${rack.room}`, rack.row_pos && `${t('Position')} ${rack.row_pos}`, `${rack.height_u} ${t('HE')}`, `${rack.width_mm} × ${rack.depth_mm} mm`, rack.vendor && [rack.vendor, rack.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs>${hatch}</defs><style>${css}</style><rect width="${W}" height="${H}" fill="${P.bg}"/>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs>${hatch}</defs><style>${scopeCss(css, 'rksvg')}</style><rect width="${W}" height="${H}" fill="${P.bg}"/>`
     + (title ? `<text x="20" y="28" class="rk-head">${esc(rack.name)}</text><text x="20" y="46" class="rk-meta">${esc(meta)}</text>` : '')
     + `<text x="${20 + F.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('VORDERSEITE'))}</text><text x="${20 + F.width + gap + R.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('RÜCKSEITE'))}</text>`
     + `<g transform="translate(20,${head})">${F.svg}</g><g transform="translate(${20 + F.width + gap},${head})">${R.svg}</g></svg>`;
@@ -265,8 +268,8 @@ export function drawRoom(list, { theme = 'dark', title = '', sel = null, drag = 
   const css = `text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:${P.text}}.rk-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:9px;fill:${P.num}}
     .rk-lbl{font-size:8.5px;font-weight:700;fill:#e9eef3}.rk-sub{font-size:8px;fill:#c3cad2}.rk-lcd{font-size:7.5px;fill:#9be29b}.rk-tag{font-size:6.5px;fill:#1b1b1b}.rk-ghost{font-size:8px;fill:#c3cad2}.ghost{opacity:.45}.planned{opacity:.6}
     .rk-rname{font-size:12px;font-weight:700;fill:${P.title}}.rk-meta{font-size:9.5px;fill:${P.muted}}.rk-head{font-size:15px;font-weight:700;fill:${P.title}}.dragging{opacity:.7}`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><pattern id="rk-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="6" fill="#ffffff" fill-opacity=".08"/></pattern>`
-    + `<linearGradient id="rk-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P.slot}"/><stop offset="1" stop-color="${P.slot2}"/></linearGradient></defs><style>${css}</style>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><pattern id="rk-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="6" fill="#ffffff" fill-opacity=".08"/></pattern>`
+    + `<linearGradient id="rk-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P.slot}"/><stop offset="1" stop-color="${P.slot2}"/></linearGradient></defs><style>${scopeCss(css, 'rksvg')}</style>`
     + `<rect width="${W}" height="${H}" fill="${P.bg}"/><rect x="${left - 10}" y="60" width="${W - left - 30}" height="${floorY - 60}" fill="url(#rk-wall)" rx="4"/>`
     + `<rect x="${left - 10}" y="${floorY}" width="${W - left - 30}" height="10" fill="${P.frame}"/>${scale.join('')}`
     + (title ? `<text x="20" y="32" class="rk-head">${esc(title)}</text>` : '') + parts.join('') + '</svg>';
@@ -312,10 +315,15 @@ export function createRackUI(ctx) {
     const svg = els.paper?.firstElementChild;
     if (!svg || !els.size) return;
     const box = els.canvas;
-    const z = zoom === 'fit' ? Math.max(0.3, Math.min((box.clientWidth - 30) / els.size.width, (box.clientHeight - 30) / els.size.height)) : zoom;
+    const z = zoom === 'fit' ? Math.max(0.2, Math.min((box.clientWidth - 30) / els.size.width, (box.clientHeight - 30) / els.size.height)) : zoom;
+    els.z = z;
     svg.style.width = `${Math.round(els.size.width * z)}px`;
     svg.style.height = `${Math.round(els.size.height * z)}px`;
+    if (els.zoomLbl) els.zoomLbl.textContent = `${Math.round(z * 100)} %`;
+    els.fitBtn?.classList.toggle('on', zoom === 'fit');
   }
+  let zp = null;
+  const setZoom = z => { zoom = z === 'fit' ? 'fit' : Math.min(ZMAX, Math.max(ZMIN, z)); fit(); };
   const ro = new ResizeObserver(() => { if (zoom === 'fit') fit(); });
   const svgPt = ev => { const svg = els.paper.firstElementChild; const p = svg.createSVGPoint(); p.x = ev.clientX; p.y = ev.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
   const uAt = y => {
@@ -594,8 +602,12 @@ export function createRackUI(ctx) {
   }
 
   // ---- Aufbau
+  let lastView = '';
   function paint() {
     if (!root) return;
+    // anderes Rack oder Raum: wieder ganz einpassen (rein- und rauszoomen)
+    const vk = `${view}|${view === 'room' ? roomKey(cur || {}) : cur?.id}`;
+    if (vk !== lastView) { lastView = vk; zoom = 'fit'; }
     const can = ctx.canWrite(cur?.tenant_id ?? null);
     if (!cur) {
       root.replaceChildren(h('div', { class: 'ipam-detail full rk-root' }, h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-server-network', '', 'sm'), h('span', { class: 'dt-net' }, t('Racks')))),
@@ -619,7 +631,12 @@ export function createRackUI(ctx) {
     els.canvas.addEventListener('pointerdown', onDown);
     els.canvas.addEventListener('dblclick', ev => { const g = ev.target.closest('[data-item]'); if (g && can) { const it = cur.items.find(x => x.id === Number(g.dataset.item)); if (it) editDialog(it); } });
     els.side = h('div', { class: 'dg-side' });
-    els.zoomLbl = h('button', { class: 'btn small-btn', onclick: () => { zoom = 'fit'; paintCanvas(); } }, t('Einpassen'));
+    els.canvas.tabIndex = 0;
+    zp?.detach();
+    zp = attachZoomPan(els.canvas, { svg: () => els.paper.firstElementChild, get: () => els.z || 1, set: setZoom });
+    els.canvas.addEventListener('keydown', ev => { if (zp.key(ev, () => setZoom('fit'))) ev.preventDefault(); });
+    els.zoomLbl = h('button', { class: 'btn small-btn dg-zoom-l', onclick: () => zp.zoomAt(1), title: t('Auf 100 % (Taste 1)') }, '');
+    els.fitBtn = h('button', { class: 'icon-btn', onclick: () => setZoom('fit'), title: t('Ganzes Blatt einpassen (Taste 0)') }, icon('mdi-fit-to-page-outline', '', 'sm'));
     root.replaceChildren(h('div', { class: 'ipam-detail full rk-root' },
       h('div', { class: 'ipam-dhead dg-head' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-server-network', '', 'sm'), h('span', { class: 'dt-net' }, t('Racks'))),
@@ -636,7 +653,7 @@ export function createRackUI(ctx) {
             view === 'rack' && list.length > 1 ? btn('mdi-chevron-right', t('Rack rechts daneben'), () => go(list[(i + 1) % list.length])) : null);
         })(),
         h('span', { class: 'dg-spacer' }),
-        h('div', { class: 'dg-zoom' }, btn('mdi-minus', t('Verkleinern'), () => { zoom = Math.max(0.4, (zoom === 'fit' ? 1 : zoom) - 0.15); paintCanvas(); }), els.zoomLbl, btn('mdi-plus', t('Vergrößern'), () => { zoom = Math.min(3, (zoom === 'fit' ? 1 : zoom) + 0.15); paintCanvas(); })),
+        h('div', { class: 'dg-zoom', title: t('Mausrad zoomt an der Mausposition · mittlere Maustaste oder Leertaste + Ziehen verschiebt') }, btn('mdi-minus', t('Verkleinern (−)'), () => zp.zoomAt((els.z || 1) / 1.2)), els.zoomLbl, btn('mdi-plus', t('Vergrößern (+)'), () => zp.zoomAt((els.z || 1) * 1.2)), els.fitBtn),
         h('div', { class: 'seg small' }, ...[['dark', t('Dunkel')], ['light', t('Hell')]].map(([v, l]) => h('button', { class: v === theme ? 'on' : '', onclick: () => { theme = v; try { localStorage.setItem(THEME_KEY, v); } catch { /* egal */ } paint(); } }, l))),
         h('button', { class: 'btn small-btn', onclick: printIt, title: t('Druckt immer hell auf weißem Papier') }, icon('mdi-printer-outline', '', 'sm'), ` ${t('Drucken')}`),
         h('button', { class: 'btn small-btn', onclick: () => download(new Blob([cleanSvg(theme)], { type: 'image/svg+xml' }), fileName('svg')) }, icon('mdi-download', '', 'sm'), ' SVG'),
