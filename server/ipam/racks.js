@@ -63,7 +63,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     space_top_mm: 'INTEGER NOT NULL DEFAULT 0', space_bot_mm: 'INTEGER NOT NULL DEFAULT 0', entry_top: "TEXT NOT NULL DEFAULT 'none'", entry_bot: "TEXT NOT NULL DEFAULT 'none'" });
   addCols('rack_items', { up: 'INTEGER NOT NULL DEFAULT 0', x_frac: 'REAL NOT NULL DEFAULT 0', w_frac: 'REAL NOT NULL DEFAULT 1', show_name: 'INTEGER NOT NULL DEFAULT 1', model_key: "TEXT NOT NULL DEFAULT ''",
     // frei stehend (auf Fachboden/Gerät): Höhe und Abstand zur Unterkante der HE in mm; Belegung der Ports (Patchfeld) als JSON
-    h_mm: 'REAL', lift_mm: 'REAL NOT NULL DEFAULT 0', port_map: "TEXT NOT NULL DEFAULT '{}'" });
+    h_mm: 'REAL', lift_mm: 'REAL NOT NULL DEFAULT 0', port_map: "TEXT NOT NULL DEFAULT '{}'", layout: "TEXT NOT NULL DEFAULT '{}'" });
   const scope = tid => (tid ? `t:${tid}` : 'g');
   const tenantOfLoc = id => (id ? db.prepare('SELECT tenant_id FROM locations WHERE id = ?').get(Number(id))?.tenant_id ?? null : null);
   const needWrite = (acc, tid) => { if (!acl.canWrite(acc, scope(tid))) throw new AccessError(T('Keine Schreibrechte für {0}', acl.describe(scope(tid)))); };
@@ -190,6 +190,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
       h_mm: has('h_mm') ? num(b.h_mm, 5, 2000) : cur.h_mm ?? null,
       lift_mm: has('lift_mm') ? (num(b.lift_mm, 0, 2000) ?? 0) : cur.lift_mm ?? 0,
       port_map: has('port_map') ? portMap(b.port_map) : cur.port_map ?? '{}',
+      layout: has('layout') ? layoutOf(b.layout) : cur.layout ?? '{}',
       // Name auf der Front (Typenschild) und dem Etikett hinten zeigen
       // Fachboden mit Winkeln nach oben: Blech unten in der HE, Geräte stehen in derselben HE
       up: has('up') ? (b.up === true || b.up === 1 || b.up === '1' ? 1 : 0) : cur.up ?? 0,
@@ -214,6 +215,16 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
   // Lage im Rack in mm ab Unterkante (HE 1 unten): HE-Geräte ganze HE, frei stehende ab der Unterkante ihrer HE plus Abstand
   const MMU = 44.45;
   const isFree = it => Number(it.h_mm) > 0 && it.u_pos !== null && it.u_pos !== undefined;
+  // Patchfeld-Aufbau: Medium, Stecker, Fasertyp, Reihen, Gruppen, Nummerierung
+  const layoutOf = v => {
+    let o = v;
+    if (typeof v === 'string') { try { o = JSON.parse(v || '{}'); } catch { o = {}; } }
+    if (!o || typeof o !== 'object') o = {};
+    const one = (k, list) => (list.includes(o[k]) ? o[k] : undefined);
+    const r = { media: one('media', ['cu', 'fiber']), conn: one('conn', ['rj45', 'keystone', 'lc', 'sc', 'mpo']), fiber: one('fiber', ['sm-upc', 'sm-apc', 'om1', 'om2', 'om3', 'om4', 'om5']),
+      rows: [1, 2, 3, 4].includes(Number(o.rows)) ? Number(o.rows) : undefined, group: [0, 4, 6, 8, 12].includes(Number(o.group)) ? Number(o.group) : undefined, order: one('order', ['row', 'col']) };
+    return JSON.stringify(Object.fromEntries(Object.entries(r).filter(([, x]) => x !== undefined)));
+  };
   const PLATE_MM = 11; // Bodenblech mit Vorderkante
   const rangeMM = (rack, it) => {
     const H = rack.height_u;
@@ -221,7 +232,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     const uh = Math.max(1, it.u_height);
     const b = (rack.numbering === 'top' ? H - (it.u_pos + uh - 1) : it.u_pos - 1) * MMU;
     // Winkel nach oben: belegt ist nur das Bodenblech
-    if (it.kind === 'shelf' && Number(it.up) && it.u_height > 0) return [b, b + PLATE_MM];
+    if (it.kind === 'shelf' && it.u_height > 0) return Number(it.up) ? [b, b + PLATE_MM] : [b + uh * MMU - PLATE_MM, b + uh * MMU];
     return [b, b + uh * MMU];
   };
   function checkFit(rack, f, selfId = null) {
@@ -251,8 +262,8 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     needWrite(acc, rack.tenant_id);
     const f = itemFields({ name: b.name, ...b });
     checkFit(rack, f);
-    const r = db.prepare(`INSERT INTO rack_items (rack_id, name, kind, face, u_pos, u_height, depth, side, x_frac, w_frac, show_name, up, model_key, h_mm, lift_mm, port_map, vendor, model, serial, asset, ip, ports, power_w, weight_kg, device_id, status, notes, updated_at)
-      VALUES (@rack_id, @name, @kind, @face, @u_pos, @u_height, @depth, @side, @x_frac, @w_frac, @show_name, @up, @model_key, @h_mm, @lift_mm, @port_map, @vendor, @model, @serial, @asset, @ip, @ports, @power_w, @weight_kg, @device_id, @status, @notes, @at)`)
+    const r = db.prepare(`INSERT INTO rack_items (rack_id, name, kind, face, u_pos, u_height, depth, side, x_frac, w_frac, show_name, up, model_key, h_mm, lift_mm, port_map, layout, vendor, model, serial, asset, ip, ports, power_w, weight_kg, device_id, status, notes, updated_at)
+      VALUES (@rack_id, @name, @kind, @face, @u_pos, @u_height, @depth, @side, @x_frac, @w_frac, @show_name, @up, @model_key, @h_mm, @lift_mm, @port_map, @layout, @vendor, @model, @serial, @asset, @ip, @ports, @power_w, @weight_kg, @device_id, @status, @notes, @at)`)
       .run({ ...f, rack_id: rack.id, at: new Date().toISOString() });
     db.prepare('UPDATE racks SET updated_at = ? WHERE id = ?').run(new Date().toISOString(), rack.id);
     return db.prepare('SELECT * FROM rack_items WHERE id = ?').get(r.lastInsertRowid);
@@ -264,7 +275,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     if (b.rack_id && Number(b.rack_id) !== cur.rack_id) { rack = rackRow(b.rack_id) || fail(T('Rack nicht gefunden')); needWrite(acc, rack.tenant_id); }
     const f = itemFields(b, cur);
     checkFit(rack, f, cur.id);
-    db.prepare(`UPDATE rack_items SET rack_id=@rack_id, name=@name, kind=@kind, face=@face, u_pos=@u_pos, u_height=@u_height, depth=@depth, side=@side, x_frac=@x_frac, w_frac=@w_frac, show_name=@show_name, up=@up, model_key=@model_key, h_mm=@h_mm, lift_mm=@lift_mm, port_map=@port_map, vendor=@vendor, model=@model, serial=@serial,
+    db.prepare(`UPDATE rack_items SET rack_id=@rack_id, name=@name, kind=@kind, face=@face, u_pos=@u_pos, u_height=@u_height, depth=@depth, side=@side, x_frac=@x_frac, w_frac=@w_frac, show_name=@show_name, up=@up, model_key=@model_key, h_mm=@h_mm, lift_mm=@lift_mm, port_map=@port_map, layout=@layout, vendor=@vendor, model=@model, serial=@serial,
       asset=@asset, ip=@ip, ports=@ports, power_w=@power_w, weight_kg=@weight_kg, device_id=@device_id, status=@status, notes=@notes, updated_at=@at WHERE id=@id`)
       .run({ ...f, rack_id: rack.id, at: new Date().toISOString(), id: cur.id });
     return db.prepare('SELECT * FROM rack_items WHERE id = ?').get(cur.id);
@@ -292,8 +303,8 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     for (const it of itemsOf(src.id)) {
       if (want && !want.has(it.id)) continue;
       const { id: _i, rack_id: _r, updated_at: _a, ...f } = it;
-      db.prepare(`INSERT INTO rack_items (rack_id, name, kind, face, u_pos, u_height, depth, side, x_frac, w_frac, show_name, up, model_key, h_mm, lift_mm, port_map, vendor, model, serial, asset, ip, ports, power_w, weight_kg, device_id, status, notes, updated_at)
-        VALUES (@rack_id, @name, @kind, @face, @u_pos, @u_height, @depth, @side, @x_frac, @w_frac, @show_name, @up, @model_key, @h_mm, @lift_mm, @port_map, @vendor, @model, @serial, @asset, @ip, @ports, @power_w, @weight_kg, @device_id, @status, @notes, @at)`)
+      db.prepare(`INSERT INTO rack_items (rack_id, name, kind, face, u_pos, u_height, depth, side, x_frac, w_frac, show_name, up, model_key, h_mm, lift_mm, port_map, layout, vendor, model, serial, asset, ip, ports, power_w, weight_kg, device_id, status, notes, updated_at)
+        VALUES (@rack_id, @name, @kind, @face, @u_pos, @u_height, @depth, @side, @x_frac, @w_frac, @show_name, @up, @model_key, @h_mm, @lift_mm, @port_map, @layout, @vendor, @model, @serial, @asset, @ip, @ports, @power_w, @weight_kg, @device_id, @status, @notes, @at)`)
         // Seriennummer, Inventarnummer und Netzplan-Gerät gehören zum Original, nicht zur Kopie
         .run({ ...f, serial: '', asset: '', device_id: null, rack_id: copy.id, at: new Date().toISOString() });
     }

@@ -7,7 +7,7 @@ import { CATALOG, RACK_CATALOG, catalogFace, CATALOG_CSS, portMapOf } from './ra
 // Stilregeln der Zeichnung nur für diese Zeichnung: sonst gelten .mono, .seg … im ganzen Netzplan
 const scopeCss = (css, cls) => css.replace(/(^|\})\s*([^{}@]+)\{/g, (m, b, sel) => `${b}${sel.split(',').map(x => `.${cls} ${x.trim()}`).join(',')}{`);
 
-const UH = 24; // Höhe einer HE in Pixeln
+const UH = 27; // Höhe einer HE in Pixeln (44,45 mm – gleicher Maßstab wie waagrecht: 450 mm ≈ 270 px)
 const DW = 270; // Breite der 19"-Einbaufläche
 const RAIL = 18; // Breite der Profilschienen
 const CAP = 24; // Dach/Boden
@@ -195,6 +195,7 @@ export function usage(rack) {
 export const MMU = 44.45;
 export const isFree = it => Number(it.h_mm) > 0 && it.u_pos !== null && it.u_pos !== undefined;
 export const PLATE_MM = 11;
+export const layoutOf = it => { const v = it?.layout; if (v && typeof v === 'object') return v; try { return JSON.parse(v || '{}') || {}; } catch { return {}; } };
 export const isUpShelf = it => it.kind === 'shelf' && Number(it.up) === 1 && it.u_height > 0;
 const rangeMM = (rack, it) => {
   const H = rack.height_u;
@@ -203,6 +204,8 @@ const rangeMM = (rack, it) => {
   const b = (rack.numbering === 'top' ? H - (it.u_pos + uh - 1) : it.u_pos - 1) * MMU;
   // Fachboden mit Winkeln nach oben: belegt ist nur das Bodenblech, Geräte stehen in derselben HE
   if (isUpShelf(it)) return [b, b + PLATE_MM];
+  // Winkel nach unten: das Blech liegt oben in der HE, darunter darf ein Gerät bis ans Blech reichen
+  if (it.kind === 'shelf' && it.u_height > 0) return [b + uh * MMU - PLATE_MM, b + uh * MMU];
   return [b, b + uh * MMU];
 };
 // lichte Weite zwischen den Profilschienen (19")
@@ -564,6 +567,13 @@ export function createRackUI(ctx) {
       name: input(v.name || '', { placeholder: t('z. B. SW-CORE-01') }),
       showName: h('input', { type: 'checkbox', checked: v.show_name !== 0 }),
       up: h('input', { type: 'checkbox', checked: Number(v.up) === 1 }),
+      hue: input(Number(v.h_mm) > 0 ? String(Math.round(Number(v.h_mm) / MMU * 100) / 100) : '', { type: 'number', min: 0.1, max: 45, step: '0.1', placeholder: t('z. B. 1,3') }),
+      pmedia: selectEl([['cu', t('Kupfer')], ['fiber', t('Glasfaser')]], layoutOf(v).media || 'cu'),
+      pconn: selectEl([], ''),
+      pfiber: selectEl([['sm-upc', t('Singlemode OS2 · UPC (blau)')], ['sm-apc', t('Singlemode OS2 · APC (grün)')], ['om1', t('Multimode OM1 (beige)')], ['om2', t('Multimode OM2 (beige)')], ['om3', t('Multimode OM3 (aqua)')], ['om4', t('Multimode OM4 (violett)')], ['om5', t('Multimode OM5 (limettengrün)')]], layoutOf(v).fiber || 'om3'),
+      prows: selectEl([['0', t('automatisch')], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], String(layoutOf(v).rows || 0)),
+      pgroup: selectEl([['6', t('je 6')], ['4', t('je 4')], ['8', t('je 8')], ['12', t('je 12')], ['0', t('ohne Lücken')]], String(layoutOf(v).group ?? 6)),
+      porder: selectEl([['row', t('zeilenweise (1–24 oben, 25–48 unten)')], ['col', t('spaltenweise (1 oben, 2 unten …)')]], layoutOf(v).order || 'row'),
       u: input(v.u_pos ?? '', { type: 'number', min: 1, max: cur.height_u, placeholder: t('frei = erste freie HE') }),
       hu: input(String(v.u_height ?? 1), { type: 'number', min: 0, max: cur.height_u }),
       face: selectEl([['front', t('Vorderseite')], ['rear', t('Rückseite')]], v.face || 'front'),
@@ -611,7 +621,26 @@ export function createRackUI(ctx) {
     const pmBox = h('details', { class: 'rk-pmbox' }, h('summary', {}, t('Belegung der Ports (Ziel, belegt, Notiz)')), pmRows);
     pmBox.addEventListener('toggle', () => { if (pmBox.open && !pmRows.childElementCount) paintPm(); });
     f.ports.addEventListener('change', () => { if (pmBox.open) paintPm(); });
-    const freeBox = h('div', {}, h('div', { class: 'ipam-two' }, field(t('Höhe des Geräts (mm)'), f.hmm), field(t('Steht auf'), f.on, t('für gestapelte Geräte'))),
+    // Höhe in mm oder in HE mit Kommastelle (1,3 HE …) – beide Felder rechnen um
+    f.hue.addEventListener('input', () => { const x = Number(f.hue.value); if (x > 0) f.hmm.value = String(Math.round(x * MMU * 10) / 10); });
+    f.hmm.addEventListener('input', () => { const x = Number(f.hmm.value); f.hue.value = x > 0 ? String(Math.round(x / MMU * 100) / 100) : ''; });
+    // Patchfeld: Kupfer (RJ45, Keystone) oder Glasfaser (LC, SC, MPO; SM/MM)
+    const paintConn = keep => {
+      const opts = f.pmedia.value === 'fiber' ? [['lc', t('LC duplex')], ['sc', t('SC')], ['mpo', t('MPO/MTP')]] : [['rj45', t('RJ45')], ['keystone', t('Keystone-Module')]];
+      const want = keep || f.pconn.value;
+      f.pconn.replaceChildren(...opts.map(([k, l]) => h('option', { value: k }, l)));
+      f.pconn.value = opts.some(([k]) => k === want) ? want : opts[0][0];
+      fiberField.style.display = f.pmedia.value === 'fiber' ? '' : 'none';
+    };
+    const fiberField = field(t('Fasertyp'), f.pfiber, t('Farbe der Kupplungen nach Norm'));
+    const patchBox = h('div', { class: 'rk-patchbox' }, h('div', { class: 'section-title' }, t('Patchfeld')),
+      h('div', { class: 'ipam-three' }, field(t('Medium'), f.pmedia), field(t('Stecker'), f.pconn), fiberField),
+      h('div', { class: 'ipam-three' }, field(t('Reihen'), f.prows), field(t('Gruppen'), f.pgroup), field(t('Nummerierung'), f.porder)));
+    f.pmedia.addEventListener('change', () => paintConn());
+    const syncPatch = () => { patchBox.style.display = f.kind.value === 'patch' && !f.cat.value ? '' : 'none'; };
+    f.kind.addEventListener('change', syncPatch); setTimeout(() => { paintConn(layoutOf(v).conn); syncPatch(); });
+    const readLayout = () => (f.kind.value === 'patch' ? { media: f.pmedia.value, conn: f.pconn.value, ...(f.pmedia.value === 'fiber' ? { fiber: f.pfiber.value } : {}), rows: Number(f.prows.value) || undefined, group: Number(f.pgroup.value), order: f.porder.value } : {});
+    const freeBox = h('div', {}, h('div', { class: 'ipam-three' }, field(t('Höhe des Geräts (mm)'), f.hmm), field(t('oder in HE'), f.hue, t('auch 1,1 · 1,3 …')), field(t('Steht auf'), f.on, t('für gestapelte Geräte'))),
       field(t('Unterkante über dem Rack-Boden (mm)'), f.bottom, t('beliebige Höhe – auch zwischen zwei HE; „Steht auf“ setzt sie auf die Oberkante des Geräts darunter')));
     const uField = field(t('Unterste HE'), f.u);
     const upBox = h('label', { class: 'check' }, f.up, h('span', {}, t('Winkel nach oben – das Blech liegt unten in der HE, Geräte stehen in derselben HE darauf')));
@@ -661,10 +690,11 @@ export function createRackUI(ctx) {
     const prevBox = h('div', { class: 'rk-prev' });
     const specBox = h('div', { class: 'rk-spec' });
     function paintPrev() {
+      syncPatch();
       const m = CATALOG[f.cat.value];
       const wf = Math.max(0.02, Math.min(1, Number(f.wpct.value || OPEN_MM) / OPEN_MM));
       const freeOn = f.free.checked, hmm = Number(f.hmm.value) || 0;
-      const dev = { name: f.name.value.trim(), show_name: f.showName.checked ? 1 : 0, kind: f.kind.value, ports: Number(f.ports.value) || 0, h_mm: freeOn ? hmm : null, model: f.model.value, ip: f.ip.value, power_w: Number(f.pw.value) || 0, status: f.status.value };
+      const dev = { layout: readLayout(), up: f.kind.value === 'shelf' && f.up.checked ? 1 : 0, u_height: Number(f.hu.value) || 1, name: f.name.value.trim(), show_name: f.showName.checked ? 1 : 0, kind: f.kind.value, ports: Number(f.ports.value) || 0, h_mm: freeOn ? hmm : null, model: f.model.value, ip: f.ip.value, power_w: Number(f.pw.value) || 0, status: f.status.value };
       const full = !freeOn && wf >= .99;
       const W = full ? DW + (RAIL - 2) * 2 : wf * (DW - 2);
       const H = freeOn && hmm > 0 ? hmm * UH / MMU : Math.max(1, Number(f.hu.value) || 1) * UH;
@@ -698,6 +728,7 @@ export function createRackUI(ctx) {
       h('div', { class: 'ipam-two' }, field(t('Hersteller'), f.vendor), field(t('Modell'), f.model)),
       h('div', { class: 'ipam-two' }, field(t('Seriennummer'), f.serial), field(t('Inventarnummer'), f.asset)),
       h('div', { class: 'ipam-two' }, field(t('Management-IP'), f.ip), field(t('Ports'), f.ports)),
+      patchBox,
       h('div', { class: 'ipam-two' }, field(t('Leistung (W)'), f.pw), field(t('Gewicht (kg)'), f.kg)),
       h('div', { class: 'ipam-two' }, field(t('Status'), f.status), field(t('Gerät im Netzplan'), f.dev)),
       pmBox,
@@ -726,7 +757,7 @@ export function createRackUI(ctx) {
       }
       const fr = freeOn ? { h_mm: hmm, lift_mm: lift } : null;
       if (!f.side.value && u === null) { const ok = freeAt(cur, f.face.value, hu, f.depth.value, it?.id, xf, wf, fr); for (let k = 1; k <= cur.height_u; k++) if (ok(k)) { u = k; break; } if (u === null) throw new Error(t('Kein freier Platz für {0} HE', hu)); }
-      return { h_mm: hmm, lift_mm: lift, port_map: pmRows.childElementCount ? readPm() : pm0, x_frac: xf, w_frac: wf, show_name: f.showName.checked ? 1 : 0, up: f.kind.value === 'shelf' && f.up.checked ? 1 : 0, model_key: f.cat.value, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
+      return { h_mm: hmm, lift_mm: lift, port_map: pmRows.childElementCount ? readPm() : pm0, x_frac: xf, w_frac: wf, show_name: f.showName.checked ? 1 : 0, up: f.kind.value === 'shelf' && f.up.checked ? 1 : 0, layout: readLayout(), model_key: f.cat.value, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
         vendor: f.vendor.value, model: f.model.value, serial: f.serial.value, asset: f.asset.value, ip: f.ip.value, ports: f.ports.value === '' ? null : Number(f.ports.value),
         power_w: f.pw.value === '' ? null : Number(f.pw.value), weight_kg: f.kg.value === '' ? null : Number(f.kg.value), device_id: f.dev.value || null, notes: f.notes.value };
     };

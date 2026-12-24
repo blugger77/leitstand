@@ -2,7 +2,7 @@
 // Maße: 1 HE = 24 px, volle Breite ≈ 268 px (19" samt Montagewinkeln) – Ports, Schächte und Schrauben im echten Verhältnis.
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const f1 = v => (Math.round(v * 10) / 10).toString();
-const UH = 24;
+const UH = 27;
 const EAR = 9; // Montagewinkel links/rechts
 
 // Gehäusefarben (gedämpft, wie echte Geräte): Grundton oben/unten, Kante, Akzent (LED/Markierung)
@@ -141,7 +141,7 @@ function shelfFace(it, w, hgt, full, EAR) {
   const col = '#1f2124', col2 = '#2b2e32';
   // Winkel nach oben: Blech unten in der HE (11 mm), Seitenwangen steigen zu den Winkeln auf
   if (Number(it.up) === 1) {
-    const lip = 11 * 24 / 44.45, yl = hgt - lip;
+    const lip = 11 / 44.45 * hgt / Math.max(1, it.u_height || 1), yl = hgt - lip;
     if (full) {
       for (const x0 of [0, w - e]) o.push(`<rect x="${f1(x0)}" y=".3" width="${f1(e)}" height="${f1(hgt - .6)}" rx=".6" fill="${col}" stroke="#000" stroke-opacity=".5" stroke-width=".35"/>`);
       const sx = EAR >= 14 ? EAR - 9 : EAR / 2;
@@ -240,24 +240,48 @@ function frontFace(it, w, hgt, full, EAR) {
   if (k === 'patch') {
     let pm = {};
     try { pm = typeof it.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it.port_map || {}; } catch { /* leer */ }
-    // Patchfeld: Beschriftungsstreifen, Keystone-Buchsen mit Nummern, Erdungsschiene
-    const n = Math.max(6, Math.min(Number(it.ports) || 24, 96));
-    const rows = n > 24 && u === 1 ? 2 : Math.max(1, Math.min(u * 2, Math.ceil(n / 24)));
+    // Patchfeld: Kupfer (RJ45/Keystone) oder Glasfaser (LC duplex, SC, MPO) in Reihen und Gruppen, mit Nummern
+    let L = {};
+    try { L = typeof it.layout === 'string' ? JSON.parse(it.layout || '{}') : it.layout || {}; } catch { /* leer */ }
+    const fiber = L.media === 'fiber';
+    const conn = L.conn || (fiber ? 'lc' : 'rj45');
+    const n = Math.max(1, Math.min(Number(it.ports) || 24, 144));
+    const rows = L.rows ? Math.min(L.rows, Math.max(1, u * 2)) : n > 24 && u === 1 ? 2 : Math.max(1, Math.min(u * 2, Math.ceil(n / 24)));
     const cols = Math.ceil(n / rows);
+    const G = L.group === 0 ? 0 : L.group || 6;
+    const gaps = G ? Math.ceil(cols / G) - 1 : 0;
     const room = x1 - x0 - 4;
-    const kw = Math.min(7.4, (room - (Math.ceil(cols / 6) - 1) * 3) / cols - 1.1);
+    const wide = conn === 'sc' || conn === 'mpo' ? 1.25 : 1;
+    const kw = Math.min(7.4 * wide, (room - gaps * 3) / cols - 1.1);
     const kh = Math.min(rows === 1 ? 7.6 : 6.4, (hgt - 6) / rows - (rows === 1 ? 3.5 : 2.2));
     const y0 = rows === 1 ? mid - kh / 2 + 2 : (hgt - rows * kh - (rows - 1) * 3.2) / 2 + 1.4;
+    const used0 = room - (cols * (kw + 1.1) + gaps * 3);
+    // Kupplungsfarben nach Norm: SM UPC blau, SM APC grün, OM1/OM2 beige, OM3 aqua, OM4 violett, OM5 limettengrün
+    const FIB = { 'sm-upc': '#3f6fa8', 'sm-apc': '#4f8f5a', om1: '#bfae8a', om2: '#bfae8a', om3: '#4aa3a8', om4: '#8b6aa6', om5: '#93b04a' };
+    const fc = FIB[L.fiber] || FIB.om3;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const idx = r * cols + c;
+      const idx = L.order === 'col' ? c * rows + r : r * cols + c;
       if (idx >= n) continue;
-      const x = x0 + 2 + c * (kw + 1.1) + Math.floor(c / 6) * 3, y = y0 + r * (kh + 3.2);
-      o.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".4" fill="#121417" stroke="#3b4046" stroke-width=".3"/><rect x="${f1(x + kw * .14)}" y="${f1(y + kh * .2)}" width="${f1(kw * .72)}" height="${f1(kh * .62)}" rx=".2" fill="#050607"/>`
-        + `<rect x="${f1(x + kw / 2 - 1)}" y="${f1(y + kh * .2 + kh * .62 - .8)}" width="2" height=".8" fill="#2c3036"/>`
-        + (pm[idx + 1]?.used ? `<rect x="${f1(x + kw * .1)}" y="${f1(y + kh * .25)}" width="${f1(kw * .8)}" height="${f1(kh * .95)}" rx=".5" fill="#4f8f78"/>` : '')
+      const x = x0 + 2 + used0 / 2 + c * (kw + 1.1) + (G ? Math.floor(c / G) * 3 : 0), y = y0 + r * (kh + 3.2);
+      let s = '';
+      if (!fiber) {
+        s = `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".4" fill="${conn === 'keystone' ? '#1b1d21' : '#121417'}" stroke="#3b4046" stroke-width="${conn === 'keystone' ? .45 : .3}"/><rect x="${f1(x + kw * .14)}" y="${f1(y + kh * .2)}" width="${f1(kw * .72)}" height="${f1(kh * .62)}" rx=".2" fill="#050607"/>`
+          + `<rect x="${f1(x + kw / 2 - 1)}" y="${f1(y + kh * .2 + kh * .62 - .8)}" width="2" height=".8" fill="#2c3036"/>`;
+      } else if (conn === 'lc') {
+        // LC duplex: Kupplung in Fasertyp-Farbe mit zwei kleinen Öffnungen
+        s = `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".5" fill="${fc}" stroke="#000" stroke-opacity=".45" stroke-width=".3"/>`
+          + `<rect x="${f1(x + kw * .12)}" y="${f1(y + kh * .28)}" width="${f1(kw * .32)}" height="${f1(kh * .44)}" rx=".2" fill="#0a0b0c"/><rect x="${f1(x + kw * .56)}" y="${f1(y + kh * .28)}" width="${f1(kw * .32)}" height="${f1(kh * .44)}" rx=".2" fill="#0a0b0c"/>`;
+      } else if (conn === 'sc') {
+        s = `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".5" fill="${fc}" stroke="#000" stroke-opacity=".45" stroke-width=".3"/><rect x="${f1(x + kw * .22)}" y="${f1(y + kh * .2)}" width="${f1(kw * .56)}" height="${f1(kh * .6)}" rx=".3" fill="#0a0b0c"/>`;
+      } else {
+        // MPO/MTP: breite Kupplung mit Schlitz und Führungsnase
+        s = `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".5" fill="${fc}" stroke="#000" stroke-opacity=".45" stroke-width=".3"/><rect x="${f1(x + kw * .12)}" y="${f1(y + kh * .38)}" width="${f1(kw * .76)}" height="${f1(kh * .26)}" rx=".2" fill="#0a0b0c"/><rect x="${f1(x + kw / 2 - .6)}" y="${f1(y + kh * .16)}" width="1.2" height="${f1(kh * .16)}" fill="#0a0b0c"/>`;
+      }
+      o.push(s + (pm[idx + 1]?.used ? `<rect x="${f1(x + kw * .1)}" y="${f1(y + kh * .25)}" width="${f1(kw * .8)}" height="${f1(kh * .95)}" rx=".5" fill="${fiber ? '#d8dde3' : '#4f8f78'}" fill-opacity="${fiber ? .8 : 1}"/>` : '')
         + `<text x="${f1(x + kw / 2)}" y="${f1(y - .6)}" class="rkf-num" text-anchor="middle">${idx + 1}</text>`);
     }
-    if (name) o.push(`<text x="${f1(x1 - 1)}" y="${f1(hgt - 1.6)}" class="rkf-sub" text-anchor="end">${esc(name)}</text>`);
+    if (fiber && (rows === 1 || hgt >= 27 * 1.5)) o.push(`<text x="${f1(x0 + 1)}" y="${f1(hgt - 1.6)}" class="rkf-sub">${esc({ 'sm-upc': 'OS2 UPC', 'sm-apc': 'OS2 APC' }[L.fiber] || (L.fiber || 'om3').toUpperCase())} · ${esc(conn.toUpperCase())}</text>`);
+    if (name && (rows === 1 || hgt >= 27 * 1.5)) o.push(`<text x="${f1(x1 - 1)}" y="${f1(hgt - 1.6)}" class="rkf-sub" text-anchor="end">${esc(name)}</text>`);
     return o.join('');
   }
   if (k === 'server' || k === 'storage' || k === 'other') {
