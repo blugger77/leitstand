@@ -3,7 +3,7 @@
 import { t, locale } from './i18n.js';
 import { attachZoomPan, ZMIN, ZMAX } from './zoom-pan.js';
 import { deviceFace, sticker, FACE_DEFS, FACE_CSS } from './rack-faces.js';
-import { CATALOG, catalogFace, CATALOG_CSS, portMapOf } from './rack-catalog.js';
+import { CATALOG, RACK_CATALOG, catalogFace, CATALOG_CSS, portMapOf } from './rack-catalog.js';
 // Stilregeln der Zeichnung nur für diese Zeichnung: sonst gelten .mono, .seg … im ganzen Netzplan
 const scopeCss = (css, cls) => css.replace(/(^|\})\s*([^{}@]+)\{/g, (m, b, sel) => `${b}${sel.split(',').map(x => `.${cls} ${x.trim()}`).join(',')}{`);
 
@@ -44,6 +44,17 @@ export const FRAME_W = SIDE + RAIL + DW + RAIL + SIDE;
 const CABINET = {
   light: { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#c9cbc5', inside2: '#dcddd8', chan: '#c3c5bf', rail: '#c2c7cc', rail2: '#9ca2a8', hole: '#3a3f45', uline: '#000000' }
 };
+// Freiraum über/unter den Profilschienen in px (Kabeleinführung u. ä.)
+export const spaceOf = r => ({ top: (Number(r.space_top_mm) || 0) * UH / MMU, bot: (Number(r.space_bot_mm) || 0) * UH / MMU });
+// Kabeleinführung: Bürstenleiste oder offener Ausbruch, mittig im Freiraum
+function entryAt(kind, cx, y, w, hh) {
+  if (kind === 'none' || hh < 3) return '';
+  const eh = Math.min(hh - 2, 11), ey = y + (hh - eh) / 2, ex = cx - w / 2;
+  if (kind === 'open') return `<rect x="${ex}" y="${ey}" width="${w}" height="${eh}" rx="${Math.min(3, eh / 2)}" fill="#050506" stroke="#000" stroke-opacity=".5" stroke-width=".5"/>`;
+  const n = Math.floor(w / 1.4);
+  return `<rect x="${ex - 2}" y="${ey - 1.5}" width="${w + 4}" height="${eh + 3}" rx="1.5" fill="#2b2d31" stroke="#17181a" stroke-width=".4"/><rect x="${ex}" y="${ey}" width="${w}" height="${eh}" fill="#0b0c0d"/>`
+    + `<path d="${Array.from({ length: n }, (_, i) => `M${(ex + .7 + i * 1.4).toFixed(1)},${ey} V${(ey + eh / 2 - .3).toFixed(1)} M${(ex + .7 + i * 1.4).toFixed(1)},${(ey + eh).toFixed(1)} V${(ey + eh / 2 + .3).toFixed(1)}`).join(' ')}" stroke="#3d4046" stroke-width=".45"/>`;
+}
 function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
   const P = CABINET[rack.color] ? { ...P0, ...CABINET[rack.color] } : P0;
   const sx = CABINET[rack.color] ? `-${rack.color}` : '';
@@ -52,15 +63,21 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
   const iw = FRAME_W;
   const o = [sx ? `<defs>${cabDefs(P, sx)}</defs>` : ''];
   const x0 = nums ? NUM : 0; // Rahmen beginnt nach der Nummern-Spalte
-  const y0 = CAP, hIn = H * UH, hAll = hIn + CAP * 2;
+  const SP = spaceOf(rack);
+  const y0 = CAP + SP.top, hIn = H * UH, hAll = hIn + CAP * 2 + SP.top + SP.bot;
+  const yBot = y0 + hIn + SP.bot; // Oberkante des Bodens
   const dx = x0 + SIDE + RAIL;
   const railL = x0 + SIDE, railR = x0 + SIDE + RAIL + DW;
   // Schrank: Seitenwände, Dach mit Lochblech, Sockel mit Füßen
   o.push(`<rect x="${x0}" y="0" width="${iw}" height="${hAll}" rx="3" fill="url(#rk-side${sx})" stroke="${P.edge}" stroke-width=".8"/>`);
   o.push(`<rect x="${x0 + 2}" y="2" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap${sx})" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
     + `<rect x="${x0 + 22}" y="7" width="${iw - 44}" height="${CAP - 14}" rx="1" fill="url(#rkf-perf)"/>`);
-  o.push(`<rect x="${x0 + 2}" y="${hIn + CAP + 2}" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap${sx})" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
-    + `<rect x="${x0 + 22}" y="${hIn + CAP + 7}" width="${iw - 44}" height="${CAP - 14}" rx="1" fill="url(#rkf-slots)"/>`);
+  o.push(`<rect x="${x0 + 2}" y="${yBot + 2}" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap${sx})" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
+    + `<rect x="${x0 + 22}" y="${yBot + 7}" width="${iw - 44}" height="${CAP - 14}" rx="1" fill="url(#rkf-slots)"/>`);
+  // Freiraum über/unter den Schienen: Innenraum ohne Schienen, mit Kabeleinführung
+  const spare = (y, hh, kind) => hh > 0 ? `<rect x="${x0 + 2}" y="${y}" width="${iw - 4}" height="${hh}" fill="${P.chan}"/><rect x="${railL}" y="${y}" width="${RAIL * 2 + DW}" height="${hh}" fill="url(#rk-depth${sx})"/>`
+    + `<path d="M${railL},${y} H${railR + RAIL} M${railL},${y + hh} H${railR + RAIL}" stroke="#000" stroke-opacity=".25" stroke-width=".5"/>` + entryAt(kind, x0 + iw / 2, y, DW * 0.72, hh) : '';
+  o.push(spare(CAP, SP.top, rack.entry_top || 'none'), spare(y0 + hIn, SP.bot, rack.entry_bot || 'none'));
   if (rack.mount !== 'wall') for (const fx of [x0 + 10, x0 + iw - 28]) o.push(`<rect x="${fx}" y="${hAll - 1}" width="18" height="4" rx="1" fill="${P.edge}"/>`);
   // seitliche Kanäle (0 HE) mit Kabeldurchführungen
   for (const cx of [x0, x0 + iw - SIDE]) {
@@ -93,7 +110,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
     if (it.u_pos === null || it.u_pos === undefined) continue;
     const mine = it.face === side;
     if (!mine && it.depth !== 'full') continue;
-    const pos = drag && drag.id === it.id ? drag.u : it.u_pos;
+    const pos = drag && drag.group ? (drag.group.includes(it.id) ? it.u_pos + drag.du : it.u_pos) : drag && drag.id === it.id ? drag.u : it.u_pos;
     const liftNow = drag && drag.id === it.id && drag.lift !== undefined ? drag.lift : Number(it.lift_mm) || 0;
     const xf = drag && drag.id === it.id ? drag.x : it.x_frac ?? 0;
     const wf = it.w_frac ?? 1;
@@ -111,7 +128,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
       o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' ghost'}" transform="translate(${ix},${yb - 3.6})">`
         + `<rect x="0" y="0" width="${iwid}" height="3.6" rx=".5" fill="url(#rkf-metal)" stroke="#2a2d31" stroke-width=".35"/><rect x="2" y=".9" width="${Math.max(0, iwid - 4)}" height="1.8" fill="url(#rkf-perf)"/>`
         + `<path d="M.5,0 L-1.5,-5 H1.5 Z M${iwid - .5},0 L${iwid + 1.5},-5 H${iwid - 1.5} Z" fill="${P.rail2}"/>`
-        + (sel === it.id ? `<rect x="-3" y="-6" width="${iwid + 6}" height="11" rx="3" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '') + '</g>');
+        + (isSel(sel, it.id) ? `<rect x="-3" y="-6" width="${iwid + 6}" height="11" rx="3" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '') + '</g>');
       continue;
     }
     // frei stehend: steht auf der Unterkante seiner HE (Fachboden) plus Abstand (gestapelt), Höhe in mm
@@ -123,7 +140,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
       + (mine || it.show_name === 0 ? '' : sticker(cat ? Math.max(3.5, (iwid - Math.min(iwid, (cat.width_mm || 440) * (DW - 2) / 450)) / 2 + 3) : full ? 11 : 3.5, 1.4, it.name))
       + (it.status === 'spare' ? `<rect x="${iwid - 36}" y="1.6" width="24" height="6.4" rx="1.2" fill="#c9ad72" fill-opacity=".9"/><text x="${iwid - 24}" y="6.3" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
       + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="1" fill="none" stroke="${P.sel}" stroke-dasharray="3 2" stroke-width=".8"/>` : '')
-      + (sel === it.id ? `<rect x="-2" y="-1.5" width="${iwid + 4}" height="${hh + 3}" rx="2" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '')
+      + (isSel(sel, it.id) ? `<rect x="-2" y="-1.5" width="${iwid + 4}" height="${hh + 3}" rx="2" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '')
       + '</g>');
   }
   // 0 HE (seitlich): senkrechte PDU mit Anzeige und Kaltgeräte-Buchsen
@@ -134,7 +151,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
     o.push(`<g data-item="${it.id}" class="rk-item" transform="translate(${sx},${y0 + 4})"><rect width="${bw}" height="${bh}" rx="1.5" fill="#1f1e20" stroke="#3b393c" stroke-width=".5"/><rect width="${bw}" height="${bh}" rx="1.5" fill="url(#rkf-sheen)"/>`
       + `<rect x="1.6" y="4" width="${bw - 3.2}" height="9" rx=".6" fill="url(#rkf-lcd)"/><text x="${bw / 2}" y="10.2" class="rk-pdu" text-anchor="middle">${esc(it.power_w ? `${Math.round(it.power_w / 230 * 10) / 10}A` : '0.0A')}</text>`
       + Array.from({ length: Math.max(0, n) }, (_, i) => `<path d="M2.5,${22 + i * 11} h${bw - 5} v5.2 l-1.4,1.4 h-${bw - 7.8} l-1.4,-1.4 z" fill="#0b0c0e" stroke="#5a5f66" stroke-width=".35"/>`).join('')
-      + (sel === it.id ? `<rect x="-2" y="-2" width="${bw + 4}" height="${bh + 4}" rx="3" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '') + '</g>');
+      + (isSel(sel, it.id) ? `<rect x="-2" y="-2" width="${bw + 4}" height="${bh + 4}" rx="3" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '') + '</g>');
   }
   return { svg: o.join(''), width: nums ? NUM * 2 + iw : iw, height: hAll };
 }
@@ -184,6 +201,10 @@ const rangeMM = (rack, it) => {
   const b = (rack.numbering === 'top' ? H - (it.u_pos + uh - 1) : it.u_pos - 1) * MMU;
   return [b, b + uh * MMU];
 };
+// lichte Weite zwischen den Profilschienen (19")
+export const OPEN_MM = 450;
+// Auswahl: eine ID oder eine Menge (Mehrfachauswahl)
+const isSel = (s, id) => (s instanceof Set ? s.has(id) : s === id);
 // frei stehend: Unterkante über dem Rack-Boden (mm) ↔ HE + Abstand (HE-Kanten sind keine Pflicht)
 export const bottomOf = (rack, it) => (rack.numbering === 'top' ? rack.height_u - it.u_pos : it.u_pos - 1) * MMU + (Number(it.lift_mm) || 0);
 export const posFromBottom = (rack, bmm) => {
@@ -216,7 +237,7 @@ export function drawRoom(list, { theme = 'dark', title = '', sel = null, drag = 
   const pos = [];
   for (const id of order) {
     const r = byId.get(id); if (!r) continue;
-    const w = r.width_mm * K, hgt = (r.height_u * 44.45 + 120) * K;
+    const w = r.width_mm * K, hgt = (r.height_u * 44.45 + 120 + (Number(r.space_top_mm) || 0) + (Number(r.space_bot_mm) || 0)) * K;
     const yb = floorY - (r.mount === 'wall' ? (r.mount_mm ?? 1200) * K : 0);
     const S = drawSide(r, 'front', P, null, null, { nums: false });
     const sc = hgt / S.height;
@@ -252,6 +273,10 @@ export function createRackUI(ctx) {
   const KEY = 'leitstand.ipam.rack';
   const THEME_KEY = 'leitstand.ipam.rack.theme';
   let racks = null, cur = null, root = null, sel = null, drag = null, zoom = 'fit', busy = false;
+  // Mehrfachauswahl (Strg/⌘/Umschalt + Klick); sel bleibt das zuletzt angeklickte Gerät
+  let multi = new Set();
+  const picked = () => (cur ? cur.items.filter(x => multi.has(x.id)) : []);
+  const clearMulti = () => { multi = new Set(); };
   let view = 'rack'; // rack | room
   let roomDrag = null;
   const roomKey = r => `${r.location_id || 0}|${r.room || ''}`;
@@ -275,7 +300,7 @@ export function createRackUI(ctx) {
   function paintCanvas() {
     if (!els.paper || !cur) return;
     const r = view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme, title: roomTitle(roomKey(cur)), sel: cur.id, drag: roomDrag && roomDrag.moved ? roomDrag : null })
-      : drawRack(cur, { theme, sel, drag: drag && drag.moved ? drag : null });
+      : drawRack(cur, { theme, sel: picked().length > 1 ? multi : sel, drag: drag && drag.moved ? drag : null });
     els.paper.innerHTML = r.svg;
     els.size = r;
     fit();
@@ -296,7 +321,7 @@ export function createRackUI(ctx) {
   const ro = new ResizeObserver(() => { if (zoom === 'fit') fit(); });
   const svgPt = ev => { const svg = els.paper.firstElementChild; const p = svg.createSVGPoint(); p.x = ev.clientX; p.y = ev.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
   const uAt = y => {
-    const yy = y - els.size.head - CAP;
+    const yy = y - els.size.head - CAP - spaceOf(cur).top;
     const idx = Math.floor(yy / UH);
     return cur.numbering === 'top' ? idx + 1 : cur.height_u - idx;
   };
@@ -317,16 +342,26 @@ export function createRackUI(ctx) {
     if (g) {
       const it = cur.items.find(x => x.id === Number(g.dataset.item));
       if (!it) return;
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+        // zur Auswahl hinzufügen oder wieder herausnehmen
+        if (!multi.size && sel && sel !== it.id) multi.add(sel);
+        if (multi.has(it.id)) multi.delete(it.id); else multi.add(it.id);
+        sel = multi.has(it.id) ? it.id : [...multi].pop() ?? null;
+        paintSide(); paintCanvas(); return;
+      }
+      const group = multi.has(it.id) && picked().length > 1;
+      if (!group) clearMulti();
       sel = it.id; paintSide(); paintCanvas();
       if (it.u_pos === null || it.u_pos === undefined || !ctx.canWrite(cur?.tenant_id ?? null)) return;
       ev.preventDefault();
       const p = svgPt(ev);
+      if (group) { drag = { id: it.id, group: picked().filter(x => x.u_pos !== null && x.u_pos !== undefined).map(x => x.id), start: uAt(p.y), du: 0, moved: false, ok: true }; return; }
       drag = { id: it.id, start: uAt(p.y), sx: p.x, sy: p.y, u0: it.u_pos, u: it.u_pos, x0: it.x_frac ?? 0, x: it.x_frac ?? 0, moved: false, ok: true, face: it.face, port: portEl ? Number(portEl.dataset.port) : null,
         ...(isFree(it) ? { b0: bottomOf(cur, it), lift0: Number(it.lift_mm) || 0, lift: Number(it.lift_mm) || 0 } : {}) };
       return;
     }
     if (slot && ctx.canWrite(cur?.tenant_id ?? null)) { addDialog({ face: slot.dataset.face, u: Number(slot.dataset.slot) }); return; }
-    if (sel) { sel = null; paintSide(); paintCanvas(); }
+    if (sel || multi.size) { sel = null; clearMulti(); paintSide(); paintCanvas(); }
   }
   function onMove(ev) {
     if (roomDrag) {
@@ -348,6 +383,19 @@ export function createRackUI(ctx) {
     }
     if (!drag) return;
     const p = svgPt(ev);
+    if (drag.group) {
+      // ganze Auswahl gemeinsam in HE-Schritten; an den Rack-Enden anhalten
+      const g = cur.items.filter(x => drag.group.includes(x.id));
+      let du = uAt(p.y) - drag.start;
+      const lo = Math.max(...g.map(x => 1 - x.u_pos)), hi = Math.min(...g.map(x => cur.height_u - (x.u_pos + Math.max(1, x.u_height) - 1)));
+      du = Math.max(lo, Math.min(hi, du));
+      if (du === drag.du) return;
+      drag.du = du; drag.moved = true;
+      drag.ok = groupFits(g, du);
+      els.canvas.classList.toggle('rk-bad', !drag.ok);
+      paintCanvas();
+      return;
+    }
     const it = cur.items.find(x => x.id === drag.id);
     const w = it.w_frac ?? 1;
     if (isFree(it)) {
@@ -392,6 +440,12 @@ export function createRackUI(ctx) {
     }
     if (!drag) return;
     const d = drag; drag = null; els.canvas.classList.remove('rk-bad');
+    if (d.group) {
+      if (!d.moved || !d.du) { paintCanvas(); return; }
+      if (!d.ok) { toast(t('Dort ist kein Platz'), 'error'); paintCanvas(); return; }
+      await shiftGroup(d.group, d.du);
+      return;
+    }
     if (!d.moved && d.port !== null) { const it = cur.items.find(x => x.id === d.id); if (it) portDialog(it, d.port); return; }
     if (!d.moved || (d.u === d.u0 && d.x === d.x0 && d.lift === d.lift0)) { paintCanvas(); return; }
     if (!d.ok) { toast(t('Dort ist kein Platz'), 'error'); paintCanvas(); return; }
@@ -405,8 +459,14 @@ export function createRackUI(ctx) {
       name: input(rk?.name || '', { placeholder: t('z. B. MDF1-R01') }),
       loc: selectEl([['', t('– kein Standort –')], ...locs.map(x => [String(x.id), x.code ? `${x.name} (${x.code})` : x.name])], String(rk?.location_id || (locs.length === 1 ? locs[0].id : ''))),
       room: input(rk?.room || '', { placeholder: t('z. B. Serverraum EG') }), row: input(rk?.row_pos || '', { placeholder: t('z. B. Reihe A, Platz 3') }),
-      hu: input(String(rk?.height_u ?? 42), { type: 'number', min: 1, max: 60 }), wmm: selectEl([['600', '600 mm'], ['800', '800 mm'], ['1000', '1000 mm']], String(rk?.width_mm ?? 600)),
-      dmm: selectEl([['600', '600 mm'], ['800', '800 mm'], ['1000', '1000 mm'], ['1200', '1200 mm']], String(rk?.depth_mm ?? 1000)),
+      hu: input(String(rk?.height_u ?? 42), { type: 'number', min: 1, max: 60 }),
+      wmm: input(String(rk?.width_mm ?? 600), { type: 'number', min: 300, max: 1200, step: 1 }),
+      dmm: input(String(rk?.depth_mm ?? 1000), { type: 'number', min: 200, max: 1600, step: 1 }),
+      edge: selectEl([['top', t('oben')], ['bottom', t('unten')]], 'top'),
+      cat: h('input', { type: 'hidden', value: rk?.model_key || '' }),
+      stop: input(String(rk?.space_top_mm ?? 0), { type: 'number', min: 0, max: 1000 }), sbot: input(String(rk?.space_bot_mm ?? 0), { type: 'number', min: 0, max: 1000 }),
+      etop: selectEl([['none', t('keine')], ['brush', t('Bürstenleiste')], ['open', t('offener Ausbruch')]], rk?.entry_top || 'none'),
+      ebot: selectEl([['none', t('keine')], ['brush', t('Bürstenleiste')], ['open', t('offener Ausbruch')]], rk?.entry_bot || 'none'),
       num: selectEl([['bottom', t('von unten (HE 1 unten)')], ['top', t('von oben (HE 1 oben)')]], rk?.numbering || 'bottom'),
       kg: input(rk?.max_kg ?? '', { type: 'number', min: 0, placeholder: t('z. B. 800') }), pw: input(rk?.power_w ?? '', { type: 'number', min: 0, placeholder: t('z. B. 5000') }),
       vendor: input(rk?.vendor || ''), model: input(rk?.model || ''), asset: input(rk?.asset || ''), notes: h('textarea', { rows: 3 }, rk?.notes || ''),
@@ -414,24 +474,82 @@ export function createRackUI(ctx) {
       mmm: input(rk?.mount_mm ?? '', { type: 'number', min: 0, max: 5000, placeholder: t('z. B. 1200') }),
       color: selectEl([['dark', t('schwarz (RAL 9005)')], ['light', t('hellgrau (RAL 7035)')]], rk?.color || 'dark')
     };
+    // Höhe geändert: an welcher Kante kommen HE dazu bzw. fallen weg? Die Geräte bleiben, wo sie sind.
+    const edgeHint = h('div', { class: 'muted small' });
+    const edgeBox = h('div', { class: 'rk-edge' }, field(t('HE hinzufügen bzw. wegnehmen'), f.edge), edgeHint);
+    const syncEdge = () => {
+      const d = Number(f.hu.value) - (rk?.height_u ?? Number(f.hu.value));
+      edgeBox.style.display = rk && d ? '' : 'none';
+      if (!rk || !d) return;
+      const n = Math.abs(d), where = f.edge.value === 'top' ? t('oben') : t('unten');
+      const origin = rk.numbering === 'top' ? 'top' : 'bottom';
+      edgeHint.textContent = (d > 0 ? t('{0} HE kommen {1} dazu.', n, where) : t('{0} HE fallen {1} weg – dort darf nichts eingebaut sein.', n, where))
+        + ' ' + (f.edge.value === origin ? t('Die HE-Nummern der Geräte verschieben sich um {0}; die Geräte bleiben an ihrem Platz.', n) : t('Die Geräte behalten ihre HE-Nummern.'));
+    };
+    f.hu.addEventListener('input', syncEdge); f.edge.addEventListener('change', syncEdge);
+    // Rack aus dem Katalog: füllt Höhe, Maße, Montage, Farbe und Hersteller aus
+    const pick = h('button', { type: 'button', class: 'rk-pickcard' });
+    const paintRackPick = () => {
+      const m0 = RACK_CATALOG[f.cat.value];
+      pick.replaceChildren(icon('mdi-server-network', '', 'sm'),
+        h('span', {}, m0 ? h('b', {}, `${m0.vendor} ${m0.model}`) : t('Aus Rack-Katalog wählen …'), m0 ? h('span', { class: 'muted small' }, ` · ${m0.sku} · ${m0.width_mm} × ${m0.height_mm} × ${m0.depth_mm} mm (${t('B × H × T')})`) : ''),
+        m0 ? h('span', { class: 'rk-pick-x', title: t('Katalog-Verknüpfung lösen'), onclick: e => { e.stopPropagation(); f.cat.value = ''; paintRackPick(); } }, '×') : '');
+    };
+    pick.addEventListener('click', () => rackCatalogPicker(k => {
+      const m0 = RACK_CATALOG[k];
+      f.cat.value = k; f.hu.value = String(m0.u); f.wmm.value = String(m0.width_mm); f.dmm.value = String(m0.depth_mm);
+      f.mount.value = m0.mount; f.color.value = m0.color; f.vendor.value = m0.vendor; f.model.value = `${m0.series} ${m0.sku}`.trim();
+      if (m0.max_kg) f.kg.value = String(m0.max_kg);
+      paintRackPick(); syncEdge();
+    }));
+    paintRackPick();
     const m = openModal({ title: rk ? t('Rack bearbeiten') : t('Rack anlegen'), body: h('div', {},
+      field(t('Schrank-Modell'), pick, t('optional – Hersteller-Rack aus dem Katalog; die Felder bleiben änderbar')),
       h('div', { class: 'ipam-two' }, field(t('Name'), f.name), field(t('Standort'), f.loc)),
       h('div', { class: 'ipam-two' }, field(t('Raum'), f.room), field(t('Position'), f.row)),
-      h('div', { class: 'ipam-two' }, field(t('Höhe (HE)'), f.hu), field(t('Zählung der HE'), f.num)),
+      h('div', { class: 'ipam-two' }, field(t('Höhe (HE)'), f.hu), field(t('Zählung der HE'), f.num)), edgeBox,
       h('div', { class: 'ipam-two' }, field(t('Montage'), f.mount), field(t('Unterkante über dem Boden (mm)'), f.mmm, t('nur bei Wandrack'))),
       field(t('Farbe des Schranks'), f.color),
-      h('div', { class: 'ipam-two' }, field(t('Breite'), f.wmm), field(t('Tiefe'), f.dmm)),
+      h('div', { class: 'ipam-two' }, field(t('Breite (mm)'), f.wmm), field(t('Tiefe (mm)'), f.dmm)),
+      h('div', { class: 'ipam-two' }, field(t('Freiraum unter den Schienen (mm)'), f.sbot, t('z. B. Platz für die Kabeleinführung')), field(t('Kabeleinführung unten'), f.ebot)),
+      h('div', { class: 'ipam-two' }, field(t('Freiraum über den Schienen (mm)'), f.stop), field(t('Kabeleinführung oben'), f.etop)),
       h('div', { class: 'ipam-two' }, field(t('Max. Last (kg)'), f.kg), field(t('Leistungsbudget (W)'), f.pw)),
       h('div', { class: 'ipam-two' }, field(t('Hersteller'), f.vendor), field(t('Modell'), f.model)),
       field(t('Inventarnummer'), f.asset), field(t('Notiz'), f.notes)) });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, rk ? t('Speichern') : t('Anlegen'), async () => {
       const body = { name: f.name.value.trim(), location_id: f.loc.value || null, room: f.room.value, row_pos: f.row.value, height_u: Number(f.hu.value), width_mm: Number(f.wmm.value), depth_mm: Number(f.dmm.value),
-        numbering: f.num.value, color: f.color.value, mount: f.mount.value, mount_mm: f.mmm.value === '' ? null : Number(f.mmm.value), max_kg: f.kg.value === '' ? null : Number(f.kg.value), power_w: f.pw.value === '' ? null : Number(f.pw.value), vendor: f.vendor.value, model: f.model.value, asset: f.asset.value, notes: f.notes.value };
+        numbering: f.num.value, color: f.color.value, model_key: f.cat.value, space_top_mm: Number(f.stop.value) || 0, space_bot_mm: Number(f.sbot.value) || 0, entry_top: f.etop.value, entry_bot: f.ebot.value, ...(rk && Number(f.hu.value) !== rk.height_u ? { resize_edge: f.edge.value } : {}), mount: f.mount.value, mount_mm: f.mmm.value === '' ? null : Number(f.mmm.value), max_kg: f.kg.value === '' ? null : Number(f.kg.value), power_w: f.pw.value === '' ? null : Number(f.pw.value), vendor: f.vendor.value, model: f.model.value, asset: f.asset.value, notes: f.notes.value };
       if (!body.name) return toast(t('Name fehlt'), 'error');
       const r = await run(() => (rk ? api('PUT', `${API}/racks/${rk.id}`, body) : api('POST', `${API}/racks`, body)), rk ? t('Rack gespeichert') : t('Rack angelegt'));
       if (r) { m.close(); cur = racks.find(x => x.id === r.id) || cur; remember(); paint(); }
     })));
+    syncEdge();
     setTimeout(() => f.name.focus(), 50);
+  }
+  function rackCatalogPicker(onPick) {
+    let vendor = '', q = '';
+    const all = Object.entries(RACK_CATALOG);
+    const vendors = [...new Set(all.map(([, m]) => m.vendor))].sort((a, b) => a.localeCompare(b));
+    const chips = h('div', { class: 'rk-cat-chips' });
+    const mountSel = selectEl([['', t('Stand- und Wandracks')], ['floor', t('Standrack (Boden)')], ['wall', t('Wandrack (hängt an der Wand)')]], '');
+    const qi = input('', { placeholder: t('Suchen: Modell, Artikelnummer, Maße …') });
+    const list = h('div', { class: 'rk-rcat-list' });
+    const paintL = () => {
+      chips.replaceChildren(...[['', t('Alle')], ...vendors.map(v => [v, v])].map(([v, l]) => h('button', { type: 'button', class: `rk-cat-chip${vendor === v ? ' on' : ''}`, onclick: () => { vendor = v; paintL(); } }, l, h('span', { class: 'muted' }, ` ${all.filter(([, m]) => !v || m.vendor === v).length}`))));
+      const needle = q.toLowerCase();
+      const rows = all.filter(([, m]) => (!vendor || m.vendor === vendor) && (!mountSel.value || m.mount === mountSel.value) && (!needle || `${m.vendor} ${m.series} ${m.model} ${m.sku} ${m.info} ${m.width_mm}x${m.depth_mm}`.toLowerCase().includes(needle)))
+        .sort((a, b) => `${a[1].vendor} ${a[1].u} ${a[1].model}`.localeCompare(`${b[1].vendor} ${b[1].u} ${b[1].model}`, undefined, { numeric: true }));
+      list.replaceChildren(...(rows.length ? rows.map(([k, m]) => h('button', { type: 'button', class: 'rk-rcat-row', onclick: () => { md.close(); onPick(k); } },
+        h('span', { class: `rk-rcat-sw ${m.color}` }, h('span', {}, String(m.u))),
+        h('span', { class: 'rk-rcat-txt' }, h('b', {}, `${m.vendor} ${m.model}`), h('span', { class: 'muted small' }, `${m.sku} · ${m.u} ${t('HE')} · ${m.width_mm} × ${m.height_mm} × ${m.depth_mm} mm (${t('B × H × T')}) · ${m.mount === 'wall' ? t('Wand') : t('Boden')}`), h('span', { class: 'muted small' }, t(m.info)))))
+        : [h('div', { class: 'muted' }, t('Nichts gefunden'))]));
+    };
+    qi.addEventListener('input', () => { q = qi.value; paintL(); });
+    mountSel.addEventListener('change', paintL);
+    const md = openModal({ title: t('Rack aus dem Katalog wählen'), wide: 'xl', body: h('div', { class: 'rk-cat' }, chips, h('div', { class: 'ipam-two' }, qi, mountSel), list,
+      h('div', { class: 'muted small' }, t('Fehlt dein Schrank? Schick mir den Link zum Datenblatt, dann kommt er in den Katalog.'))) });
+    paintL();
+    setTimeout(() => qi.focus(), 50);
   }
   function itemForm(it, defaults = {}) {
     const v = { ...defaults, ...(it || {}) };
@@ -450,8 +568,9 @@ export function createRackUI(ctx) {
       vendor: input(v.vendor || ''), model: input(v.model || ''), serial: input(v.serial || ''), asset: input(v.asset || ''), ip: input(v.ip || '', { class: 'mono' }),
       ports: input(v.ports ?? '', { type: 'number', min: 0, max: 512 }), pw: input(v.power_w ?? '', { type: 'number', min: 0 }), kg: input(v.weight_kg ?? '', { type: 'number', min: 0, step: '0.1' }),
       dev: selectEl([['', t('– keines –')], ...devs.map(d => [String(d.id), d.name])], String(v.device_id || '')),
-      wpct: input(String(Math.round((v.w_frac ?? 1) * 100)), { type: 'number', min: 5, max: 100 }),
-      xpct: input(String(Math.round((v.x_frac ?? 0) * 100)), { type: 'number', min: 0, max: 95 }),
+      // Breite und Lage in mm (lichte Weite zwischen den Schienen = 450 mm)
+      wpct: input(String(Math.round((v.w_frac ?? 1) * OPEN_MM * 2) / 2), { type: 'number', min: 10, max: OPEN_MM, step: '0.5' }),
+      xpct: input(String(Math.round((v.x_frac ?? 0) * OPEN_MM * 2) / 2), { type: 'number', min: 0, max: OPEN_MM - 10, step: '0.5' }),
       preset: selectEl([['', t('Vorlage …')], ['1|0', t('ganze Breite')], ['0.5|0', t('halb links')], ['0.5|0.5', t('halb rechts')], ['0.333|0', t('Drittel links')], ['0.333|0.333', t('Drittel Mitte')], ['0.333|0.667', t('Drittel rechts')], ['0.25|0', t('Viertel links')], ['0.25|0.75', t('Viertel rechts')]], ''),
       notes: h('textarea', { rows: 3 }, v.notes || ''),
       free: h('input', { type: 'checkbox', checked: Number(v.h_mm) > 0 }),
@@ -496,7 +615,7 @@ export function createRackUI(ctx) {
     f.free.addEventListener('change', () => {
       const m = CATALOG[f.cat.value];
       if (f.free.checked && m?.height_mm && !f.hmm.value) f.hmm.value = String(m.height_mm);
-      if (f.free.checked && m?.width_mm) { f.wpct.value = String(Math.round(Math.min(100, m.width_mm / 450 * 100))); }
+      if (f.free.checked && m?.width_mm) { f.wpct.value = String(Math.min(OPEN_MM, m.width_mm)); }
       syncFree();
     });
     f.kind.addEventListener('change', () => { if (!it && !f.hu.dataset.touched) f.hu.value = String(KINDS[f.kind.value]?.u || 1); if (!it) f.depth.value = SHALLOW.has(f.kind.value) ? 'half' : 'full'; });
@@ -507,16 +626,16 @@ export function createRackUI(ctx) {
       f.ports.value = String(m.ports ?? ''); f.pw.value = String(m.power_w ?? ''); f.kg.value = String(m.weight_kg ?? '');
       f.vendor.value = m.vendor; f.model.value = m.sku || m.model;
       f.depth.value = (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full';
-      f.wpct.value = '100'; f.xpct.value = '0';
+      f.wpct.value = String(OPEN_MM); f.xpct.value = '0';
       // zum Aufstellen gedacht: frei stehend in echter Größe
       f.free.checked = !!m.stand;
-      if (m.stand) { f.hmm.value = String(m.height_mm); f.wpct.value = String(Math.round(Math.min(100, m.width_mm / 450 * 100))); }
+      if (m.stand) { f.hmm.value = String(m.height_mm); f.wpct.value = String(Math.min(OPEN_MM, m.width_mm)); }
       syncFree();
       if (!f.name.value.trim() || Object.values(CATALOG).some(x => x.model === f.name.value.trim())) f.name.value = m.model;
       paintPick();
       paintPrev();
     });
-    f.preset.addEventListener('change', () => { if (!f.preset.value) return; const [w, x] = f.preset.value.split('|').map(Number); f.wpct.value = String(Math.round(w * 100)); f.xpct.value = String(Math.round(x * 100)); f.preset.value = ''; });
+    f.preset.addEventListener('change', () => { if (!f.preset.value) return; const [w, x] = f.preset.value.split('|').map(Number); f.wpct.value = String(Math.round(w * OPEN_MM * 2) / 2); f.xpct.value = String(Math.round(x * OPEN_MM * 2) / 2); f.preset.value = ''; });
     f.hu.addEventListener('input', () => { f.hu.dataset.touched = '1'; });
     // Gerätekarte (statt Liste – skaliert für beliebig viele Katalog-Geräte)
     const pick = h('div', { class: 'rk-pickcard' });
@@ -535,7 +654,7 @@ export function createRackUI(ctx) {
     const specBox = h('div', { class: 'rk-spec' });
     function paintPrev() {
       const m = CATALOG[f.cat.value];
-      const wf = Math.max(0.05, Math.min(1, Number(f.wpct.value || 100) / 100));
+      const wf = Math.max(0.02, Math.min(1, Number(f.wpct.value || OPEN_MM) / OPEN_MM));
       const freeOn = f.free.checked, hmm = Number(f.hmm.value) || 0;
       const dev = { name: f.name.value.trim(), show_name: f.showName.checked ? 1 : 0, kind: f.kind.value, ports: Number(f.ports.value) || 0, h_mm: freeOn ? hmm : null, model: f.model.value, ip: f.ip.value, power_w: Number(f.pw.value) || 0, status: f.status.value };
       const full = !freeOn && wf >= .99;
@@ -563,7 +682,7 @@ export function createRackUI(ctx) {
       h('label', { class: 'check' }, f.showName, h('span', {}, t('Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)'))),
       h('div', { class: 'ipam-three' }, uField, field(t('Höhe (HE)'), f.hu), field(t('Einbau'), f.side)),
       h('div', { class: 'ipam-two' }, field(t('Seite'), f.face), field(t('Tiefe'), f.depth)),
-      h('div', { class: 'ipam-three' }, field(t('Breite (%)'), f.wpct), field(t('Abstand links (%)'), f.xpct), field(t('Schnellwahl'), f.preset)),
+      h('div', { class: 'ipam-three' }, field(t('Breite (mm)'), f.wpct), field(t('Abstand von links (mm)'), f.xpct), field(t('Schnellwahl'), f.preset)),
       h('p', { class: 'muted small' }, t('Teilbreite: Geräte nebeneinander oder frei auf einem Fachboden. Ein Fachboden darf 0 HE hoch sein – dann ist er nur ein Boden an der Unterkante der HE und belegt keinen Platz.')),
       h('label', { class: 'check' }, f.free, h('span', {}, t('Frei stehend (auf Fachboden oder auf einem anderen Gerät, Höhe in mm)'))),
       freeBox,
@@ -583,7 +702,7 @@ export function createRackUI(ctx) {
     const value = () => {
       const hu = f.hu.value === '' ? 1 : Number(f.hu.value);
       if (hu === 0 && f.kind.value !== 'shelf') throw new Error(t('0 HE gibt es nur für Fachböden'));
-      const wf = Math.max(0.05, Math.min(1, Number(f.wpct.value || 100) / 100)), xf = Math.max(0, Math.min(1 - wf, Number(f.xpct.value || 0) / 100));
+      const wf = Math.max(0.02, Math.min(1, Number(f.wpct.value || OPEN_MM) / OPEN_MM)), xf = Math.max(0, Math.min(1 - wf, Number(f.xpct.value || 0) / OPEN_MM));
       let u = f.u.value === '' ? null : Number(f.u.value);
       // frei stehend: steht auf der HE-Unterkante oder auf einem anderen Gerät (dann gleiche HE, Abstand = dessen Oberkante)
       const freeOn = f.free.checked;
@@ -669,11 +788,29 @@ export function createRackUI(ctx) {
     setTimeout(() => q.focus(), 50);
   }
   // Katalog-Gerät an einer HE einbauen (zum Aufstellen: frei stehend in echter Größe, mittig)
+  // waagrechte Lage für ein Standgerät: mittig, sonst bündig neben den Geräten auf derselben Höhe, sonst links/rechts
+  function freeX(face, u, depth, wf, hmm) {
+    const ok = x => freeAt(cur, face, Math.max(1, Math.ceil(hmm / MMU)), depth, null, x, wf, { h_mm: hmm, lift_mm: 0 })(u);
+    const xs = [(1 - wf) / 2];
+    const [mb, mt] = rangeMM(cur, { u_pos: u, h_mm: hmm, lift_mm: 0 });
+    const level = o => { const [ob, ot] = rangeMM(cur, o); return mb < ot - 0.5 && ob < mt - 0.5; };
+    for (const o of cur.items) if (o.u_pos !== null && o.u_pos !== undefined && (o.w_frac ?? 1) < 0.99 && level(o)) { const ox = o.x_frac ?? 0, ow = o.w_frac ?? 1; xs.push(ox + ow + 5 / OPEN_MM, ox - wf - 5 / OPEN_MM, ox + ow, ox - wf); }
+    xs.push(0, 1 - wf);
+    for (const x of xs) { const xx = Math.round(Math.max(0, Math.min(1 - wf, x)) * 10000) / 10000; if (ok(xx)) return xx; }
+    for (let i = 0; i <= 90; i++) { const xx = Math.round((1 - wf) * i / 90 * 10000) / 10000; if (ok(xx)) return xx; }
+    return null;
+  }
   function placeFromCatalog(k, face, u) {
     const m = CATALOG[k];
-    const wf = m.stand ? Math.min(1, m.width_mm / 450) : 1;
+    const wf = m.stand ? Math.min(1, m.width_mm / OPEN_MM) : 1;
+    const depth = (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full';
+    let x = 0;
+    if (m.stand) {
+      x = freeX(face, u, depth, wf, m.height_mm);
+      if (x === null) return toast(t('Neben den vorhandenen Geräten ist auf dieser Höhe kein Platz'), 'error');
+    }
     const v = { kind: m.kind, name: m.model, model_key: k, face, u_pos: u, u_height: m.u, ports: m.ports, power_w: m.power_w, weight_kg: m.weight_kg, vendor: m.vendor, model: m.sku || m.model,
-      depth: (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full', ...(m.stand ? { h_mm: m.height_mm, lift_mm: 0, w_frac: wf, x_frac: Math.round((1 - wf) / 2 * 1000) / 1000 } : {}) };
+      depth, ...(m.stand ? { h_mm: m.height_mm, lift_mm: 0, w_frac: wf, x_frac: x } : {}) };
     return run(() => api('POST', `${API}/racks/${cur.id}/items`, v), t('Eingebaut'));
   }
   // Belegung eines Ports (Klick auf den Port)
@@ -749,6 +886,92 @@ export function createRackUI(ctx) {
   }
 
   // ---- Rechtsklick: Gerät, freie HE, Rack (Raumansicht) oder leere Fläche
+  // passt die Auswahl um du HE verschoben? (gegen alle anderen Einbauten, die Auswahl selbst bewegt sich mit)
+  function groupFits(g, du) {
+    const ids = new Set(g.map(x => x.id));
+    const rest = cur.items.filter(x => !ids.has(x.id) && x.u_pos !== null && x.u_pos !== undefined && !(x.u_height === 0 && !isFree(x)));
+    for (const a of g) {
+      if (a.u_pos === null || a.u_pos === undefined || (a.u_height === 0 && !isFree(a))) continue;
+      const m = { ...a, u_pos: a.u_pos + du };
+      const [fb, ft] = rangeMM(cur, m);
+      if (fb < -0.5 || ft > cur.height_u * MMU + 0.5) return false;
+      for (const o of rest) {
+        if (!(o.face === a.face || o.depth === 'full' || a.depth === 'full')) continue;
+        const ox1 = o.x_frac ?? 0, ox2 = ox1 + (o.w_frac ?? 1), fx1 = a.x_frac ?? 0, fx2 = fx1 + (a.w_frac ?? 1);
+        if (fx1 >= ox2 - 0.001 || ox1 >= fx2 - 0.001) continue;
+        const [ob, ot] = rangeMM(cur, o);
+        if (fb < ot - 0.5 && ob < ft - 0.5) return false;
+      }
+    }
+    return true;
+  }
+  const shiftGroup = (ids, du) => run(() => api('POST', `${API}/racks/${cur.id}/shift`, { ids, du }));
+  // physisch nach oben = +1 HE bei Zählung von unten, −1 bei Zählung von oben
+  const upDU = n => (cur.numbering === 'top' ? -n : n);
+  const targets = () => { const g = picked(); return g.length > 1 ? g : sel ? cur.items.filter(x => x.id === sel) : []; };
+  function nudge(n) {
+    const g = targets().filter(x => x.u_pos !== null && x.u_pos !== undefined);
+    if (!g.length) return;
+    const du = upDU(n);
+    if (!groupFits(g, du)) return toast(t('Dort ist kein Platz'), 'error');
+    shiftGroup(g.map(x => x.id), du);
+  }
+  function shiftDialog() {
+    const g = targets().filter(x => x.u_pos !== null && x.u_pos !== undefined);
+    if (!g.length) return;
+    const n = input('1', { type: 'number', min: 1, max: cur.height_u });
+    const dir = selectEl([['up', t('nach oben')], ['down', t('nach unten')]], 'up');
+    const m = openModal({ title: g.length > 1 ? t('{0} Einbauten verschieben', g.length) : t('„{0}“ verschieben', g[0].name), body: h('div', {}, h('div', { class: 'ipam-two' }, field(t('Um wie viele HE'), n), field(t('Richtung'), dir))) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Verschieben'), async () => {
+      const k = Math.round(Number(n.value));
+      if (!(k >= 1)) return toast(t('Bitte eine Zahl ab 1 eingeben'), 'error');
+      const du = upDU(dir.value === 'up' ? k : -k);
+      if (!groupFits(g, du)) return toast(t('Dort ist kein Platz'), 'error');
+      m.close(); await shiftGroup(g.map(x => x.id), du);
+    })));
+    setTimeout(() => n.select(), 50);
+  }
+  // alles ab diesem Gerät nach oben bzw. unten auswählen (Vorder- und Rückseite)
+  function selectFrom(it, up) {
+    const [b, tp] = rangeMM(cur, it);
+    const list = cur.items.filter(o => o.u_pos !== null && o.u_pos !== undefined && (up ? rangeMM(cur, o)[0] >= b - 0.5 : rangeMM(cur, o)[1] <= tp + 0.5));
+    multi = new Set(list.map(o => o.id)); sel = it.id; paintCanvas(); paintSide();
+  }
+  // ein Gerät punktgenau schieben: ↑/↓ 1 mm (Umschalt 10 mm), ←/→ 5 mm (Umschalt 1 mm); Teilbreite ohne „frei stehend“: ←/→ in 1/24
+  function nudgeFree(it, key, fine) {
+    const free = isFree(it), w = it.w_frac ?? 1;
+    let x = it.x_frac ?? 0, b = free ? bottomOf(cur, it) : null;
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      const step = free ? (fine ? 1 : 5) / OPEN_MM : 1 / 24;
+      x = Math.round(Math.max(0, Math.min(1 - w, x + (key === 'ArrowRight' ? step : -step))) * 10000) / 10000;
+    } else b = Math.max(0, Math.min(cur.height_u * MMU - Number(it.h_mm), b + (key === 'ArrowUp' ? 1 : -1) * (fine ? 10 : 1)));
+    const pp = free ? posFromBottom(cur, b) : { u_pos: it.u_pos };
+    if (!freeAt(cur, it.face, it.u_height, it.depth, it.id, x, w, free ? { h_mm: Number(it.h_mm), lift_mm: pp.lift_mm } : null)(pp.u_pos)) return toast(t('Dort ist kein Platz'), 'error');
+    // gleich zeichnen, dann speichern
+    Object.assign(it, { x_frac: x, ...(free ? pp : {}) }); paintCanvas();
+    clearTimeout(nudgeFree.tm);
+    nudgeFree.tm = setTimeout(() => putItem(it, { x_frac: it.x_frac, ...(free ? { u_pos: it.u_pos, lift_mm: it.lift_mm } : {}) }), 350);
+  }
+  async function removeSelected() {
+    const g = targets();
+    if (!g.length) return;
+    if (g.length === 1) return removeItem(g[0]);
+    if (!(await confirmDialog({ message: t('{0} Einbauten aus dem Rack entfernen?', g.length) + `\n${g.map(x => x.name).join(', ')}` }))) return;
+    sel = null; clearMulti();
+    await run(async () => { for (const x of g) await api('DELETE', `${API}/rack-items/${x.id}`); }, t('Entfernt'));
+  }
+  function onKey(ev) {
+    if (view !== 'rack' || !cur || ev.target.closest('input,textarea,select')) return false;
+    const can = ctx.canWrite(cur?.tenant_id ?? null);
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && can && targets().length) { removeSelected(); return true; }
+    const one = targets().length === 1 ? targets()[0] : null;
+    if (one && can && isFree(one) && ev.key.startsWith('Arrow')) { nudgeFree(one, ev.key, ev.shiftKey); return true; }
+    if (one && can && (one.w_frac ?? 1) < 0.99 && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) { nudgeFree(one, ev.key, ev.shiftKey); return true; }
+    if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && can && targets().length) { nudge(ev.key === 'ArrowUp' ? 1 : -1); return true; }
+    if (ev.key === 'Escape' && (sel || multi.size)) { sel = null; clearMulti(); paintCanvas(); paintSide(); return true; }
+    if ((ev.key === 'a' || ev.key === 'A') && (ev.ctrlKey || ev.metaKey)) { multi = new Set(cur.items.filter(o => o.u_pos !== null && o.u_pos !== undefined).map(o => o.id)); paintCanvas(); paintSide(); return true; }
+    return false;
+  }
   const putItem = (it, patch, ok) => run(() => api('PUT', `${API}/rack-items/${it.id}`, patch), ok);
   function contextMenu(ev, can) {
     if (!ctx.showMenu) return;
@@ -767,8 +990,20 @@ export function createRackUI(ctx) {
     }
     const g = ev.target.closest('[data-item]');
     const it = g ? cur.items.find(q => q.id === Number(g.dataset.item)) : null;
+    if (it && multi.has(it.id) && picked().length > 1) {
+      const g = picked();
+      return ctx.showMenu(x, y, [
+        { label: t('{0} ausgewählt', g.length), icon: 'mdi-select-group', on: false },
+        { sep: true },
+        { label: t('Auswahl eine HE höher'), icon: 'mdi-arrow-up', key: '↑', on: can, run: () => nudge(1) },
+        { label: t('Auswahl eine HE tiefer'), icon: 'mdi-arrow-down', key: '↓', on: can, run: () => nudge(-1) },
+        { label: t('Auswahl verschieben …'), icon: 'mdi-arrow-up-down', on: can, run: () => shiftDialog() },
+        { label: t('Auswahl aufheben'), icon: 'mdi-selection-off', key: 'Esc', run: () => { clearMulti(); paintCanvas(); paintSide(); } },
+        { sep: true },
+        { label: t('Auswahl entfernen …'), icon: 'mdi-trash-can-outline', key: t('Entf'), danger: true, on: can, run: () => removeSelected() }]);
+    }
     if (it) {
-      sel = it.id; paintCanvas(); paintSide();
+      clearMulti(); sel = it.id; paintCanvas(); paintSide();
       const other = it.face === 'front' ? 'rear' : 'front';
       const st = s => ({ label: t(STATUS[s]), icon: it.status === s ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank', on: can && it.status !== s, run: () => putItem(it, { status: s }) });
       return ctx.showMenu(x, y, [
@@ -779,12 +1014,15 @@ export function createRackUI(ctx) {
         { sep: true },
         { label: other === 'rear' ? t('Auf die Rückseite') : t('Auf die Vorderseite'), icon: 'mdi-swap-horizontal', on: can && !it.side, run: () => putItem(it, { face: other }) },
         { label: it.depth === 'full' ? t('Halbe Tiefe (nur diese Seite)') : t('Volle Tiefe (beide Seiten)'), icon: 'mdi-arrow-collapse-horizontal', on: can && !it.side, run: () => putItem(it, { depth: it.depth === 'full' ? 'half' : 'full' }) },
-        { label: t('Eine HE höher'), icon: 'mdi-arrow-up', on: can && !it.side && it.u_pos + Math.max(1, it.u_height) <= cur.height_u, run: () => putItem(it, { u_pos: it.u_pos + 1 }) },
-        { label: t('Eine HE tiefer'), icon: 'mdi-arrow-down', on: can && !it.side && it.u_pos > 1, run: () => putItem(it, { u_pos: it.u_pos - 1 }) },
+        { label: t('Eine HE höher'), icon: 'mdi-arrow-up', key: '↑', on: can && !it.side, run: () => nudge(1) },
+        { label: t('Eine HE tiefer'), icon: 'mdi-arrow-down', key: '↓', on: can && !it.side, run: () => nudge(-1) },
+        { label: t('Verschieben um …'), icon: 'mdi-arrow-up-down', on: can && !it.side, run: () => shiftDialog() },
+        { label: t('Ab hier alles darüber auswählen'), icon: 'mdi-arrow-collapse-up', on: !it.side, run: () => selectFrom(it, true) },
+        { label: t('Ab hier alles darunter auswählen'), icon: 'mdi-arrow-collapse-down', on: !it.side, run: () => selectFrom(it, false) },
         { sep: true },
         st('active'), st('planned'), st('spare'), st('retired'),
         { sep: true },
-        { label: t('Entfernen …'), icon: 'mdi-trash-can-outline', danger: true, on: can, run: () => removeItem(it) }]);
+        { label: t('Entfernen …'), icon: 'mdi-trash-can-outline', key: t('Entf'), danger: true, on: can, run: () => removeItem(it) }]);
     }
     const slot = ev.target.closest('[data-slot]');
     if (slot) {
@@ -852,6 +1090,21 @@ export function createRackUI(ctx) {
     const it = sel ? cur.items.find(x => x.id === sel) : null;
     const us = usage(cur);
     const can = ctx.canWrite(cur?.tenant_id ?? null);
+    const pg = picked();
+    if (pg.length > 1) {
+      els.side.replaceChildren(h('div', { class: 'rk-card' },
+        h('div', { class: 'section-title' }, t('Auswahl')),
+        h('div', { class: 'rk-name' }, t('{0} Einbauten', pg.length)),
+        h('div', { class: 'rk-rlist' }, ...pg.slice().sort((a, b) => b.u_pos - a.u_pos).map(x => h('div', { class: 'rk-litem' }, h('span', { class: 'rk-lname' }, x.name), h('span', { class: 'rk-lmeta muted small' }, x.u_pos ? t('HE {0}', x.u_pos) : '')))),
+        can ? h('div', { class: 'dg-btnrow' },
+          h('button', { class: 'btn small-btn', onclick: () => nudge(1) }, icon('mdi-arrow-up', '', 'sm'), ` ${t('Eine HE höher')}`),
+          h('button', { class: 'btn small-btn', onclick: () => nudge(-1) }, icon('mdi-arrow-down', '', 'sm'), ` ${t('Eine HE tiefer')}`),
+          h('button', { class: 'btn small-btn', onclick: () => shiftDialog() }, icon('mdi-arrow-up-down', '', 'sm'), ` ${t('Verschieben um …')}`),
+          h('button', { class: 'btn small-btn danger', onclick: () => removeSelected() }, icon('mdi-trash-can-outline', '', 'sm'), ` ${t('Entfernen')}`)) : null,
+        h('button', { class: 'btn small-btn', onclick: () => { clearMulti(); paintCanvas(); paintSide(); } }, icon('mdi-selection-off', '', 'sm'), ` ${t('Auswahl aufheben')}`),
+        h('div', { class: 'muted small' }, t('Strg/⌘ oder Umschalt + Klick nimmt Geräte dazu oder heraus; Ziehen verschiebt die ganze Auswahl. Pfeil ↑/↓ verschiebt um eine HE, Entf entfernt (mit Rückfrage), Esc hebt die Auswahl auf.'))));
+      return;
+    }
     if (it) {
       const dev = it.device_id ? model().deviceById?.get(it.device_id) : null;
       els.side.replaceChildren(h('div', { class: 'rk-card' },
@@ -876,7 +1129,7 @@ export function createRackUI(ctx) {
           return h('div', { class: 'rk-pmlist' }, h('div', { class: 'section-title' }, t('Belegung · {0} von {1} Ports belegt', keys.filter(k => pm[k].used).length, it.ports || keys.length)),
             ...keys.map(k => h('button', { class: `rk-pmitem${pm[k].used ? ' used' : ''}`, onclick: () => portDialog(it, k) }, h('span', { class: 'mono' }, String(k)), h('span', {}, pm[k].to || '–'), pm[k].note ? h('span', { class: 'muted small' }, pm[k].note) : '')));
         })(),
-        h('div', { class: 'muted small' }, t('Ziehen verschiebt auf der HE-Skala; Klick auf eine freie HE baut dort ein.'))));
+        h('div', { class: 'muted small' }, t('Ziehen verschiebt auf der HE-Skala; Klick auf eine freie HE baut dort ein. Strg/⌘ + Klick wählt mehrere Geräte; Pfeil ↑/↓ verschiebt, Entf entfernt.'))));
       return;
     }
     const free = { front: cur.height_u - us.front, rear: cur.height_u - us.rear };
@@ -885,7 +1138,7 @@ export function createRackUI(ctx) {
       h('div', { class: 'rk-name' }, cur.name),
       kv(t('Standort'), locName(cur.location_id)), kv(t('Raum'), cur.room), kv(t('Position'), cur.row_pos),
       kv(t('Maße'), `${cur.height_u} ${t('HE')} · ${cur.width_mm} × ${cur.depth_mm} mm`), kv(t('Zählung'), cur.numbering === 'top' ? t('von oben') : t('von unten')),
-      kv(t('Hersteller'), [cur.vendor, cur.model].filter(Boolean).join(' ')), kv(t('Inventarnummer'), cur.asset),
+      kv(t('Hersteller'), [cur.vendor, cur.model].filter(Boolean).join(' ')), RACK_CATALOG[cur.model_key] ? kv(t('Katalog'), `${RACK_CATALOG[cur.model_key].sku} · ${t(RACK_CATALOG[cur.model_key].info)}`) : null, kv(t('Inventarnummer'), cur.asset),
       h('div', { class: 'rk-bars' },
         bar(t('Vorderseite belegt'), us.front, cur.height_u, t('HE')), bar(t('Rückseite belegt'), us.rear, cur.height_u, t('HE')),
         bar(t('Leistung'), us.power, cur.power_w, 'W'), bar(t('Gewicht'), us.weight, cur.max_kg, 'kg')),
@@ -893,7 +1146,7 @@ export function createRackUI(ctx) {
       cur.notes ? h('div', { class: 'rk-notes small' }, cur.notes) : null,
       can ? h('div', { class: 'dg-btnrow' },
         h('button', { class: 'btn small-btn', onclick: () => addDialog() }, icon('mdi-plus', '', 'sm'), ` ${t('Einbau hinzufügen')}`),
-        h('button', { class: 'btn small-btn', onclick: () => catalogPicker(k => { const m = CATALOG[k]; const ok = freeAt(cur, 'front', m.u, 'half', null, 0, m.stand ? Math.min(1, m.width_mm / 450) : 1, m.stand ? { h_mm: m.height_mm, lift_mm: 0 } : null); let u = null; for (let i = 1; i <= cur.height_u; i++) if (ok(i)) { u = i; break; } if (u === null) return toast(t('Kein freier Platz für {0} HE', m.u), 'error'); placeFromCatalog(k, 'front', u); }) }, icon('mdi-package-variant-closed', '', 'sm'), ` ${t('Aus Katalog …')}`),
+        h('button', { class: 'btn small-btn', onclick: () => catalogPicker(k => { const m = CATALOG[k]; const wf = m.stand ? Math.min(1, m.width_mm / OPEN_MM) : 1; const ok = m.stand ? i => freeX('front', i, (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full', wf, m.height_mm) !== null : freeAt(cur, 'front', m.u, 'half', null, 0, 1, null); let u = null; for (let i = 1; i <= cur.height_u; i++) if (ok(i)) { u = i; break; } if (u === null) return toast(t('Kein freier Platz für {0} HE', m.u), 'error'); placeFromCatalog(k, 'front', u); }) }, icon('mdi-package-variant-closed', '', 'sm'), ` ${t('Aus Katalog …')}`),
         h('button', { class: 'btn small-btn', onclick: () => rackDialog(cur) }, icon('mdi-pencil-outline', '', 'sm'), ` ${t('Rack bearbeiten')}`),
         h('button', { class: 'btn small-btn', onclick: () => cloneDialog(cur) }, icon('mdi-content-copy', '', 'sm'), ` ${t('Rack klonen …')}`)) : null,
       h('div', { class: 'muted small' }, t('Klick auf eine freie HE baut dort ein; Geräte lassen sich auf der HE-Skala ziehen. Volle Tiefe belegt beide Seiten und zeigt auf der anderen Seite die Geräterückseite.'))));
@@ -933,7 +1186,7 @@ export function createRackUI(ctx) {
     els.canvas.tabIndex = 0;
     zp?.detach();
     zp = attachZoomPan(els.canvas, { svg: () => els.paper.firstElementChild, get: () => els.z || 1, set: setZoom });
-    els.canvas.addEventListener('keydown', ev => { if (zp.key(ev, () => setZoom('fit'))) ev.preventDefault(); });
+    els.canvas.addEventListener('keydown', ev => { if (onKey(ev) || zp.key(ev, () => setZoom('fit'))) ev.preventDefault(); });
     els.zoomLbl = h('button', { class: 'btn small-btn dg-zoom-l', onclick: () => zp.zoomAt(1), title: t('Auf 100 % (Taste 1)') }, '');
     els.fitBtn = h('button', { class: 'icon-btn', onclick: () => setZoom('fit'), title: t('Ganzes Blatt einpassen (Taste 0)') }, icon('mdi-fit-to-page-outline', '', 'sm'));
     root.replaceChildren(h('div', { class: 'ipam-detail full rk-root' },

@@ -837,6 +837,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.put('/racks/:id', quiet(req => racks.update(accOf(req), req.params.id, body(req), accOf(req).user)));
   router.delete('/racks/:id', quiet(req => racks.remove(accOf(req), req.params.id)));
   router.post('/racks/:id/clone', quiet(req => racks.clone(accOf(req), req.params.id, body(req), accOf(req).user)));
+  router.post('/racks/:id/shift', quiet(req => racks.shiftItems(accOf(req), req.params.id, body(req))));
   router.post('/racks-order', quiet(req => racks.reorder(accOf(req), body(req).ids)));
   router.post('/racks/:id/items', quiet(req => racks.addItem(accOf(req), req.params.id, body(req))));
   router.put('/rack-items/:id', quiet(req => racks.updateItem(accOf(req), req.params.id, body(req))));

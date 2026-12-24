@@ -194,7 +194,7 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
   // von hinten: links und rechts vertauscht
   const X = (fx, fw = 0) => (view === 'rear' ? bx + (1 - fx - fw) * bw : bx + fx * bw);
   const Y = fy => by + fy * bh;
-  for (const e of view === 'rear' ? m.rear || [] : m.front || []) {
+  for (let e of view === 'rear' ? m.rear || [] : m.front || []) {
     if (e.t === 'screen') {
       const x = X(e.x, e.w), y = Y(e.y), ww = e.w * bw, hh = e.h * bh;
       o.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(ww)}" height="${f1(hh)}" rx="1.2" fill="#0b0d10" stroke="#000" stroke-width=".4"/>`
@@ -258,6 +258,9 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
     if (e.t === 'rocker') { const x = X(e.x, e.w), y = Y(e.y), ww = e.w * bw, hh = e.h * bh; o.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(ww)}" height="${f1(hh)}" rx=".8" fill="#1a1414" stroke="#80868d" stroke-width=".35"/><rect x="${f1(x + ww * .14)}" y="${f1(y + hh * .14)}" width="${f1(ww * .72)}" height="${f1(hh * .72)}" rx=".5" fill="#b65b52"/><rect x="${f1(x + ww * .14)}" y="${f1(y + hh * .14)}" width="${f1(ww * .72)}" height="${f1(hh * .3)}" rx=".5" fill="#fff" fill-opacity=".18"/>`); }
     if (e.t === 'fuse') o.push(`<circle cx="${f1(X(e.x))}" cy="${f1(Y(e.y))}" r="1.8" fill="#141517" stroke="#80868d" stroke-width=".35"/><circle cx="${f1(X(e.x))}" cy="${f1(Y(e.y))}" r=".7" fill="#2b2e31"/>`);
     if (e.t === 'schuko') {
+      // Anzahl der Dosen folgt „Ports“ am Einbau (z. B. 8 statt 7), sonst dem Katalog
+      const cnt = Number(it?.ports) >= 1 && Number(it.ports) <= 24 ? Number(it.ports) : e.n;
+      e = { ...e, n: cnt };
       const x = X(e.x, e.w), ww = e.w * bw, y = Y(e.y), r = Math.min(bh * .42, ww / e.n * .42);
       o.push(`<rect x="${f1(x)}" y="${f1(by + .8)}" width="${f1(ww)}" height="${f1(bh - 1.6)}" fill="#141517"/>`);
       for (let i = 0; i < e.n; i++) {
@@ -302,3 +305,47 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
 }
 export const CATALOG_CSS = `.rkc-lbl{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:3px;font-weight:700}.rkc-num{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:2.4px}
   .rkc-poe{font-size:1.8px}.rkc-tiny{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:2.1px;font-weight:600}`;
+
+// Rack-Katalog: Schränke von Herstellern (Maße B × H × T außen, Ausbauhöhe in HE). Auswahl füllt den Rack-Dialog aus.
+export const RACK_CATALOG = {
+  'digitus-soholine-16u-600x450': {
+    vendor: 'DIGITUS', series: 'SoHoline', model: 'Wandschrank 16 HE, 600 × 450, Glastür', sku: 'SoHoline 16 HE', u: 16,
+    width_mm: 600, height_mm: 816, depth_mm: 450, mount: 'wall', color: 'light',
+    info: '19"-Wandschrank · RAL 7035 lichtgrau · Glastür'
+  },
+  'digitus-dn-19-12u-i-od': {
+    vendor: 'DIGITUS', series: 'Wandgehäuse', model: 'Wandgehäuse 12 HE, 600 × 450, IP55', sku: 'DN-19 12U-I-OD', u: 12,
+    width_mm: 600, height_mm: 713, depth_mm: 450, mount: 'wall', color: 'light',
+    info: 'Stahlblech · lichtgrau · Schutzart IP55'
+  },
+  'rittal-ax-it-7643350': {
+    vendor: 'Rittal', series: 'AX IT', model: 'Wandgehäuse AX IT 12 HE, 600 × 600 × 350', sku: 'AX 7643.350', u: 12,
+    width_mm: 600, height_mm: 600, depth_mm: 350, mount: 'wall', color: 'light',
+    info: '19"-Profilschienen tiefenvariabel · Einbautiefe 278 mm · Flanschplatte mit Bürstenleiste · bis IP 66'
+  },
+  'rittal-ax-it-7645350': {
+    vendor: 'Rittal', series: 'AX IT', model: 'Wandgehäuse AX IT 15 HE, 600 × 760 × 350', sku: 'AX 7645.350', u: 15,
+    width_mm: 600, height_mm: 760, depth_mm: 350, mount: 'wall', color: 'light',
+    info: '19"-Profilschienen tiefenvariabel · Flanschplatte mit Bürstenleiste'
+  },
+  'rittal-vx-it-5309136': {
+    vendor: 'Rittal', series: 'VX IT', model: 'VX IT 42 HE, 800 × 2000 × 1000, Sichttür', sku: 'VX 5309.136', u: 42,
+    width_mm: 800, height_mm: 2000, depth_mm: 1000, mount: 'floor', color: 'dark',
+    info: '19"-Ebene vorne und hinten · Sichttür vorne · IP 55'
+  },
+  'rittal-vx-it-5330123': {
+    vendor: 'Rittal', series: 'VX IT', model: 'VX IT 42 HE, 600 × 2000 × 800', sku: 'VX 5330.123', u: 42,
+    width_mm: 600, height_mm: 2000, depth_mm: 800, mount: 'floor', color: 'dark',
+    info: 'Aluminium-Sichttür vorne · Stahlblechtür hinten, geteilt · 180°-Scharniere'
+  },
+  'rittal-tx-cablenet-7888102': {
+    vendor: 'Rittal', series: 'TX CableNet', model: 'TX CableNet 42 HE, 800 × 2000 × 1000, belüftete Tür', sku: '7888.102', u: 42,
+    width_mm: 800, height_mm: 2000, depth_mm: 1000, mount: 'floor', color: 'light',
+    info: 'Netzwerkrack · RAL 7035 · ohne Seitenwände'
+  },
+  'rittal-ts-it-5509120': {
+    vendor: 'Rittal', series: 'TS IT', model: 'TS IT 42 HE, 800 × 2000 × 1000', sku: 'DK 5509.120', u: 42,
+    width_mm: 800, height_mm: 2000, depth_mm: 1000, mount: 'floor', color: 'light',
+    info: 'Netzwerk-/Serverschrank'
+  }
+};
