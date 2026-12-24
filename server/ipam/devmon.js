@@ -407,6 +407,16 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     return { state, reason, dims, care, muted: !!it.muted };
   }
 
+  // Ziel-Adresse der Geräte-Tests eines Geräts (Ping zuerst)
+  function testHostOf(devId) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'probe_tests'").get()) return '';
+    for (const r of db.prepare("SELECT params FROM probe_tests WHERE device_id = ? ORDER BY kind = 'ping' DESC, id").all(devId)) {
+      let p; try { p = JSON.parse(r.params || '{}'); } catch { continue; }
+      const h = String(p.target || p.host || (p.url ? String(p.url).replace(/^https?:\/\//i, '').split(/[/:]/)[0] : '') || '').trim();
+      if (h) return h;
+    }
+    return '';
+  }
   // ---------- Übersicht ----------
   function overview(acc) {
     const locs = new Map(db.prepare('SELECT id, name FROM locations').all().map(l => [l.id, l.name]));
@@ -448,12 +458,16 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       const sp = spaceRow(dev.space_id);
       if (!sp || sp.is_template) continue;
       const loc = locationOf(dev.id, { location_id: null, loc_rules: [] });
-      const ip = db.prepare('SELECT address FROM addresses WHERE device_id = ? ORDER BY family, skey LIMIT 1').get(dev.id)?.address || '';
+      const ipCmdb = db.prepare('SELECT address FROM addresses WHERE device_id = ? ORDER BY family, skey LIMIT 1').get(dev.id)?.address || '';
+      // ohne Adresse in der CMDB: die Adresse, die ein Geräte-Test misst (zur Anzeige – zuordnen im Abschnitt „Überwachung“)
+      const ipTest = ipCmdb ? '' : testHostOf(dev.id);
+      const ip = ipCmdb || ipTest;
+      const mac = (() => { try { return JSON.parse(db.prepare('SELECT macs FROM devices WHERE id = ?').get(dev.id)?.macs || '[]')[0] || ''; } catch { return ''; } })();
       const probes = ph.get(dev.id) || [];
       // Endgeräte ohne Messung nicht aufblähen: nur Infrastruktur oder Geräte mit Probe-Messungen
       if (!probes.length && !['network', 'server', 'vm', 'camera', 'printer'].includes(dev.kind)) continue;
       items.push({ integration_id: null, source: probes.length ? 'Probe' : '', source_kind: 'cmdb', ext_key: `cmdb:${dev.id}`, key: `cmdb:${dev.id}`,
-        name: dev.name, kind: KIND_OF[dev.kind] || 'network', vendor: dev.vendor || '', model: dev.model || '', serial: dev.serial || '', ip, mac: '', ports: [], lldp: [],
+        name: dev.name, kind: KIND_OF[dev.kind] || 'network', vendor: dev.vendor || '', model: dev.model || '', serial: dev.serial || '', ip, ip_from: ipTest ? 'test' : '', mac, ports: [], lldp: [],
         online: null, seen_at: null, changed_at: null, stale: false, device_id: dev.id, match: 'cmdb', device: { id: dev.id, name: dev.name, kind: dev.kind }, lifecycle: dev.lifecycle || 'active',
         location_id: loc.id, location: loc.id ? locs.get(loc.id) || '' : '', loc_from: loc.from,
         racks: rackOf(dev.id).map(x => ({ rack_id: x.rack_id, item_id: x.item_id, rack: x.rack_name, item: x.item_name, port_map: json(x.port_map, {}) })),

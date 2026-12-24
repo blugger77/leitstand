@@ -6,6 +6,7 @@
 // Reservierungen werden nie bereinigt.
 import { T, raw } from './i18n.js';
 import { cleanHost } from '../../public/ipam/dnsname.js';
+import { parseAddr, keyOf } from '../../public/ipcore.js';
 
 export const DEVICE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS devices (
@@ -188,6 +189,41 @@ export function createDevices({ db, store, journal, logger = console }) {
     return ids.length ? link(requireDevice(d.id), ids) : 0;
   }
 
+  // Adresse (IP) dem Gerät zuordnen, wenn sie im IPAM im Bereich des Geräts steht – z. B. die IP, die ein Geräte-Test misst.
+  // Die MAC der Adresse kommt mit ans Gerät; die Adresse trägt danach den Gerätenamen als Hostnamen (wie bei „Zu Gerät …“).
+  function attachAddress(deviceId, ip, { force = false } = {}) {
+    const d = requireDevice(deviceId);
+    const v = String(ip || '').trim();
+    if (!v) return { ok: false, reason: 'leer' };
+    let a = db.prepare('SELECT id, device_id, hostname, mac FROM addresses WHERE space_id = ? AND lower(address) = lower(?)').get(d.space_id, v);
+    let created = '';
+    if (!a) {
+      // noch nicht im IPAM: im kleinsten passenden Netz des Bereichs anlegen (mit dem Gerätenamen als Hostnamen)
+      const ad = parseAddr(v);
+      if (!ad) return { ok: false, reason: 'keine IP-Adresse', address: v };
+      const k = keyOf(ad.value);
+      const net = db.prepare('SELECT id, network, prefix FROM nets WHERE space_id = ? AND family = ? AND skey <= ? AND ekey >= ? ORDER BY prefix DESC LIMIT 1').get(d.space_id, ad.fam.v, k, k);
+      if (!net) return { ok: false, reason: 'kein passendes Netz im IPAM', address: v };
+      const row = store.createAddress({ space_id: d.space_id, address: v, hostname: d.name, status: 'used', description: '' });
+      a = { id: row.id, device_id: null };
+      created = `${net.network}/${net.prefix}`;
+    }
+    if (a.device_id === d.id) return { ok: true, already: true, address: v };
+    if (a.device_id) return { ok: false, reason: 'gehört schon zu einem anderen Gerät', address: v, other: db.prepare('SELECT name FROM devices WHERE id = ?').get(a.device_id)?.name || '' };
+    // Schutz: trägt die Adresse im IPAM einen anderen Namen oder eine fremde MAC, gehört sie vermutlich zu etwas anderem –
+    // dann nur nach ausdrücklicher Bestätigung (force), sonst würde z. B. ein Handy umbenannt und seine MAC ans Gerät gehängt
+    if (!created && !force) {
+      const short = x => String(x || '').trim().toLowerCase().replace(/\.$/, '').split('.')[0];
+      const nameOther = a.hostname && short(a.hostname) !== short(d.name);
+      const devMacs = json(d.macs, []).map(hexOf);
+      const macOther = a.mac && devMacs.length && !devMacs.includes(hexOf(a.mac));
+      if (nameOther || macOther) return { ok: false, conflict: true, reason: 'Adresse gehört im IPAM zu etwas anderem', address: v, hostname: a.hostname || '', mac: a.mac || '' };
+    }
+    link(d, [a.id]);
+    linkByMac(requireDevice(d.id));
+    store.note('Adresse zum Gerät', `${d.name}: ${v}${created ? ` (neu in ${created})` : ''}`);
+    return { ok: true, address: v, created };
+  }
   // Aus markierten Adressen ein Gerät machen (oder an ein bestehendes hängen)
   function fromAddresses(body) {
     const ids = (body.address_ids || []).map(Number).filter(Boolean);
@@ -356,5 +392,5 @@ export function createDevices({ db, store, journal, logger = console }) {
     return n;
   }
 
-  return { list, create, update, remove, fromAddresses, unlink, spacesOfAddresses, spaceIdsReal, suggestions, cleanupCfg, setCleanup, cleanupPlan, cleanup, autoLink, requireDevice, KINDS: DEVICE_KINDS };
+  return { list, create, update, remove, fromAddresses, attachAddress, unlink, spacesOfAddresses, spaceIdsReal, suggestions, cleanupCfg, setCleanup, cleanupPlan, cleanup, autoLink, requireDevice, KINDS: DEVICE_KINDS };
 }

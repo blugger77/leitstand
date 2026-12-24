@@ -254,16 +254,17 @@ export function createDevmonUI(ctx) {
   }
   // Überwachung für mehrere Geräte: nicht übernommene zuerst in die CMDB, Adresse aus der CMDB oder – falls keine – die gemeldete IP
   function bulkSetup(list) {
-    const devs = list.map(d => ({ id: d.device?.id || null, name: d.name, kind: d.device?.kind || CMDB_KIND[d.kind] || 'other' }));
+    const devs = list.map(d => ({ id: d.device?.id || null, key: d.source_kind === 'cmdb' ? null : keyOf(d), ip: d.ip || '', name: d.name, vendor: d.vendor || '', model: d.model || '', kind: d.device?.kind || CMDB_KIND[d.kind] || 'other' }));
     const notIn = list.filter(d => !d.device && d.source_kind !== 'cmdb').length;
     bulkSetupDialog(ctx, devs, () => { picked.clear(); ctx.reload?.(); load(); }, {
-      note: [notIn ? t('{0} Geräte sind noch nicht in der CMDB und werden dabei übernommen (Name, MAC, Hersteller, Modell, Standort).', notIn) : '', t('Hat ein Gerät in der CMDB keine Adresse, wird die IP genommen, die die Quelle meldet (z. B. aus Home Assistant).')].filter(Boolean).join(' '),
+      note: notIn ? t('{0} Geräte sind noch nicht in der CMDB und werden dabei übernommen (Name, MAC, Hersteller, Modell, Standort).', notIn) : '',
       submit: async body => {
         // gemeldete Geräte: Übernahme + Einrichtung; reine CMDB-Einträge (ohne Quelle): normale Mehrfach-Einrichtung
         const fromSrc = list.filter(d => d.source_kind !== 'cmdb');
         const own = list.filter(d => d.source_kind === 'cmdb');
-        const r1 = fromSrc.length ? await api('POST', `${API}/devmon/setup-bulk`, { items: fromSrc.map(d => ({ integration_id: d.integration_id, ext_key: d.ext_key, name: d.name })), ...body }) : { results: [] };
-        const r2 = own.length ? await api('POST', `${API}/probe-device-setup-bulk`, { device_ids: own.map(d => d.device.id), ...body }) : { results: [] };
+        const { hosts, host_from: hf, ...rest } = body;
+        const r1 = fromSrc.length ? await api('POST', `${API}/devmon/setup-bulk`, { items: fromSrc.map(d => ({ integration_id: d.integration_id, ext_key: d.ext_key, name: d.name })), ...rest }) : { results: [] };
+        const r2 = own.length ? await api('POST', `${API}/probe-device-setup-bulk`, { device_ids: own.map(d => d.device.id), hosts, host_from: hf, ...rest }) : { results: [] };
         return { results: [...r1.results, ...r2.results] };
       }
     });
@@ -321,7 +322,7 @@ export function createDevmonUI(ctx) {
         kv(t('Quelle'), cmdbOnly ? (d.probes?.length ? t('Geräte-Tests der Probes') : t('keine – nur in der CMDB')) : `${d.source} · ${d.ext_key}`),
         cmdbOnly ? null : kv(t('Stand der Abfrage'), d.run_ok_at ? h('span', { title: new Date(d.run_ok_at).toLocaleString(locale()) }, ago(d.run_ok_at)) : t('noch keine erfolgreiche Abfrage')),
         kv(t('Beim Controller gemeldet'), d.last_seen ? h('span', { title: new Date(d.last_seen).toLocaleString(locale()) }, ago(d.last_seen)) : ''), kv(t('Hersteller / Modell'), [d.vendor, d.model].filter(Boolean).join(' · ')), kv(t('Seriennummer'), d.serial),
-        kv(t('IP'), d.ip ? h('span', { class: 'mono' }, d.ip) : ''), kv(t('MAC'), d.mac ? h('span', { class: 'mono' }, d.mac) : ''),
+        kv(t('IP'), d.ip ? h('span', {}, h('span', { class: 'mono' }, d.ip), d.ip_from === 'test' ? h('span', { class: 'muted small' }, ` · ${t('aus den Geräte-Tests, in der CMDB nicht zugeordnet')}`) : null) : ''), kv(t('MAC'), d.mac ? h('span', { class: 'mono' }, d.mac) : ''),
         kv(t('Firmware'), d.firmware ? h('span', {}, d.firmware, d.update ? h('span', { class: 'chip tiny warn' }, t('Update auf {0}', d.update)) : null) : ''),
         kv(t('Läuft seit'), d.online ? dur(d.uptime) : ''), kv(t('Zustand seit'), d.changed_at ? ago(d.changed_at) : ''), cmdbOnly ? null : kv(t('Zuletzt in der Abfrage'), ago(d.seen_at)),
         kv(t('Hängt an'), parent ? `${parent.name}${d.parent_port ? ` · Port ${d.parent_port}` : ''}` : ''),
@@ -441,7 +442,7 @@ export function createDevmonUI(ctx) {
             h('div', { class: 'dm-name-t' }, h('div', { class: 'dm-name-n' }, d.name), h('div', { class: 'muted small' }, [KIND_LABEL()[d.kind], d.model].filter(Boolean).join(' · '))))),
           h('td', { class: 'dm-c-state' }, h('div', { class: 'dm-state' }, healthChip(h, d.health, ago), hints), d.health?.reason ? h('div', { class: 'dm-reason small muted' }, healthReason(d)) : null),
           f.group ? null : h('td', { class: 'small dm-c-loc', title: LOC_FROM()[d.loc_from] || '' }, d.location || h('span', { class: 'muted' }, '–')),
-          h('td', { class: 'mono small dm-c-ip' }, d.ip || h('span', { class: 'muted' }, '–')),
+          h('td', { class: 'mono small dm-c-ip', title: d.ip_from === 'test' ? t('Adresse aus den Geräte-Tests – dem Gerät in der CMDB noch nicht zugeordnet') : '' }, d.ip ? h('span', { class: d.ip_from === 'test' ? 'muted' : '' }, d.ip, d.ip_from === 'test' ? h('span', { class: 'small' }, ` (${t('Test')})`) : null) : h('span', { class: 'muted' }, '–')),
           h('td', { class: 'small dm-c-fw' }, d.firmware ? h('span', {}, d.firmware, d.update ? h('span', { class: 'chip tiny warn dm-upd', title: t('Update auf {0}', d.update) }, icon('mdi-arrow-up', '', 'xs')) : null) : h('span', { class: 'muted' }, '–')),
           h('td', { class: 'num small nowrap dm-c-up' }, d.online ? dur(d.uptime) : h('span', { class: 'muted' }, '–')),
           h('td', { class: 'dm-c-meter' }, meter(d.cpu, 80, 95)),

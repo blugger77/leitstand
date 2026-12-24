@@ -778,9 +778,28 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.delete('/probe-device-profiles/:id', logged('Geräteprofil gelöscht', req => probes.removeDeviceProfile(accOf(req), req.params.id)));
   router.get('/probe-device-tests/:id', read(req => probes.deviceTests(accOf(req), req.params.id)));
   router.get('/probe-choices', read(req => probes.probeChoices(accOf(req))));
+  router.post('/probe-device-hosts', read(req => probes.deviceHosts(accOf(req), body(req).device_ids)));
   router.get('/probe-device-options', read(req => probes.deviceOptions(accOf(req), req.query.tenant_id)));
-  router.post('/probe-device-setup-bulk', logged(req => `Geräte überwachen: ${(body(req).device_ids || []).length} Geräte`, req => probes.setupDevices(accOf(req), body(req))));
-  router.post('/probe-device-setup', logged(req => `Gerät überwachen: ${devices.requireDevice(body(req).device_id).name}`, req => probes.setupDevice(accOf(req), body(req))));
+  router.post('/probe-device-setup-bulk', logged(req => `Geräte überwachen: ${(body(req).device_ids || []).length} Geräte`, req => {
+    const r = probes.setupDevices(accOf(req), body(req));
+    for (const x of r.results) if (x.tests && x.host) x.attached = attachTo(req, x.id, x.host);
+    return r;
+  }));
+  // nach dem Einrichten: gemessene IP dem Gerät zuordnen (wenn gewünscht und im IPAM vorhanden) – im selben Rückgängig-Schritt
+  const attachTo = (req, devId, host) => {
+    if (body(req).attach === false || !host) return null;
+    const d = devices.requireDevice(devId);
+    if (!acl.canWrite(accOf(req), acl.scopeOfSpace(d.space_id))) return { ok: false, reason: 'keine Schreibrechte', address: host };
+    return devices.attachAddress(devId, host);
+  };
+  router.post('/probe-device-setup', logged(req => `Gerät überwachen: ${devices.requireDevice(body(req).device_id).name}`, req => {
+    const r = probes.setupDevice(accOf(req), body(req));
+    return { ...r, attached: attachTo(req, body(req).device_id, r.host) };
+  }));
+  router.post('/devices/:id/attach-address', logged(req => `Adresse zu Gerät: ${devices.requireDevice(req.params.id).name}`, req => {
+    need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id));
+    return devices.attachAddress(req.params.id, body(req).address, { force: body(req).force === true });
+  }));
   router.delete('/devices/:id', route(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); return devices.remove(req.params.id); }));
   // Markierte Adressen: Schreibrechte im Bereich der Adressen (und des Ziel-Geräts)
   const needAddrSpaces = (req, ids) => devices.spacesOfAddresses(ids).forEach(id => need(req, acl.scopeOfSpace(id)));
@@ -967,8 +986,17 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const b = body(req);
     const ad = devmon.adoptMany(acc, { items: b.items });
     const ok = ad.results.filter(x => x.device_id && !x.error);
-    const hosts = Object.fromEntries(ok.filter(x => x.ip).map(x => [x.device_id, x.ip]));
-    const st = ok.length ? probes.setupDevices(acc, { ...b, device_ids: ok.map(x => x.device_id), hosts }) : { results: [] };
+    // Adresse je Gerät: im Dialog gewählt/eingetragen (hosts_by_item), sonst übernimmt setupDevices CMDB bzw. IPAM, zuletzt die gemeldete IP
+    const byItem = b.hosts_by_item || {};
+    const hosts = {};
+    const from = {};
+    for (const x of ok) {
+      const k = `${x.integration_id}|${x.ext_key}`;
+      if (byItem[k]?.host) { hosts[x.device_id] = byItem[k].host; from[x.device_id] = byItem[k].from || 'dialog'; }
+      else if (!probes.hostCandidates(x.device_id)?.host && x.ip) { hosts[x.device_id] = x.ip; from[x.device_id] = 'source'; }
+    }
+    const st = ok.length ? probes.setupDevices(acc, { ...b, device_ids: ok.map(x => x.device_id), hosts, host_from: from }) : { results: [] };
+    for (const x of st.results) if (x.tests && x.host) x.attached = attachTo(req, x.id, x.host);
     const byDev = new Map(st.results.map(x => [x.id, x]));
     return { results: ad.results.map(x => ({ name: x.name, adopted: !!x.adopted, ...(x.error ? { tests: 0, error: x.error } : byDev.get(x.device_id) || {}) })) };
   }));

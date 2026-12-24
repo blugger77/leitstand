@@ -61,7 +61,24 @@ export function monitorSection(ctx, deviceId, onChange) {
           try { await api('PUT', `${API}/probe-tests/${x.id}`, { device_id: null }); toast(t('Verknüpfung gelöst')); load(); onChange?.(); } catch (err) { toast(err.message, 'error'); }
         } }, t('Lösen')) : null);
     });
+    // Gerät ohne Adresse in der CMDB, Tests messen aber eine: anbieten, sie zuzuordnen
+    const testHost = !info.device.ips.length ? info.linked.map(x => x.host).find(Boolean) : '';
+    const attachBox = testHost && info.can_write ? h('div', { class: 'mon-attach small' }, ctx.icon('mdi-information-outline', '', 'xs'),
+      h('span', {}, t('Die Tests messen {0}, in der CMDB hat das Gerät aber keine Adresse.', testHost)),
+      h('button', { class: 'link-btn small', onclick: async () => {
+        try {
+          let r = await api('POST', `${API}/devices/${info.device.id}/attach-address`, { address: testHost });
+          // Adresse heißt im IPAM anders (oder fremde MAC): nur nach Bestätigung
+          if (r.conflict && await confirmDialog({ title: t('IP dem Gerät zuordnen'), danger: true, confirmText: t('Trotzdem zuordnen'),
+            message: t('{0} steht im IPAM als „{1}“{2}. Trotzdem „{3}“ zuordnen? Die Adresse heißt danach „{3}“, ihre MAC kommt ans Gerät. (Rückgängig möglich)', testHost, r.hostname || '–', r.mac ? ` (MAC ${r.mac})` : '', info.device.name) })) {
+            r = await api('POST', `${API}/devices/${info.device.id}/attach-address`, { address: testHost, force: true });
+          } else if (r.conflict) return;
+          toast(r.ok ? t('{0} dem Gerät zugeordnet', testHost) : t('Nicht zugeordnet: {0}', t(r.reason || 'Fehler')), r.ok ? undefined : 'error');
+          load(); onChange?.();
+        } catch (err) { toast(err.message, 'error'); }
+      } }, t('IP dem Gerät zuordnen'))) : null;
     put(box,
+      attachBox,
       rows.length ? h('div', { class: 'mon-tests' }, rows) : h('div', { class: 'muted small' }, t('Noch keine Geräte-Tests. Ohne Test und ohne Quelle (UniFi, Proxmox) ist das Gerät „nicht überwacht“.')),
       info.can_write ? h('div', { class: 'mon-btns' },
         h('button', { class: 'btn small-btn primary', onclick: () => setupDialog(ctx, info, () => { load(); onChange?.(); }) }, icon('mdi-plus', '', 'sm'), ` ${t('Überwachung einrichten …')}`),
@@ -101,6 +118,24 @@ function credForm(ctx) {
   const values = () => ({ snmp: { version: ver.value, community: comm.value, user: user.value, auth_pass: apass.value, priv_pass: ppass.value }, api: { user: aUser.value, secret: aSecret.value } });
   return { snmpBox, apiBox, sync, values };
 }
+// Geräteprofil vorschlagen: zuerst nach Name/Hersteller/Modell (z. B. Synology → NAS Synology), dann nach Geräteart
+const HINTS = [[/synology|\bds\d{3,4}|\brs\d{3,4}|\bnas/i, 'nas-synology'], [/opnsense/i, 'fw-opnsense'], [/palo ?alto|\bpa-\d/i, 'fw-paloalto'], [/cisco|catalyst|nexus/i, 'cisco'],
+  [/proxmox|\bpve\b/i, 'proxmox-host', d => d.kind === 'server' && !/\b(lxc|vm|qemu)\b/i.test(d.model || '')], [/docker|portainer/i, 'docker'], [/shelly/i, 'reach']];
+export function guessProfile(profiles, dev) {
+  const txt = [dev.name, dev.vendor, dev.model].filter(Boolean).join(' ');
+  const hit = HINTS.find(([re, key, ok]) => re.test(txt) && (!ok || ok(dev)) && profiles.some(p => p.key === key));
+  if (hit) return hit[1];
+  return profiles.find(p => p.kinds.includes(dev.kind))?.key || 'reach';
+}
+const FROM_LABEL = () => ({ cmdb: t('aus der CMDB'), ipam: t('aus dem IPAM – Hostname passt zum Gerät'), source: t('von der Quelle gemeldet'), dialog: t('eingetragen') });
+// Option: gemessene Adresse dem Gerät in der CMDB zuordnen (nur wenn sie im IPAM steht; MAC der Adresse kommt mit)
+function attachToggle(ctx, on) {
+  const { h } = ctx;
+  const cb = h('input', { type: 'checkbox', checked: on });
+  return { on: () => cb.checked, el: h('label', { class: 'check-row' }, cb, h('span', {}, t('Adresse dem Gerät in der CMDB zuordnen'),
+    h('div', { class: 'muted small' }, t('dann zeigen CMDB und Monitoring IP und MAC. Fehlt die Adresse im IPAM, wird sie im passenden Netz angelegt. Heißt sie im IPAM anders (z. B. ein Handy), wird sie nicht angefasst – das bestätigt man dann im Abschnitt „Überwachung“.'))) ) };
+}
+const attachText = a => (!a ? '' : a.ok ? (a.already ? '' : t('{0} dem Gerät zugeordnet', a.address)) : a.conflict ? t('{0} nicht zugeordnet – heißt im IPAM „{1}“ (im Abschnitt „Überwachung“ bestätigen)', a.address, a.hostname || '–') : t('IP nicht zugeordnet: {0}', t(a.reason)));
 const planOf = p => p.tests.map(x => ({ ping: t('Ping – Erreichbarkeit'), snmp: t('SNMP – Ressourcen (CPU, RAM), Schnittstellen, Routing-Tabelle'), api: t('API – Funktion und Ressourcen') }[x.split(':')[0]]));
 
 // „Überwachung einrichten“: Geräteprofil wählen → Tests auf der Probe am Standort anlegen, schon mit dem Gerät verknüpft
@@ -110,11 +145,13 @@ export async function setupDialog(ctx, info, onDone) {
   try { profiles = await api('GET', `${API}/probe-device-profiles`); } catch (err) { toast(err.message, 'error'); return; }
   const dev = info.device;
   const fits = profiles.filter(p => !p.kinds.length || p.kinds.includes(dev.kind));
-  const prof = selectEl([...fits, ...profiles.filter(p => !fits.includes(p))].map(p => [p.key, t(p.name)]), fits.find(p => p.kinds.includes(dev.kind))?.key || 'reach');
-  const host = input(dev.ips[0] || '', { class: 'mono', placeholder: t('IP oder Name des Geräts') });
+  const prof = selectEl([...fits, ...profiles.filter(p => !fits.includes(p))].map(p => [p.key, t(p.name)]), guessProfile(profiles, dev));
+  const host = input(dev.host || dev.ips[0] || '', { class: 'mono', placeholder: t('IP oder Name des Geräts') });
+  const hostHint = dev.host ? FROM_LABEL()[dev.host_from] || '' : t('keine Adresse bekannt – bitte eintragen');
   const atLoc = info.probes.filter(p => dev.location_id && p.location_id === dev.location_id);
   const probe = selectEl([...(atLoc.length ? [['', t('Probes am Standort ({0})', atLoc.map(p => p.name).join(', '))]] : []), ...info.probes.map(p => [String(p.id), `${p.name}${p.online ? '' : ` (${t('offline')})`}`])], atLoc.length ? '' : String(info.probes[0]?.id ?? ''));
   const cred = credForm(ctx);
+  const attach = attachToggle(ctx, !dev.ips.length);
   const list = h('ul', { class: 'small mon-plan' });
   const sync = () => { const p = profiles.find(x => x.key === prof.value); cred.sync(p); put(list, planOf(p).map(x => h('li', {}, x))); };
   prof.addEventListener('change', sync);
@@ -123,15 +160,16 @@ export async function setupDialog(ctx, info, onDone) {
   const m = openModal({ title: t('Überwachung einrichten: {0}', dev.name), wide: true, body: h('div', { class: 'dns-form' },
     h('div', { class: 'dns-help' }, ctx.icon('mdi-information-outline', '', 'sm'), h('div', {},
       h('p', {}, t('Ein Geräteprofil bündelt die Tests, die zu einer Geräteart gehören. Die Tests laufen auf der Probe am Standort des Geräts – also dort, wo das Gerät erreichbar ist – und sind gleich mit dem Gerät verknüpft. Sie erscheinen unter Probes › Tests › Geräte und lassen sich dort wie jeder Test anpassen.')))),
-    h('div', { class: 'ipam-two' }, field(t('Geräteprofil'), prof), field(t('Adresse'), host)),
+    h('div', { class: 'ipam-two' }, field(t('Geräteprofil'), prof), field(t('Adresse'), host, hostHint)),
+    attach.el,
     field(t('Messpunkt (Probe)'), probe, atLoc.length ? t('Standard: alle Probes am Standort des Geräts') : t('am Standort des Geräts gibt es keine Probe – bitte eine wählen')),
     h('div', { class: 'small strong' }, t('Wird angelegt:')), list, cred.snmpBox, cred.apiBox, err),
     footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')), h('button', { class: 'btn primary', onclick: async () => {
-      const body = { device_id: dev.id, profile: prof.value, host: host.value.trim(), probes: probe.value ? [Number(probe.value)] : [], ...cred.values() };
+      const body = { device_id: dev.id, profile: prof.value, host: host.value.trim(), probes: probe.value ? [Number(probe.value)] : [], attach: attach.on(), ...cred.values() };
       try {
         const r = await api('POST', `${API}/probe-device-setup`, body);
         m.close();
-        toast(r.skipped ? t('{0} Tests angelegt, {1} gab es schon', r.tests.length, r.skipped) : t('{0} Tests angelegt', r.tests.length));
+        toast([r.skipped ? t('{0} Tests angelegt, {1} gab es schon', r.tests.length, r.skipped) : t('{0} Tests angelegt', r.tests.length), attachText(r.attached)].filter(Boolean).join(' · '));
         onDone?.();
       } catch (e) { put(err, e.message); }
     } }, t('Einrichten'))]
@@ -141,15 +179,34 @@ export async function setupDialog(ctx, info, onDone) {
 // Mehrere CMDB-Geräte auf einmal: gleiches Geräteprofil, Adresse je Gerät aus der CMDB, Probe je Standort
 // opts.submit: eigener Aufruf (Monitoring › Geräte: erst in die CMDB übernehmen, gemeldete IP als Rückfall); opts.note: Zusatzhinweis
 export async function bulkSetupDialog(ctx, devs, onDone, opts = {}) {
-  const { h, api, API, openModal, toast, field, selectEl } = ctx;
-  let profiles, probeList;
-  try { [profiles, probeList] = await Promise.all([api('GET', `${API}/probe-device-profiles`), api('GET', `${API}/probe-choices`)]); } catch (err) { toast(err.message, 'error'); return; }
+  const { h, api, API, openModal, toast, field, input, selectEl } = ctx;
+  let profiles, probeList, known;
+  try {
+    [profiles, probeList, known] = await Promise.all([api('GET', `${API}/probe-device-profiles`), api('GET', `${API}/probe-choices`),
+      devs.some(d => d.id) ? api('POST', `${API}/probe-device-hosts`, { device_ids: devs.filter(d => d.id).map(d => d.id) }) : []]);
+  } catch (err) { toast(err.message, 'error'); return; }
   const info = { probes: probeList };
+  // Adresse je Gerät: vorbelegt aus CMDB, IPAM (Hostname passt) oder der Quelle – hier änderbar bzw. einzutragen
+  const rows = devs.map(d => {
+    const k = d.id ? known.find(x => x.id === d.id) : null;
+    const from = k?.host ? k.from : d.ip ? 'source' : '';
+    const val = k?.host || d.ip || '';
+    const inp = input(val, { class: 'mono', placeholder: t('IP oder Name – fehlt') });
+    const hint = h('span', { class: 'muted small' }, from ? FROM_LABEL()[from] : t('keine Adresse bekannt'));
+    inp.addEventListener('input', () => { hint.textContent = inp.value.trim() === val ? (from ? FROM_LABEL()[from] : t('keine Adresse bekannt')) : FROM_LABEL().dialog; inp.classList.toggle('mon-miss', !inp.value.trim()); });
+    inp.classList.toggle('mon-miss', !val);
+    return { d, inp, hint, from: () => (inp.value.trim() === val ? from : 'dialog') };
+  });
+  const hostTable = h('div', { class: 'ipam-table-wrap mon-hosts' }, h('table', { class: 'ipam-table' },
+    h('thead', {}, h('tr', {}, h('th', {}, t('Gerät')), h('th', {}, t('Adresse für die Tests')), h('th', {}))),
+    h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, r.d.name), h('td', {}, r.inp), h('td', {}, r.hint))))));
   const kinds = new Set(devs.map(d => d.kind));
   const fits = profiles.filter(p => !p.kinds.length || [...kinds].every(k => p.kinds.includes(k)));
-  const prof = selectEl([...fits, ...profiles.filter(p => !fits.includes(p))].map(p => [p.key, t(p.name)]), 'reach');
+  const guesses = [...new Set(devs.map(d => guessProfile(profiles, d)))];
+  const prof = selectEl([...fits, ...profiles.filter(p => !fits.includes(p))].map(p => [p.key, t(p.name)]), guesses.length === 1 ? guesses[0] : 'reach');
   const probe = selectEl([['', t('je Gerät: Probes an seinem Standort')], ...info.probes.map(p => [String(p.id), `${p.name}${p.online ? '' : ` (${t('offline')})`}`])], '');
   const cred = credForm(ctx);
+  const attach = attachToggle(ctx, true);
   const list = h('ul', { class: 'small mon-plan' });
   const sync = () => { const p = profiles.find(x => x.key === prof.value); cred.sync(p); put(list, planOf(p).map(x => h('li', {}, x))); };
   prof.addEventListener('change', sync);
@@ -157,22 +214,35 @@ export async function bulkSetupDialog(ctx, devs, onDone, opts = {}) {
   const result = h('div', {});
   const err = h('div', { class: 'kv-error' });
   const m = openModal({ title: t('Überwachung einrichten: {0} Geräte', devs.length), wide: true, body: h('div', { class: 'dns-form' },
-    h('p', { class: 'muted small' }, t('Jedes Gerät bekommt die Tests des Geräteprofils – mit seiner ersten Adresse aus der CMDB und auf der Probe an seinem Standort. Geräte ohne Adresse oder ohne Probe werden übersprungen und unten genannt; schon vorhandene gleichartige Tests werden nicht doppelt angelegt.')),
+    h('p', { class: 'muted small' }, t('Jedes Gerät bekommt die Tests des Geräteprofils – auf der Probe an seinem Standort, mit der Adresse aus der Liste. Die Adresse ist vorbelegt (CMDB, IPAM oder Quelle) und lässt sich ändern; fehlt sie, bitte eintragen. Geräte ohne Adresse oder ohne Probe werden übersprungen und genannt, schon vorhandene gleichartige Tests nicht doppelt angelegt.')),
     opts.note ? h('p', { class: 'muted small' }, opts.note) : null,
-    h('div', { class: 'small' }, devs.map(d => d.name).join(', ')),
     h('div', { class: 'ipam-two' }, field(t('Geräteprofil'), prof), field(t('Messpunkt (Probe)'), probe)),
+    hostTable,
+    attach.el,
     h('div', { class: 'small strong' }, t('Je Gerät wird angelegt:')), list, cred.snmpBox, cred.apiBox, result, err),
     footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')), h('button', { class: 'btn primary', onclick: async e => {
       const btn = e.currentTarget;
       btn.disabled = true;
       try {
-        const body = { profile: prof.value, probes: probe.value ? [Number(probe.value)] : [], ...cred.values() };
+        const hosts = {};
+        const hostFrom = {};
+        const byItem = {};
+        for (const r of rows) {
+          const v = r.inp.value.trim();
+          if (!v) continue;
+          if (r.d.id) { hosts[r.d.id] = v; hostFrom[r.d.id] = r.from(); }
+          if (r.d.key) byItem[r.d.key] = { host: v, from: r.from() };
+        }
+        const body = { profile: prof.value, probes: probe.value ? [Number(probe.value)] : [], hosts, host_from: hostFrom, hosts_by_item: byItem, attach: attach.on(), ...cred.values() };
         const r = opts.submit ? await opts.submit(body) : await api('POST', `${API}/probe-device-setup-bulk`, { device_ids: devs.map(d => d.id), ...body });
         const made = r.results.reduce((a, x) => a + (x.tests || 0), 0);
         const bad = r.results.filter(x => x.error);
         const adopted = r.results.filter(x => x.adopted).length;
-        const fromSrc = r.results.filter(x => x.host_from === 'source').length;
-        toast([t('{0} Tests für {1} Geräte angelegt', made, r.results.filter(x => x.tests).length), adopted ? t('{0} in die CMDB übernommen', adopted) : '', fromSrc ? t('{0}× IP aus der Quelle', fromSrc) : ''].filter(Boolean).join(' · '));
+        const fromSrc = r.results.filter(x => x.tests && x.host_from === 'source').length;
+        const already = r.results.filter(x => x.already).length;
+        const att = r.results.filter(x => x.attached?.ok && !x.attached.already).length;
+        const notAtt = r.results.filter(x => x.attached && !x.attached.ok);
+        toast([t('{0} Tests für {1} Geräte angelegt', made, r.results.filter(x => x.tests).length), adopted ? t('{0} in die CMDB übernommen', adopted) : '', fromSrc ? t('{0}× IP aus der Quelle', fromSrc) : '', already ? t('{0} hatten die Tests schon', already) : '', att ? t('{0} IPs den Geräten zugeordnet', att) : '', notAtt.length ? t('{0} IPs nicht zugeordnet ({1})', notAtt.length, [...new Set(notAtt.map(x => t(x.attached.reason)))].join(', ')) : ''].filter(Boolean).join(' · '));
         onDone?.();
         if (!bad.length) { m.close(); return; }
         put(result, h('div', { class: 'mon-cred' }, h('div', { class: 'small strong' }, t('Nicht eingerichtet ({0})', bad.length)), h('ul', { class: 'small' }, bad.map(x => h('li', {}, `${x.name}: ${x.error}`)))));
