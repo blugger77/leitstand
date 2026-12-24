@@ -2794,3 +2794,16 @@ button.rk-crumb.on { background: rgba(255, 255, 255, .06); }
 .dg-zoom { display: inline-flex; align-items: center; gap: 4px; }
 .dg-zoom .dg-zoom-l { min-width: 64px; justify-content: center; font-variant-numeric: tabular-nums; }
 .dg-zoom .icon-btn.on { color: var(--accent); }
+/* Rack: Portbelegung und Klonen */
+.rk-pmbox { margin: 8px 0; }
+.rk-pmbox > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; padding: 4px 0; }
+.rk-pm { display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow: auto; padding-right: 4px; }
+.rk-pm-row { display: grid; grid-template-columns: 28px minmax(0, 1.4fr) auto minmax(0, 1fr); gap: 6px; align-items: center; }
+.rk-pm-row input { min-width: 0; }
+.rk-pmlist { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; }
+.rk-pmitem { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; align-items: center; text-align: left; padding: 4px 8px; border-radius: 7px; border: 1px solid transparent; background: rgba(255, 255, 255, .025); color: inherit; font: inherit; font-size: 12.5px; cursor: pointer; }
+.rk-pmitem:hover { border-color: rgba(255, 255, 255, .1); }
+.rk-pmitem.used > .mono { color: #7fa889; }
+.rk-clone-list { display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow: auto; margin: 4px 0 8px; }
+.rk-canvas [data-port] { cursor: pointer; }
+.rk-canvas [data-port]:hover > rect:first-of-type { stroke: #e0b25a; stroke-opacity: .9; }

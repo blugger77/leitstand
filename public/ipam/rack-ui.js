@@ -3,7 +3,7 @@
 import { t, locale } from './i18n.js';
 import { attachZoomPan, ZMIN, ZMAX } from './zoom-pan.js';
 import { deviceFace, sticker, FACE_DEFS, FACE_CSS } from './rack-faces.js';
-import { CATALOG, catalogOptions, catalogFace, CATALOG_CSS } from './rack-catalog.js';
+import { CATALOG, catalogOptions, catalogFace, CATALOG_CSS, portMapOf } from './rack-catalog.js';
 // Stilregeln der Zeichnung nur für diese Zeichnung: sonst gelten .mono, .seg … im ganzen Netzplan
 const scopeCss = (css, cls) => css.replace(/(^|\})\s*([^{}@]+)\{/g, (m, b, sel) => `${b}${sel.split(',').map(x => `.${cls} ${x.trim()}`).join(',')}{`);
 
@@ -31,29 +31,35 @@ const THEME = {
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const fmtN = (v, d = 0) => Number(v).toLocaleString(locale(), { maximumFractionDigits: d });
 // Verläufe und Muster des Schranks (je Farbgebung)
-const rackDefs = P => `${FACE_DEFS}
-  <linearGradient id="rk-side" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.frame2}"/><stop offset=".5" stop-color="${P.frame}"/><stop offset="1" stop-color="${P.frame2}"/></linearGradient>
-  <linearGradient id="rk-rail" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.rail2}"/><stop offset=".35" stop-color="${P.rail}"/><stop offset=".7" stop-color="${P.rail}"/><stop offset="1" stop-color="${P.rail2}"/></linearGradient>
-  <linearGradient id="rk-depth" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.inside}"/><stop offset=".12" stop-color="${P.inside2}"/><stop offset=".88" stop-color="${P.inside2}"/><stop offset="1" stop-color="${P.inside}"/></linearGradient>
-  <linearGradient id="rk-cap" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P.frame}"/><stop offset="1" stop-color="${P.frame2}"/></linearGradient>`;
+// Verläufe des Schranks je Farbe (eigene IDs, damit dunkle und helle Schränke in einer Raumansicht nebeneinander passen)
+const cabDefs = (P, x) => `<linearGradient id="rk-side${x}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.frame2}"/><stop offset=".5" stop-color="${P.frame}"/><stop offset="1" stop-color="${P.frame2}"/></linearGradient>
+  <linearGradient id="rk-rail${x}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.rail2}"/><stop offset=".35" stop-color="${P.rail}"/><stop offset=".7" stop-color="${P.rail}"/><stop offset="1" stop-color="${P.rail2}"/></linearGradient>
+  <linearGradient id="rk-depth${x}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.inside}"/><stop offset=".12" stop-color="${P.inside2}"/><stop offset=".88" stop-color="${P.inside2}"/><stop offset="1" stop-color="${P.inside}"/></linearGradient>
+  <linearGradient id="rk-cap${x}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P.frame}"/><stop offset="1" stop-color="${P.frame2}"/></linearGradient>`;
+const rackDefs = P => `${FACE_DEFS}${cabDefs(P, '')}`;
 
 // ---------- ein Rack zeichnen (eine Seite) ----------
 // Koordinaten: links oben = (0,0); HE-Raster und Maße bleiben gleich (Ziehen, Klicken, Raumansicht)
 export const FRAME_W = SIDE + RAIL + DW + RAIL + SIDE;
-function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
+const CABINET = {
+  light: { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#c9cbc5', inside2: '#dcddd8', chan: '#c3c5bf', rail: '#c2c7cc', rail2: '#9ca2a8', hole: '#3a3f45', uline: '#000000' }
+};
+function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
+  const P = CABINET[rack.color] ? { ...P0, ...CABINET[rack.color] } : P0;
+  const sx = CABINET[rack.color] ? `-${rack.color}` : '';
   const H = rack.height_u;
   const top = U => (rack.numbering === 'top' ? (U - 1) * UH : (H - U) * UH); // Oberkante der HE U
   const iw = FRAME_W;
-  const o = [];
+  const o = [sx ? `<defs>${cabDefs(P, sx)}</defs>` : ''];
   const x0 = nums ? NUM : 0; // Rahmen beginnt nach der Nummern-Spalte
   const y0 = CAP, hIn = H * UH, hAll = hIn + CAP * 2;
   const dx = x0 + SIDE + RAIL;
   const railL = x0 + SIDE, railR = x0 + SIDE + RAIL + DW;
   // Schrank: Seitenwände, Dach mit Lochblech, Sockel mit Füßen
-  o.push(`<rect x="${x0}" y="0" width="${iw}" height="${hAll}" rx="3" fill="url(#rk-side)" stroke="${P.edge}" stroke-width=".8"/>`);
-  o.push(`<rect x="${x0 + 2}" y="2" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap)" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
+  o.push(`<rect x="${x0}" y="0" width="${iw}" height="${hAll}" rx="3" fill="url(#rk-side${sx})" stroke="${P.edge}" stroke-width=".8"/>`);
+  o.push(`<rect x="${x0 + 2}" y="2" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap${sx})" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
     + `<rect x="${x0 + 22}" y="7" width="${iw - 44}" height="${CAP - 14}" rx="1" fill="url(#rkf-perf)"/>`);
-  o.push(`<rect x="${x0 + 2}" y="${hIn + CAP + 2}" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap)" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
+  o.push(`<rect x="${x0 + 2}" y="${hIn + CAP + 2}" width="${iw - 4}" height="${CAP - 4}" rx="2" fill="url(#rk-cap${sx})" stroke="${P.edge}" stroke-opacity=".6" stroke-width=".5"/>`
     + `<rect x="${x0 + 22}" y="${hIn + CAP + 7}" width="${iw - 44}" height="${CAP - 14}" rx="1" fill="url(#rkf-slots)"/>`);
   if (rack.mount !== 'wall') for (const fx of [x0 + 10, x0 + iw - 28]) o.push(`<rect x="${fx}" y="${hAll - 1}" width="18" height="4" rx="1" fill="${P.edge}"/>`);
   // seitliche Kanäle (0 HE) mit Kabeldurchführungen
@@ -62,12 +68,12 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
     for (let y = y0 + 10; y < y0 + hIn - 14; y += UH * 3) o.push(`<rect x="${cx + SIDE / 2 - 2.2}" y="${y}" width="4.4" height="12" rx="2.2" fill="#000" fill-opacity=".45"/>`);
   }
   // Innenraum mit Tiefe, feine HE-Linien
-  o.push(`<rect x="${railL}" y="${y0}" width="${RAIL * 2 + DW}" height="${hIn}" fill="url(#rk-depth)"/>`);
+  o.push(`<rect x="${railL}" y="${y0}" width="${RAIL * 2 + DW}" height="${hIn}" fill="url(#rk-depth${sx})"/>`);
   for (let U = 1; U < H; U++) o.push(`<path d="M${dx},${y0 + U * UH} H${dx + DW}" stroke="${P.uline}" stroke-opacity=".045" stroke-width=".5"/>`);
   for (let U = 1; U <= H; U++) o.push(`<rect data-slot="${U}" data-face="${side}" x="${dx}" y="${y0 + top(U)}" width="${DW}" height="${UH}" fill="transparent" class="rk-free"/>`);
   // Profilschienen: Blech mit Kante, Vierkantlöcher (3 je HE), HE-Teilung, Nummern
   for (const rx of [railL, railR]) {
-    o.push(`<rect x="${rx}" y="${y0}" width="${RAIL}" height="${hIn}" fill="url(#rk-rail)"/><path d="M${rx + .4},${y0} V${y0 + hIn} M${rx + RAIL - .4},${y0} V${y0 + hIn}" stroke="#000" stroke-opacity=".35" stroke-width=".5"/>`);
+    o.push(`<rect x="${rx}" y="${y0}" width="${RAIL}" height="${hIn}" fill="url(#rk-rail${sx})"/><path d="M${rx + .4},${y0} V${y0 + hIn} M${rx + RAIL - .4},${y0} V${y0 + hIn}" stroke="#000" stroke-opacity=".35" stroke-width=".5"/>`);
     for (let U = 1; U <= H; U++) {
       const y = y0 + top(U);
       for (let k = 0; k < 3; k++) {
@@ -95,7 +101,7 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
     const xv = mine ? xf : 1 - xf - wf;
     // volle Breite von vorne: Montagewinkel liegen auf den Profilschienen und sind in deren Löcher geschraubt
     const cat = CATALOG[it.model_key];
-    const onRails = full && mine && it.u_height > 0;
+    const onRails = full && mine && it.u_height > 0 && !isFree(it);
     const EARW = RAIL - 2;
     const ix = onRails ? dx - EARW : dx + 1 + xv * (DW - 2), iwid = onRails ? DW + EARW * 2 : wf * (DW - 2);
     if (it.u_height === 0) {
@@ -107,8 +113,10 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
         + (sel === it.id ? `<rect x="-3" y="-6" width="${iwid + 6}" height="11" rx="3" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '') + '</g>');
       continue;
     }
-    const yy = y0 + (rack.numbering === 'top' ? top(pos) : top(pos + it.u_height - 1));
-    const hh = it.u_height * UH;
+    // frei stehend: steht auf der Unterkante seiner HE (Fachboden) plus Abstand (gestapelt), Höhe in mm
+    const free = isFree(it);
+    const hh = free ? Number(it.h_mm) * UH / MMU : it.u_height * UH;
+    const yy = free ? y0 + top(pos) + UH - (Number(it.lift_mm) || 0) * UH / MMU - hh : y0 + (rack.numbering === 'top' ? top(pos) : top(pos + it.u_height - 1));
     const planned = it.status === 'planned' || it.status === 'retired';
     o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${cat ? catalogFace(cat, it, iwid, hh, { view: mine ? 'front' : 'rear', ear: onRails ? EARW : 9, onRails, opening: DW - 2 }) : deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full, ear: onRails ? EARW : 9 })}`
       + (mine || it.show_name === 0 ? '' : sticker(cat ? Math.max(3.5, (iwid - Math.min(iwid, (cat.width_mm || 440) * (DW - 2) / 450)) / 2 + 3) : full ? 11 : 3.5, 1.4, it.name))
@@ -155,7 +163,8 @@ export function usage(rack) {
   const occ = { front: new Set(), rear: new Set() };
   for (const it of rack.items || []) {
     if (it.u_pos === null || it.u_pos === undefined || it.u_height === 0) continue;
-    for (let u = it.u_pos; u < it.u_pos + it.u_height; u++) {
+    const u0 = isFree(it) && rack.numbering === 'top' ? it.u_pos - it.u_height + 1 : it.u_pos;
+    for (let u = u0; u < u0 + it.u_height; u++) {
       if (it.face === 'front' || it.depth === 'full') occ.front.add(u);
       if (it.face === 'rear' || it.depth === 'full') occ.rear.add(u);
     }
@@ -164,14 +173,26 @@ export function usage(rack) {
   const weight = (rack.items || []).reduce((n, i) => n + (Number(i.weight_kg) || 0), 0);
   return { front: occ.front.size, rear: occ.rear.size, occ, power, weight };
 }
-// ist ab HE u Platz? (Breite x..x+w als Anteil; 0 HE = Fachboden, braucht nur eine gültige HE)
-const freeAt = (rack, face, height, depth, skipId = null, x = 0, w = 1) => {
-  const others = (rack.items || []).filter(it => it.id !== skipId && it.u_pos !== null && it.u_pos !== undefined && it.u_height > 0
+// Lage in mm ab Unterkante (wie der Server): HE-Geräte ganze HE, frei stehende ab der Unterkante ihrer HE plus Abstand
+export const MMU = 44.45;
+export const isFree = it => Number(it.h_mm) > 0 && it.u_pos !== null && it.u_pos !== undefined;
+const rangeMM = (rack, it) => {
+  const H = rack.height_u;
+  if (isFree(it)) { const b = (rack.numbering === 'top' ? H - it.u_pos : it.u_pos - 1) * MMU + (Number(it.lift_mm) || 0); return [b, b + Number(it.h_mm)]; }
+  const uh = Math.max(1, it.u_height);
+  const b = (rack.numbering === 'top' ? H - (it.u_pos + uh - 1) : it.u_pos - 1) * MMU;
+  return [b, b + uh * MMU];
+};
+// ist ab HE u Platz? (Breite x..x+w als Anteil; 0 HE = Fachboden; free = { h_mm, lift_mm } für frei stehende Geräte)
+const freeAt = (rack, face, height, depth, skipId = null, x = 0, w = 1, free = null) => {
+  const others = (rack.items || []).filter(it => it.id !== skipId && it.u_pos !== null && it.u_pos !== undefined && (it.u_height > 0 || isFree(it))
     && (it.face === face || it.depth === 'full' || depth === 'full') && !((it.x_frac ?? 0) >= x + w - 0.001 || x >= (it.x_frac ?? 0) + (it.w_frac ?? 1) - 0.001));
   return u => {
-    if (u < 1 || u + Math.max(1, height) - 1 > rack.height_u || x + w > 1.001) return false;
-    if (height === 0) return true;
-    return !others.some(o => u <= o.u_pos + o.u_height - 1 && u + height - 1 >= o.u_pos);
+    const me = free && Number(free.h_mm) > 0 ? { u_pos: u, h_mm: free.h_mm, lift_mm: free.lift_mm || 0 } : { u_pos: u, u_height: Math.max(1, height) };
+    const [b, tp] = rangeMM(rack, me);
+    if (u < 1 || u > rack.height_u || b < -0.5 || tp > rack.height_u * MMU + 0.5 || x + w > 1.001) return false;
+    if (height === 0 && !me.h_mm) return true;
+    return !others.some(o => { const [ob, ot] = rangeMM(rack, o); return b < ot - 0.5 && ob < tp - 0.5; });
   };
 };
 // Raumansicht: alle Racks eines Raums in Frontansicht nebeneinander, maßstabsgetreu (mm), Wandracks in Montagehöhe
@@ -284,6 +305,7 @@ export function createRackUI(ctx) {
     }
     const g = ev.target.closest('[data-item]');
     const slot = ev.target.closest('[data-slot]');
+    const portEl = ev.target.closest('[data-port]');
     if (g) {
       const it = cur.items.find(x => x.id === Number(g.dataset.item));
       if (!it) return;
@@ -291,7 +313,7 @@ export function createRackUI(ctx) {
       if (it.u_pos === null || it.u_pos === undefined || !ctx.canWrite(cur?.tenant_id ?? null)) return;
       ev.preventDefault();
       const p = svgPt(ev);
-      drag = { id: it.id, start: uAt(p.y), sx: p.x, u0: it.u_pos, u: it.u_pos, x0: it.x_frac ?? 0, x: it.x_frac ?? 0, moved: false, ok: true, face: it.face };
+      drag = { id: it.id, start: uAt(p.y), sx: p.x, u0: it.u_pos, u: it.u_pos, x0: it.x_frac ?? 0, x: it.x_frac ?? 0, moved: false, ok: true, face: it.face, port: portEl ? Number(portEl.dataset.port) : null };
       return;
     }
     if (slot && ctx.canWrite(cur?.tenant_id ?? null)) { addDialog({ face: slot.dataset.face, u: Number(slot.dataset.slot) }); return; }
@@ -325,7 +347,7 @@ export function createRackUI(ctx) {
     const nx = w < 0.99 ? Math.max(0, Math.min(1 - w, Math.round((drag.x0 + (p.x - drag.sx) / (DW - 2)) * 24) / 24)) : 0;
     if (nu === drag.u && nx === drag.x && drag.moved) return;
     drag.u = nu; drag.x = nx; drag.moved = nu !== drag.u0 || nx !== drag.x0 || drag.moved;
-    drag.ok = freeAt(cur, it.face, it.u_height, it.depth, it.id, nx, w)(nu);
+    drag.ok = freeAt(cur, it.face, it.u_height, it.depth, it.id, nx, w, isFree(it) ? it : null)(nu);
     els.canvas.classList.toggle('rk-bad', !drag.ok);
     paintCanvas();
   }
@@ -340,6 +362,7 @@ export function createRackUI(ctx) {
     }
     if (!drag) return;
     const d = drag; drag = null; els.canvas.classList.remove('rk-bad');
+    if (!d.moved && d.port !== null) { const it = cur.items.find(x => x.id === d.id); if (it) portDialog(it, d.port); return; }
     if (!d.moved || (d.u === d.u0 && d.x === d.x0)) { paintCanvas(); return; }
     if (!d.ok) { toast(t('Dort ist kein Platz'), 'error'); paintCanvas(); return; }
     await run(() => api('PUT', `${API}/rack-items/${d.id}`, { u_pos: d.u, x_frac: d.x }));
@@ -358,20 +381,22 @@ export function createRackUI(ctx) {
       kg: input(rk?.max_kg ?? '', { type: 'number', min: 0, placeholder: t('z. B. 800') }), pw: input(rk?.power_w ?? '', { type: 'number', min: 0, placeholder: t('z. B. 5000') }),
       vendor: input(rk?.vendor || ''), model: input(rk?.model || ''), asset: input(rk?.asset || ''), notes: h('textarea', { rows: 3 }, rk?.notes || ''),
       mount: selectEl([['floor', t('Standrack (Boden)')], ['wall', t('Wandrack (hängt an der Wand)')]], rk?.mount || 'floor'),
-      mmm: input(rk?.mount_mm ?? '', { type: 'number', min: 0, max: 5000, placeholder: t('z. B. 1200') })
+      mmm: input(rk?.mount_mm ?? '', { type: 'number', min: 0, max: 5000, placeholder: t('z. B. 1200') }),
+      color: selectEl([['dark', t('schwarz (RAL 9005)')], ['light', t('hellgrau (RAL 7035)')]], rk?.color || 'dark')
     };
     const m = openModal({ title: rk ? t('Rack bearbeiten') : t('Rack anlegen'), body: h('div', {},
       h('div', { class: 'ipam-two' }, field(t('Name'), f.name), field(t('Standort'), f.loc)),
       h('div', { class: 'ipam-two' }, field(t('Raum'), f.room), field(t('Position'), f.row)),
       h('div', { class: 'ipam-two' }, field(t('Höhe (HE)'), f.hu), field(t('Zählung der HE'), f.num)),
       h('div', { class: 'ipam-two' }, field(t('Montage'), f.mount), field(t('Unterkante über dem Boden (mm)'), f.mmm, t('nur bei Wandrack'))),
+      field(t('Farbe des Schranks'), f.color),
       h('div', { class: 'ipam-two' }, field(t('Breite'), f.wmm), field(t('Tiefe'), f.dmm)),
       h('div', { class: 'ipam-two' }, field(t('Max. Last (kg)'), f.kg), field(t('Leistungsbudget (W)'), f.pw)),
       h('div', { class: 'ipam-two' }, field(t('Hersteller'), f.vendor), field(t('Modell'), f.model)),
       field(t('Inventarnummer'), f.asset), field(t('Notiz'), f.notes)) });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, rk ? t('Speichern') : t('Anlegen'), async () => {
       const body = { name: f.name.value.trim(), location_id: f.loc.value || null, room: f.room.value, row_pos: f.row.value, height_u: Number(f.hu.value), width_mm: Number(f.wmm.value), depth_mm: Number(f.dmm.value),
-        numbering: f.num.value, mount: f.mount.value, mount_mm: f.mmm.value === '' ? null : Number(f.mmm.value), max_kg: f.kg.value === '' ? null : Number(f.kg.value), power_w: f.pw.value === '' ? null : Number(f.pw.value), vendor: f.vendor.value, model: f.model.value, asset: f.asset.value, notes: f.notes.value };
+        numbering: f.num.value, color: f.color.value, mount: f.mount.value, mount_mm: f.mmm.value === '' ? null : Number(f.mmm.value), max_kg: f.kg.value === '' ? null : Number(f.kg.value), power_w: f.pw.value === '' ? null : Number(f.pw.value), vendor: f.vendor.value, model: f.model.value, asset: f.asset.value, notes: f.notes.value };
       if (!body.name) return toast(t('Name fehlt'), 'error');
       const r = await run(() => (rk ? api('PUT', `${API}/racks/${rk.id}`, body) : api('POST', `${API}/racks`, body)), rk ? t('Rack gespeichert') : t('Rack angelegt'));
       if (r) { m.close(); cur = racks.find(x => x.id === r.id) || cur; remember(); paint(); }
@@ -398,8 +423,47 @@ export function createRackUI(ctx) {
       wpct: input(String(Math.round((v.w_frac ?? 1) * 100)), { type: 'number', min: 5, max: 100 }),
       xpct: input(String(Math.round((v.x_frac ?? 0) * 100)), { type: 'number', min: 0, max: 95 }),
       preset: selectEl([['', t('Vorlage …')], ['1|0', t('ganze Breite')], ['0.5|0', t('halb links')], ['0.5|0.5', t('halb rechts')], ['0.333|0', t('Drittel links')], ['0.333|0.333', t('Drittel Mitte')], ['0.333|0.667', t('Drittel rechts')], ['0.25|0', t('Viertel links')], ['0.25|0.75', t('Viertel rechts')]], ''),
-      notes: h('textarea', { rows: 3 }, v.notes || '')
+      notes: h('textarea', { rows: 3 }, v.notes || ''),
+      free: h('input', { type: 'checkbox', checked: Number(v.h_mm) > 0 }),
+      hmm: input(Number(v.h_mm) > 0 ? String(v.h_mm) : '', { type: 'number', min: 5, max: 2000, step: '0.1', placeholder: t('z. B. 166') }),
+      on: selectEl([['', t('Unterkante der HE (Fachboden)')], ...(cur.items || []).filter(o => o.id !== it?.id && o.u_pos !== null && o.u_pos !== undefined && o.kind !== 'shelf').map(o => [String(o.id), o.name])], '')
     };
+    // Grundlage „steht auf“: eingetragener Abstand passt zu einem Gerät darunter → vorauswählen
+    if (isFree(v)) { const base = (cur.items || []).find(o => o.id !== it?.id && isFree(o) && o.u_pos === v.u_pos && Math.abs((Number(o.lift_mm) || 0) + Number(o.h_mm) - (Number(v.lift_mm) || 0)) < 0.6); if (base) f.on.value = String(base.id); }
+    // Belegung der Ports (Patchfeld): Ziel (Raum/Dose), belegt, Notiz
+    const pm0 = portMapOf(v);
+    const pmRows = h('div', { class: 'rk-pm' });
+    const paintPm = () => {
+      const n = Math.min(96, Number(f.ports.value) || 0);
+      const prev = readPm();
+      pmRows.replaceChildren(...Array.from({ length: n }, (_, i) => {
+        const nr = i + 1, e = prev[nr] || pm0[nr] || {};
+        return h('div', { class: 'rk-pm-row', 'data-nr': String(nr) }, h('span', { class: 'mono muted' }, String(nr)),
+          input(e.to || '', { placeholder: t('z. B. Büro OG – Dose 3'), 'data-f': 'to' }),
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!e.used, 'data-f': 'used' }), h('span', {}, t('belegt'))),
+          input(e.note || '', { placeholder: t('Notiz'), 'data-f': 'note' }));
+      }));
+    };
+    function readPm() {
+      const out = {};
+      for (const r of pmRows.querySelectorAll('.rk-pm-row')) {
+        const q = k => r.querySelector(`[data-f="${k}"]`);
+        const e = { to: q('to').value.trim(), used: q('used').checked, note: q('note').value.trim() };
+        if (e.to || e.used || e.note) out[r.dataset.nr] = e;
+      }
+      return Object.keys(out).length || pmRows.childElementCount ? out : pm0;
+    }
+    const pmBox = h('details', { class: 'rk-pmbox' }, h('summary', {}, t('Belegung der Ports (Ziel, belegt, Notiz)')), pmRows);
+    pmBox.addEventListener('toggle', () => { if (pmBox.open && !pmRows.childElementCount) paintPm(); });
+    f.ports.addEventListener('change', () => { if (pmBox.open) paintPm(); });
+    const freeBox = h('div', { class: 'ipam-two' }, field(t('Höhe des Geräts (mm)'), f.hmm), field(t('Steht auf'), f.on, t('für gestapelte Geräte')));
+    const syncFree = () => { freeBox.style.display = f.free.checked ? '' : 'none'; f.hu.disabled = f.free.checked; };
+    f.free.addEventListener('change', () => {
+      const m = CATALOG[f.cat.value];
+      if (f.free.checked && m?.height_mm && !f.hmm.value) f.hmm.value = String(m.height_mm);
+      if (f.free.checked && m?.width_mm) { f.wpct.value = String(Math.round(Math.min(100, m.width_mm / 450 * 100))); }
+      syncFree();
+    });
     f.kind.addEventListener('change', () => { if (!it && !f.hu.dataset.touched) f.hu.value = String(KINDS[f.kind.value]?.u || 1); if (!it) f.depth.value = SHALLOW.has(f.kind.value) ? 'half' : 'full'; });
     f.cat.addEventListener('change', () => {
       const m = CATALOG[f.cat.value];
@@ -409,6 +473,10 @@ export function createRackUI(ctx) {
       f.vendor.value = m.vendor; f.model.value = m.sku || m.model;
       f.depth.value = (m.depth_mm || 0) < (cur.depth_mm || 1000) * .6 ? 'half' : 'full';
       f.wpct.value = '100'; f.xpct.value = '0';
+      // zum Aufstellen gedacht: frei stehend in echter Größe
+      f.free.checked = !!m.stand;
+      if (m.stand) { f.hmm.value = String(m.height_mm); f.wpct.value = String(Math.round(Math.min(100, m.width_mm / 450 * 100))); }
+      syncFree();
       if (!f.name.value.trim()) f.name.value = m.model;
       catInfo.textContent = m.info ? t(m.info) : '';
     });
@@ -424,19 +492,33 @@ export function createRackUI(ctx) {
       h('div', { class: 'ipam-two' }, field(t('Seite'), f.face), field(t('Tiefe'), f.depth)),
       h('div', { class: 'ipam-three' }, field(t('Breite (%)'), f.wpct), field(t('Abstand links (%)'), f.xpct), field(t('Schnellwahl'), f.preset)),
       h('p', { class: 'muted small' }, t('Teilbreite: Geräte nebeneinander oder frei auf einem Fachboden. Ein Fachboden darf 0 HE hoch sein – dann ist er nur ein Boden an der Unterkante der HE und belegt keinen Platz.')),
+      h('label', { class: 'check' }, f.free, h('span', {}, t('Frei stehend (auf Fachboden oder auf einem anderen Gerät, Höhe in mm)'))),
+      freeBox,
       h('div', { class: 'ipam-two' }, field(t('Hersteller'), f.vendor), field(t('Modell'), f.model)),
       h('div', { class: 'ipam-two' }, field(t('Seriennummer'), f.serial), field(t('Inventarnummer'), f.asset)),
       h('div', { class: 'ipam-two' }, field(t('Management-IP'), f.ip), field(t('Ports'), f.ports)),
       h('div', { class: 'ipam-two' }, field(t('Leistung (W)'), f.pw), field(t('Gewicht (kg)'), f.kg)),
       h('div', { class: 'ipam-two' }, field(t('Status'), f.status), field(t('Gerät im Netzplan'), f.dev)),
+      pmBox,
       field(t('Notiz'), f.notes));
+    syncFree();
     const value = () => {
       const hu = f.hu.value === '' ? 1 : Number(f.hu.value);
       if (hu === 0 && f.kind.value !== 'shelf') throw new Error(t('0 HE gibt es nur für Fachböden'));
       const wf = Math.max(0.05, Math.min(1, Number(f.wpct.value || 100) / 100)), xf = Math.max(0, Math.min(1 - wf, Number(f.xpct.value || 0) / 100));
       let u = f.u.value === '' ? null : Number(f.u.value);
-      if (!f.side.value && u === null) { const ok = freeAt(cur, f.face.value, hu, f.depth.value, it?.id, xf, wf); for (let k = 1; k <= cur.height_u; k++) if (ok(k)) { u = k; break; } if (u === null) throw new Error(t('Kein freier Platz für {0} HE', hu)); }
-      return { x_frac: xf, w_frac: wf, show_name: f.showName.checked ? 1 : 0, model_key: f.cat.value, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
+      // frei stehend: steht auf der HE-Unterkante oder auf einem anderen Gerät (dann gleiche HE, Abstand = dessen Oberkante)
+      const freeOn = f.free.checked;
+      const hmm = freeOn ? Number(f.hmm.value) : null;
+      if (freeOn && !(hmm > 0)) throw new Error(t('Höhe des Geräts in mm fehlt'));
+      let lift = 0;
+      const base = freeOn && f.on.value ? cur.items.find(o => o.id === Number(f.on.value)) : null;
+      if (base) {
+        if (isFree(base)) { u = base.u_pos; lift = (Number(base.lift_mm) || 0) + Number(base.h_mm); } else { u = cur.numbering === 'top' ? base.u_pos - 1 : base.u_pos + base.u_height; lift = 0; }
+      }
+      const fr = freeOn ? { h_mm: hmm, lift_mm: lift } : null;
+      if (!f.side.value && u === null) { const ok = freeAt(cur, f.face.value, hu, f.depth.value, it?.id, xf, wf, fr); for (let k = 1; k <= cur.height_u; k++) if (ok(k)) { u = k; break; } if (u === null) throw new Error(t('Kein freier Platz für {0} HE', hu)); }
+      return { h_mm: hmm, lift_mm: lift, port_map: pmRows.childElementCount ? readPm() : pm0, x_frac: xf, w_frac: wf, show_name: f.showName.checked ? 1 : 0, model_key: f.cat.value, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
         vendor: f.vendor.value, model: f.model.value, serial: f.serial.value, asset: f.asset.value, ip: f.ip.value, ports: f.ports.value === '' ? null : Number(f.ports.value),
         power_w: f.pw.value === '' ? null : Number(f.pw.value), weight_kg: f.kg.value === '' ? null : Number(f.kg.value), device_id: f.dev.value || null, notes: f.notes.value };
     };
@@ -461,6 +543,60 @@ export function createRackUI(ctx) {
       if (r) { m.close(); paint(); }
     })));
   }
+  // Belegung eines Ports (Klick auf den Port)
+  function portDialog(it, nr) {
+    const pm = portMapOf(it);
+    const e = pm[nr] || {};
+    const to = input(e.to || '', { placeholder: t('z. B. Büro OG – Dose 3') });
+    const used = h('input', { type: 'checkbox', checked: !!e.used });
+    const note = input(e.note || '', { placeholder: t('Notiz') });
+    const can = ctx.canWrite(cur?.tenant_id ?? null);
+    const m = openModal({ title: t('{0} · Port {1}', it.name, nr), body: h('div', {}, field(t('Ziel (Raum, Dose, Gerät)'), to), h('label', { class: 'check' }, used, h('span', {}, t('belegt (Kabel gesteckt)'))), field(t('Notiz'), note)) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), async () => {
+      if (!can) return m.close();
+      const next = { ...pm };
+      const v = { to: to.value.trim(), used: used.checked, note: note.value.trim() };
+      if (v.to || v.used || v.note) next[nr] = v; else delete next[nr];
+      const r = await run(() => api('PUT', `${API}/rack-items/${it.id}`, { port_map: next }));
+      if (r) m.close();
+    })));
+    setTimeout(() => to.focus(), 50);
+  }
+  // Rack klonen: leer, mit allem oder mit ausgewählten Einbauten
+  function cloneDialog(rk = cur) {
+    const locs = [...model().locations.values()].filter(x => visibleTenant(x.tenant_id ?? null)).sort((a, b) => a.name.localeCompare(b.name));
+    const name = input(`${rk.name} (${t('Kopie')})`);
+    const loc = selectEl([['', t('– ohne Standort –')], ...locs.map(l => [String(l.id), l.name])], String(rk.location_id || ''));
+    const room = input(rk.room || '');
+    const mode = selectEl([['none', t('leer (nur das Rack)')], ['all', t('mit allen Einbauten')], ['some', t('mit ausgewählten Einbauten')]], 'all');
+    const list = h('div', { class: 'rk-clone-list' }, ...(rk.items || []).slice().sort((a, b) => (b.u_pos ?? 0) - (a.u_pos ?? 0)).map(x => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: true, 'data-id': String(x.id) }), h('span', {}, `${x.name} · ${x.u_pos ? t('HE {0}', x.u_pos) : t('0 HE')}`))));
+    const sync = () => { list.style.display = mode.value === 'some' ? '' : 'none'; };
+    mode.addEventListener('change', sync);
+    const m = openModal({ title: t('Rack „{0}“ klonen', rk.name), body: h('div', {}, field(t('Name'), name), h('div', { class: 'ipam-two' }, field(t('Standort'), loc), field(t('Raum'), room)), field(t('Inhalt'), mode), list,
+      h('p', { class: 'muted small' }, t('Seriennummern, Inventarnummern und Verknüpfungen zum Netzplan werden nicht mitkopiert.'))) });
+    sync();
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Klonen'), async () => {
+      const items = mode.value === 'all' ? 'all' : mode.value === 'none' ? [] : [...list.querySelectorAll('input:checked')].map(x => Number(x.dataset.id));
+      const r = await run(() => api('POST', `${API}/racks/${rk.id}/clone`, { name: name.value.trim(), location_id: loc.value || null, room: room.value.trim(), items }), t('Rack geklont'));
+      if (r) { m.close(); cur = racks.find(x => x.id === r.id) || cur; view = 'rack'; remember(); paint(); }
+    })));
+  }
+  // Einbau in ein anderes Rack verschieben (erste freie Lage, gleiche Seite)
+  function moveDialog(it) {
+    const others = racks.filter(r => r.id !== cur.id).sort((a, b) => a.name.localeCompare(b.name));
+    if (!others.length) return toast(t('Es gibt kein anderes Rack'), 'error');
+    const target = selectEl(others.map(r => [String(r.id), `${r.name}${r.room ? ` · ${r.room}` : ''}`]), String(others[0].id));
+    const u = input('', { type: 'number', min: 1, placeholder: t('frei = erste freie HE') });
+    const m = openModal({ title: t('„{0}“ in anderes Rack verschieben', it.name), body: h('div', {}, field(t('Ziel-Rack'), target), field(t('Unterste HE'), u)) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Verschieben'), async () => {
+      const rk = racks.find(r => r.id === Number(target.value));
+      let pos = u.value === '' ? null : Number(u.value);
+      if (pos === null && !it.side) { const ok = freeAt(rk, it.face, it.u_height, it.depth, null, it.x_frac ?? 0, it.w_frac ?? 1, isFree(it) ? { h_mm: it.h_mm, lift_mm: 0 } : null); for (let k = 1; k <= rk.height_u; k++) if (ok(k)) { pos = k; break; } }
+      if (pos === null && !it.side) return toast(t('Im Ziel-Rack ist kein Platz für {0} HE', it.u_height), 'error');
+      const r = await run(() => api('PUT', `${API}/rack-items/${it.id}`, { rack_id: rk.id, u_pos: it.side ? null : pos, lift_mm: 0 }), t('Verschoben'));
+      if (r) { m.close(); sel = null; paint(); }
+    })));
+  }
   async function removeItem(it) {
     if (!(await confirmDialog({ message: t('„{0}“ aus dem Rack entfernen?', it.name) }))) return;
     sel = null; await run(() => api('DELETE', `${API}/rack-items/${it.id}`), t('Entfernt'));
@@ -472,7 +608,7 @@ export function createRackUI(ctx) {
   async function duplicate(it) {
     const v = { ...it, name: `${it.name} (2)`, u_pos: null };
     delete v.id; delete v.rack_id;
-    const ok = freeAt(cur, it.face, it.u_height, it.depth);
+    const ok = freeAt(cur, it.face, it.u_height, it.depth, null, it.x_frac ?? 0, it.w_frac ?? 1, isFree(it) ? it : null);
     for (let k = 1; k <= cur.height_u; k++) if (ok(k)) { v.u_pos = k; break; }
     if (v.u_pos === null && !it.side) return toast(t('Kein freier Platz für {0} HE', it.u_height), 'error');
     const r = await run(() => api('POST', `${API}/racks/${cur.id}/items`, v), t('Dupliziert'));
@@ -492,6 +628,7 @@ export function createRackUI(ctx) {
       return ctx.showMenu(x, y, [
         { label: t('Rack öffnen'), icon: 'mdi-magnify-plus-outline', run: open },
         { label: t('Rack bearbeiten …'), icon: 'mdi-pencil-outline', on: can, run: () => { cur = r; rackDialog(r); } },
+        { label: t('Rack klonen …'), icon: 'mdi-content-copy', on: can, run: () => cloneDialog(r) },
         { sep: true },
         { label: t('Rack löschen …'), icon: 'mdi-trash-can-outline', danger: true, on: can, run: () => { cur = r; removeRack(); } }]);
     }
@@ -504,6 +641,7 @@ export function createRackUI(ctx) {
       return ctx.showMenu(x, y, [
         { label: t('Bearbeiten …'), icon: 'mdi-pencil-outline', key: t('Doppelklick'), on: can, run: () => editDialog(it) },
         { label: t('Duplizieren'), icon: 'mdi-content-copy', on: can, run: () => duplicate(it) },
+        { label: t('In anderes Rack verschieben …'), icon: 'mdi-arrow-right-bold-box-outline', on: can, run: () => moveDialog(it) },
         { label: it.show_name === 0 ? t('Name einblenden') : t('Name ausblenden'), icon: it.show_name === 0 ? 'mdi-label-outline' : 'mdi-label-off-outline', on: can, run: () => putItem(it, { show_name: it.show_name === 0 ? 1 : 0 }) },
         { sep: true },
         { label: other === 'rear' ? t('Auf die Rückseite') : t('Auf die Vorderseite'), icon: 'mdi-swap-horizontal', on: can && !it.side, run: () => putItem(it, { face: other }) },
@@ -536,6 +674,7 @@ export function createRackUI(ctx) {
     ctx.showMenu(x, y, [
       { label: t('Einbau hinzufügen …'), icon: 'mdi-plus', on: can, run: () => addDialog({}) },
       { label: t('Rack bearbeiten …'), icon: 'mdi-pencil-outline', on: can, run: () => rackDialog(cur) },
+      { label: t('Rack klonen …'), icon: 'mdi-content-copy', on: can, run: () => cloneDialog(cur) },
       { sep: true },
       { label: view === 'room' ? t('Raumansicht') : t('Zur Raumansicht'), icon: 'mdi-floor-plan', on: view !== 'room', run: () => { view = 'room'; sel = null; paint(); } }]);
   }
@@ -597,7 +736,16 @@ export function createRackUI(ctx) {
         can ? h('div', { class: 'dg-btnrow' },
           h('button', { class: 'btn small-btn', onclick: () => editDialog(it) }, icon('mdi-pencil-outline', '', 'sm'), ` ${t('Bearbeiten')}`),
           h('button', { class: 'btn small-btn', onclick: () => duplicate(it) }, icon('mdi-content-copy', '', 'sm'), ` ${t('Duplizieren')}`),
+          h('button', { class: 'btn small-btn', onclick: () => moveDialog(it) }, icon('mdi-arrow-right-bold-box-outline', '', 'sm'), ` ${t('In anderes Rack …')}`),
           h('button', { class: 'btn small-btn danger', onclick: () => removeItem(it) }, icon('mdi-trash-can-outline', '', 'sm'), ` ${t('Entfernen')}`)) : null,
+        // Belegung der Ports (Patchfeld): Liste der eingetragenen Ziele, Klick öffnet den Port
+        (() => {
+          const pm = portMapOf(it);
+          const keys = Object.keys(pm).map(Number).sort((a, b) => a - b);
+          if (!keys.length) return null;
+          return h('div', { class: 'rk-pmlist' }, h('div', { class: 'section-title' }, t('Belegung · {0} von {1} Ports belegt', keys.filter(k => pm[k].used).length, it.ports || keys.length)),
+            ...keys.map(k => h('button', { class: `rk-pmitem${pm[k].used ? ' used' : ''}`, onclick: () => portDialog(it, k) }, h('span', { class: 'mono' }, String(k)), h('span', {}, pm[k].to || '–'), pm[k].note ? h('span', { class: 'muted small' }, pm[k].note) : '')));
+        })(),
         h('div', { class: 'muted small' }, t('Ziehen verschiebt auf der HE-Skala; Klick auf eine freie HE baut dort ein.'))));
       return;
     }
@@ -615,7 +763,8 @@ export function createRackUI(ctx) {
       cur.notes ? h('div', { class: 'rk-notes small' }, cur.notes) : null,
       can ? h('div', { class: 'dg-btnrow' },
         h('button', { class: 'btn small-btn', onclick: () => addDialog() }, icon('mdi-plus', '', 'sm'), ` ${t('Einbau hinzufügen')}`),
-        h('button', { class: 'btn small-btn', onclick: () => rackDialog(cur) }, icon('mdi-pencil-outline', '', 'sm'), ` ${t('Rack bearbeiten')}`)) : null,
+        h('button', { class: 'btn small-btn', onclick: () => rackDialog(cur) }, icon('mdi-pencil-outline', '', 'sm'), ` ${t('Rack bearbeiten')}`),
+        h('button', { class: 'btn small-btn', onclick: () => cloneDialog(cur) }, icon('mdi-content-copy', '', 'sm'), ` ${t('Rack klonen …')}`)) : null,
       h('div', { class: 'muted small' }, t('Klick auf eine freie HE baut dort ein; Geräte lassen sich auf der HE-Skala ziehen. Volle Tiefe belegt beide Seiten und zeigt auf der anderen Seite die Geräterückseite.'))));
   }
 

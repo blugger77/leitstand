@@ -133,7 +133,32 @@ function chassis(it, k, x0, x1, hgt, u, acc) {
   return o.join('');
 }
 
+// Fachboden (Kragboden) von vorne: Montagewinkel mit Schrauben auf den Schienen, schmale Vorderkante oben,
+// darunter schräge Seitenwangen – dazwischen bleibt der Blick ins Rack frei
+function shelfFace(it, w, hgt, full, EAR) {
+  const o = [];
+  const e = full ? EAR : 0;
+  const lip = Math.min(6, hgt * .28);
+  const col = '#1f2124', col2 = '#2b2e32';
+  if (full) {
+    for (const x0 of [0, w - e]) {
+      o.push(`<rect x="${f1(x0)}" y=".3" width="${f1(e)}" height="${f1(hgt - .6)}" rx=".6" fill="${col}" stroke="#000" stroke-opacity=".5" stroke-width=".35"/>`);
+    }
+    const sx = EAR >= 14 ? EAR - 9 : EAR / 2;
+    o.push(earScrews(sx, hgt), earScrews(w - sx, hgt));
+    // Seitenwangen: vom Winkel schräg nach innen unter den Boden
+    o.push(`<path d="M${f1(e)},${f1(lip)} L${f1(e + 14)},${f1(lip)} L${f1(e)},${f1(hgt - 3)} Z" fill="${col2}"/><path d="M${f1(w - e)},${f1(lip)} L${f1(w - e - 14)},${f1(lip)} L${f1(w - e)},${f1(hgt - 3)} Z" fill="${col2}"/>`);
+  }
+  // Vorderkante mit Lochreihe und Lichtkante oben
+  o.push(`<rect x="${f1(e)}" y=".2" width="${f1(w - e * 2)}" height="${f1(lip)}" fill="${col}"/><path d="M${f1(e)},.4 H${f1(w - e)}" stroke="#fff" stroke-opacity=".14" stroke-width=".5"/>`
+    + `<rect x="${f1(e + 18)}" y="${f1(lip / 2 - .8)}" width="${f1(Math.max(0, w - e * 2 - 36))}" height="1.6" fill="url(#rkf-perf)"/>`
+    + `<rect x="${f1(e)}" y="${f1(lip)}" width="${f1(w - e * 2)}" height="1.4" fill="#000" fill-opacity=".25"/>`);
+  if (it.name && !/^fachboden|^shelf/i.test(it.name)) o.push(`<text x="${f1(w - e - 4)}" y="${f1(lip - 1.5)}" class="rkf-sub" text-anchor="end" style="font-size:4px">${esc(it.name)}</text>`);
+  return o.join('');
+}
+
 function frontFace(it, w, hgt, full, EAR) {
+  if (it.kind === 'shelf') return shelfFace(it, w, hgt, full, EAR);
   const k = BODY[it.kind] ? it.kind : 'other';
   const [c1, c2, edge, acc] = BODY[k];
   const gid = `rkg-${k}`;
@@ -200,6 +225,8 @@ function frontFace(it, w, hgt, full, EAR) {
     return o.join('');
   }
   if (k === 'patch') {
+    let pm = {};
+    try { pm = typeof it.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it.port_map || {}; } catch { /* leer */ }
     // Patchfeld: Beschriftungsstreifen, Keystone-Buchsen mit Nummern, Erdungsschiene
     const n = Math.max(6, Math.min(Number(it.ports) || 24, 96));
     const rows = n > 24 && u === 1 ? 2 : Math.max(1, Math.min(u * 2, Math.ceil(n / 24)));
@@ -214,6 +241,7 @@ function frontFace(it, w, hgt, full, EAR) {
       const x = x0 + 2 + c * (kw + 1.1) + Math.floor(c / 6) * 3, y = y0 + r * (kh + 3.2);
       o.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".4" fill="#121417" stroke="#3b4046" stroke-width=".3"/><rect x="${f1(x + kw * .14)}" y="${f1(y + kh * .2)}" width="${f1(kw * .72)}" height="${f1(kh * .62)}" rx=".2" fill="#050607"/>`
         + `<rect x="${f1(x + kw / 2 - 1)}" y="${f1(y + kh * .2 + kh * .62 - .8)}" width="2" height=".8" fill="#2c3036"/>`
+        + (pm[idx + 1]?.used ? `<rect x="${f1(x + kw * .1)}" y="${f1(y + kh * .25)}" width="${f1(kw * .8)}" height="${f1(kh * .95)}" rx=".5" fill="#4f8f78"/>` : '')
         + `<text x="${f1(x + kw / 2)}" y="${f1(y - .6)}" class="rkf-num" text-anchor="middle">${idx + 1}</text>`);
     }
     if (name) o.push(`<text x="${f1(x1 - 1)}" y="${f1(hgt - 1.6)}" class="rkf-sub" text-anchor="end">${esc(name)}</text>`);

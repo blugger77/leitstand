@@ -7,7 +7,7 @@ const f1 = v => (Math.round(v * 10) / 10).toString();
 export const CATALOG = {
   'ubnt-usw-pro-max-16-poe': {
     vendor: 'Ubiquiti', series: 'UniFi', model: 'Pro Max 16 PoE', sku: 'USW-Pro-Max-16-PoE', kind: 'switch',
-    u: 1, width_mm: 325.1, depth_mm: 160, weight_kg: 2.1, power_w: 210, poe_w: 180, ports: 18, body: 'silver',
+    u: 1, width_mm: 325.1, height_mm: 43.7, depth_mm: 160, weight_kg: 2.1, power_w: 210, poe_w: 180, ports: 18, body: 'silver',
     info: '12× GbE PoE+, 4× 2,5 GbE PoE++, 2× 10G SFP+ · 180 W PoE · Layer 3 · lüfterlos · externes Netzteil 54 V/210 W',
     front: [
       // Etherlighting-Leisten über den Portgruppen
@@ -26,6 +26,103 @@ export const CATALOG = {
       { t: 'dc', x: .145, y: .5, label: '54V ⎓ 3.9A' },
       { t: 'screw', x: .03, y: .83 }, { t: 'screw', x: .5, y: .83 }, { t: 'screw', x: .968, y: .83 }
     ]
+  },
+  'ubnt-unvr-instant': {
+    vendor: 'Ubiquiti', series: 'UniFi Protect', model: 'UNVR Instant', sku: 'UNVR-Instant', kind: 'storage', stand: true,
+    u: 2, width_mm: 220, height_mm: 47, depth_mm: 220, weight_kg: 1.04, ports: 7, body: 'white',
+    info: 'NVR · 1× GbE-Uplink, 6× GbE PoE, HDMI · 1× 3,5"-Schacht · 220 × 220 × 47 mm · zum Aufstellen',
+    front: [
+      { t: 'rj45', x: .06, y: .34, w: .53, h: .34, n: 7, start: 1, gap: [1] },
+      { t: 'hdmi', x: .63, y: .4, w: .085, h: .22 },
+      { t: 'led', x: .9, y: .5, color: '#7fa5ca' },
+      { t: 'label', x: .06, y: .9, w: .3 }
+    ]
+  },
+  'synology-ds920plus': {
+    vendor: 'Synology', series: 'DiskStation', model: 'DS920+', sku: 'DS920+', kind: 'storage', stand: true,
+    u: 4, width_mm: 199, height_mm: 166, depth_mm: 223, weight_kg: 2.24, power_w: 100, ports: 2, body: 'black',
+    info: 'NAS · 4 Schächte 3,5"/2,5" · 2× 1GbE, 2× USB 3.0, eSATA · 166 × 199 × 223 mm (H × B × T) · zum Aufstellen',
+    front: [
+      { t: 'bezel', x: .125, y: .06, w: .63, h: .84 },
+      { t: 'bays', xs: [.153, .313, .473, .632], w: .144, y: .095, h: .757 },
+      { t: 'leds', x: .975, y: .2, dy: .063, items: ['STATUS', 'DISK 1', 'DISK 2', 'DISK 3', 'DISK 4'] },
+      { t: 'usb', x: .9, y: .7 },
+      { t: 'power', x: .91, y: .905 },
+      { t: 'label', x: .82, y: .985, w: .17 }
+    ]
+  },
+  'synology-ds720plus': {
+    vendor: 'Synology', series: 'DiskStation', model: 'DS720+', sku: 'DS720+', kind: 'storage', stand: true,
+    u: 4, width_mm: 106, height_mm: 166, depth_mm: 223, weight_kg: 1.51, power_w: 65, ports: 2, body: 'black',
+    info: 'NAS · 2 Schächte 3,5"/2,5" · 2× 1GbE, 2× USB 3.0, eSATA · 166 × 106 × 223 mm (H × B × T) · zum Aufstellen',
+    front: [
+      { t: 'bezel', x: .24, y: .06, w: .57, h: .84 },
+      { t: 'bays', xs: [.276, .521], w: .225, y: .096, h: .77 },
+      { t: 'leds', x: .955, y: .19, dy: .065, items: ['STATUS', 'DISK 1', 'DISK 2'] },
+      { t: 'usb', x: .865, y: .74 },
+      { t: 'power', x: .865, y: .928 },
+      { t: 'label', x: .66, y: .985, w: .3 }
+    ]
+  },
+  'generic-minipc-eth6': {
+    vendor: 'Allgemein', series: 'Mini-PC', model: 'Mini-PC lüfterlos, 6 × LAN (ETH0–ETH5)', sku: 'Mini-PC 6× ETH', kind: 'server', stand: true,
+    u: 2, width_mm: 150, height_mm: 58, depth_mm: 140, weight_kg: 1.2, power_w: 36, ports: 6, body: 'black',
+    info: 'Lüfterloser Mini-PC (Firewall/Router) · 6× RJ45 · 12-V-Hohlstecker · Kühlrippen oben',
+    front: [
+      { t: 'fins', x: .02, y: 0, w: .96, h: .36 },
+      { t: 'led', x: .1, y: .58, color: '#c0817a' }, { t: 'led', x: .1, y: .7, color: '#7fc47f' },
+      { t: 'rj45', x: .143, y: .55, w: .602, h: .22, n: 6, start: 0, labels: ['ETH5', 'ETH4', 'ETH3', 'ETH2', 'ETH1', 'ETH0'], labelPos: 'above' },
+      { t: 'dc', x: .84, y: .68, label: 'DC-12V', labelPos: 'above' },
+      { t: 'screw', x: .04, y: .9 }, { t: 'screw', x: .96, y: .9 }
+    ]
+  },
+  'generic-minipc-lan6': {
+    vendor: 'Allgemein', series: 'Mini-PC', model: 'Mini-PC lüfterlos, 6 × LAN (LAN1–LAN6)', sku: 'Mini-PC 6× LAN', kind: 'server', stand: true,
+    u: 2, width_mm: 148, height_mm: 48, depth_mm: 140, weight_kg: 1.1, power_w: 36, ports: 6, body: 'black',
+    info: 'Lüfterloser Mini-PC (Firewall/Router) · 6× RJ45 · Hohlstecker DC',
+    front: [
+      { t: 'rj45', x: .105, y: .36, w: .662, h: .28, n: 6, start: 1, labels: ['LAN1', 'LAN2', 'LAN3', 'LAN4', 'LAN5', 'LAN6'], labelPos: 'below' },
+      { t: 'led', x: .81, y: .57, color: '#c0817a' },
+      { t: 'dc', x: .89, y: .55, label: 'DC', labelPos: 'below' }
+    ]
+  },
+  'generic-modem-white': {
+    vendor: 'Allgemein', series: 'Modem', model: 'Modem / Router (weiß, zum Aufstellen)', sku: 'Modem weiß', kind: 'router', stand: true,
+    u: 1, width_mm: 155, height_mm: 30, depth_mm: 150, weight_kg: .5, power_w: 15, ports: 0, body: 'white',
+    info: 'Provider-Modem bzw. -Router · zum Aufstellen · Statusleuchten vorne',
+    front: [
+      { t: 'led', x: .28, y: .3, color: '#c9d86a' }, { t: 'led', x: .32, y: .3, color: '#c9d86a' }, { t: 'led', x: .36, y: .3, color: '#c9d86a' },
+      { t: 'label', x: .28, y: .72, w: .45 }
+    ]
+  },
+  'generic-patch-24-c6a-grey': {
+    vendor: 'Allgemein', series: 'Patchfeld', model: 'Patchfeld 24 × RJ45 CAT.6A, 1 HE, hellgrau', sku: 'Patchfeld 24 CAT.6A', kind: 'patch',
+    u: 1, width_mm: 445, depth_mm: 120, weight_kg: 1.2, ports: 24, body: 'grey', patch: true,
+    info: '24 Keystone-Ports in 3 Gruppen zu 8 · CAT.6A · Belegung je Port eintragbar',
+    front: [
+      { t: 'rj45', x: .072, y: .36, w: .279, h: .34, n: 8, start: 1, keystone: true },
+      { t: 'rj45', x: .362, y: .36, w: .28, h: .34, n: 8, start: 9, keystone: true },
+      { t: 'rj45', x: .653, y: .36, w: .275, h: .34, n: 8, start: 17, keystone: true },
+      { t: 'text', x: .965, y: .6, label: 'CAT.6A', size: 3 },
+      { t: 'label', x: .012, y: .2, w: .055 }
+    ]
+  },
+  'generic-cable-hooks-4': {
+    vendor: 'Allgemein', series: 'Kabelführung', model: 'Kabelführung 1 HE mit 4 Bügeln', sku: 'Kabelführung 4 Bügel', kind: 'cable',
+    u: 1, width_mm: 445, depth_mm: 60, weight_kg: .6, ports: 0, body: 'grey',
+    info: 'Rangierpanel mit 4 Kabelbügeln',
+    front: [{ t: 'hook', x: .03, w: .11 }, { t: 'hook', x: .35, w: .04 }, { t: 'hook', x: .64, w: .04 }, { t: 'hook', x: .86, w: .11 }]
+  },
+  'generic-pdu-7-switch': {
+    vendor: 'Allgemein', series: 'Steckdosenleiste', model: 'Steckdosenleiste 19" 1 HE, 7 × Schuko, Schalter', sku: 'PDU 7× Schuko', kind: 'pdu',
+    u: 1, width_mm: 445, depth_mm: 50, weight_kg: 1, ports: 7, body: 'alu',
+    info: 'Aluprofil · beleuchteter Wippschalter · Sicherung · 7 Schuko-Steckdosen',
+    front: [
+      { t: 'rocker', x: .05, y: .2, w: .065, h: .6 },
+      { t: 'led', x: .135, y: .25, color: '#7fc47f' },
+      { t: 'fuse', x: .135, y: .62 },
+      { t: 'schuko', x: .18, w: .8, y: .5, n: 7 }
+    ]
   }
 };
 // Auswahlliste: Hersteller › Modell
@@ -34,20 +131,28 @@ export const catalogOptions = () => Object.entries(CATALOG).sort((a, b) => `${a[
 // Gehäusefarben
 const BODY = {
   silver: { a: '#a9adb2', b: '#8e9298', edge: '#6f747a', text: '#2b2f34', jack: '#34383d', jackIn: '#0c0e10', frame: '#c4c8cc' },
-  black: { a: '#2c3138', b: '#1f2328', edge: '#3b424b', text: '#c9ced5', jack: '#121417', jackIn: '#050607', frame: '#4b525a' }
+  black: { a: '#2c3138', b: '#1f2328', edge: '#3b424b', text: '#c9ced5', jack: '#121417', jackIn: '#050607', frame: '#4b525a' },
+  white: { a: '#f2f3f1', b: '#dfe1de', edge: '#b9bcbf', text: '#6b7178', jack: '#3a3e43', jackIn: '#0f1113', frame: '#c9ccce' },
+  grey: { a: '#dcddd6', b: '#c8cac3', edge: '#a3a6a0', text: '#3a3f45', jack: '#2b2e31', jackIn: '#0c0e10', frame: '#a9ada8' },
+  alu: { a: '#c9cdd1', b: '#9da2a8', edge: '#6f747a', text: '#2b2f34', jack: '#141517', jackIn: '#050607', frame: '#55595e' }
 };
 const screw = (x, y, r = 1.5) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="#8a9097" stroke="#2a2d31" stroke-width=".35"/><path d="M${f1(x - r * .6)},${f1(y)} H${f1(x + r * .6)} M${f1(x)},${f1(y - r * .6)} V${f1(y + r * .6)}" stroke="#3a3e44" stroke-width=".45"/>`;
 
 // Front oder Rückseite eines Katalog-Geräts. w/hgt: ganze Fläche im Rack (bei Montage auf den Schienen inkl. Winkel),
 // ear: Breite der Winkel auf den Schienen; opening: Breite der 19"-Öffnung in px (für den Maßstab)
+export const portMapOf = it => { try { return typeof it.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it.port_map || {}; } catch { return {}; } };
+// eingesteckter Patchkabel-Stecker (belegter Port)
+export const plug = (x, y, w, h) => `<rect x="${f1(x + w * .1)}" y="${f1(y + h * .25)}" width="${f1(w * .8)}" height="${f1(h * .95)}" rx=".5" fill="#4f8f78"/><rect x="${f1(x + w * .22)}" y="${f1(y + h * .32)}" width="${f1(w * .56)}" height="${f1(h * .45)}" rx=".3" fill="#c9ced5" fill-opacity=".55"/>`;
 export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = true, opening = 268 } = {}) {
   const C = BODY[m.body] || BODY.black;
+  const pm = portMapOf(it);
   const o = [];
   const gid = `rkc-${m.body}`;
   o.push(`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${C.a}"/><stop offset="1" stop-color="${C.b}"/></linearGradient></defs>`);
   // Gehäusebreite im Maßstab der Öffnung (450 mm); schmale Geräte sitzen mittig, Winkel überbrücken bis zur Schiene
   const pxmm = opening / 450;
-  const bw = Math.min(onRails ? w - ear * 2 : w, (m.width_mm || 440) * pxmm);
+  // frei stehend: Breite steht schon in w_frac – das Gehäuse füllt die Fläche
+  const bw = Number(it.h_mm) > 0 ? w : Math.min(onRails ? w - ear * 2 : w, (m.width_mm || 440) * pxmm);
   const bx = (w - bw) / 2;
   const by = .6, bh = hgt - 1.6;
   if (view === 'front' && onRails) {
@@ -91,22 +196,62 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
       const pw = ww / e.n;
       for (let i = 0; i < e.n; i++) {
         const k = view === 'rear' ? e.n - 1 - i : i;
-        const px = x + k * pw + .2, w0 = pw - .4;
+        const px = x + k * pw + .2 + ((e.gap || []).some(g => k >= g) ? .6 : 0), w0 = pw - .4 - ((e.gap || []).length ? .6 / e.n : 0);
         const ox = px + w0 * .14, oy = y + hh * .16, ow = w0 * .72, oh = hh * .6;
         const nr = e.start + i;
         const mark = e.poe2 && nr >= e.poe2.from ? e.poe2.mark : e.poe || '';
-        o.push(`<g data-port="${nr}"><title>${esc(`Port ${nr}`)}</title><rect x="${f1(px)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".25" fill="${C.jack}" stroke="#000" stroke-opacity=".45" stroke-width=".25"/>`
+        const pe = pm[nr] || null;
+        const lbl = e.labels ? e.labels[i] : String(nr);
+        const tip = [e.labels ? lbl : `Port ${nr}`, pe?.to, pe?.used ? '● belegt' : '', pe?.note].filter(Boolean).join(' · ');
+        o.push(`<g data-port="${nr}"><title>${esc(tip)}</title>${e.keystone ? `<rect x="${f1(px - .1)}" y="${f1(y - .6)}" width="${f1(w0 + .2)}" height="${f1(hh + 1.2)}" rx=".3" fill="${C.frame}"/>` : ''}<rect x="${f1(px)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".25" fill="${C.jack}" stroke="#000" stroke-opacity=".45" stroke-width=".25"/>`
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)} V${f1(oy + oh)} H${f1(ox + ow * .66)} V${f1(oy + oh + hh * .14)} H${f1(ox + ow * .34)} V${f1(oy + oh)} H${f1(ox)} Z" fill="${C.jackIn}"/>`
           + `<rect x="${f1(ox + ow * .12)}" y="${f1(oy + .35)}" width="${f1(ow * .76)}" height=".45" fill="#b89b5e" fill-opacity=".8"/>`
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)}" stroke="#fff" stroke-opacity=".08" stroke-width=".3"/>`
-          + `<text x="${f1(px + w0 / 2)}" y="${f1(y + hh + 2.2)}" class="rkc-num" fill="${C.text}" text-anchor="middle">${nr}${mark ? `<tspan class="rkc-poe">ϟ${mark}</tspan>` : ''}</text></g>`);
+          + (pe?.used && view === 'front' ? plug(px, y, w0, hh) : '')
+          + (pe?.to && !pe.used ? `<circle cx="${f1(px + w0 - .7)}" cy="${f1(y + .7)}" r=".45" fill="#c9ad72"/>` : '')
+          + `<text x="${f1(px + w0 / 2)}" y="${f1(e.labelPos === 'above' ? y - 1 : y + hh + 2.2)}" class="rkc-num" fill="${C.text}" text-anchor="middle">${esc(lbl)}${mark ? `<tspan class="rkc-poe">ϟ${mark}</tspan>` : ''}</text></g>`);
       }
     }
     if (e.t === 'light') {
       const x = X(e.x, e.w), y = Y(e.y);
       o.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(e.w * bw)}" height="${f1(Math.max(.8, e.h * bh))}" rx=".4" fill="#15181b"/><rect x="${f1(x + .4)}" y="${f1(y + .2)}" width="${f1(e.w * bw - .8)}" height=".35" fill="#6f93bf" fill-opacity=".35"/>`);
     }
-    if (e.t === 'text') o.push(`<text x="${f1(X(e.x))}" y="${f1(Y(e.y))}" class="rkc-tiny" fill="${C.text}" text-anchor="middle">${esc(e.label)}</text>`);
+    if (e.t === 'text') o.push(`<text x="${f1(X(e.x))}" y="${f1(Y(e.y))}" class="rkc-tiny" fill="${C.text}" text-anchor="middle"${e.size ? ` style="font-size:${e.size}px"` : ''}>${esc(e.label)}</text>`);
+    if (e.t === 'bezel') o.push(`<rect x="${f1(X(e.x, e.w))}" y="${f1(Y(e.y))}" width="${f1(e.w * bw)}" height="${f1(e.h * bh)}" rx="1.4" fill="#000" fill-opacity=".28" stroke="#000" stroke-opacity=".4" stroke-width=".4"/>`);
+    if (e.t === 'bays') for (const bx0 of e.xs) {
+      // Laufwerkseinschub: Griffplatte mit leichtem Glanz, Schloss unten
+      const x = X(bx0, e.w), y = Y(e.y), ww = e.w * bw, hh = e.h * bh;
+      o.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(ww)}" height="${f1(hh)}" rx=".8" fill="${C.a}" stroke="#000" stroke-opacity=".55" stroke-width=".35"/><rect x="${f1(x)}" y="${f1(y)}" width="${f1(ww)}" height="${f1(hh)}" rx=".8" fill="url(#rkf-sheen)"/>`
+        + `<path d="M${f1(x + .6)},${f1(y + .5)} V${f1(y + hh - .5)}" stroke="#fff" stroke-opacity=".08" stroke-width=".4"/>`
+        + `<circle cx="${f1(x + ww / 2)}" cy="${f1(y + hh * .84)}" r="${f1(Math.min(1.1, ww * .09))}" fill="#08090a" stroke="#555b62" stroke-width=".3"/><path d="M${f1(x + ww / 2)},${f1(y + hh * .9)} v1" stroke="#555b62" stroke-width=".3"/>`);
+    }
+    if (e.t === 'leds') e.items.forEach((l, i) => {
+      const x = X(e.x), y = Y(e.y + i * e.dy);
+      o.push(`<text x="${f1(x - 1.4)}" y="${f1(y + .6)}" class="rkc-tiny" fill="${C.text}" text-anchor="end">${esc(l)}</text><circle cx="${f1(x)}" cy="${f1(y)}" r=".55" fill="#7fc47f"/><circle cx="${f1(x)}" cy="${f1(y)}" r="1.2" fill="#7fc47f" fill-opacity=".18"/>`);
+    });
+    if (e.t === 'usb') { const x = X(e.x), y = Y(e.y); o.push(`<rect x="${f1(x - 1.1)}" y="${f1(y)}" width="2.2" height="4.4" rx=".3" fill="#0b0c0e" stroke="#7d848c" stroke-width=".3"/><rect x="${f1(x - .4)}" y="${f1(y + .6)}" width=".8" height="3.2" fill="#5f88b7"/>`); }
+    if (e.t === 'power') { const x = X(e.x), y = Y(e.y); o.push(`<rect x="${f1(x - 2.2)}" y="${f1(y - 2.2)}" width="4.4" height="4.4" rx=".8" fill="#0b0c0e" stroke="#4d545c" stroke-width=".3"/><circle cx="${f1(x)}" cy="${f1(y)}" r="1.25" fill="none" stroke="#5f9fe0" stroke-width=".45"/><circle cx="${f1(x)}" cy="${f1(y)}" r="2.6" fill="#5f9fe0" fill-opacity=".18"/>`); }
+    if (e.t === 'hdmi') { const x = X(e.x, e.w), y = Y(e.y), ww = e.w * bw, hh = e.h * bh; o.push(`<path d="M${f1(x)},${f1(y)} H${f1(x + ww)} V${f1(y + hh * .6)} L${f1(x + ww * .85)},${f1(y + hh)} H${f1(x + ww * .15)} L${f1(x)},${f1(y + hh * .6)} Z" fill="#0b0c0e" stroke="${C.edge}" stroke-width=".3"/>`); }
+    if (e.t === 'led') o.push(`<circle cx="${f1(X(e.x))}" cy="${f1(Y(e.y))}" r=".6" fill="${e.color || '#7fc47f'}"/><circle cx="${f1(X(e.x))}" cy="${f1(Y(e.y))}" r="1.3" fill="${e.color || '#7fc47f'}" fill-opacity=".2"/>`);
+    if (e.t === 'fins') { const x = X(e.x, e.w), y = Y(e.y), ww = e.w * bw, hh = e.h * bh; for (let fx = x + 1; fx < x + ww - 1; fx += 2.2) o.push(`<rect x="${f1(fx)}" y="${f1(y + .4)}" width="1" height="${f1(hh - .4)}" fill="#000" fill-opacity=".55"/>`); }
+    if (e.t === 'rocker') { const x = X(e.x, e.w), y = Y(e.y), ww = e.w * bw, hh = e.h * bh; o.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(ww)}" height="${f1(hh)}" rx=".8" fill="#1a1414" stroke="#80868d" stroke-width=".35"/><rect x="${f1(x + ww * .14)}" y="${f1(y + hh * .14)}" width="${f1(ww * .72)}" height="${f1(hh * .72)}" rx=".5" fill="#b65b52"/><rect x="${f1(x + ww * .14)}" y="${f1(y + hh * .14)}" width="${f1(ww * .72)}" height="${f1(hh * .3)}" rx=".5" fill="#fff" fill-opacity=".18"/>`); }
+    if (e.t === 'fuse') o.push(`<circle cx="${f1(X(e.x))}" cy="${f1(Y(e.y))}" r="1.8" fill="#141517" stroke="#80868d" stroke-width=".35"/><circle cx="${f1(X(e.x))}" cy="${f1(Y(e.y))}" r=".7" fill="#2b2e31"/>`);
+    if (e.t === 'schuko') {
+      const x = X(e.x, e.w), ww = e.w * bw, y = Y(e.y), r = Math.min(bh * .42, ww / e.n * .42);
+      o.push(`<rect x="${f1(x)}" y="${f1(by + .8)}" width="${f1(ww)}" height="${f1(bh - 1.6)}" fill="#141517"/>`);
+      for (let i = 0; i < e.n; i++) {
+        const cx = x + ww / e.n * (i + .5);
+        o.push(`<circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r)}" fill="#1d1e21" stroke="#3a3c40" stroke-width=".35"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .7)}" fill="#0a0b0c"/>`
+          + `<circle cx="${f1(cx - r * .3)}" cy="${f1(y)}" r=".55" fill="#000"/><circle cx="${f1(cx + r * .3)}" cy="${f1(y)}" r=".55" fill="#000"/>`
+          + `<rect x="${f1(cx - .7)}" y="${f1(y - r * .7)}" width="1.4" height=".8" fill="#9aa1a8"/><rect x="${f1(cx - .7)}" y="${f1(y + r * .7 - .8)}" width="1.4" height=".8" fill="#9aa1a8"/>`);
+      }
+    }
+    if (e.t === 'hook') {
+      // Kabelbügel: Halter auf dem Blech, Bügel nach vorne (von vorne als U-Form)
+      const x = X(e.x, e.w), ww = e.w * bw;
+      o.push(`<path d="M${f1(x)},${f1(by + bh * .25)} V${f1(by + bh * .78)} Q${f1(x)},${f1(by + bh * .95)} ${f1(x + 2)},${f1(by + bh * .95)} H${f1(x + ww - 2)} Q${f1(x + ww)},${f1(by + bh * .95)} ${f1(x + ww)},${f1(by + bh * .78)} V${f1(by + bh * .25)}" fill="none" stroke="#1d1f22" stroke-width="1.8" stroke-linecap="round"/>`
+        + `<rect x="${f1(x - 1.2)}" y="${f1(by + bh * .12)}" width="2.4" height="${f1(bh * .2)}" rx=".4" fill="#1d1f22"/><rect x="${f1(x + ww - 1.2)}" y="${f1(by + bh * .12)}" width="2.4" height="${f1(bh * .2)}" rx=".4" fill="#1d1f22"/>`);
+    }
     if (e.t === 'sfp') {
       const x = X(e.x, e.w), y = Y(e.y), ww = e.w * bw, hh = e.h * bh;
       const cw = ww / e.n;
@@ -126,7 +271,7 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
     if (e.t === 'dc') {
       const x = X(e.x), y = Y(e.y);
       o.push(`<circle cx="${f1(x)}" cy="${f1(y)}" r="2.6" fill="#0b0c0e" stroke="#555b62" stroke-width=".4"/><circle cx="${f1(x)}" cy="${f1(y)}" r=".8" fill="#9aa1a8"/>`
-        + (e.label ? `<text x="${f1(x)}" y="${f1(y + 5.4)}" class="rkc-tiny" fill="${C.text}" text-anchor="middle">${esc(e.label)}</text>` : ''));
+        + (e.label ? `<text x="${f1(x)}" y="${f1(e.labelPos === 'above' ? y - 3.4 : y + 5.4)}" class="rkc-tiny" fill="${C.text}" text-anchor="middle">${esc(e.label)}</text>` : ''));
     }
     if (e.t === 'screw') o.push(screw(X(e.x), Y(e.y), 1.2));
   }
