@@ -559,15 +559,16 @@ Ansicht **Probes** (oben neben „DNS“). Eine Probe ist ein kleiner LXC oder R
 
 ## Diagramme
 
-Netzwerk-Diagramme entstehen aus **Bausteinen** statt aus freihändig gezeichneten Plänen. Ein Baustein ist ein fertig gestalteter Ausschnitt nach festen Regeln; Namen und Adressen sind **Platzhalter**, die der Netzplan füllt oder du von Hand ergänzt. So sehen alle Pläne gleich aus, und von Plan zu Plan ändern sich nur die Werte.
+Netzwerk-Diagramme entstehen aus **Bausteinen** und lassen sich frei **bearbeiten**. Der Baustein liefert einen fertigen, standardgerechten Aufbau; Namen und Adressen sind **Platzhalter**, die der Netzplan füllt oder du ergänzt. Was du verschiebst oder hinzufügst, bleibt beim Umschalten der Varianten erhalten.
 
-- **Anlegen:** Diagramme → „+“ → Name und Standort wählen. Der erste Baustein ist der **Standort-Kern**: Provider, Firewall, Core und Out-of-Band.
-- **Varianten:** Provider *einer/zwei*, Firewall *einzeln/HA-Paar*, Core *einzeln/Stack*, Out-of-Band *an/aus*. Abhängige Teile folgen von selbst (HA-Links nur beim Paar, Backup-Linie nur mit zweitem Weg, Stack-Links nur beim Stack). Alles ist **spiegelgleich zur Mittelachse**: Paare stehen links und rechts mit der Beschriftung nach außen, Einzelgeräte auf der Achse mit Rolle und Name links, Modell und Adressen rechts.
-- **Ansichten:** *Logisch (L3)* zeigt Cluster und Stacks als ein Symbol; *Geräte (L1/L2)* zeigt jedes Gerät einzeln mit HA- und Stack-Verbindungen.
-- **Werte:** Reihenfolge *von Hand* vor *aus dem Netzplan* vor *aus dem Namensmuster*. Standort-Name und -Kürzel kommen vom Standort, Hostnamen aus dem Namensmuster (`{code}` Kürzel, `{role}` FW/CS/OOB, `{nr}` 01, 02 …), Management-IPs aus der Adresse mit diesem Hostnamen. Leere Pflicht-Platzhalter erscheinen im Plan als ‹name› in Bernstein und in der Liste rechts; ein Klick springt zum Feld. Ein Klick auf ein Symbol im Plan springt zu dessen Hostnamen.
-- **Raster und Linien:** Alles liegt auf einem festen 10-px-Raster, Verbindungen laufen rechtwinklig mit feinen Linien. Die Legende zeigt nur, was im Plan vorkommt: primär, Backup, HA, Stack, Internet, Management.
-- **Farbgebung:** *Dunkel* (Standard im Leitstand) oder *Hell* für weißes Papier; Export als SVG oder PNG (vierfache Auflösung) folgt der Wahl. **Drucken** ist immer hell, A4 quer.
-- Gespeichert wird beim Bearbeiten automatisch (Anzeige neben den Knöpfen). Löschen fragt nach und lässt sich nicht rückgängig machen.
+- **Anlegen:** Diagramme → „+“ → Name und Standort. Erster Baustein ist der **Standort-Kern** mit den Varianten Provider *einer/zwei*, Firewall *einzeln/HA-Paar*, Core *einzeln/Stack*, Out-of-Band *an/aus*; Ansicht *Logisch (L3)* oder *Geräte (L1/L2)*.
+- **Bearbeiten:** Element anklicken (Umschalt+Klick für mehrere, Strg+A alles) und ziehen – alles rastet auf dem Raster ein. Pfeiltasten verschieben (Umschalt = 5 Einheiten, Alt = halbe), Entf löscht (Elemente des Bausteins werden ausgeblendet und lassen sich oben wieder zeigen), Strg+D dupliziert, Strg+Z/Strg+Y für Rückgängig/Wiederholen, Strg+Mausrad zoomt.
+- **Mitdenken beim Verschieben:** Das gespiegelte Gegenstück (z. B. Firewall 2 zu Firewall 1) geht spiegelgleich mit – mit Alt nur das eine Gerät. Rahmen und Bereiche wachsen mit, wenn ein Gerät darin über den Rand geht; ein verschobener Rahmen nimmt seinen Inhalt mit. Verbindungen folgen, das Internet-Feld spannt sich über die Provider.
+- **Hinzufügen:** *Gerät* (über 20 Symbole: Netz, Server, Endgeräte, Provider), *Text*, *Rahmen* (Bereich oder farbige Zone) und *Infokasten* (Titel und Zeilen, z. B. DHCP-Angaben). *Verbinden*: erstes, dann zweites Gerät anklicken; Linienart (primär, Backup, geplant, HA, Stack, Management, Internet) und Beschriftung rechts.
+- **Mehrere ausgewählt:** mittig ausrichten, auf gleiche Höhe bringen, waagrecht/senkrecht gleichmäßig verteilen, an der Mittelachse spiegeln.
+- **Werte:** *von Hand* vor *aus dem Netzplan* vor *aus dem Namensmuster*. Standort-Name und -Kürzel vom Standort, Hostnamen aus dem Namensmuster (`{code}`, `{role}` FW/CS/OOB, `{nr}`), Management-IPs aus der Adresse mit diesem Hostnamen. In eigenen Texten sind Platzhalter wie `{site.code}` erlaubt – unbekannte erscheinen rechts unter „Eigene Platzhalter“. Leere Pflicht-Platzhalter stehen im Plan als ‹name› in Bernstein und in der Liste rechts.
+- **Farbgebung und Ausgabe:** *Dunkel* oder *Hell*; SVG und PNG (vierfache Auflösung) folgen der Wahl, **Drucken** ist immer hell (A4 quer). Raster und Auswahl erscheinen nicht in der Ausgabe.
+- Gespeichert wird beim Bearbeiten automatisch. Löschen eines Diagramms fragt nach und lässt sich nicht rückgängig machen.
 
 ## Rechte
 

@@ -1,38 +1,46 @@
-// Netzwerk-Diagramme im Netzplan: Bausteine mit Varianten, Platzhalter für Namen/Adressen,
-// Werte aus dem Netzplan oder von Hand, Zeichnung auf festem Raster (SVG), Legende, Export.
+// Netzwerk-Diagramme im Netzplan: Editor auf festem Raster.
+// Grundlage ist ein Baustein mit Varianten (Standort-Kern); darüber liegen die Änderungen des Benutzers:
+// verschobene/ausgeblendete Elemente des Bausteins und eigene Elemente (Geräte, Verbindungen, Texte, Rahmen, Infokästen).
+// Texte enthalten Platzhalter {name}; Werte kommen von Hand, aus dem Netzplan oder aus dem Namensmuster.
 import { t, locale } from './i18n.js';
-import { SYMBOLS, SYMBOL_NAMES } from './diagram-symbols.js';
+import { SYMBOLS, SYMBOL_NAMES, SYMBOL_GROUPS, SYMBOL_DEFS } from './diagram-symbols.js';
 
-const G = 10; // Rastermaß in Pixeln; alle Lagen sind ganze bzw. halbe Rastereinheiten
-const W = 120; // Blattbreite in Rastereinheiten
-const C = W / 2; // Mittelachse
-const ICON = 6; // Symbolgröße in Rastereinheiten
+const G = 10; // Rastermaß in Pixeln
+const ICON = 5; // Symbolgröße in Rastereinheiten
+const MIN_W = 120;
+const C0 = 60; // Mittelachse des Bausteins
 
-export const DEFAULT_CONFIG = { module: 'site-core', view: 'l3', isp: 2, fw: 2, core: 2, oob: 1, naming: '{code}-{role}{nr}' };
+export const DEFAULT_CONFIG = { module: 'site-core', view: 'l3', isp: 2, fw: 2, core: 2, oob: 1, naming: '{code}-{role}{nr}', layout: {}, hidden: [], over: {}, items: [] };
 const ROLE = { fw: 'FW', core: 'CS', oob: 'OOB' };
 
-// Linienarten (Legende zeigt nur die verwendeten); Farbe kommt aus der Farbgebung (dunkel/hell)
-const LINES = {
+// Linienarten (Legende zeigt nur die verwendeten); Farbe aus der Farbgebung
+export const LINES = {
   primary: { label: 'Primär', c: 'line', width: 1.25, dash: '' },
   backup: { label: 'Backup – nur bei Ausfall des primären Wegs', c: 'line', width: 1.25, dash: '6 4' },
+  planned: { label: 'Geplant', c: 'plan', width: 1.25, dash: '2 3' },
   ha: { label: 'HA / Synchronisation', c: 'ha', width: 1, dash: '1.5 3' },
   stack: { label: 'Stack', c: 'stack', width: 2.2, dash: '' },
-  internet: { label: 'Internet / Provider-Strecke', c: 'inet', width: 1, dash: '7 3 1.5 3' },
-  mgmt: { label: 'Management (Out-of-Band)', c: 'mgmt', width: 1, dash: '' }
+  mgmt: { label: 'Management (Out-of-Band)', c: 'mgmt', width: 1, dash: '' },
+  internet: { label: 'Internet / Provider-Strecke', c: 'inet', width: 1, dash: '7 3 1.5 3' }
 };
-// Farbgebung: dunkel für den Leitstand, hell (invertiert) für Druck und Weitergabe – gedämpfte Töne
 export const THEMES = {
   dark: { bg: '#141920', text: '#d3d9e0', title: '#eef2f6', meta: '#8b95a0', role: '#7fa5ca', isp: '#cf8b84', host2: '#99a3ad', sub: '#a9b2bb', mono: '#c0c8d0', ph: '#d4a24c',
-    frame: '#3a444f', frameL: '#7e8893', legend: '#1a2028', legendS: '#323b45', pill: '#2a1f21', pillS: '#6a4542', pillT: '#d08c85', lnl: '#c7a06d',
-    line: '#a7b0ba', ha: '#c09157', stack: '#6f9bc5', inet: '#c77a72', mgmt: '#7fb0a8' },
+    frame: '#3a444f', frameL: '#7e8893', legend: '#1a2028', legendS: '#323b45', pill: '#2a1f21', pillS: '#6a4542', pillT: '#d08c85', lnl: '#c7a06d', info: '#1b222b', infoS: '#36414c',
+    line: '#a7b0ba', ha: '#c09157', stack: '#6f9bc5', inet: '#c77a72', mgmt: '#7fb0a8', plan: '#a395cf', sel: '#e0b25a' },
   light: { bg: '#ffffff', text: '#2b333c', title: '#1f2730', meta: '#5b6570', role: '#3f6f9c', isp: '#a2544e', host2: '#5b6570', sub: '#4b5560', mono: '#3b444d', ph: '#b07a1e',
-    frame: '#b9c0c8', frameL: '#7a838d', legend: '#f6f7f9', legendS: '#c9ced5', pill: '#f7eceb', pillS: '#d6b3ae', pillT: '#a2544e', lnl: '#6b5232',
-    line: '#4a5563', ha: '#a3743f', stack: '#3f6f9c', inet: '#b0605a', mgmt: '#5f8f88' }
+    frame: '#b9c0c8', frameL: '#7a838d', legend: '#f6f7f9', legendS: '#c9ced5', pill: '#f7eceb', pillS: '#d6b3ae', pillT: '#a2544e', lnl: '#6b5232', info: '#f4f6f8', infoS: '#c9d0d7',
+    line: '#4a5563', ha: '#a3743f', stack: '#3f6f9c', inet: '#b0605a', mgmt: '#5f8f88', plan: '#7a68b8', sel: '#c98a1c' }
 };
+// Farben für Zonen/Rahmen (gedämpft)
+const ZONE_COLORS = { grey: '#8a949e', blue: '#6f93bf', green: '#7fa889', red: '#c0817a', yellow: '#c9ad72', violet: '#9b8cc4' };
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pad2 = n => String(n).padStart(2, '0');
 const range = n => Array.from({ length: n }, (_, i) => i + 1);
+const uid = () => `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+// „{fw1.hostname} (P)“ → Teile mit Platzhaltern
+const parseParts = str => String(str ?? '').split(/(\{[a-zA-Z0-9_.-]+\})/).filter(Boolean).map(s => (/^\{[a-zA-Z0-9_.-]+\}$/.test(s) ? { k: s.slice(1, -1) } : s));
+const keysIn = str => [...String(str ?? '').matchAll(/\{([a-zA-Z0-9_.-]+)\}/g)].map(m => m[1]);
 
 // Felder (Platzhalter) des Bausteins je nach Variante – req = Pflicht für die Standard-Prüfung
 export function fieldsOf(cfg) {
@@ -46,6 +54,10 @@ export function fieldsOf(cfg) {
   dev('fw', cfg.fw, cfg.fw > 1 ? t('Firewall-Paar (HA)') : t('Firewall'));
   dev('core', cfg.core, cfg.core > 1 ? t('Core-Stack') : t('Core-Switch'));
   if (cfg.oob) dev('oob', cfg.core, t('Out-of-Band'));
+  // Platzhalter in eigenen Elementen
+  const known = new Set(groups.flatMap(g => g.items.map(i => i.k)));
+  const own = [...new Set((cfg.items || []).flatMap(it => [it.title, it.name, it.model, it.ip, it.text, it.label, it.body].flatMap(keysIn)))].filter(k => !known.has(k));
+  if (own.length) groups.push({ title: t('Eigene Platzhalter'), items: own.map(k => ({ k, label: `{${k}}`, req: true })) });
   return groups;
 }
 
@@ -70,9 +82,9 @@ export function resolver(cfg, vals, { location, addrs }) {
       if (!code || !cfg.naming) return null;
       return { text: cfg.naming.replace(/\{code\}/g, code).replace(/\{role\}/g, ROLE[m[1]]).replace(/\{nr\}/g, pad2(m[2])).replace(/\{n\}/g, m[2]), src: 'muster' };
     }
-    m = /^(fw|core|oob)(\d)\.mgmt_ip$/.exec(k);
+    m = /^(.+)\.mgmt_ip$/.exec(k);
     if (m) {
-      const host = get(`${m[1]}${m[2]}.hostname`).text;
+      const host = get(`${m[1]}.hostname`).text;
       const a = host && (byHost.get(host.toLowerCase()) || byHost.get(host.toLowerCase().split('.')[0]));
       return a ? { text: a.address, src: 'netzplan' } : null;
     }
@@ -88,218 +100,282 @@ export function resolver(cfg, vals, { location, addrs }) {
   return get;
 }
 
-// ---------- Zeichnen ----------
-// Zeilen bestehen aus Teilen: Text oder { k: Platzhalter }; fehlende Platzhalter werden markiert.
-export function draw(cfg, get, meta = {}) {
-  const u = v => +(v * G).toFixed(1);
-  const out = [];
-  const missing = new Set();
-  const usedLines = new Set();
-  const usedSyms = new Set();
-  const optional = new Set(fieldsOf(cfg).flatMap(g => g.items.filter(i => !i.req).map(i => i.k)));
+// ---------- Elemente des Bausteins ----------
+// node: x = Mitte, y = Oberkante Symbol; side = Lage der Beschriftung; lines = Zeilen aus Teilen
+function blockElements(cfg, get) {
   const l2 = cfg.view === 'l2';
-
-  const seg = p => {
-    if (typeof p === 'string') return esc(p);
-    const r = get(p.k);
-    if (r.text) return `<tspan data-ph="${p.k}">${esc(r.text)}</tspan>`;
-    if (!optional.has(p.k)) missing.add(p.k);
-    return `<tspan class="ph" data-ph="${p.k}">‹${esc(p.k)}›</tspan>`;
-  };
   const has = k => !!get(k).text;
-  const text = (x, y, parts, cls = '', anchor = 'start') => out.push(`<text x="${u(x)}" y="${u(y)}" class="${cls}" text-anchor="${anchor}">${parts.map(seg).join('')}</text>`);
-
-  // Knoten: Symbol + Beschriftung (seitlich, bei Paaren gespiegelt nach außen)
-  const nodes = {};
-  const node = (id, sym, x, y, side, lines, focus) => {
-    usedSyms.add(sym);
-    nodes[id] = { x, y };
-    out.push(`<g class="dg-node" data-focus="${focus || ''}" transform="translate(${u(x - ICON / 2)},${u(y)})"><g transform="scale(${(ICON * G / 60).toFixed(3)})">${SYMBOLS[sym].svg()}</g></g>`);
-    const all = lines.filter(Boolean);
-    // Paar: Beschriftung gespiegelt nach außen; Einzelgerät auf der Achse: links Rolle/Name, rechts der Rest
-    const cut = side === 'split' ? all.findIndex((l, i) => i > 0 && l.right) : -1;
-    const parts = side === 'split' ? [['left', all.slice(0, cut < 0 ? Math.ceil(all.length / 2) : cut)], ['right', all.slice(cut < 0 ? Math.ceil(all.length / 2) : cut)]] : [[side, all]];
-    for (const [sd, ls] of parts) {
-      const lx = sd === 'left' ? x - ICON / 2 - 1.2 : x + ICON / 2 + 1.2;
-      const anchor = sd === 'left' ? 'end' : 'start';
-      let ly = y + 1.2;
-      ls.forEach((ln, i) => { const first = i === 0 && sd !== 'right' || (i === 0 && side !== 'split'); text(lx, ly, ln.parts, ln.cls || (first ? 'role' : ''), anchor); ly += i === 0 && first ? 1.7 : 1.55; });
-    }
-  };
+  const xs = (n, d) => (n === 1 ? [C0] : [C0 - d, C0 + d]);
   const sideOf = (i, n) => (n === 1 ? 'split' : i === 1 ? 'left' : 'right');
-  const xs = (n, d) => (n === 1 ? [C] : [C - d, C + d]);
-
-  // Verbindungen: rechtwinklig mit runden Ecken, Anschlusspunkte je Seite verteilt
-  const links = [];
-  const link = (a, b, style) => links.push({ a, b, style });
-  const paintLinks = () => {
-    const outBy = {}, inBy = {};
-    for (const l of links) { (outBy[l.a] ||= []).push(l); (inBy[l.b] ||= []).push(l); }
-    const spread = (list, key, other) => {
-      list.sort((p, q) => nodes[p[other]].x - nodes[q[other]].x);
-      list.forEach((l, i) => { l[key] = (i - (list.length - 1) / 2) * 1.5; });
-    };
-    Object.values(outBy).forEach(list => spread(list, 'dx1', 'b'));
-    Object.values(inBy).forEach(list => spread(list, 'dx2', 'a'));
-    for (const l of links) {
-      const A = nodes[l.a], B = nodes[l.b];
-      const x1 = A.x + l.dx1, y1 = A.y + ICON, x2 = B.x + l.dx2, y2 = B.y;
-      const ym = Math.round((y1 + y2) / 2);
-      const r = 0.8;
-      let d;
-      if (Math.abs(x1 - x2) < 0.01) d = `M${u(x1)},${u(y1)} V${u(y2)}`;
-      else {
-        const s = x2 > x1 ? 1 : -1;
-        d = `M${u(x1)},${u(y1)} V${u(ym - r)} Q${u(x1)},${u(ym)} ${u(x1 + s * r)},${u(ym)} H${u(x2 - s * r)} Q${u(x2)},${u(ym)} ${u(x2)},${u(ym + r)} V${u(y2)}`;
-      }
-      usedLines.add(l.style);
-      out.unshift(`<path d="${d}" class="ln ln-${l.style}"/>`);
-    }
-  };
-  // waagrechte Verbindung zwischen zwei Knoten derselben Ebene (HA, Stack)
-  const hlink = (a, b, dy, style, label) => {
-    const A = nodes[a], B = nodes[b];
-    const x1 = A.x + ICON / 2, x2 = B.x - ICON / 2, y = A.y + dy;
-    usedLines.add(style);
-    out.unshift(`<path d="M${u(x1)},${u(y)} H${u(x2)}" class="ln ln-${style}"/>`);
-    if (label) text((x1 + x2) / 2, y - 0.45, [label], 'lnlabel', 'middle');
-  };
-
-  // Ebenen (obere Kante der Symbole, in Rastereinheiten)
-  const Y = { inet: 9, isp: 20, fw: 40, core: 58, oob: 76 };
+  const els = [];
+  const Y = { inet: 10, isp: 21, fw: 40, core: 57, oob: 74 };
   const fwN = l2 ? cfg.fw : 1, coreN = l2 ? cfg.core : 1;
-  const fwX = xs(fwN, 16), coreX = xs(coreN, 16);
-  const ispX = xs(cfg.isp, l2 && cfg.fw === 2 && cfg.isp === 2 ? 16 : 24);
+  const fwX = xs(fwN, 15), coreX = xs(coreN, 15);
+  const ispX = xs(cfg.isp, l2 && cfg.fw === 2 && cfg.isp === 2 ? 15 : 22);
   const oobN = cfg.oob ? cfg.core : 0;
-  const oobX = xs(oobN || 1, 16);
-  const bottom = (oobN ? Y.oob + ICON + 5 : Y.core + ICON + 5) + 1;
-
-  // Kopf: Titel des Plans
-  text(3, 4.3, [meta.name || t('Diagramm')], 'title');
-  text(3, 6.0, [t('Standort'), ': ', { k: 'site.name' }, ' (', { k: 'site.code' }, ')'], 'meta');
-  text(3, 7.5, [l2 ? t('Ansicht: Geräte (L1/L2)') : t('Ansicht: Logisch (L3)'), meta.stamp ? ` · ${meta.stamp}` : ''], 'meta');
-
-  // Verantwortungsbereiche
-  out.push(`<rect x="${u(2)}" y="${u(16.5)}" width="${u(W - 4)}" height="${u(14.5)}" rx="${u(0.8)}" class="frame"/>`);
-  text(3.2, 18.3, [t('Verantwortung: Provider')], 'frame-l');
-  out.push(`<rect x="${u(2)}" y="${u(34)}" width="${u(W - 4)}" height="${u(bottom - 34)}" rx="${u(0.8)}" class="frame"/>`);
-  text(3.2, 35.8, [t('Verantwortung: Standort'), ' · ', { k: 'site.name' }], 'frame-l');
-
-  // Internet
-  const pw = cfg.isp === 2 ? (ispX[1] - ispX[0]) + 16 : 24;
-  out.push(`<rect x="${u(C - pw / 2)}" y="${u(Y.inet)}" width="${u(pw)}" height="${u(4)}" rx="${u(1)}" class="pill"/>`);
-  text(C, Y.inet + 2.55, [t('Öffentliches Internet')], 'pill-t', 'middle');
-  usedLines.add('internet');
-  for (const x of ispX) out.unshift(`<path d="M${u(x)},${u(Y.inet + 4)} V${u(Y.isp)}" class="ln ln-internet"/>`);
-
-  // Provider
+  const oobX = xs(oobN || 1, 15);
+  const bottom = (oobN ? Y.oob + ICON + 4 : Y.core + ICON + 4) + 1;
+  const pw = cfg.isp === 2 ? (ispX[1] - ispX[0]) + 14 : 22;
+  els.push({ id: 'fr-prov', type: 'frame', style: 'resp', x: 2, y: 17, w: 116, h: 13.5, label: t('Verantwortung: Provider') });
+  els.push({ id: 'fr-site', type: 'frame', style: 'resp', x: 2, y: 34, w: 116, h: bottom - 34, label: `${t('Verantwortung: Standort')} · {site.name}` });
+  els.push({ id: 'inet', type: 'pill', x: C0 - pw / 2, y: Y.inet, w: pw, h: 3.5, label: t('Öffentliches Internet') });
   ispX.forEach((x, idx) => {
     const i = idx + 1;
     const transit = has(`isp${i}.vlan`) || has(`isp${i}.net`)
       ? { parts: [t('Transit'), ': ', ...(has(`isp${i}.vlan`) ? ['VLAN ', { k: `isp${i}.vlan` }] : []), has(`isp${i}.vlan`) && has(`isp${i}.net`) ? ' · ' : '', ...(has(`isp${i}.net`) ? [{ k: `isp${i}.net` }] : [])], cls: 'mono' } : null;
-    node(`isp${i}`, 'router', x, Y.isp, sideOf(i, cfg.isp), [
-      { parts: [cfg.isp > 1 ? t('Provider {0}', i) : t('Provider')], cls: 'role isp' },
-      { parts: [{ k: `isp${i}.name` }], cls: 'host' },
-      { parts: [t('Provider-CPE')], cls: 'sub', right: true },
-      transit
-    ], `isp${i}.name`);
+    els.push({ id: `isp${i}`, type: 'node', sym: 'cpe', x, y: Y.isp, side: sideOf(i, cfg.isp), focus: `isp${i}.name`, lines: [
+      { parts: [cfg.isp > 1 ? t('Provider {0}', i) : t('Provider')], cls: 'role isp' }, { parts: [{ k: `isp${i}.name` }], cls: 'host' }, { parts: [t('Provider-CPE')], cls: 'sub', right: true }, transit].filter(Boolean) });
+    els.push({ id: `l-inet-isp${i}`, type: 'link', a: 'inet', b: `isp${i}`, style: 'internet' });
   });
-
-  // Firewall
   if (l2) fwX.forEach((x, idx) => {
     const i = idx + 1;
-    node(`fw${i}`, 'firewall', x, Y.fw, sideOf(i, fwN), [
-      { parts: [t('Firewall'), fwN > 1 ? ` · ${i === 1 ? t('aktiv') : t('Standby')}` : ''] },
-      { parts: [{ k: `fw${i}.hostname` }], cls: 'host' },
-      { parts: [{ k: 'fw.model' }], cls: 'sub', right: true },
-      { parts: [{ k: `fw${i}.mgmt_ip` }], cls: 'mono' }
-    ], `fw${i}.hostname`);
+    els.push({ id: `fw${i}`, type: 'node', sym: 'firewall', x, y: Y.fw, side: sideOf(i, fwN), focus: `fw${i}.hostname`, lines: [
+      { parts: [t('Firewall'), fwN > 1 ? ` · ${i === 1 ? t('aktiv') : t('Standby')}` : ''], cls: 'role' }, { parts: [{ k: `fw${i}.hostname` }], cls: 'host' },
+      { parts: [{ k: 'fw.model' }], cls: 'sub', right: true }, { parts: [{ k: `fw${i}.mgmt_ip` }], cls: 'mono' }] });
   });
-  else node('fw1', 'firewall', C, Y.fw, 'split', [
-    { parts: [cfg.fw > 1 ? t('Firewall-Cluster') : t('Firewall')] },
+  else els.push({ id: 'fw1', type: 'node', sym: 'firewall', x: C0, y: Y.fw, side: 'split', focus: 'fw1.hostname', lines: [
+    { parts: [cfg.fw > 1 ? t('Firewall-Cluster') : t('Firewall')], cls: 'role' },
     ...range(cfg.fw).map(i => ({ parts: [{ k: `fw${i}.hostname` }, cfg.fw > 1 ? (i === 1 ? ' (P)' : ' (S)') : ''], cls: i === 1 ? 'host' : 'host2' })),
-    { parts: [cfg.fw > 1 ? '2 × ' : '', { k: 'fw.model' }], cls: 'sub', right: true },
-    ...range(cfg.fw).map(i => ({ parts: [{ k: `fw${i}.mgmt_ip` }], cls: 'mono' }))
-  ], 'fw1.hostname');
-
-  // Core
+    { parts: [cfg.fw > 1 ? '2 × ' : '', { k: 'fw.model' }], cls: 'sub', right: true }, ...range(cfg.fw).map(i => ({ parts: [{ k: `fw${i}.mgmt_ip` }], cls: 'mono' }))] });
   if (l2) coreX.forEach((x, idx) => {
     const i = idx + 1;
-    node(`core${i}`, 'core', x, Y.core, sideOf(i, coreN), [
-      { parts: [t('Core-Switch'), coreN > 1 ? ` · ${t('Stack-Mitglied {0}', i)}` : ''] },
-      { parts: [{ k: `core${i}.hostname` }], cls: 'host' },
-      { parts: [{ k: 'core.model' }], cls: 'sub', right: true },
-      { parts: [{ k: `core${i}.mgmt_ip` }], cls: 'mono' }
-    ], `core${i}.hostname`);
+    els.push({ id: `core${i}`, type: 'node', sym: 'core', x, y: Y.core, side: sideOf(i, coreN), focus: `core${i}.hostname`, lines: [
+      { parts: [t('Core-Switch'), coreN > 1 ? ` · ${t('Stack-Mitglied {0}', i)}` : ''], cls: 'role' }, { parts: [{ k: `core${i}.hostname` }], cls: 'host' },
+      { parts: [{ k: 'core.model' }], cls: 'sub', right: true }, { parts: [{ k: `core${i}.mgmt_ip` }], cls: 'mono' }] });
   });
-  else node('core1', 'core', C, Y.core, 'split', [
-    { parts: [cfg.core > 1 ? t('Core-Stack') : t('Core-Switch')] },
-    ...range(cfg.core).map(i => ({ parts: [{ k: `core${i}.hostname` }], cls: i === 1 ? 'host' : 'host2' })),
-    { parts: [cfg.core > 1 ? '2 × ' : '', { k: 'core.model' }], cls: 'sub', right: true },
-    ...range(cfg.core).map(i => ({ parts: [{ k: `core${i}.mgmt_ip` }], cls: 'mono' }))
-  ], 'core1.hostname');
-
-  // Out-of-Band
+  else els.push({ id: 'core1', type: 'node', sym: 'core', x: C0, y: Y.core, side: 'split', focus: 'core1.hostname', lines: [
+    { parts: [cfg.core > 1 ? t('Core-Stack') : t('Core-Switch')], cls: 'role' }, ...range(cfg.core).map(i => ({ parts: [{ k: `core${i}.hostname` }], cls: i === 1 ? 'host' : 'host2' })),
+    { parts: [cfg.core > 1 ? '2 × ' : '', { k: 'core.model' }], cls: 'sub', right: true }, ...range(cfg.core).map(i => ({ parts: [{ k: `core${i}.mgmt_ip` }], cls: 'mono' }))] });
   if (oobN) oobX.forEach((x, idx) => {
     const i = idx + 1;
-    node(`oob${i}`, 'console', x, Y.oob, sideOf(i, oobN), [
-      { parts: [t('Out-of-Band')] },
-      { parts: [{ k: `oob${i}.hostname` }], cls: 'host' },
-      { parts: [{ k: 'oob.model' }], cls: 'sub', right: true },
-      { parts: [{ k: `oob${i}.mgmt_ip` }], cls: 'mono' }
-    ], `oob${i}.hostname`);
+    els.push({ id: `oob${i}`, type: 'node', sym: 'console', x, y: Y.oob, side: sideOf(i, oobN), focus: `oob${i}.hostname`, lines: [
+      { parts: [t('Out-of-Band')], cls: 'role' }, { parts: [{ k: `oob${i}.hostname` }], cls: 'host' }, { parts: [{ k: 'oob.model' }], cls: 'sub', right: true }, { parts: [{ k: `oob${i}.mgmt_ip` }], cls: 'mono' }] });
   });
-
-  // Verbindungen nach Variante
   const fwIds = range(fwN).map(i => `fw${i}`), coreIds = range(coreN).map(i => `core${i}`);
   range(cfg.isp).forEach(i => {
-    if (fwIds.length === 1) link(`isp${i}`, 'fw1', i === 1 ? 'primary' : 'backup');
-    else if (cfg.isp === 2) link(`isp${i}`, `fw${i}`, i === 1 ? 'primary' : 'backup');
-    else { link('isp1', 'fw1', 'primary'); link('isp1', 'fw2', 'backup'); }
+    if (fwIds.length === 1) els.push({ id: `l-isp${i}-fw1`, type: 'link', a: `isp${i}`, b: 'fw1', style: i === 1 ? 'primary' : 'backup' });
+    else if (cfg.isp === 2) els.push({ id: `l-isp${i}-fw${i}`, type: 'link', a: `isp${i}`, b: `fw${i}`, style: i === 1 ? 'primary' : 'backup' });
+    else { els.push({ id: 'l-isp1-fw1', type: 'link', a: 'isp1', b: 'fw1', style: 'primary' }); els.push({ id: 'l-isp1-fw2', type: 'link', a: 'isp1', b: 'fw2', style: 'backup' }); }
   });
-  if (fwIds.length === coreIds.length) fwIds.forEach((f, i) => link(f, coreIds[i], i === 0 ? 'primary' : 'backup'));
-  else if (fwIds.length === 2) fwIds.forEach((f, i) => link(f, 'core1', i === 0 ? 'primary' : 'backup'));
-  else coreIds.forEach((c, i) => link('fw1', c, i === 0 ? 'primary' : 'backup'));
-  if (oobN) range(oobN).forEach(i => link(coreIds[Math.min(i, coreIds.length) - 1], `oob${i}`, 'mgmt'));
-  paintLinks();
-  if (l2 && fwN === 2) { hlink('fw1', 'fw2', 2.2, 'ha', t('HA1 · Steuerung')); hlink('fw1', 'fw2', 4.2, 'ha', t('HA2 · Daten')); }
-  if (l2 && coreN === 2) { hlink('core1', 'core2', 2.2, 'stack', t('Stack')); hlink('core1', 'core2', 4.4, 'ha', t('Dual-Active-Erkennung')); }
+  if (fwIds.length === coreIds.length) fwIds.forEach((f, i) => els.push({ id: `l-${f}-${coreIds[i]}`, type: 'link', a: f, b: coreIds[i], style: i === 0 ? 'primary' : 'backup' }));
+  else if (fwIds.length === 2) fwIds.forEach((f, i) => els.push({ id: `l-${f}-core1`, type: 'link', a: f, b: 'core1', style: i === 0 ? 'primary' : 'backup' }));
+  else coreIds.forEach((c, i) => els.push({ id: `l-fw1-${c}`, type: 'link', a: 'fw1', b: c, style: i === 0 ? 'primary' : 'backup' }));
+  if (oobN) range(oobN).forEach(i => els.push({ id: `l-oob${i}`, type: 'link', a: coreIds[Math.min(i, coreIds.length) - 1], b: `oob${i}`, style: 'mgmt' }));
+  if (l2 && fwN === 2) { els.push({ id: 'l-ha1', type: 'link', a: 'fw1', b: 'fw2', style: 'ha', label: t('HA1 · Steuerung'), lane: 0 }); els.push({ id: 'l-ha2', type: 'link', a: 'fw1', b: 'fw2', style: 'ha', label: t('HA2 · Daten'), lane: 1 }); }
+  if (l2 && coreN === 2) { els.push({ id: 'l-stack', type: 'link', a: 'core1', b: 'core2', style: 'stack', label: t('Stack'), lane: 0 }); els.push({ id: 'l-dad', type: 'link', a: 'core1', b: 'core2', style: 'ha', label: t('Dual-Active-Erkennung'), lane: 1 }); }
+  return els.map(e => ({ ...e, gen: true }));
+}
 
-  // Legende: Linien links, Symbole rechts – nur was im Plan vorkommt
-  const ly = bottom + 2;
-  const lines = Object.keys(LINES).filter(k => usedLines.has(k));
-  const syms = Object.keys(SYMBOLS).filter(k => usedSyms.has(k));
-  const rows = Math.max(lines.length, syms.length);
-  const lh = 2 + rows * 1.8 + 0.8;
-  out.push(`<rect x="${u(2)}" y="${u(ly)}" width="${u(W - 4)}" height="${u(lh)}" rx="${u(0.8)}" class="legend"/>`);
-  text(3.2, ly + 1.6, [t('Legende')], 'frame-l');
-  lines.forEach((k, i) => {
-    const y = ly + 3.2 + i * 1.8;
-    out.push(`<path d="M${u(3.5)},${u(y - 0.35)} H${u(9.5)}" class="ln ln-${k}"/>`);
-    text(10.8, y, [t(LINES[k].label)], 'leg');
-  });
-  syms.forEach((k, i) => {
-    const y = ly + 2.2 + i * 1.8;
-    out.push(`<g transform="translate(${u(60)},${u(y)}) scale(${(1.4 * G / 60).toFixed(3)})">${SYMBOLS[k].svg()}</g>`);
-    text(62.2, y + 1.05, [t(SYMBOL_NAMES[k])], 'leg');
-  });
+// eigenes Element → Zeichen-Element
+function userElement(it) {
+  if (it.type === 'node') {
+    const lines = [];
+    if (it.title) lines.push({ parts: parseParts(it.title), cls: 'role' });
+    if (it.name) lines.push({ parts: parseParts(it.name), cls: 'host' });
+    if (it.model) lines.push({ parts: parseParts(it.model), cls: 'sub', right: true });
+    if (it.ip) lines.push({ parts: parseParts(it.ip), cls: 'mono', right: !it.model });
+    return { ...it, lines, side: it.side || 'right' };
+  }
+  return { ...it };
+}
 
-  const H = ly + lh + 2;
+// alle Elemente: Baustein (mit Lage, Änderungen, ohne ausgeblendete) + eigene
+export function elementsOf(cfg, get) {
+  const hidden = new Set(cfg.hidden || []);
+  const lay = cfg.layout || {};
+  const over = cfg.over || {};
+  const gen = blockElements(cfg, get).filter(e => !hidden.has(e.id)).map(e => ({ ...e, ...(over[e.id] || {}), ...(lay[e.id] || {}) }));
+  const ids = new Set(gen.map(e => e.id));
+  const own = (cfg.items || []).map(userElement);
+  for (const e of own) ids.add(e.id);
+  // Verbindungen nur, wenn beide Enden da sind
+  return [...gen, ...own].filter(e => e.type !== 'link' || (ids.has(e.a) && ids.has(e.b)));
+}
+
+// ---------- Zeichnen ----------
+export function draw(cfg, get, meta = {}) {
+  const u = v => +(v * G).toFixed(1);
   const P = THEMES[meta.theme] || THEMES.dark;
+  const els = elementsOf(cfg, get);
+  const byId = new Map(els.map(e => [e.id, e]));
+  const sel = meta.sel || new Set();
+  const missing = new Set();
+  const usedLines = new Set();
+  const usedSyms = new Set();
+  const optional = new Set(fieldsOf(cfg).flatMap(g => g.items.filter(i => !i.req).map(i => i.k)));
+  const back = [], linksOut = [], front = [], over = [];
+  const seg = p => {
+    if (typeof p === 'string') return esc(p);
+    const r = get(p.k);
+    if (r.text) return `<tspan data-ph="${esc(p.k)}">${esc(r.text)}</tspan>`;
+    if (!optional.has(p.k)) missing.add(p.k);
+    return `<tspan class="ph" data-ph="${esc(p.k)}">‹${esc(p.k)}›</tspan>`;
+  };
+  const text = (arr, x, y, parts, cls = '', anchor = 'start') => arr.push(`<text x="${u(x)}" y="${u(y)}" class="${cls}" text-anchor="${anchor}">${parts.map(seg).join('')}</text>`);
+  const tlen = (parts, size = 10) => parts.reduce((n, p) => n + (typeof p === 'string' ? p.length : (get(p.k).text || `‹${p.k}›`).length), 0) * size * 0.056; // in Rastereinheiten
+  const LH = 1.3;
+  let maxX = MIN_W - 2, maxY = 30;
+  const grow = (x, y) => { maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };
+
+  // Rahmen, Zonen, Infokästen (ganz hinten)
+  for (const e of els.filter(x => x.type === 'frame')) {
+    grow(e.x + e.w, e.y + e.h);
+    const col = ZONE_COLORS[e.color] || null;
+    if (e.style === 'zone') back.push(`<rect data-id="${e.id}" x="${u(e.x)}" y="${u(e.y)}" width="${u(e.w)}" height="${u(e.h)}" rx="${u(0.6)}" fill="${col || P.frame}" fill-opacity=".09" stroke="${col || P.frame}" stroke-opacity=".7" stroke-width=".9" class="hit"/>`);
+    else if (e.style === 'info') back.push(`<rect data-id="${e.id}" x="${u(e.x)}" y="${u(e.y)}" width="${u(e.w)}" height="${u(e.h)}" rx="${u(0.6)}" fill="${P.info}" stroke="${col || P.infoS}" stroke-width=".8" class="hit"/>`);
+    else back.push(`<rect data-id="${e.id}" x="${u(e.x)}" y="${u(e.y)}" width="${u(e.w)}" height="${u(e.h)}" rx="${u(0.6)}" fill="transparent" stroke="${col || P.frame}" stroke-width=".8" stroke-dasharray="5 4" class="hit"/>`);
+    if (e.label) text(back, e.x + 1, e.y + 1.5, parseParts(e.label), e.style === 'info' ? 'info-t' : 'frame-l');
+    if (e.style === 'info' && e.body) String(e.body).split('\n').slice(0, 40).forEach((ln, i) => text(back, e.x + 1, e.y + 3.1 + i * 1.25, parseParts(ln), 'info-b'));
+    if (sel.has(e.id)) over.push(`<rect x="${u(e.x) - 3}" y="${u(e.y) - 3}" width="${u(e.w) + 6}" height="${u(e.h) + 6}" rx="4" class="selbox"/><rect data-handle="${e.id}" x="${u(e.x + e.w) - 5}" y="${u(e.y + e.h) - 5}" width="10" height="10" rx="2" class="handle"/>`);
+  }
+  // Internet-Feld: spannt sich über die angeschlossenen Geräte, solange es nicht von Hand gesetzt ist
+  for (const e of els.filter(x => x.type === 'pill' && x.gen && !(cfg.layout || {})[x.id]?.w)) {
+    const xs = els.filter(l => l.type === 'link' && (l.a === e.id || l.b === e.id)).map(l => byId.get(l.a === e.id ? l.b : l.a)).filter(n => n?.type === 'node').map(n => n.x);
+    if (xs.length) { const a = Math.min(...xs), b = Math.max(...xs); const w = Math.max(22, b - a + 14); e.x = (a + b) / 2 - w / 2; e.w = w; }
+  }
+  for (const e of els.filter(x => x.type === 'pill')) {
+    grow(e.x + e.w, e.y + e.h);
+    front.push(`<g data-id="${e.id}" class="hit"><rect x="${u(e.x)}" y="${u(e.y)}" width="${u(e.w)}" height="${u(e.h)}" rx="${u(0.9)}" class="pill"/></g>`);
+    text(front, e.x + e.w / 2, e.y + e.h / 2 + 0.38, parseParts(e.label), 'pill-t', 'middle');
+    if (sel.has(e.id)) over.push(`<rect x="${u(e.x) - 3}" y="${u(e.y) - 3}" width="${u(e.w) + 6}" height="${u(e.h) + 6}" rx="6" class="selbox"/><rect data-handle="${e.id}" x="${u(e.x + e.w) - 5}" y="${u(e.y + e.h) - 5}" width="10" height="10" rx="2" class="handle"/>`);
+  }
+  // Knoten
+  for (const e of els.filter(x => x.type === 'node')) {
+    const sym = SYMBOLS[e.sym] ? e.sym : 'server';
+    usedSyms.add(sym);
+    front.push(`<g data-id="${e.id}" class="dg-node hit" transform="translate(${u(e.x - ICON / 2)},${u(e.y)})"><g transform="scale(${(ICON * G / 64).toFixed(4)})">${SYMBOLS[sym].svg()}</g></g>`);
+    const all = e.lines || [];
+    const cut = e.side === 'split' ? (() => { const i = all.findIndex((l, j) => j > 0 && l.right); return i < 0 ? Math.ceil(all.length / 2) : i; })() : -1;
+    const groups = e.side === 'split' ? [['left', all.slice(0, cut)], ['right', all.slice(cut)]] : [[e.side || 'right', all]];
+    let ext = { l: e.x - ICON / 2, r: e.x + ICON / 2, b: e.y + ICON };
+    for (const [sd, ls] of groups) {
+      if (sd === 'below') {
+        let ly = e.y + ICON + 1.4;
+        ls.forEach(ln => { text(front, e.x, ly, ln.parts, ln.cls || '', 'middle'); const w = tlen(ln.parts) / 2; ext = { l: Math.min(ext.l, e.x - w), r: Math.max(ext.r, e.x + w), b: Math.max(ext.b, ly + 0.4) }; ly += LH; });
+        continue;
+      }
+      const lx = sd === 'left' ? e.x - ICON / 2 - 1 : e.x + ICON / 2 + 1;
+      let ly = e.y + 1;
+      ls.forEach(ln => {
+        text(front, lx, ly, ln.parts, ln.cls || '', sd === 'left' ? 'end' : 'start');
+        const w = tlen(ln.parts);
+        if (sd === 'left') ext.l = Math.min(ext.l, lx - w); else ext.r = Math.max(ext.r, lx + w);
+        ext.b = Math.max(ext.b, ly + 0.4);
+        ly += LH;
+      });
+    }
+    grow(ext.r, ext.b);
+    e._ext = ext;
+    if (sel.has(e.id)) over.push(`<rect x="${u(e.x - ICON / 2) - 4}" y="${u(e.y) - 4}" width="${u(ICON) + 8}" height="${u(ICON) + 8}" rx="8" class="selbox"/>`);
+  }
+  // Verbindungen
+  const anchor = id => byId.get(id);
+  const links = els.filter(x => x.type === 'link');
+  const vert = links.filter(l => { const A = anchor(l.a), B = anchor(l.b); return A.type === 'pill' || B.type === 'pill' || Math.abs(A.y - B.y) >= 1; });
+  const outBy = {}, inBy = {};
+  for (const l of vert) {
+    let A = anchor(l.a), B = anchor(l.b);
+    if (B.y < A.y && B.type !== 'pill') [A, B] = [B, A];
+    l._top = A; l._bot = B;
+    if (A.type !== 'pill') (outBy[A.id] ||= []).push(l);
+    (inBy[B.id] ||= []).push(l);
+  }
+  const spread = (list, key, other) => { list.sort((p, q) => p[other].x - q[other].x); list.forEach((l, i) => { l[key] = (i - (list.length - 1) / 2) * 1.2; }); };
+  Object.values(outBy).forEach(list => spread(list, 'dx1', '_bot'));
+  Object.values(inBy).forEach(list => spread(list, 'dx2', '_top'));
+  const linkPath = (l, d, labelAt) => {
+    usedLines.add(l.style);
+    linksOut.push(`<path d="${d}" class="ln ln-${l.style}"/>`, `<path d="${d}" data-id="${l.id}" class="ln-hit"/>`);
+    if (sel.has(l.id)) over.unshift(`<path d="${d}" class="selln"/>`);
+    if (l.label && labelAt) text(linksOut, labelAt[0], labelAt[1], parseParts(l.label), 'lnlabel', labelAt[2] || 'middle');
+  };
+  for (const l of vert) {
+    const A = l._top, B = l._bot;
+    const x2 = B.x + (B.type === 'pill' ? 0 : l.dx2 || 0), y2 = B.y;
+    const x1 = A.type === 'pill' ? x2 : A.x + (l.dx1 || 0), y1 = A.type === 'pill' ? A.y + A.h : A.y + ICON;
+    const ym = Math.round((y1 + y2) / 2);
+    const r = 0.7;
+    let d;
+    if (Math.abs(x1 - x2) < 0.01) d = `M${u(x1)},${u(y1)} V${u(y2)}`;
+    else { const s = x2 > x1 ? 1 : -1; d = `M${u(x1)},${u(y1)} V${u(ym - r)} Q${u(x1)},${u(ym)} ${u(x1 + s * r)},${u(ym)} H${u(x2 - s * r)} Q${u(x2)},${u(ym)} ${u(x2)},${u(ym + r)} V${u(y2)}`; }
+    linkPath(l, d, [x2 + 0.6, (ym + y2) / 2 + 0.3, 'start']);
+  }
+  // waagrecht (gleiche Ebene): Spuren übereinander
+  // je Gerät belegte Spuren: feste Spuren (Baustein) zuerst, weitere Verbindungen bekommen die nächste freie
+  const used = {};
+  const horiz = links.filter(x => !vert.includes(x));
+  const take = (id, n) => (used[id] ||= new Set()).add(n);
+  for (const l of horiz) if (l.lane !== undefined) { take(l.a, l.lane); take(l.b, l.lane); }
+  for (const l of horiz) {
+    let A = anchor(l.a), B = anchor(l.b);
+    if (B.x < A.x) [A, B] = [B, A];
+    let lane = l.lane;
+    if (lane === undefined) { lane = 0; while (used[A.id]?.has(lane) || used[B.id]?.has(lane)) lane++; take(A.id, lane); take(B.id, lane); }
+    const y = A.y + 1.6 + lane * 1.9;
+    const x1 = A.x + ICON / 2, x2 = B.x - ICON / 2;
+    linkPath(l, `M${u(x1)},${u(y)} H${u(x2)}`, [(x1 + x2) / 2, y - 0.4, 'middle']);
+  }
+  // Texte
+  for (const e of els.filter(x => x.type === 'text')) {
+    const size = e.size === 'l' ? 'txt-l' : e.size === 's' ? 'txt-s' : 'txt-m';
+    const lines = String(e.text || '').split('\n');
+    const lhh = e.size === 'l' ? 1.8 : e.size === 's' ? 1.15 : 1.35;
+    const anchorT = e.align === 'center' ? 'middle' : e.align === 'right' ? 'end' : 'start';
+    let w = 0;
+    lines.forEach((ln, i) => { text(front, e.x, e.y + 1 + i * lhh, parseParts(ln), `${size}${e.bold ? ' b' : ''}`, anchorT); w = Math.max(w, tlen(parseParts(ln), e.size === 'l' ? 14 : e.size === 's' ? 8.5 : 10)); });
+    const x0 = anchorT === 'middle' ? e.x - w / 2 : anchorT === 'end' ? e.x - w : e.x;
+    const h0 = lines.length * lhh + 0.2;
+    front.push(`<rect data-id="${e.id}" x="${u(x0) - 3}" y="${u(e.y) - 2}" width="${u(w) + 6}" height="${u(h0) + 4}" fill="transparent" class="hit"/>`);
+    grow(x0 + w, e.y + h0);
+    if (sel.has(e.id)) over.push(`<rect x="${u(x0) - 4}" y="${u(e.y) - 3}" width="${u(w) + 8}" height="${u(h0) + 6}" rx="3" class="selbox"/>`);
+  }
+
+  // Kopf
+  const head = [];
+  text(head, 3, 4, [meta.name || t('Diagramm')], 'title');
+  text(head, 3, 5.6, [t('Standort'), ': ', { k: 'site.name' }, ' (', { k: 'site.code' }, ')'], 'meta');
+  text(head, 3, 7, [cfg.view === 'l2' ? t('Ansicht: Geräte (L1/L2)') : t('Ansicht: Logisch (L3)'), meta.stamp ? ` · ${meta.stamp}` : ''], 'meta');
+
+  // Legende unter dem Inhalt
+  const W = Math.ceil(maxX + 2);
+  const ly = Math.ceil(maxY + 2);
+  const lineKeys = Object.keys(LINES).filter(k => usedLines.has(k));
+  const syms = Object.keys(SYMBOLS).filter(k => usedSyms.has(k));
+  const symCols = 3;
+  const rows = Math.max(lineKeys.length, Math.ceil(syms.length / symCols));
+  const lh = 2.2 + rows * 1.5 + 0.6;
+  const leg = [`<rect x="${u(2)}" y="${u(ly)}" width="${u(W - 4)}" height="${u(lh)}" rx="${u(0.6)}" class="legend"/>`];
+  text(leg, 3, ly + 1.4, [t('Legende')], 'frame-l');
+  lineKeys.forEach((k, i) => { const y = ly + 2.9 + i * 1.5; leg.push(`<path d="M${u(3.2)},${u(y - 0.3)} H${u(8.2)}" class="ln ln-${k}"/>`); text(leg, 9.2, y, [t(LINES[k].label)], 'leg'); });
+  const colW = 24;
+  syms.forEach((k, i) => {
+    const cx = 46 + (i % symCols) * colW, y = ly + 2 + Math.floor(i / symCols) * 1.5;
+    leg.push(`<g transform="translate(${u(cx)},${u(y)}) scale(${(1.2 * G / 64).toFixed(4)})">${SYMBOLS[k].svg()}</g>`);
+    text(leg, cx + 1.7, y + 0.95, [t(SYMBOL_NAMES[k])], 'leg');
+  });
+  const H = ly + lh + 2;
   const css = `
-    text{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:12px;fill:${P.text}}
-    .title{font-size:17px;font-weight:700;fill:${P.title}}.meta{font-size:11.5px;fill:${P.meta}}
-    .role{font-size:12.5px;fill:${P.role};font-weight:600}.role.isp{fill:${P.isp}}
-    .host{font-weight:700}.host2{font-weight:600;fill:${P.host2}}.sub{fill:${P.sub}}.mono{font-family:"JetBrains Mono",Consolas,monospace;font-size:11.5px;fill:${P.mono}}
+    text{font-family:Inter,"Segoe UI",Arial,sans-serif;font-size:10px;fill:${P.text}}
+    .title{font-size:14px;font-weight:700;fill:${P.title}}.meta{font-size:9px;fill:${P.meta}}
+    .role{font-size:9.5px;fill:${P.role};font-weight:600}.role.isp{fill:${P.isp}}
+    .host{font-weight:700;font-size:10px}.host2{font-weight:600;fill:${P.host2}}.sub{fill:${P.sub};font-size:9.5px}.mono{font-family:"JetBrains Mono",Consolas,monospace;font-size:9px;fill:${P.mono}}
     .ph{fill:${P.ph};font-style:italic;font-weight:600}
-    .frame{fill:none;stroke:${P.frame};stroke-width:.8;stroke-dasharray:5 4}.frame-l{font-size:12px;fill:${P.frameL};letter-spacing:.04em}.frame-l,.lnlabel{paint-order:stroke;stroke:${P.bg};stroke-width:5px;stroke-linejoin:round}
-    .legend{fill:${P.legend};stroke:${P.legendS};stroke-width:.7}.leg{font-size:11.5px;fill:${P.mono}}
-    .pill{fill:${P.pill};stroke:${P.pillS};stroke-width:.8}.pill-t{font-weight:700;fill:${P.pillT};font-size:13px}
-    .lnlabel{font-size:10.5px;fill:${P.lnl}}
-    .ln{fill:none;shape-rendering:geometricPrecision}${Object.entries(LINES).map(([k, v]) => `.ln-${k}{stroke:${P[v.c]};stroke-width:${v.width};${v.dash ? `stroke-dasharray:${v.dash};` : ''}stroke-linecap:round}`).join('')}`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${u(W)} ${u(H)}" width="${u(W)}" height="${u(H)}"><style>${css}</style>`
-    + `<rect x="0" y="0" width="${u(W)}" height="${u(H)}" fill="${P.bg}"/>${out.join('')}</svg>`;
-  return { svg, missing: [...missing], width: u(W), height: u(H) };
+    .frame-l{font-size:9px;fill:${P.frameL};letter-spacing:.04em}.frame-l,.lnlabel{paint-order:stroke;stroke:${P.bg};stroke-width:4px;stroke-linejoin:round}
+    .info-t{font-size:9.5px;font-weight:700;fill:${P.title}}.info-b{font-size:9px;fill:${P.sub}}
+    .legend{fill:${P.legend};stroke:${P.legendS};stroke-width:.7}.leg{font-size:9px;fill:${P.mono}}
+    .pill{fill:${P.pill};stroke:${P.pillS};stroke-width:.8}.pill-t{font-weight:700;fill:${P.pillT};font-size:10.5px}
+    .lnlabel{font-size:8.5px;fill:${P.lnl}}
+    .txt-s{font-size:8.5px}.txt-m{font-size:10px}.txt-l{font-size:14px}.b{font-weight:700}
+    .ln{fill:none;shape-rendering:geometricPrecision}${Object.entries(LINES).map(([k, v]) => `.ln-${k}{stroke:${P[v.c]};stroke-width:${v.width};${v.dash ? `stroke-dasharray:${v.dash};` : ''}stroke-linecap:round}`).join('')}
+    .ln-hit{fill:none;stroke:transparent;stroke-width:9}
+    .selbox{fill:none;stroke:${P.sel};stroke-width:1.2;stroke-dasharray:4 3}.selln{fill:none;stroke:${P.sel};stroke-width:5;stroke-opacity:.35;stroke-linecap:round}
+    .handle{fill:${P.sel};stroke:${P.bg};stroke-width:1.5}
+    .gridpt{fill:${P.frame};fill-opacity:.55}`;
+  // Raster beim Bearbeiten
+  const grid = meta.grid ? `<pattern id="dg-grid" width="${G}" height="${G}" patternUnits="userSpaceOnUse"><circle cx="0.5" cy="0.5" r="0.6" class="gridpt"/></pattern><rect x="0" y="0" width="${u(W)}" height="${u(H)}" fill="url(#dg-grid)"/>` : '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${u(W)} ${u(H)}" width="${u(W)}" height="${u(H)}"><defs>${SYMBOL_DEFS}</defs><style>${css}</style>`
+    + `<rect x="0" y="0" width="${u(W)}" height="${u(H)}" fill="${P.bg}" data-bg="1"/>${grid}${back.join('')}${linksOut.join('')}${front.join('')}${head.join('')}${leg.join('')}${over.join('')}</svg>`;
+  return { svg, missing: [...missing], width: u(W), height: u(H), els };
 }
 
 // ---------- Oberfläche ----------
@@ -311,13 +387,21 @@ export function createDiagramUI(ctx) {
   let zoom = 'fit';
   const THEME_KEY = 'leitstand.ipam.diagram.theme';
   let theme = (() => { try { return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } })();
-  const setTheme = v => { theme = v; try { localStorage.setItem(THEME_KEY, v); } catch { /* egal */ } paint(); };
   const els = {};
+  // Bearbeiten
+  let sel = new Set();
+  let tool = 'select'; // select | link
+  let linkFrom = null;
+  let showGrid = true;
+  let hist = [], fut = [];
+  let drag = null;
+  let lastRender = null;
 
   const locOf = d => (d?.location_id ? model().locations.get(d.location_id) : null);
   const cfgOf = d => ({ ...DEFAULT_CONFIG, ...(d?.config || {}) });
   const getter = d => resolver(cfgOf(d), d.vals, { location: locOf(d), addrs: [...model().addrs.values()] });
   const stamp = () => new Date().toLocaleDateString(locale(), { dateStyle: 'medium' });
+  const setTheme = v => { theme = v; try { localStorage.setItem(THEME_KEY, v); } catch { /* egal */ } paint(); };
 
   async function load() {
     const r = await api('GET', `${API}/diagrams`);
@@ -345,24 +429,33 @@ export function createDiagramUI(ctx) {
   }
   const paintStatus = () => { if (els.status) els.status.textContent = status; };
 
-  const setCfg = patch => { cur.config = { ...cfgOf(cur), ...patch }; queueSave(); paintSide(); paintCanvas(); };
+  // Änderung am Aufbau: Zustand vorher merken (Rückgängig), speichern, neu zeichnen
+  const snap = () => JSON.stringify({ config: cur.config, vals: cur.vals });
+  function change(fn, { side = true } = {}) {
+    hist.push(snap()); if (hist.length > 150) hist.shift(); fut = [];
+    cur.config = { ...cfgOf(cur) };
+    fn(cur.config);
+    queueSave(); if (side) paintSide(); paintCanvas(); paintTools();
+  }
+  function undo() { if (!hist.length) return; fut.push(snap()); const s = JSON.parse(hist.pop()); cur.config = s.config; cur.vals = s.vals; queueSave(); paintCanvas(); sel = new Set([...sel].filter(id => elById(id))); paintSide(); paintCanvas(); paintTools(); }
+  function redo() { if (!fut.length) return; hist.push(snap()); const s = JSON.parse(fut.pop()); cur.config = s.config; cur.vals = s.vals; queueSave(); paintSide(); paintCanvas(); paintTools(); }
+  const setCfg = patch => change(c => Object.assign(c, patch));
   const setVal = (k, v) => { cur.vals = { ...(cur.vals || {}) }; if (v) cur.vals[k] = v; else delete cur.vals[k]; queueSave(); paintCanvas(); paintCheck(); };
+  const elById = id => lastRender?.els.find(e => e.id === id) || null;
+  const isOwn = id => (cfgOf(cur).items || []).some(it => it.id === id);
 
   // ---- Zeichenfläche
-  let lastSvg = '';
   function paintCanvas() {
     if (!els.paper || !cur) return;
-    const r = draw(cfgOf(cur), getter(cur), { name: cur.name, stamp: stamp(), theme });
-    lastSvg = r.svg;
+    const r = draw(cfgOf(cur), getter(cur), { name: cur.name, stamp: stamp(), theme, sel, grid: showGrid });
+    lastRender = r;
     els.paper.innerHTML = r.svg;
-    const svg = els.paper.firstElementChild;
     els.size = r;
+    els.missing = r.missing;
     fit();
     els.zoomLbl.textContent = zoom === 'fit' ? t('Einpassen') : `${Math.round(zoom * 100)} %`;
-    els.missing = r.missing;
     paintCheck();
   }
-  // Einpassen: ganzes Blatt sichtbar (Breite und Höhe), sonst fester Maßstab
   function fit() {
     const svg = els.paper?.firstElementChild;
     if (!svg || !els.size) return;
@@ -373,6 +466,221 @@ export function createDiagramUI(ctx) {
     svg.style.height = `${Math.round(els.size.height * z)}px`;
   }
   const ro = new ResizeObserver(() => { if (zoom === 'fit') fit(); });
+  // Bildschirm → Rastereinheiten
+  const toGrid = ev => {
+    const svg = els.paper.firstElementChild;
+    const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+    return { x: p.x / G, y: p.y / G };
+  };
+  const snapU = v => Math.round(v * 2) / 2;
+  // Lage eines Elements ändern (Baustein: in layout, eigene: direkt)
+  function moveEl(c, id, dx, dy, base) {
+    const b = base[id];
+    if (!b) return;
+    const next = { x: snapU(b.x + dx), y: snapU(b.y + dy) };
+    const it = (c.items || []).find(x => x.id === id);
+    if (it) Object.assign(it, next);
+    else c.layout = { ...(c.layout || {}), [id]: { ...(c.layout?.[id] || {}), ...next } };
+  }
+  function resizeEl(c, id, w, hgt) {
+    const next = { w: Math.max(4, snapU(w)), h: Math.max(2, snapU(hgt)) };
+    const it = (c.items || []).find(x => x.id === id);
+    if (it) Object.assign(it, next);
+    else c.layout = { ...(c.layout || {}), [id]: { ...(c.layout?.[id] || {}), ...next } };
+  }
+  function onDown(ev) {
+    if (ev.button !== 0) return;
+    const hEl = ev.target.closest('[data-handle]');
+    const idEl = ev.target.closest('[data-id]');
+    const phEl = ev.target.closest('[data-ph]');
+    els.canvas.focus({ preventScroll: true });
+    if (hEl) {
+      const e = elById(hEl.dataset.handle);
+      if (!e) return;
+      ev.preventDefault();
+      drag = { kind: 'resize', id: e.id, start: toGrid(ev), w: e.w, h: e.h, pushed: false };
+      return;
+    }
+    if (!idEl) {
+      if (tool === 'link') { linkFrom = null; paintTools(); }
+      if (sel.size) { sel = new Set(); paintSide(); paintCanvas(); }
+      return;
+    }
+    const id = idEl.dataset.id;
+    const e = elById(id);
+    if (!e) return;
+    if (tool === 'link') {
+      if (e.type !== 'node' && e.type !== 'pill') return;
+      if (!linkFrom) { linkFrom = id; sel = new Set([id]); paintCanvas(); paintTools(); return; }
+      if (linkFrom !== id) {
+        const a = linkFrom;
+        const nid = uid();
+        change(c => { c.items = [...(c.items || []), { id: nid, type: 'link', a, b: id, style: 'primary', label: '' }]; });
+        toast(t('Verbindung angelegt – Linienart rechts wählen'));
+        sel = new Set([nid]); linkFrom = null; paintSide(); paintCanvas(); paintTools();
+      }
+      return;
+    }
+    if (ev.shiftKey) { if (sel.has(id)) sel.delete(id); else sel.add(id); }
+    else if (!sel.has(id)) sel = new Set([id]);
+    if (phEl && !ev.shiftKey && e.type === 'node' && sel.size === 1) setTimeout(() => focusField(phEl.dataset.ph), 0);
+    paintSide(); paintCanvas();
+    // Ziehen: alle ausgewählten verschiebbaren Elemente
+    const movable = [...sel].map(elById).filter(x => x && x.type !== 'link');
+    if (!movable.length) return;
+    ev.preventDefault();
+    drag = { kind: 'move', start: toGrid(ev), plan: planMove(movable.map(x => x.id), ev.altKey), pushed: false, moved: false };
+  }
+  // Was beim Verschieben mitgeht: gespiegelte Gegenstücke (Alt = nur das eine), Inhalt verschobener Rahmen;
+  // Rahmen, in denen ein verschobenes Gerät stand, wachsen mit
+  function planMove(ids, solo = false) {
+    const all = lastRender?.els || [];
+    const inRect = (x, y, f) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h;
+    const center = e => (e.type === 'node' ? [e.x, e.y + ICON / 2] : e.type === 'text' ? [e.x, e.y] : [e.x + (e.w || 0) / 2, e.y + (e.h || 0) / 2]);
+    const base = {};
+    const add = e => { if (e && e.type !== 'link' && !base[e.id]) base[e.id] = { x: e.x, y: e.y }; };
+    ids.map(elById).forEach(add);
+    // Inhalt verschobener Rahmen
+    for (const f of ids.map(elById).filter(e => e?.type === 'frame')) {
+      for (const e of all) {
+        if (e.id === f.id || e.type === 'link' || e.type === 'pill' && e.gen) continue;
+        if (e.type === 'frame' ? e.x >= f.x && e.y >= f.y && e.x + e.w <= f.x + f.w && e.y + e.h <= f.y + f.h : inRect(...center(e), f)) add(e);
+      }
+    }
+    // gespiegelte Gegenstücke
+    const mirror = {};
+    if (!solo) for (const id of Object.keys(base)) {
+      const n = elById(id);
+      if (n?.type !== 'node' || Math.abs(n.x - C0) < 0.01) continue;
+      const m = all.find(o => o.type === 'node' && !base[o.id] && !mirror[o.id] && Math.abs(o.y - n.y) < 0.01 && Math.abs(o.x - (2 * C0 - n.x)) < 0.01);
+      if (m) mirror[m.id] = { x: m.x, y: m.y };
+    }
+    // Rahmen, die ein bewegtes Gerät enthalten (und selbst nicht bewegt werden)
+    const moved = [...Object.keys(base), ...Object.keys(mirror)].map(elById).filter(e => e?.type === 'node');
+    const grow = all.filter(f => f.type === 'frame' && !base[f.id]).map(f => ({ f: { x: f.x, y: f.y, w: f.w, h: f.h }, id: f.id, nodes: moved.filter(n => inRect(n.x, n.y + ICON / 2, f)).map(n => n.id) })).filter(g => g.nodes.length);
+    return { base, mirror, grow, ext: Object.fromEntries(moved.map(n => [n.id, n._ext || { l: n.x - ICON / 2, r: n.x + ICON / 2, b: n.y + ICON }])) };
+  }
+  function applyMove(c, plan, dx, dy) {
+    for (const id of Object.keys(plan.base)) moveEl(c, id, dx, dy, plan.base);
+    for (const id of Object.keys(plan.mirror)) moveEl(c, id, -dx, dy, plan.mirror);
+    const pad = 1.5;
+    for (const g of plan.grow) {
+      let { x, y, w, h: hh } = g.f;
+      let x2 = x + w, y2 = y + hh;
+      for (const id of g.nodes) {
+        const b0 = plan.base[id] || plan.mirror[id];
+        const ddx = plan.mirror[id] ? -dx : dx;
+        const nx = snapU(b0.x + ddx), ny = snapU(b0.y + dy);
+        const e0 = plan.ext[id];
+        const sx = nx - b0.x, sy = ny - b0.y;
+        x = Math.min(x, e0.l + sx - pad); x2 = Math.max(x2, e0.r + sx + pad);
+        y = Math.min(y, b0.y + sy - pad - 1); y2 = Math.max(y2, e0.b + sy + pad);
+      }
+      if (x !== g.f.x || y !== g.f.y || x2 !== g.f.x + g.f.w || y2 !== g.f.y + g.f.h) {
+        const next = { x: snapU(x), y: snapU(y), w: snapU(x2 - x), h: snapU(y2 - y) };
+        const it = (c.items || []).find(i => i.id === g.id);
+        if (it) Object.assign(it, next); else c.layout = { ...(c.layout || {}), [g.id]: { ...(c.layout?.[g.id] || {}), ...next } };
+      }
+    }
+  }
+  let raf = 0;
+  function onMove(ev) {
+    if (!drag) return;
+    const p = toGrid(ev);
+    const dx = p.x - drag.start.x, dy = p.y - drag.start.y;
+    if (!drag.moved && Math.abs(dx) < 0.3 && Math.abs(dy) < 0.3) return;
+    drag.moved = true;
+    if (!drag.pushed) { hist.push(snap()); if (hist.length > 150) hist.shift(); fut = []; drag.pushed = true; }
+    cur.config = { ...cfgOf(cur), layout: { ...(cfgOf(cur).layout || {}) }, items: (cfgOf(cur).items || []).map(x => ({ ...x })) };
+    if (drag.kind === 'move') applyMove(cur.config, drag.plan, dx, dy);
+    else resizeEl(cur.config, drag.id, drag.w + dx, drag.h + dy);
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(paintCanvas);
+  }
+  function onUp() {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    if (moved) { queueSave(); paintSide(); paintTools(); }
+  }
+  function onKey(ev) {
+    if (!cur || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    if (document.querySelector('.overlay .modal')) return;
+    const k = ev.key;
+    const mod = ev.ctrlKey || ev.metaKey;
+    if (mod && k.toLowerCase() === 'z') { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
+    if (mod && k.toLowerCase() === 'y') { ev.preventDefault(); redo(); return; }
+    if (mod && k.toLowerCase() === 'd') { ev.preventDefault(); duplicate(); return; }
+    if (mod && k.toLowerCase() === 'a') { ev.preventDefault(); sel = new Set((lastRender?.els || []).map(e => e.id)); paintSide(); paintCanvas(); return; }
+    if (mod) return;
+    if (k === 'Escape') { linkFrom = null; tool = 'select'; sel = new Set(); paintSide(); paintCanvas(); paintTools(); return; }
+    if (k === 'Delete' || k === 'Backspace') { if (sel.size) { ev.preventDefault(); removeSel(); } return; }
+    if (k === 'v' || k === 'V') { tool = 'select'; linkFrom = null; paintTools(); return; }
+    if (k === 'c' || k === 'C') { tool = 'link'; linkFrom = null; paintTools(); return; }
+    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (arrows[k] && sel.size) {
+      ev.preventDefault();
+      const [dx, dy] = arrows[k].map(v => v * (ev.shiftKey ? 5 : ev.altKey ? 0.5 : 1));
+      const plan = planMove([...sel].filter(id => elById(id)?.type !== 'link'), ev.altKey && ev.shiftKey);
+      change(c => { c.items = (c.items || []).map(x => ({ ...x })); applyMove(c, plan, dx, dy); }, { side: false });
+    }
+  }
+  function removeSel() {
+    const ids = [...sel];
+    change(c => {
+      const own = new Set((c.items || []).map(x => x.id));
+      const gone = new Set(ids);
+      c.items = (c.items || []).filter(x => !gone.has(x.id) && !(x.type === 'link' && (gone.has(x.a) || gone.has(x.b))));
+      c.hidden = [...new Set([...(c.hidden || []), ...ids.filter(id => !own.has(id))])];
+    });
+    sel = new Set(); paintSide(); paintCanvas();
+  }
+  function duplicate() {
+    const own = [...sel].filter(isOwn);
+    if (!own.length) return toast(t('Nur eigene Elemente lassen sich duplizieren'), 'error');
+    const map = {};
+    change(c => {
+      const items = c.items || [];
+      const copies = items.filter(x => own.includes(x.id) && x.type !== 'link').map(x => { const id = uid(); map[x.id] = id; return { ...x, id, x: x.x + 2, y: x.y + 2 }; });
+      const lk = items.filter(x => x.type === 'link' && map[x.a] && map[x.b]).map(x => ({ ...x, id: uid(), a: map[x.a], b: map[x.b] }));
+      c.items = [...items, ...copies, ...lk];
+    });
+    sel = new Set(Object.values(map)); paintSide(); paintCanvas();
+  }
+  // neues Element in der Mitte des sichtbaren Bereichs
+  function viewCenter() {
+    const box = els.canvas.getBoundingClientRect();
+    try { const p = toGrid({ clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }); return { x: snapU(p.x), y: snapU(p.y) }; } catch { return { x: 60, y: 40 }; }
+  }
+  function addItem(it) {
+    const c0 = viewCenter();
+    const item = { id: uid(), ...it, x: it.x ?? c0.x, y: it.y ?? c0.y };
+    change(c => { c.items = [...(c.items || []), item]; });
+    sel = new Set([item.id]); tool = 'select'; paintSide(); paintCanvas(); paintTools();
+  }
+  const addNode = sym => addItem({ type: 'node', sym, title: t(SYMBOL_NAMES[sym]), name: '', model: '', ip: '', side: 'right' });
+  // Ausrichten und Verteilen (Symmetrie)
+  function align(mode) {
+    const items = [...sel].map(elById).filter(x => x && x.type !== 'link');
+    if (items.length < 2 && mode !== 'mirror') return;
+    const cx = e => (e.type === 'node' ? e.x : e.x + (e.w || 0) / 2);
+    const xs = items.map(cx), ys = items.map(e => e.y);
+    const base = Object.fromEntries(items.map(e => [e.id, { x: e.x, y: e.y }]));
+    change(c => {
+      c.items = (c.items || []).map(x => ({ ...x }));
+      if (mode === 'hcenter') { const m = (Math.min(...xs) + Math.max(...xs)) / 2; items.forEach(e => moveEl(c, e.id, m - cx(e), 0, base)); }
+      if (mode === 'vtop') { const m = Math.min(...ys); items.forEach(e => moveEl(c, e.id, 0, m - e.y, base)); }
+      if (mode === 'hdist' || mode === 'vdist') {
+        const key = mode === 'hdist' ? cx : e => e.y;
+        const sorted = [...items].sort((a, b) => key(a) - key(b));
+        const a = key(sorted[0]), b = key(sorted[sorted.length - 1]);
+        sorted.forEach((e, i) => { const target = a + ((b - a) * i) / (sorted.length - 1); moveEl(c, e.id, mode === 'hdist' ? target - key(e) : 0, mode === 'vdist' ? target - key(e) : 0, base); });
+      }
+      if (mode === 'mirror') { // spiegeln um die Mittelachse des Bausteins
+        items.forEach(e => moveEl(c, e.id, (2 * C0 - cx(e)) - cx(e), 0, base));
+      }
+    });
+  }
   function focusField(k) {
     const inp = els.side?.querySelector(`[data-k="${CSS.escape(k)}"]`);
     if (!inp) return;
@@ -381,19 +689,129 @@ export function createDiagramUI(ctx) {
     inp.classList.add('dg-flash'); setTimeout(() => inp.classList.remove('dg-flash'), 900);
   }
 
+  // ---- Werkzeugleiste über der Zeichenfläche
+  function symPicker(onPick, curSym = null) {
+    return h('div', { class: 'dg-sympick' }, ...SYMBOL_GROUPS.map(([g, keys]) => h('div', { class: 'dg-symgrp' }, h('div', { class: 'dg-symgrp-t' }, t(g)),
+      h('div', { class: 'dg-symrow' }, ...keys.map(k => {
+        const b = h('button', { type: 'button', class: `dg-symbtn${k === curSym ? ' on' : ''}`, title: t(SYMBOL_NAMES[k]), onclick: () => onPick(k) });
+        b.innerHTML = `<svg viewBox="0 0 64 64" width="30" height="30"><defs>${SYMBOL_DEFS}</defs>${SYMBOLS[k].svg()}</svg>`;
+        return b;
+      })))));
+  }
+  let pop = null;
+  function openPop(anchor, content) {
+    closePop();
+    pop = h('div', { class: 'dg-pop' }, content);
+    document.body.append(pop);
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = `${Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.left))}px`;
+    pop.style.top = `${r.bottom + 6}px`;
+    setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
+  }
+  const outside = e => { if (pop && !pop.contains(e.target)) closePop(); };
+  function closePop() { if (pop) { pop.remove(); pop = null; document.removeEventListener('pointerdown', outside, true); } }
+  function paintTools() {
+    if (!els.tools || !cur) return;
+    els.canvas?.classList.toggle('linking', tool === 'link');
+    const c = cfgOf(cur);
+    const tb = (ic, label, on, opts = {}) => h('button', { type: 'button', class: `dg-tb${opts.on ? ' on' : ''}`, title: opts.title || label, disabled: !!opts.disabled, onclick: on }, ...[icon(ic, '', 'sm'), opts.short ? null : h('span', {}, label)].filter(Boolean));
+    const devBtn = tb('mdi-plus-box-outline', t('Gerät'), ev => openPop(ev.currentTarget, symPicker(k => { closePop(); addNode(k); })));
+    els.tools.replaceChildren(...[
+      h('div', { class: 'dg-tbg' },
+        tb('mdi-cursor-default-outline', t('Auswählen'), () => { tool = 'select'; linkFrom = null; paintTools(); }, { on: tool === 'select', title: t('Auswählen und verschieben (V)') }),
+        tb('mdi-vector-line', t('Verbinden'), () => { tool = 'link'; linkFrom = null; paintTools(); }, { on: tool === 'link', title: t('Verbindung ziehen: erst ein Gerät, dann das zweite anklicken (C)') })),
+      h('div', { class: 'dg-tbg' },
+        devBtn,
+        tb('mdi-format-text', t('Text'), () => addItem({ type: 'text', text: t('Text'), size: 'm' })),
+        tb('mdi-shape-rectangle-plus', t('Rahmen'), () => { const p = viewCenter(); addItem({ type: 'frame', style: 'zone', color: 'blue', x: p.x - 15, y: p.y - 8, w: 30, h: 16, label: t('Zone') }); }),
+        tb('mdi-card-text-outline', t('Infokasten'), () => { const p = viewCenter(); addItem({ type: 'frame', style: 'info', x: p.x - 10, y: p.y - 5, w: 20, h: 9, label: t('Hinweis'), body: t('Text …') }); })),
+      h('div', { class: 'dg-tbg' },
+        tb('mdi-undo', t('Rückgängig'), undo, { short: true, disabled: !hist.length, title: t('Rückgängig (Strg+Z)') }),
+        tb('mdi-redo', t('Wiederholen'), redo, { short: true, disabled: !fut.length, title: t('Wiederholen (Strg+Y)') }),
+        tb('mdi-grid', t('Raster'), () => { showGrid = !showGrid; paintCanvas(); paintTools(); }, { short: true, on: showGrid, title: t('Raster anzeigen') })),
+      tool === 'link' ? h('span', { class: 'dg-hint' }, linkFrom ? t('Jetzt das zweite Gerät anklicken – Esc bricht ab') : t('Erstes Gerät anklicken')) : null,
+      h('span', { class: 'dg-spacer' }),
+      (c.hidden || []).length ? tb('mdi-eye-outline', t('{0} ausgeblendet', c.hidden.length), () => change(cc => { cc.hidden = []; }), { title: t('Ausgeblendete Elemente des Bausteins wieder zeigen') }) : null,
+      Object.keys(c.layout || {}).length ? tb('mdi-restore', t('Anordnung zurücksetzen'), async () => { if (await confirmDialog({ message: t('Alle verschobenen Elemente des Bausteins wieder an ihre Standardlage setzen? Eigene Elemente bleiben, wo sie sind.') })) change(cc => { cc.layout = {}; }); }) : null].filter(Boolean));
+  }
+
   // ---- Seitenleiste
   const seg = (opts, val, on) => h('div', { class: 'seg small dg-seg' }, ...opts.map(([v, l]) => h('button', { type: 'button', class: v === val ? 'on' : '', onclick: () => on(v) }, l)));
+  // Eigenschaften der Auswahl
+  function selPanel() {
+    if (!sel.size) return h('div', { class: 'dg-sec dg-selhint muted small' }, t('Element anklicken zum Bearbeiten · Umschalt+Klick wählt mehrere · ziehen verschiebt auf dem Raster (das gespiegelte Gegenstück geht mit, Alt = nur dieses) · Pfeiltasten verschieben · Entf löscht · Strg+D dupliziert'));
+    const items = [...sel].map(elById).filter(Boolean);
+    if (items.length > 1) {
+      return h('div', { class: 'dg-sec dg-props' }, h('div', { class: 'section-title' }, t('{0} Elemente ausgewählt', items.length)),
+        h('div', { class: 'dg-btnrow' },
+          h('button', { class: 'btn small-btn', onclick: () => align('hcenter'), title: t('Waagrecht mittig übereinander') }, icon('mdi-format-align-center', '', 'sm'), ` ${t('Mittig')}`),
+          h('button', { class: 'btn small-btn', onclick: () => align('vtop'), title: t('Auf gleiche Höhe') }, icon('mdi-format-align-top', '', 'sm'), ` ${t('Gleiche Höhe')}`)),
+        h('div', { class: 'dg-btnrow' },
+          h('button', { class: 'btn small-btn', onclick: () => align('hdist'), disabled: items.length < 3 }, icon('mdi-distribute-horizontal-center', '', 'sm'), ` ${t('Waagrecht verteilen')}`),
+          h('button', { class: 'btn small-btn', onclick: () => align('vdist'), disabled: items.length < 3 }, icon('mdi-distribute-vertical-center', '', 'sm'), ` ${t('Senkrecht verteilen')}`)),
+        h('div', { class: 'dg-btnrow' },
+          h('button', { class: 'btn small-btn', onclick: () => align('mirror'), title: t('An der Mittelachse spiegeln') }, icon('mdi-flip-horizontal', '', 'sm'), ` ${t('Spiegeln')}`),
+          h('button', { class: 'btn small-btn danger', onclick: removeSel }, icon('mdi-trash-can-outline', '', 'sm'), ` ${t('Entfernen')}`)));
+    }
+    const e = items[0];
+    const own = isOwn(e.id);
+    const it = own ? cfgOf(cur).items.find(x => x.id === e.id) : null;
+    const setIt = patch => change(c => { c.items = (c.items || []).map(x => (x.id === e.id ? { ...x, ...patch } : x)); });
+    const setOver = patch => change(c => { c.over = { ...(c.over || {}), [e.id]: { ...(c.over?.[e.id] || {}), ...patch } }; });
+    const set = own ? setIt : setOver;
+    const txt = (label, key, ph = '', multi = false) => {
+      const el = multi ? h('textarea', { rows: 4, placeholder: ph }, (own ? it[key] : e[key]) ?? '') : input((own ? it[key] : e[key]) ?? '', { placeholder: ph });
+      el.addEventListener('change', () => set({ [key]: el.value }));
+      return field(label, el);
+    };
+    const kindName = { node: t('Gerät'), link: t('Verbindung'), text: t('Text'), frame: e.style === 'info' ? t('Infokasten') : e.style === 'zone' ? t('Zone / Rahmen') : t('Bereich'), pill: t('Internet') }[e.type];
+    const kids = [h('div', { class: 'section-title' }, own ? kindName : `${kindName} · ${t('aus dem Baustein')}`)];
+    if (e.type === 'node') {
+      kids.push(field(t('Symbol'), symPicker(k => set({ sym: k }), e.sym)));
+      if (own) kids.push(txt(t('Rolle'), 'title', t('z. B. Access Switch')), txt(t('Name'), 'name', '{site.code}-SW01'), txt(t('Modell'), 'model'), txt(t('Adresse'), 'ip', '10.0.0.1'));
+      else kids.push(h('div', { class: 'muted small' }, t('Texte kommen aus den Werten unten.')));
+      kids.push(field(t('Beschriftung'), seg([['left', t('links')], ['split', t('beidseitig')], ['right', t('rechts')], ['below', t('unten')]], e.side, v => set({ side: v }))));
+    }
+    if (e.type === 'link') {
+      kids.push(field(t('Linienart'), (() => { const s = selectEl(Object.entries(LINES).map(([k, v]) => [k, t(v.label)]), e.style); s.addEventListener('change', () => set({ style: s.value })); return s; })()));
+      kids.push(txt(t('Beschriftung'), 'label', t('z. B. Twe1/0/1 · 10 Gbit/s')));
+    }
+    if (e.type === 'text') {
+      kids.push(txt(t('Text'), 'text', '', true));
+      kids.push(field(t('Größe'), seg([['s', t('klein')], ['m', t('normal')], ['l', t('groß')]], e.size || 'm', v => set({ size: v }))));
+      kids.push(field(t('Ausrichtung'), seg([['left', t('links')], ['center', t('mittig')], ['right', t('rechts')]], e.align || 'left', v => set({ align: v }))));
+      kids.push(h('label', { class: 'check-line' }, (() => { const c = h('input', { type: 'checkbox' }); c.checked = !!e.bold; c.addEventListener('change', () => set({ bold: c.checked })); return c; })(), ` ${t('fett')}`));
+    }
+    if (e.type === 'frame' || e.type === 'pill') {
+      kids.push(txt(t('Titel'), 'label'));
+      if (e.type === 'frame') {
+        kids.push(field(t('Art'), seg([['resp', t('Bereich')], ['zone', t('Zone')], ['info', t('Infokasten')]], e.style || 'resp', v => set({ style: v }))));
+        if (e.style === 'info') kids.push(txt(t('Inhalt'), 'body', t('eine Zeile je Angabe, Platzhalter wie {site.code} erlaubt'), true));
+        kids.push(field(t('Farbe'), h('div', { class: 'dg-colors' }, ...[['', t('ohne')], ...Object.keys(ZONE_COLORS).map(k => [k, k])].map(([k, l]) => h('button', { type: 'button', class: `dg-color${(e.color || '') === k ? ' on' : ''}`, title: l, style: { background: ZONE_COLORS[k] || 'transparent' }, onclick: () => set({ color: k }) })))));
+      }
+      kids.push(h('div', { class: 'muted small' }, t('Größe: am Griff rechts unten ziehen')));
+    }
+    if (e.type !== 'link') kids.push(h('div', { class: 'muted small mono' }, `x ${e.x} · y ${e.y}${e.w ? ` · ${e.w} × ${e.h}` : ''}`));
+    const btns = [];
+    if (own && e.type !== 'link') btns.push(h('button', { class: 'btn small-btn', onclick: duplicate }, icon('mdi-content-copy', '', 'sm'), ` ${t('Duplizieren')}`));
+    if (!own && cfgOf(cur).layout?.[e.id]) btns.push(h('button', { class: 'btn small-btn', onclick: () => change(c => { const l = { ...(c.layout || {}) }; delete l[e.id]; c.layout = l; }) }, icon('mdi-restore', '', 'sm'), ` ${t('Standardlage')}`));
+    if (!own && cfgOf(cur).over?.[e.id]) btns.push(h('button', { class: 'btn small-btn', onclick: () => change(c => { const o = { ...(c.over || {}) }; delete o[e.id]; c.over = o; }) }, icon('mdi-format-clear', '', 'sm'), ` ${t('Änderungen zurück')}`));
+    btns.push(h('button', { class: 'btn small-btn danger', onclick: removeSel }, icon(own ? 'mdi-trash-can-outline' : 'mdi-eye-off-outline', '', 'sm'), ` ${own ? t('Entfernen') : t('Ausblenden')}`));
+    kids.push(h('div', { class: 'dg-btnrow' }, ...btns));
+    return h('div', { class: 'dg-sec dg-props' }, ...kids);
+  }
   function paintSide() {
     if (!els.side) return;
-    if (els.side.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') { paintCheck(); return; }
+    if (els.side.contains(document.activeElement) && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) { paintCheck(); return; }
+    const scroll = els.side.scrollTop;
     const cfg = cfgOf(cur);
     const get = getter(cur);
     const locs = [...model().locations.values()].filter(x => visibleTenant(x.tenant_id ?? null)).sort((a, b) => a.name.localeCompare(b.name));
     const locSel = selectEl([['', t('– kein Standort –')], ...locs.map(x => [String(x.id), x.code ? `${x.name} (${x.code})` : x.name])], String(cur.location_id || ''));
     locSel.addEventListener('change', () => { cur.location_id = locSel.value ? Number(locSel.value) : null; queueSave(); paintSide(); paintCanvas(); });
     const naming = input(cfg.naming, { class: 'mono', placeholder: '{code}-{role}{nr}' });
-    naming.addEventListener('input', () => { cur.config = { ...cfgOf(cur), naming: naming.value }; queueSave(); paintCanvas(); refreshHints(); });
-    const variant = (label, hint, key, opts) => h('div', { class: 'dg-var' }, h('div', { class: 'dg-var-l' }, h('div', {}, label), hint ? h('div', { class: 'muted small' }, hint) : null), seg(opts, cfg[key], v => setCfg({ [key]: v })));
+    naming.addEventListener('change', () => setCfg({ naming: naming.value }));
+    const variant = (label, key, opts) => h('div', { class: 'dg-var' }, h('div', { class: 'dg-var-l' }, label), seg(opts, cfg[key], v => setCfg({ [key]: v })));
     const SRC = { netzplan: t('aus Netzplan'), muster: t('aus Namensmuster') };
     const valueRows = fieldsOf(cfg).map(g => h('div', { class: 'dg-group' }, h('div', { class: 'dg-group-t' }, g.title),
       ...g.items.map(it => {
@@ -406,22 +824,23 @@ export function createDiagramUI(ctx) {
         return h('label', { class: 'dg-field' }, h('span', { class: 'dg-field-l' }, it.label, h('span', { class: 'dg-src muted', 'data-src': it.k }, auto ? SRC[auto.src] || '' : '')), inp);
       })));
     els.side.replaceChildren(
+      selPanel(),
       h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Ansicht')),
         seg([['l3', t('Logisch (L3)')], ['l2', t('Geräte (L1/L2)')]], cfg.view, v => setCfg({ view: v }))),
       h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Baustein: Standort-Kern')),
-        variant(t('Provider'), null, 'isp', [[1, t('einer')], [2, t('zwei')]]),
-        variant(t('Firewall'), null, 'fw', [[1, t('einzeln')], [2, t('HA-Paar')]]),
-        variant(t('Core'), null, 'core', [[1, t('einzeln')], [2, t('Stack')]]),
-        variant(t('Out-of-Band'), null, 'oob', [[0, t('aus')], [1, t('an')]])),
+        variant(t('Provider'), 'isp', [[1, t('einer')], [2, t('zwei')]]),
+        variant(t('Firewall'), 'fw', [[1, t('einzeln')], [2, t('HA-Paar')]]),
+        variant(t('Core'), 'core', [[1, t('einzeln')], [2, t('Stack')]]),
+        variant(t('Out-of-Band'), 'oob', [[0, t('aus')], [1, t('an')]])),
       h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Werte')),
         field(t('Standort'), locSel, t('Name, Kürzel und Management-IPs kommen aus dem Netzplan')),
         field(t('Namensmuster'), naming, t('{code} = Standort-Kürzel, {role} = FW/CS/OOB, {nr} = 01, 02 …')),
         h('div', { class: 'dg-check' }),
         ...valueRows));
     els.check = els.side.querySelector('.dg-check');
+    els.side.scrollTop = scroll;
     paintCheck();
   }
-  // Herkunft und „fehlt“-Markierung nachführen, ohne das Feld mit dem Fokus neu zu bauen
   function refreshHints() {
     const get = getter(cur);
     const SRC = { netzplan: t('aus Netzplan'), muster: t('aus Namensmuster') };
@@ -457,7 +876,7 @@ export function createDiagramUI(ctx) {
       const l = loc.value ? model().locations.get(Number(loc.value)) : null;
       try {
         const d = await api('POST', `${API}/diagrams`, { name: name.value.trim() || (l ? t('Standort-Kern {0}', l.code || l.name) : t('Neues Diagramm')), location_id: loc.value || null, config: DEFAULT_CONFIG, vals: {} });
-        list.push(d); cur = d; remember(); m.close(); paint();
+        list.push(d); cur = d; remember(); hist = []; fut = []; sel = new Set(); m.close(); paint();
       } catch (e) { toast(e.message || String(e), 'error'); }
     })));
     setTimeout(() => name.focus(), 50);
@@ -475,34 +894,35 @@ export function createDiagramUI(ctx) {
     if (!await confirmDialog({ message: t('Diagramm „{0}“ löschen? Das lässt sich nicht rückgängig machen.', cur.name) })) return;
     try { await api('DELETE', `${API}/diagrams/${cur.id}`); list = list.filter(d => d !== cur); cur = list[0] || null; remember(); paint(); toast(t('Diagramm gelöscht')); } catch (e) { toast(e.message || String(e), 'error'); }
   }
+  const cleanSvg = th => draw(cfgOf(cur), getter(cur), { name: cur.name, stamp: stamp(), theme: th }).svg;
   const fileName = ext => `${(cur.name || 'diagramm').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'diagramm'}.${ext}`;
   const download = (blob, name) => { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
-  const exportSvg = () => download(new Blob([lastSvg], { type: 'image/svg+xml' }), fileName('svg'));
+  const exportSvg = () => download(new Blob([cleanSvg(theme)], { type: 'image/svg+xml' }), fileName('svg'));
   function exportPng() {
     const img = new Image();
     img.onload = () => {
-      const s = 4; // hochauflösend (4-fach)
+      const s = 4; // hochauflösend
       const c = document.createElement('canvas'); c.width = img.width * s; c.height = img.height * s;
       const g = c.getContext('2d'); g.scale(s, s); g.drawImage(img, 0, 0);
       c.toBlob(b => download(b, fileName('png')), 'image/png');
     };
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(lastSvg)}`;
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanSvg(theme))}`;
   }
-  // Drucken: immer hell (weißes Papier), ohne Rand, Querformat
   function printIt() {
-    const r = draw(cfgOf(cur), getter(cur), { name: cur.name, stamp: stamp(), theme: 'light' });
+    const svg = cleanSvg('light');
     const f = h('iframe', { style: 'position:fixed;right:0;bottom:0;width:0;height:0;border:0' });
     document.body.append(f);
     const d = f.contentDocument;
-    d.open(); d.write(`<!DOCTYPE html><html><head><title>${cur.name.replace(/[<&]/g, '')}</title><style>@page{size:A4 landscape;margin:10mm}html,body{margin:0}svg{width:100%;height:auto;max-height:190mm}</style></head><body>${r.svg}</body></html>`); d.close();
+    d.open(); d.write(`<!DOCTYPE html><html><head><title>${cur.name.replace(/[<&]/g, '')}</title><style>@page{size:A4 landscape;margin:10mm}html,body{margin:0}svg{width:100%;height:auto;max-height:190mm}</style></head><body>${svg}</body></html>`); d.close();
     setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 1000); }, 150);
   }
   const setZoom = z => { zoom = z; paintCanvas(); };
-  const zoomStep = d => { const curZ = zoom === 'fit' ? (els.paper.firstElementChild?.getBoundingClientRect().width || W * G) / (W * G) : zoom; setZoom(Math.min(3, Math.max(0.4, Math.round((curZ + d) * 10) / 10))); };
+  const zoomStep = d => { const curZ = zoom === 'fit' ? (els.paper.firstElementChild?.getBoundingClientRect().width || MIN_W * G) / (els.size?.width || MIN_W * G) : zoom; setZoom(Math.min(4, Math.max(0.3, Math.round((curZ + d) * 10) / 10))); };
 
   // ---- Aufbau
   function paint() {
     if (!root) return;
+    closePop();
     if (!cur) {
       Object.keys(els).forEach(k => delete els[k]);
       root.replaceChildren(h('div', { class: 'ipam-detail full dg-root' }, h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-sitemap-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Diagramme')))),
@@ -511,11 +931,14 @@ export function createDiagramUI(ctx) {
       return;
     }
     const pick = selectEl(list.map(d => [String(d.id), d.name]), String(cur.id));
-    pick.addEventListener('change', async () => { if (saveTimer) await saveNow(); cur = list.find(d => d.id === Number(pick.value)); remember(); status = ''; paint(); });
+    pick.addEventListener('change', async () => { if (saveTimer) await saveNow(); cur = list.find(d => d.id === Number(pick.value)); remember(); status = ''; hist = []; fut = []; sel = new Set(); paint(); });
     els.status = h('span', { class: 'muted small dg-status' }, status);
     els.zoomLbl = h('span', { class: 'dg-zoom-l' });
     els.paper = h('div', { class: 'dg-paper' });
-    els.paper.addEventListener('click', e => { const p = e.target.closest('[data-ph]') || e.target.closest('[data-focus]'); if (p) focusField(p.dataset.ph || p.dataset.focus); });
+    els.canvas = h('div', { class: `dg-canvas${tool === 'link' ? ' linking' : ''}`, tabindex: '0' }, els.paper);
+    els.canvas.addEventListener('pointerdown', onDown);
+    els.canvas.addEventListener('wheel', ev => { if (!ev.ctrlKey) return; ev.preventDefault(); zoomStep(ev.deltaY < 0 ? 0.1 : -0.1); }, { passive: false });
+    els.tools = h('div', { class: 'dg-tools' });
     els.side = h('div', { class: 'dg-side' });
     const btn = (ic, title, on) => h('button', { class: 'icon-btn', title, onclick: on }, icon(ic, '', 'sm'));
     root.replaceChildren(h('div', { class: 'ipam-detail full dg-root' },
@@ -527,16 +950,20 @@ export function createDiagramUI(ctx) {
         btn('mdi-trash-can-outline', t('Löschen …'), remove),
         els.status,
         h('span', { class: 'dg-spacer' }),
-        h('div', { class: 'dg-zoom' }, btn('mdi-minus', t('Verkleinern'), () => zoomStep(-0.1)), h('button', { class: 'btn small-btn', onclick: () => setZoom('fit'), title: t('Auf Breite einpassen') }, els.zoomLbl), btn('mdi-plus', t('Vergrößern'), () => zoomStep(0.1))),
+        h('div', { class: 'dg-zoom' }, btn('mdi-minus', t('Verkleinern'), () => zoomStep(-0.1)), h('button', { class: 'btn small-btn', onclick: () => setZoom('fit'), title: t('Ganzes Blatt einpassen') }, els.zoomLbl), btn('mdi-plus', t('Vergrößern'), () => zoomStep(0.1))),
         h('div', { class: 'seg small', title: t('Farbgebung des Diagramms – gilt auch für den Export') }, ...[['dark', t('Dunkel')], ['light', t('Hell')]].map(([v, l]) => h('button', { class: v === theme ? 'on' : '', onclick: () => setTheme(v) }, l))),
         h('button', { class: 'btn small-btn', onclick: printIt, title: t('Druckt immer hell auf weißem Papier') }, icon('mdi-printer-outline', '', 'sm'), ` ${t('Drucken')}`),
         h('button', { class: 'btn small-btn', onclick: exportSvg }, icon('mdi-download', '', 'sm'), ' SVG'),
         h('button', { class: 'btn small-btn', onclick: exportPng }, icon('mdi-download', '', 'sm'), ' PNG')),
-      h('div', { class: 'dg-body' }, h('div', { class: 'dg-canvas' }, els.paper), els.side)));
-    ro.disconnect(); ro.observe(els.paper.parentElement);
+      h('div', { class: 'dg-body' }, h('div', { class: 'dg-main' }, els.tools, els.canvas), els.side)));
+    ro.disconnect(); ro.observe(els.canvas);
+    paintTools();
     paintSide();
     paintCanvas();
   }
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  document.addEventListener('keydown', ev => { if (root?.isConnected && els.canvas?.isConnected && (document.activeElement === els.canvas || document.activeElement === document.body)) onKey(ev); });
 
   return {
     async render(r) {
@@ -544,9 +971,9 @@ export function createDiagramUI(ctx) {
       root = r;
       if (list === null) { await load(); paint(); return; }
       if (first) { paint(); return; }
-      // neu geladener Netzplan: Werte aus dem Netzplan neu auflösen
+      if (drag) return;
       paintCanvas(); if (els.side && !els.side.contains(document.activeElement)) paintSide(); else if (els.side) refreshHints();
     },
-    isBusy: () => saving || !!saveTimer || !!(els.side && els.side.contains(document.activeElement))
+    isBusy: () => saving || !!saveTimer || !!drag || !!(els.side && els.side.contains(document.activeElement)) || !!pop
   };
 }
