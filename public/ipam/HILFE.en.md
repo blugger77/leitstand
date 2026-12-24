@@ -545,7 +545,8 @@ View **Probes** (top, next to “DNS”). A probe is a small LXC or machine at a
   - **Filter:** search in test, probe and message plus choice of probe, kind and level.
   - **Group related:** alerts starting within 3 minutes form one group with a likely cause (same probe → probe or local network, e.g. DNS; several probes → shared path or target). Click expands the group.
   - **Clicking an alert** opens the test's history around the alert.
-  - **In the history** alerts are shaded (yellow = warning, red = error); the tooltip names period and message. A finished alert stays in the test row for 24 hours as "Alarm 00:34–00:38" – click shows the period.
+  - **Acknowledge** means "seen" and applies to all users – single, per group or "acknowledge all shown", optionally with a note (shown with the alert and in the log). A running alert can be acknowledged as "taken". The number next to "Alerts" counts unacknowledged alerts; "only unacknowledged" filters the list. Clicking "✓ name" undoes the acknowledgement.
+  - **In the history** alerts are shaded (yellow = warning, red = error); the tooltip names period and message. A finished alert stays in the test row as "Alarm 00:34–00:38" until it is acknowledged (at most 7 days) – click shows the period, the tick next to it acknowledges.
 - **Forecast:** “Forecast” in the history draws a trend line from the values in the range, extended 30 % into the future with a spread band, and tells when warning or error will probably be reached.
 - **KPIs:** per test (or per value for API/SNMP) hourly, daily or weekly values as maximum, average or minimum – with violations per period and a forecast for the next periods. Based on the hourly values (400 days). “Keep hourly values only” in the test saves space: single values only 2 hours.
 - **Shared time line:** expand several tests (“Expand all”); the mouse shows the same time in all charts, a click pins the line. The table can be sorted and searched.

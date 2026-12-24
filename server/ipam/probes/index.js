@@ -236,6 +236,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       else if (a.kind === 'trace' && a.peak === 0) db.prepare('UPDATE probe_alerts SET peak = NULL WHERE id = ?').run(a.id);
     }
   }
+  // Quittieren: gilt für alle Benutzer; wer, wann, Notiz
+  addCols0('probe_alerts', { ack_at: 'TEXT', ack_by: "TEXT NOT NULL DEFAULT ''", ack_note: "TEXT NOT NULL DEFAULT ''" });
   const addCols = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, d] of Object.entries(cols)) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); };
   // Bereich (z. B. Edge/Core) für die Gliederung in der Seitenleiste, Typ (z. B. LXC Proxmox, Raspberry Pi 4) – leer: vom Agent erkannt
   addCols('probes', { area: "TEXT NOT NULL DEFAULT ''", platform: "TEXT NOT NULL DEFAULT ''" });
@@ -278,6 +280,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   }
 
   const note = (action, detail, tid) => accounting?.note(action, detail, { scopes: [tKey(tid ?? null)] });
+  const note0 = (...a) => note(...a);
 
   // ---------- Rechte (eine Stelle – ein späteres IAM ersetzt nur diese Funktion) ----------
   // level: 'view' lesen · 'tests' Tests pflegen · 'admin' Probes einrichten, Schlüssel, Löschen, Einstellungen
@@ -1920,7 +1923,36 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const st = db.prepare('SELECT * FROM probe_alert_state WHERE probe_id = ? AND test_id = ?').get(probeId, testId);
     if (!st) return null;
     const a = st.alert_id ? db.prepare('SELECT * FROM probe_alerts WHERE id = ?').get(st.alert_id) : null;
-    return { level: st.level, since: st.since, pending: st.cand, pending_since: st.cand_since, alert: a ? { id: a.id, level: a.level, started_at: a.started_at, peak: a.peak, message: a.message } : null };
+    return { level: st.level, since: st.since, pending: st.cand, pending_since: st.cand_since, alert: a ? { id: a.id, level: a.level, started_at: a.started_at, peak: a.peak, message: a.message, ack_at: a.ack_at || null, ack_by: a.ack_by || '', ack_note: a.ack_note || '' } : null };
+  }
+  // Obergrenze: beendete, nicht quittierte Alarme zählen und stehen in der Testzeile höchstens so lange
+  const ACK_MAX_MS = 7 * 86400000;
+  function ackAlerts(acc, b = {}, user = '') {
+    const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Number.isSafeInteger))].slice(0, 2000);
+    if (!ids.length) fail(T('Keine Alarme gewählt'));
+    const undo = !!b.undo;
+    const note = undo ? '' : String(b.note ?? '').trim().slice(0, 300);
+    const now = new Date().toISOString();
+    let n = 0;
+    const byTenant = new Map();
+    for (const id of ids) {
+      const r = db.prepare('SELECT a.id, a.ack_at, p.tenant_id, p.name AS probe, t.name AS test FROM probe_alerts a JOIN probes p ON p.id = a.probe_id JOIN probe_tests t ON t.id = a.test_id WHERE a.id = ?').get(id);
+      if (!r) continue;
+      need(acc, 'tests', r.tenant_id);
+      if (undo ? !r.ack_at : r.ack_at) continue;
+      db.prepare('UPDATE probe_alerts SET ack_at = ?, ack_by = ?, ack_note = ? WHERE id = ?').run(undo ? null : now, undo ? '' : String(user || ''), note, id);
+      n++;
+      const k = r.tenant_id ?? null;
+      if (!byTenant.has(k)) byTenant.set(k, []);
+      byTenant.get(k).push(`${r.test} · ${r.probe}`);
+    }
+    for (const [tid, list] of byTenant) note0(undo ? 'Probes: Quittierung aufgehoben' : 'Probes: Alarme quittiert', `${list.slice(0, 10).join(', ')}${list.length > 10 ? ` +${list.length - 10}` : ''}${note ? ` – ${note}` : ''}`, tid);
+    return { ok: true, changed: n };
+  }
+  // offene (nicht quittierte) Alarme: laufende immer, beendete der letzten 7 Tage
+  function unackedCount(acc) {
+    const since = new Date(Date.now() - ACK_MAX_MS).toISOString();
+    return db.prepare('SELECT a.id, p.tenant_id FROM probe_alerts a JOIN probes p ON p.id = a.probe_id WHERE a.ack_at IS NULL AND (a.ended_at IS NULL OR a.ended_at >= ?)').all(since).filter(r => allowed(acc, 'view', r.tenant_id)).length;
   }
   function alerts(acc, q = {}) {
     const days = Math.min(400, Math.max(1, Number(q.days) || 30));
@@ -1928,7 +1960,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     const rows = db.prepare(`SELECT a.*, p.name AS probe, p.tenant_id AS ptid, t.name AS test, t.kind, t.interval_s FROM probe_alerts a JOIN probes p ON p.id = a.probe_id JOIN probe_tests t ON t.id = a.test_id
       WHERE (a.ended_at IS NULL OR a.started_at >= ?) ${q.probe ? 'AND a.probe_id = ?' : ''} ORDER BY a.ended_at IS NOT NULL, a.started_at DESC LIMIT 1000`).all(...[since, ...(q.probe ? [Number(q.probe)] : [])]);
     return rows.filter(r => allowed(acc, 'view', r.ptid)).map(r => ({ id: r.id, probe_id: r.probe_id, probe: r.probe, test_id: r.test_id, test: r.test, kind: r.kind, level: r.level,
-      started_at: r.started_at, ended_at: r.ended_at, peak: r.peak, last_value: r.last_value, message: r.message, metric: r.metric || '', unit: r.unit || '', interval_s: r.interval_s, tz: tzOfProbe(r.probe_id),
+      started_at: r.started_at, ended_at: r.ended_at, peak: r.peak, last_value: r.last_value, message: r.message, metric: r.metric || '', unit: r.unit || '', interval_s: r.interval_s, tz: tzOfProbe(r.probe_id), ack_at: r.ack_at || null, ack_by: r.ack_by || '', ack_note: r.ack_note || '',
       duration_s: Math.round(((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000) }));
   }
 
@@ -2045,7 +2077,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const lastValue = l && t.kind === 'snmp' && !json(t.params, {}).no_interfaces && ifBwMap(t).size && (ld.interfaces || []).some(e => typeof e.util === 'number')
           ? Math.max(...ld.interfaces.filter(e => typeof e.util === 'number').map(e => e.util)) : l?.value;
         // zuletzt beendeter Alarm der letzten 24 h – damit ein kurzer Alarm in der Zeile sichtbar bleibt
-        const ra = as?.alert ? null : db.prepare("SELECT id, level, started_at, ended_at, message FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? ORDER BY ended_at DESC LIMIT 1").get(p.id, t.id, new Date(Date.now() - 86400000).toISOString()) || null;
+        const ra = as?.alert ? null : db.prepare('SELECT id, level, started_at, ended_at, message FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? AND ack_at IS NULL ORDER BY ended_at DESC LIMIT 1').get(p.id, t.id, new Date(Date.now() - ACK_MAX_MS).toISOString()) || null;
+        const raN = ra ? db.prepare('SELECT COUNT(*) AS n FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? AND ack_at IS NULL').get(p.id, t.id, new Date(Date.now() - ACK_MAX_MS).toISOString()).n : 0;
+        if (ra) ra.count = raN;
         return { ...pubTest(t), recent_alert: ra, reason, th_eff: { warn: eth.warn, crit: eth.crit, loss_warn: eth.loss_warn, loss_crit: eth.loss_crit, dir: eth.dir }, baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: lastValue, a1: l.a1, a2: l.a2, data: ld } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
           value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
       })
@@ -2908,6 +2942,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setTimeout(() => { try { if (!db.prepare('SELECT 1 FROM probe_daily LIMIT 1').get()) rollupDaily(0); } catch (err) { logger.warn?.('Probes Tageswerte:', err.message); } }, 5000).unref?.();
 
   return {
+    ackAlerts, unackedCount,
     settings, putSettings, list, dataFrom, leitstandTz, probeTz, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,

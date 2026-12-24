@@ -1998,7 +1998,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-tests.probe-fixed col.c-thv { width: 92px; }
 .probe-tests.probe-fixed col.c-iv { width: 72px; }
 .probe-tests.probe-fixed col.c-val { width: 108px; }
-.probe-tests.probe-fixed col.c-st { width: 180px; }
+.probe-tests.probe-fixed col.c-st { width: 250px; }
 .probe-tests.probe-fixed col.c-spark { width: 124px; }
 .probe-tests.probe-fixed col.c-at { width: 92px; }
 .probe-tests.probe-fixed td { overflow: hidden; text-overflow: ellipsis; }
@@ -2663,3 +2663,29 @@ td.tz-cell:hover .tz-edit { opacity: .7; }
 .alert-table tr.alert-child td:nth-child(2) { padding-left: 26px; }
 .alert-g-t { font-weight: 600; }
 .alert-g-hint { color: var(--text); }
+
+/* Quittieren */
+.probe-recent-row { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
+.probe-recent-row .probe-recent-al { margin-top: 0; }
+.probe-ack-btn { opacity: .75; }
+.probe-ack-btn:hover { opacity: 1; }
+.probe-acked { display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; font: inherit; color: #8fb08a; cursor: pointer; padding: 0; }
+.probe-acked:disabled, .probe-acked.static { cursor: default; }
+.probe-acked:not(:disabled):not(.static):hover { text-decoration: line-through; color: var(--muted); }
+.alert-bulk { display: flex; justify-content: flex-end; margin: -4px 0 8px; }
+.probe-ack-badge { margin-left: auto; }
+
+/* Probe-Tests: feste Zeilenhöhe – Status in zwei festen Zeilen, damit ein Alarm-Hinweis die Zeile nicht höher macht */
+.probe-tests > tbody > tr.row > td { height: 54px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.probe-tests > tbody > tr.row > td * { white-space: nowrap; }
+.probe-tests > tbody > tr.row > td > .probe-tname, .probe-tests > tbody > tr.row > td .probe-clip { min-width: 0; overflow: hidden; }
+.probe-tests > tbody > tr.row > td .probe-tname > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.probe-st { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.probe-st-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.probe-st-l1 > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.probe-st-l1 > .probe-st-badge, .probe-st-l1 > .probe-ack-btn { flex: none; }
+.probe-st-al { font-size: 12px; }
+.probe-st-l1 .probe-recent-al { display: inline-block; margin-top: 0; padding: 0 6px; white-space: nowrap; }
+/* Alarm-Liste: lange Meldungen umbrechen statt die Tabelle zu verbreitern */
+.alert-table td.alert-msg { white-space: normal; min-width: 260px; }
+.alert-table .alert-g-hint, .alert-table td .small.muted { white-space: normal; }

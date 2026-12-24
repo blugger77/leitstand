@@ -750,20 +750,26 @@ export function createProbesUI(ctx) {
           // Grund: bei Ausfall steht der Fehler schon unter „Details“; sonst die Grenzwert-, Verlust- oder Baseline-Verletzung, bei offenem Alarm dessen Meldung
           const why = lv === 'ok' || lv === 'none' || !x.last?.ok ? null : cur !== 'ok' ? x.reason : as?.alert?.message || '';
           const label = lv === 'none' ? t('noch kein Wert') : lv === 'ok' ? 'OK' : !x.last?.ok ? t('Fehler') : cur === 'ok' ? t('Alarm offen') : lv === 'bad' ? t('Grenze überschritten') : t('Warnung');
+          // fester Aufbau, damit jede Zeile gleich hoch bleibt: Zeile 1 = Zustand + Alarm-Hinweis, Zeile 2 = Grund (abgekürzt)
+          const seen = (id, lbl) => (data.canTests ? h('button', { class: 'icon-btn tiny-btn probe-ack-btn', title: lbl, onclick: e => { e.stopPropagation(); ackDialog([id], `${x.name}`); } }, icon('mdi-check', '', 'sm')) : null);
+          let hint = null;
+          if (as?.alert) hint = [h('span', { class: 'probe-st-al warn-text', title: `${t('Alarm seit {0}', ago(as.alert.started_at))}${as.alert.message ? ` – ${as.alert.message}` : ''}` }, t('Alarm {0}', ago(as.alert.started_at))),
+            as.alert.ack_at ? h('span', { class: 'probe-st-al muted', title: `${t('übernommen von {0}', as.alert.ack_by || '–')}${as.alert.ack_note ? ` – ${as.alert.ack_note}` : ''}` }, icon('mdi-account-check-outline', '', 'sm')) : seen(as.alert.id, t('Quittieren – ich kümmere mich'))];
+          else if (x.recent_alert) {
+            const ra = x.recent_alert;
+            const when = zSameDay(ra.started_at, Date.now()) ? t('Alarm {0}–{1}', zf(ra.started_at, { hour: '2-digit', minute: '2-digit' }), zf(ra.ended_at, { hour: '2-digit', minute: '2-digit' })) : t('Alarm {0}', zf(ra.started_at, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+            hint = [h('button', { class: `probe-recent-al small ${ra.level}`, title: `${ra.message || ''}\n${t('Klick zeigt den Verlauf um den Alarm')}`, onclick: e => { e.stopPropagation(); openTests.add(x.id); alarmRange(ra); } }, when, ra.count > 1 ? h('span', { class: 'muted' }, ` +${ra.count - 1}`) : null),
+              seen(ra.id, t('Quittieren – gesehen'))];
+          } else if (as?.pending || (cur !== 'ok' && cur !== 'none' && x.level !== cur)) hint = [h('span', { class: 'probe-st-al muted', title: t('Alarm erst, wenn der Zustand die eingestellte Zeit anhält („Alarm nach“)') }, as?.pending_since ? t('wird geprüft seit {0}', ago(as.pending_since)) : t('wird geprüft'))];
           return h('div', { class: 'probe-st' },
-            h('span', { class: `probe-st-badge ${lv}` }, label),
-            why ? h('div', { class: 'probe-st-why small', title: why }, why) : null,
-            !as?.alert && x.recent_alert ? h('button', { class: `probe-recent-al small ${x.recent_alert.level}`, title: `${x.recent_alert.message || ''}\n${t('Klick zeigt den Verlauf um den Alarm')}`,
-              onclick: e => { e.stopPropagation(); openTests.add(x.id); alarmRange(x.recent_alert); } },
-              t('Alarm {0}–{1}', zf(x.recent_alert.started_at, { hour: '2-digit', minute: '2-digit' }), zf(x.recent_alert.ended_at, { hour: '2-digit', minute: '2-digit' }))) : null,
-            as?.alert ? h('div', { class: 'small warn-text' }, t('Alarm seit {0}', ago(as.alert.started_at)))
-              : as?.pending || (cur !== 'ok' && cur !== 'none' && x.level !== cur) ? h('div', { class: 'small muted', title: t('Alarm erst, wenn der Zustand die eingestellte Zeit anhält („Alarm nach“)') }, as?.pending_since ? t('wird geprüft seit {0}', ago(as.pending_since)) : t('wird geprüft')) : null);
+            h('div', { class: 'probe-st-l1' }, h('span', { class: `probe-st-badge ${lv}` }, label), ...(hint || [])),
+            why ? h('div', { class: 'probe-st-why small', title: why }, why) : null);
         };
         const rowsOf = items => items.flatMap(x => {
             const open = openTests.has(x.id);
             const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openTests.delete(x.id); else openTests.add(x.id); renderTable(); } },
               h('td', { class: 'pick' }, lvDot(shownLv(x))),
-              h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), h('span', {}, x.name))),
+              h('td', { title: x.name }, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), h('span', { class: 'probe-tname-t' }, x.name))),
               h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
               h('td', { class: 'mono small' }, clipCell(targetText(x, pr), x, pr)),
               h('td', { class: 'nowrap small' }, everyText(x.interval)),
@@ -4189,18 +4195,20 @@ export function createProbesUI(ctx) {
       // ohne Zeilen (leere Tabelle) nicht festhalten – sonst wären die Spalten später zu schmal
       if (rows) { autoAll[key] = auto; lsSet(COLW_AUTO_KEY, autoAll); }
     }
-    const w = keys.map(k => manual[k] || auto[k] || 80);
+    // Mindestbreite je Spalte (ohne Handeinstellung): Status braucht Platz für Zustand, Alarm-Hinweis und Quittieren
+    const MIN_W = { 'c-st': 240 };
+    const w = keys.map(k => manual[k] || Math.max(auto[k] || 80, MIN_W[k.split(':')[1]] || 0));
     // übriger Platz an die Flex-Spalte (wenn sie nicht manuell gesetzt ist), sonst an die letzte Spalte
     const wrap = tables[0].closest('.ipam-table-wrap');
     const room = (wrap?.clientWidth || 0) - 2;
     let sum = w.reduce((a, b) => a + b, 0);
     // zu wenig Platz: breite, nicht manuell gesetzte Spalten (Text) anteilig schmaler, höchstens bis 120 px – erst dann seitlich scrollen
     if (room > 0 && sum > room) {
-      const MINW = 120;
-      const idx = keys.map((k, i) => i).filter(i => !manual[keys[i]] && w[i] > MINW);
-      const slack = idx.reduce((a, i) => a + (w[i] - MINW), 0);
+      const minOf = i => Math.max(120, MIN_W[keys[i].split(':')[1]] || 0);
+      const idx = keys.map((k, i) => i).filter(i => !manual[keys[i]] && w[i] > minOf(i));
+      const slack = idx.reduce((a, i) => a + (w[i] - minOf(i)), 0);
       const cut = Math.min(slack, sum - room);
-      if (slack > 0) for (const i of idx) w[i] = Math.floor(w[i] - (w[i] - MINW) * cut / slack);
+      if (slack > 0) for (const i of idx) w[i] = Math.floor(w[i] - (w[i] - minOf(i)) * cut / slack);
       sum = w.reduce((a, b) => a + b, 0);
     }
     if (room > sum) {
@@ -4589,10 +4597,25 @@ export function createProbesUI(ctx) {
     const m = modal(isNew ? t('Diagramm anlegen') : t('Diagramm bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-charts` : `${API}/probe-charts/${c.id}`, collect()), t('Gespeichert'), async () => { mm.close(); probeTestsCache.clear(); await refresh(); }), { wide: true, extra });
   }
 
+  // Quittieren: gilt für alle Benutzer; optional mit Notiz. ids = Alarme, label = was quittiert wird
+  function ackDialog(ids, label) {
+    const note = input('', { placeholder: t('z. B. Provider-Störung, Ticket offen') });
+    const m = openModal({ title: t('Alarme quittieren'), body: h('div', {},
+      h('p', {}, label),
+      field(t('Notiz (optional)'), note, t('Sehen alle – steht beim Alarm und im Protokoll')),
+      h('p', { class: 'muted small' }, t('Quittieren heißt „gesehen“: Der Alarm verschwindet aus der Testzeile und aus der Zahl bei „Alarme“, bleibt in der Liste aber erhalten. Für alle Benutzer.'))) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Quittieren'), () => run(() => api('POST', `${API}/probe-alerts/ack`, { ids, note: note.value.trim() }), r => (r.changed === 1 ? t('1 Alarm quittiert') : t('{0} Alarme quittiert', r.changed)), () => { m.close(); cache.clear(); refresh(); }))));
+    setTimeout(() => note.focus(), 50);
+  }
+  async function unack(a) {
+    if (!(await confirmDialog({ title: t('Quittierung aufheben'), message: t('Quittierung von „{0}“ ({1}) aufheben? Der Alarm zählt dann wieder als offen.', a.test, a.ack_by || '–') }))) return;
+    run(() => api('POST', `${API}/probe-alerts/ack`, { ids: [a.id], undo: true }), t('Quittierung aufgehoben'), () => { cache.clear(); refresh(); });
+  }
   // ---------- Alarme: aktive und vergangene ----------
   let alertDays = 7;
   let alertOnlyActive = false;
   let alertBundle = true;
+  let alertOnlyOpen = false;
   const alertF = { q: '', probe: '', kind: '', level: '' };
   const alertOpen = new Set(); // aufgeklappte Gruppen
   // Zahlen in Meldungen in der Schreibweise der Sprache; ältere Meldungen ohne Einheit bekommen sie dazu
@@ -4635,6 +4658,7 @@ export function createProbesUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon('mdi-bell-alert-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Alarme')), h('span', { class: 'dt-name' }, t('bestätigte Grenzwert-Verletzungen'))),
         h('div', { class: 'net-chips' },
           h('button', { class: `chip${alertBundle ? ' on' : ''}`, title: t('Alarme, die innerhalb von 3 Minuten beginnen, zusammenfassen'), onclick: () => { alertBundle = !alertBundle; paint(); } }, t('Zusammenhänge bündeln')),
+          h('button', { class: `chip${alertOnlyOpen ? ' on' : ''}`, title: t('nur Alarme, die noch niemand quittiert hat'), onclick: () => { alertOnlyOpen = !alertOnlyOpen; paint(); } }, t('nur nicht quittierte')),
           h('button', { class: `chip${alertOnlyActive ? ' on' : ''}`, onclick: () => { alertOnlyActive = !alertOnlyActive; paint(); } }, t('nur aktive')),
           h('div', { class: 'seg' }, [[1, '24 h'], [7, t('7 Tage')], [30, t('30 Tage')], [90, t('90 Tage')]].map(([v, l]) => h('button', { class: alertDays === v ? 'on' : '', onclick: () => { alertDays = v; paint(); } }, l))))),
       helpBox(h('p', {}, t('Ein Alarm entsteht, wenn ein Grenzwert länger als die Alarm-Dauer des Tests verletzt ist, und endet, wenn alles länger als die Entwarn-Dauer wieder in Ordnung ist. Beides legst du im Test oder im Grenzwert-Profil fest.'))),
@@ -4651,7 +4675,7 @@ export function createProbesUI(ctx) {
       const reset = h('button', { class: 'btn small-btn', onclick: () => { Object.assign(alertF, { q: '', probe: '', kind: '', level: '' }); paint(); } }, t('Filter zurücksetzen'));
       const draw = () => {
         const qq = alertF.q.trim().toLowerCase();
-        const rows = all.filter(a => (!alertOnlyActive || !a.ended_at) && (!alertF.probe || String(a.probe_id) === alertF.probe) && (!alertF.kind || a.kind === alertF.kind) && (!alertF.level || a.level === alertF.level)
+        const rows = all.filter(a => (!alertOnlyActive || !a.ended_at) && (!alertOnlyOpen || !a.ack_at) && (!alertF.probe || String(a.probe_id) === alertF.probe) && (!alertF.kind || a.kind === alertF.kind) && (!alertF.level || a.level === alertF.level)
           && (!qq || `${a.test} ${a.probe} ${a.message}`.toLowerCase().includes(qq)));
         reset.hidden = !(alertF.q || alertF.probe || alertF.kind || alertF.level);
         const active = rows.filter(a => !a.ended_at);
@@ -4659,6 +4683,10 @@ export function createProbesUI(ctx) {
         const localTitle = (v, a) => (a.tz && a.tz !== viewTz() ? `${t('vor Ort')} (${a.probe}): ${zf(v, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }, a.tz)} ${zAbbr(v, a.tz)}` : '');
         const open = a => { section = `p:${a.probe_id}`; openTests.load(); openTests.add(a.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } alarmRange(a); };
         const dur = a => (a.duration_s < 60 ? t('< 1 min') : durText(a.duration_s));
+        const ackCell = a => h('td', { class: 'nowrap small', onclick: e => e.stopPropagation() }, a.ack_at
+          ? h('button', { class: 'probe-acked', title: `${t('Quittiert {0} von {1}', zf(a.ack_at, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), a.ack_by || '–')}${a.ack_note ? `\n${a.ack_note}` : ''}${data.canTests ? `\n${t('Klick hebt die Quittierung auf')}` : ''}`, disabled: !data.canTests, onclick: () => unack(a) },
+            icon('mdi-check', '', 'sm'), ` ${a.ack_by || t('quittiert')}`, a.ack_note ? h('span', { class: 'muted' }, ' · ✎') : '')
+          : data.canTests ? h('button', { class: 'btn small-btn', onclick: () => ackDialog([a.id], t('{0} auf {1}, {2}', a.test, a.probe, fmtAt(a.started_at))) }, t('Quittieren')) : h('span', { class: 'muted' }, '–'));
         const row = (a, cls = '') => h('tr', { class: `row ${cls}`, title: t('Verlauf um den Alarm öffnen'), onclick: () => open(a) },
           h('td', { class: 'nowrap' }, h('span', { class: `probe-st-badge ${a.level}` }, LEVEL()[a.level])),
           h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[a.kind], '', 'sm'), h('span', {}, a.test))),
@@ -4667,9 +4695,10 @@ export function createProbesUI(ctx) {
           h('td', { class: 'nowrap small', title: a.ended_at ? localTitle(a.ended_at, a) : '' }, a.ended_at ? fmtAt(a.ended_at) : h('span', { class: 'chip tiny warn' }, t('läuft'))),
           h('td', { class: 'num nowrap' }, dur(a)),
           h('td', { class: 'num mono small nowrap', title: a.metric === 'loss' ? t('höchster Paketverlust') : a.metric === 'value' ? t('höchster Messwert') : '' }, peakText(a)),
-          h('td', { class: 'small muted' }, alertMsg(a)));
+          ackCell(a),
+          h('td', { class: 'small muted alert-msg' }, alertMsg(a)));
         const head = h('thead', {}, h('tr', {}, h('th', {}, t('Stufe')), h('th', {}, t('Test')), h('th', {}, t('Probe')),
-          h('th', {}, `${t('Beginn')} (${zAbbr()})`), h('th', {}, `${t('Ende')} (${zAbbr()})`), h('th', { class: 'num' }, t('Dauer')), h('th', { class: 'num' }, t('Spitze')), h('th', {}, t('Meldung'))));
+          h('th', {}, `${t('Beginn')} (${zAbbr()})`), h('th', {}, `${t('Ende')} (${zAbbr()})`), h('th', { class: 'num' }, t('Dauer')), h('th', { class: 'num' }, t('Spitze')), h('th', {}, t('Quittiert')), h('th', {}, t('Meldung'))));
         let trs;
         if (alertBundle) {
           trs = bundleAlerts(rows).flatMap(g => {
@@ -4686,16 +4715,22 @@ export function createProbesUI(ctx) {
               h('td', { class: 'nowrap small' }, fmtAt(g.start)),
               h('td', { class: 'nowrap small' }, g.items.some(a => !a.ended_at) ? h('span', { class: 'chip tiny warn' }, t('läuft')) : fmtAt(g.items.map(a => a.ended_at).sort().pop())),
               h('td', {}), h('td', {}),
+              h('td', { class: 'nowrap small', onclick: e => e.stopPropagation() }, (() => {
+                const openIds = g.items.filter(a => !a.ack_at).map(a => a.id);
+                if (!openIds.length) return h('span', { class: 'probe-acked static' }, icon('mdi-check-all', '', 'sm'), ` ${t('alle quittiert')}`);
+                return data.canTests ? h('button', { class: 'btn small-btn', onclick: () => ackDialog(openIds, t('{0} Alarme der Gruppe ab {1}', openIds.length, fmtAt(g.start))) }, openIds.length === g.items.length ? t('Gruppe quittieren') : t('{0} quittieren', openIds.length)) : h('span', { class: 'muted' }, t('{0} offen', openIds.length));
+              })()),
               h('td', { class: 'small' }, h('div', { class: 'alert-g-hint' }, groupHint(g.items)), h('div', { class: 'small muted' }, t('Zuerst: {0} – {1}', first.test, alertMsg(first))))),
               ...(isOpen ? g.items.map(a => row(a, 'alert-child')) : [])];
           });
         } else trs = rows.map(a => row(a));
         put(out,
           h('div', { class: 'dhcp-kpis' },
+            kpi(t('Nicht quittiert'), String(rows.filter(a => !a.ack_at).length), rows.some(a => !a.ack_at) ? t('noch nicht gesehen') : t('alles gesehen'), () => { alertOnlyOpen = !alertOnlyOpen; paint(); }, rows.some(a => !a.ack_at && a.level === 'bad') ? ' warn' : rows.some(a => !a.ack_at) ? ' pend' : ''),
             kpi(t('Aktiv'), String(active.length), active.length ? t('{0} Fehler · {1} Warnung', active.filter(a => a.level === 'bad').length, active.filter(a => a.level === 'warn').length) : t('kein aktiver Alarm'), null, active.some(a => a.level === 'bad') ? ' warn' : active.length ? ' pend' : ''),
             kpi(t('Im Zeitraum'), String(rows.length), rows.length === all.length ? t('Alarme gesamt') : t('von {0} (gefiltert)', all.length)),
-            kpi(t('Dauer gesamt'), durText(rows.reduce((n, a) => n + a.duration_s, 0)), t('Summe aller Alarme')),
             kpi(t('Häufigster Test'), (() => { const m = new Map(); for (const a of rows) m.set(`${a.test} · ${a.probe}`, (m.get(`${a.test} · ${a.probe}`) || 0) + 1); const top = [...m].sort((x, y) => y[1] - x[1])[0]; return top ? top[0] : '–'; })(), t('mit den meisten Alarmen'))),
+          (() => { const openIds = rows.filter(a => !a.ack_at).map(a => a.id); return data.canTests && openIds.length > 1 ? h('div', { class: 'alert-bulk' }, h('button', { class: 'btn small-btn', onclick: () => ackDialog(openIds, t('Alle {0} angezeigten, noch nicht quittierten Alarme', openIds.length)) }, icon('mdi-check-all', '', 'sm'), ` ${t('Alle angezeigten quittieren ({0})', openIds.length)}`)) : null; })(),
           rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table alert-table' }, head, h('tbody', {}, trs)))
             : h('div', { class: 'ipam-empty muted' }, all.length ? t('Kein Alarm passt zum Filter.') : t('Keine Alarme im Zeitraum.')));
       };
@@ -5177,7 +5212,7 @@ export function createProbesUI(ctx) {
         h('button', { class: `chip tiny probe-short${shortLoc ? ' on' : ''}`, title: shortLoc ? t('Standorte mit vollem Namen zeigen') : t('Standorte nur mit Kurzname zeigen'), onclick: () => { shortLoc = !shortLoc; try { localStorage.setItem(SHORT_KEY, shortLoc ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Kurzname'))),
       h('div', { class: 'ipam-tree' },
         item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline'),
-        item('alerts', t('Alarme'), null, 'mdi-bell-alert-outline'),
+        item('alerts', t('Alarme'), null, 'mdi-bell-alert-outline', data.alertsUnacked ? h('span', { class: 'mode-badge probe-ack-badge', title: t('{0} Alarme noch nicht quittiert', data.alertsUnacked) }, String(data.alertsUnacked)) : null),
         group(t('Probes')),
         ...probeSideRows(ps),
         ps.length ? null : h('div', { class: 'muted small reg-hint' }, t('noch keine')),
