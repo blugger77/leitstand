@@ -870,7 +870,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/probe-jobs/:id', read(req => probes.job(accOf(req), req.params.id)));
   router.get('/probe-profiles', read(req => probes.profiles(accOf(req))));
   router.get('/probes/:id/kpi/:test', read(req => probes.kpi(accOf(req), req.params.id, req.params.test, req.query)));
-  router.get('/probe-alerts', read(req => probes.alerts(accOf(req), req.query)));
+  router.get('/probe-alerts', read(req => probes.alerts(accOf(req), req.query).map(a => ({ ...a, message: translate(a.message || '', langOf(req)) }))));
   router.get('/probe-charts', read(req => probes.charts(accOf(req))));
   router.post('/probe-charts', read(req => probes.saveChart(accOf(req), null, body(req))));
   router.post('/probe-charts/preview', read(req => probes.chartData(accOf(req), null, body(req).hours, body(req))));

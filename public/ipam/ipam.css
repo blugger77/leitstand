@@ -2638,3 +2638,28 @@ td.tz-cell:hover .tz-edit { opacity: .7; }
 /* Verlust und Fehler je Abschnitt: gedämpftes Rot */
 .dhcp-days-svg rect.b.loss, .dhcp-chart rect.b.loss { --c: #b9645c; }
 .chart-tip .ct-sw.bar-loss { background: #b9645c; }
+
+/* Alarme im Verlauf: dezent hinterlegt, oben eine feine Linie in der Farbe der Stufe */
+.probe-alarm-band { pointer-events: none; }
+.probe-alarm-band.bad { fill: rgba(196, 110, 100, .13); }
+.probe-alarm-band.warn { fill: rgba(201, 165, 95, .11); }
+.probe-alarm-top { stroke-width: 2; pointer-events: none; }
+.probe-alarm-top.bad { stroke: rgba(205, 120, 110, .85); }
+.probe-alarm-top.warn { stroke: rgba(205, 170, 100, .8); }
+.ct-sw.alarm-bad { background: #c27a72; }
+.ct-sw.alarm-warn { background: #c4a66c; }
+.probe-recent-al { display: block; margin-top: 3px; padding: 1px 7px; border-radius: 6px; border: 1px solid transparent; background: none; font: inherit; cursor: pointer; text-align: left; }
+.probe-recent-al.bad { color: #d08c85; border-color: rgba(196, 110, 100, .35); background: rgba(196, 110, 100, .08); }
+.probe-recent-al.warn { color: #cfae74; border-color: rgba(201, 165, 95, .35); background: rgba(201, 165, 95, .07); }
+.probe-recent-al:hover { filter: brightness(1.15); }
+
+/* Alarm-Seite: Filterzeile, Gruppen */
+.alert-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.alert-filter .alert-q { flex: 1 1 260px; max-width: 420px; }
+.alert-filter select { width: auto; min-width: 150px; }
+.alert-table tr.alert-group { background: rgba(255, 255, 255, .025); }
+.alert-table tr.alert-group td { border-top: 1px solid rgba(255, 255, 255, .06); }
+.alert-table tr.alert-child td:first-child { box-shadow: inset 3px 0 0 rgba(255, 255, 255, .12); }
+.alert-table tr.alert-child td:nth-child(2) { padding-left: 26px; }
+.alert-g-t { font-weight: 600; }
+.alert-g-hint { color: var(--text); }

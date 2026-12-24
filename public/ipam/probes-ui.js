@@ -753,6 +753,9 @@ export function createProbesUI(ctx) {
           return h('div', { class: 'probe-st' },
             h('span', { class: `probe-st-badge ${lv}` }, label),
             why ? h('div', { class: 'probe-st-why small', title: why }, why) : null,
+            !as?.alert && x.recent_alert ? h('button', { class: `probe-recent-al small ${x.recent_alert.level}`, title: `${x.recent_alert.message || ''}\n${t('Klick zeigt den Verlauf um den Alarm')}`,
+              onclick: e => { e.stopPropagation(); openTests.add(x.id); alarmRange(x.recent_alert); } },
+              t('Alarm {0}–{1}', zf(x.recent_alert.started_at, { hour: '2-digit', minute: '2-digit' }), zf(x.recent_alert.ended_at, { hour: '2-digit', minute: '2-digit' }))) : null,
             as?.alert ? h('div', { class: 'small warn-text' }, t('Alarm seit {0}', ago(as.alert.started_at)))
               : as?.pending || (cur !== 'ok' && cur !== 'none' && x.level !== cur) ? h('div', { class: 'small muted', title: t('Alarm erst, wenn der Zustand die eingestellte Zeit anhält („Alarm nach“)') }, as?.pending_since ? t('wird geprüft seit {0}', ago(as.pending_since)) : t('wird geprüft')) : null);
         };
@@ -873,6 +876,12 @@ export function createProbesUI(ctx) {
     range = r;
     try { localStorage.setItem(RANGE_KEY, JSON.stringify(range)); } catch { /* egal */ }
     paint();
+  }
+  // Zeitraum um einen Alarm: davor und danach je die Dauer, mindestens 30 Minuten
+  function alarmRange(a) {
+    const s0 = Date.parse(a.started_at); const e0 = a.ended_at ? Date.parse(a.ended_at) : Date.now();
+    const padMs = Math.max(30 * 60000, e0 - s0);
+    setRange({ key: 'custom', from: isoOf(s0 - padMs), to: isoOf(Math.min(Date.now(), e0 + padMs)) });
   }
   // um eine Fensterbreite früher/später; später bis jetzt = wieder „Live“
   function shiftRange(dir) {
@@ -1307,7 +1316,7 @@ export function createProbesUI(ctx) {
       const y = v => pad.t + ih - (Math.min(top, Math.max(0, v)) / top) * ih;
       const kids = [];
       for (let i = 0; i <= 4; i++) { const v = (top / 4) * i; kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(v))); }
-      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih, true, typeof s === 'object' ? s : null); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       const bw = Math.max(1.5, xs(t0 + len) - xs(t0) - 2);
       for (const b of k.buckets) { if (b.v === null) continue; const x0 = xs(Date.parse(b.t)) + 1; kids.push(S('rect', { x: x0, width: bw, y: y(b.v), height: Math.max(1, y(0) - y(b.v)), class: `b kpi-${b.level}` })); }
       if (fcp.length) {
@@ -1568,10 +1577,26 @@ export function createProbesUI(ctx) {
     }
     // stehen die Tage oben, unten nur noch die Uhrzeit (bei Strichen je Tag gar nichts – sonst doppelt)
     if (out.dayLabels.length) for (const tk of out) tk.label = day ? '' : tk.hm;
+    out.ctx = { t0, t1, iw, padL };
     return out;
   }
   // senkrechte Hilfslinien (fein und je Beschriftung) unter die Kurven
-  function timeGrid(kids, ticks, top, bottom, axis = true) {
+  // s: Verlauf des Tests – dessen Alarme werden als Bereich hinterlegt (ganz unten, unter Gitter und Kurven)
+  function timeGrid(kids, ticks, top, bottom, axis = true, s = null) {
+    const al = s?.alarms;
+    if (al?.length && ticks.ctx) {
+      const { t0, t1, iw, padL } = ticks.ctx;
+      const xOf = v => padL + ((Math.min(t1, Math.max(t0, v)) - t0) / (t1 - t0)) * iw;
+      const bands = [];
+      for (const a of al) {
+        const x1 = xOf(Date.parse(a.started_at)); const x2 = xOf(a.ended_at ? Date.parse(a.ended_at) : Date.now());
+        if (x2 - x1 < 0.5 && (Date.parse(a.started_at) > t1 || (a.ended_at && Date.parse(a.ended_at) < t0))) continue;
+        const w = Math.max(2, x2 - x1);
+        bands.push(S('rect', { x: x1 - (w - (x2 - x1)) / 2, y: top, width: w, height: bottom - top, class: `probe-alarm-band ${a.level}` }),
+          S('line', { x1: x1 - (w - (x2 - x1)) / 2, x2: x1 - (w - (x2 - x1)) / 2 + w, y1: top + 0.5, y2: top + 0.5, class: `probe-alarm-top ${a.level}` }));
+      }
+      kids.unshift(...bands, S('g', { class: 'probe-alarm-data', 'data-al': JSON.stringify(al.map(a => [Date.parse(a.started_at), a.ended_at ? Date.parse(a.ended_at) : null, a.level, a.message || ''])) }));
+    }
     for (const x of ticks.minor || []) kids.push(S('line', { x1: x, x2: x, y1: top, y2: bottom, class: 'grid v fine' }));
     for (const tk of ticks) kids.push(S('line', { x1: tk.x, x2: tk.x, y1: top, y2: bottom, class: `grid v${tk.day ? ' day' : ''}` }));
     for (const x of ticks.days || []) kids.push(S('line', { x1: x, x2: x, y1: top, y2: bottom, class: 'probe-daysep' }));
@@ -1674,6 +1699,11 @@ export function createProbesUI(ctx) {
       line.setAttribute('visibility', 'visible');
       gate.setAttribute('visibility', 'hidden');
       if (!spec) { tip.hidden = true; return; }
+      {
+        let al = []; try { al = JSON.parse(svg.querySelector('.probe-alarm-data')?.getAttribute('data-al') || '[]'); } catch { /* egal */ }
+        const hit = al.filter(([a, b]) => tt >= a && tt <= (b ?? Date.now()));
+        if (hit.length) spec.rows = [...(spec.rows || []), ...hit.map(([a, b, lv, msg]) => ({ sw: `alarm-${lv}`, label: b ? t('Alarm {0}–{1}', zf(a, { hour: '2-digit', minute: '2-digit' }), zf(b, { hour: '2-digit', minute: '2-digit' })) : t('Alarm seit {0}', zf(a, { hour: '2-digit', minute: '2-digit' })), value: msg }))];
+      }
       // andere Uhrzeit dazu: bei Standort-Zeit die des Browsers („bei dir“), sonst die vor Ort
       const alt = viewTz() !== browserTz ? [browserTz, t('bei dir')] : siteTz() && siteTz() !== browserTz ? [siteTz(), t('vor Ort')] : null;
       if (alt && spec.at !== undefined && spec.at !== null) {
@@ -1870,7 +1900,7 @@ export function createProbesUI(ctx) {
         const v = (top / 4) * i;
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmt(v)));
       }
-      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih, true, typeof s === 'object' ? s : null); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       // Ausfälle als Fläche über die ganze Höhe (alle fehlgeschlagen kräftiger als nur einzelne), hinter den Linien;
       // aufeinanderfolgende Abschnitte werden zu einer Fläche zusammengefasst
       if (fails) {
@@ -2044,7 +2074,7 @@ export function createProbesUI(ctx) {
       const y = v => pad.t + ih - (Math.min(top, Math.max(0, v)) / top) * ih;
       const kids = [];
       for (let i = 0; i <= 4; i++) { const v = (top / 4) * i; kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, msText(v))); }
-      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih, true, typeof s === 'object' ? s : null); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       // Breite: so lange, wie der Abschnitt gilt (q.w – bis zur nächsten Messung), sonst ein Abschnitt
       const colW = (tt, w) => [Math.max(pad.l, xs(tt)), Math.min(pad.l + iw, xs(tt + (w || s.bucketMs)))];
       for (const q of s.points) {
@@ -2152,7 +2182,7 @@ export function createProbesUI(ctx) {
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yU(v), y2: yU(v), class: 'grid' }), S('text', { x: pad.l - 6, y: yU(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmt(v)));
         if (mirror && f > 0) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yD(topD * f), y2: yD(topD * f), class: 'grid' }), S('text', { x: pad.l - 6, y: yD(topD * f) + 4, class: 'lbl', 'text-anchor': 'end' }, fmt(topD * f)));
       }
-      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih, true, typeof s === 'object' ? s : null); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       if (mirror) {
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: zero, y2: zero, class: 'probe-io-axis' }));
       }
@@ -2309,7 +2339,7 @@ export function createProbesUI(ctx) {
       const k = room / top;
       const kids = [];
       for (let i = 0; i <= 4; i++) { const v = (top / 4) * i; const yy = pad.t + ih - v * k; kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yy, y2: yy, class: 'grid' }), S('text', { x: pad.l - 6, y: yy + 4, class: 'lbl', 'text-anchor': 'end' }, msText(v))); }
-      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih, true, typeof s === 'object' ? s : null); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       const full = Math.max(3, xs(t0 + slot) - xs(t0) - 1);
       const bw = barWidth(full, t1 - t0, 0.45);
       // bis 6 Stunden Balken je Messung, darüber gestapelte Flächen in denselben Farben
@@ -2481,7 +2511,7 @@ export function createProbesUI(ctx) {
         // feine dunkle Linien zwischen den Messabschnitten (nur, wenn genug Platz ist)
         if (ticks.length > 1 && (ticks[ticks.length - 1] - ticks[0]) / ticks.length >= 3) for (const tx of ticks.slice(1)) kids.push(S('line', { x1: tx, x2: tx, y1: y0, y2: y0 + RH, class: 'probe-layer-tick' }));
       });
-      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, H - pad.b, false);
+      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, H - pad.b, false, s);
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 2, describe: tt => {
@@ -2545,7 +2575,7 @@ export function createProbesUI(ctx) {
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v ? 'grid' : 'grid base' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, msText(v)));
         if (v + step <= top + step * 1e-6) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v + step / 2), y2: y(v + step / 2), class: 'grid h-fine' }));
       }
-      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih, true, typeof s === 'object' ? s : null); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       // gestapelte Flächen je Anteil (unten der erste), Lücken bei fehlenden Messungen; feine Linie als Trennung
       const gap = Math.max(s.bucketMs, (s.test?.interval || x.interval || 0) * 1000) * 2.5;
       const runs = [];
@@ -2671,7 +2701,7 @@ export function createProbesUI(ctx) {
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v ? 'grid' : 'grid base' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(v)));
         if (v + step <= top + step * 1e-6) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v + step / 2), y2: y(v + step / 2), class: 'grid h-fine' }));
       }
-      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false);
+      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false, s);
       for (const q of s.points) {
         const v = q[key];
         if (v === null || v <= 0) continue;
@@ -2720,7 +2750,7 @@ export function createProbesUI(ctx) {
       const kids = [S('rect', { x: pad.l, y: pad.t, width: iw, height: ih, class: 'probe-util-track' })];
       for (const v of [0, 50, 100]) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v ? 'grid' : 'grid base' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, `${v} %`));
       for (const v of [25, 75]) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: 'grid h-fine' }));
-      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false);
+      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false, s);
       if (lines) for (const [v, c] of [[warn, 'warn-line'], [crit, 'warn-line crit']]) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: c }));
       for (const q of pts) {
         const tt = Date.parse(q.t);
@@ -4075,7 +4105,7 @@ export function createProbesUI(ctx) {
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: yl(v), y2: yl(v), class: 'grid' }), S('text', { x: pad.l - 6, y: yl(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fl(v)));
         if (right) kids.push(S('text', { x: W - pad.r + 6, y: yr((topR / 4) * i) + 4, class: 'lbl', 'text-anchor': 'start' }, fr((topR / 4) * i)));
       }
-      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih, true, typeof s === 'object' ? s : null); for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 8, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       const gap = cd.bucketMs * 2.5;
       series.forEach((x, i) => {
         if (isHid(mSc, i)) return;
@@ -4562,38 +4592,121 @@ export function createProbesUI(ctx) {
   // ---------- Alarme: aktive und vergangene ----------
   let alertDays = 7;
   let alertOnlyActive = false;
+  let alertBundle = true;
+  const alertF = { q: '', probe: '', kind: '', level: '' };
+  const alertOpen = new Set(); // aufgeklappte Gruppen
+  // Zahlen in Meldungen in der Schreibweise der Sprache; ältere Meldungen ohne Einheit bekommen sie dazu
+  const fmtNum = n => { const v = Number(n); return v.toLocaleString(locale(), { maximumFractionDigits: Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2 }); };
+  const UNIT = { ping: 'ms', smoke: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', ntp: 'ms', dhcp: 'ms', ldap: 'ms', radius: 'ms', smtp: 'ms', tcp: 'ms', ssh: 'ms' };
+  function alertMsg(a) {
+    let m = String(a.message || '');
+    if (!m) return '–';
+    const u = UNIT[a.kind];
+    if (u) m = m.replace(/^(Wert|Value) ([\d.]+) (≥|≤) (Grenze|limit) ([\d.]+)$/, (x, w, v, op, g, l) => `${w} ${v} ${u} ${op} ${g} ${l} ${u}`);
+    // nur Messwerte: Zahl mit Einheit dahinter oder Kommazahl – keine Ports, Adressen oder Versionen
+    return m.replace(/(?<![\d.:/\w])(\d+(?:\.\d+)?)(?=\s?(?:ms|%|Mbit\/s|s)(?![\w]))/g, x => fmtNum(x))
+      .replace(/(?<![\d.:/\w])(\d+\.\d+)(?![\d.:/\w])/g, x => fmtNum(x));
+  }
+  const peakText = a => (a.peak === null || a.peak === undefined ? '–' : `${fmtNum(a.peak)}${a.unit ? ` ${a.unit}` : ''}`);
+  // Alarme, die fast gleichzeitig beginnen (3 Minuten), als Gruppe – vermutlich gemeinsame Ursache
+  function bundleAlerts(rows) {
+    const asc = [...rows].sort((x, y) => Date.parse(x.started_at) - Date.parse(y.started_at));
+    const groups = [];
+    for (const a of asc) {
+      const g = groups[groups.length - 1];
+      if (g && Date.parse(a.started_at) - Date.parse(g.items[0].started_at) <= 3 * 60000) g.items.push(a); else groups.push({ items: [a] });
+    }
+    return groups.reverse().map(g => ({ ...g, key: `${g.items[0].id}`, start: g.items[0].started_at }));
+  }
+  function groupHint(items) {
+    const probes = [...new Set(items.map(a => a.probe))];
+    const tests = [...new Set(items.map(a => a.test))];
+    const msgs = items.map(a => a.message || '');
+    const dns = msgs.some(m => /nicht auflösbar|SERVFAIL|not resolv|name resolution/i.test(m));
+    if (probes.length > 1 && tests.length < items.length) return t('Gleiche Ziele auf {0} Probes – Ursache vermutlich in der gemeinsamen Strecke oder beim Ziel', probes.length);
+    if (probes.length > 1) return t('Auf {0} Probes gleichzeitig – Ursache vermutlich in der gemeinsamen Strecke', probes.length);
+    if (dns) return t('Auf {0} – mehrere Tests betroffen, Namensauflösung schlägt fehl (DNS-Server prüfen)', probes[0]);
+    return t('Auf {0} – mehrere Tests gleichzeitig, Ursache vermutlich bei der Probe oder im lokalen Netz', probes[0]);
+  }
   function alertsView() {
+    const body = h('div', { class: 'alert-body' }, h('div', { class: 'muted small' }, t('Lade …')));
     const wrap = h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-bell-alert-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Alarme')), h('span', { class: 'dt-name' }, t('bestätigte Grenzwert-Verletzungen'))),
         h('div', { class: 'net-chips' },
+          h('button', { class: `chip${alertBundle ? ' on' : ''}`, title: t('Alarme, die innerhalb von 3 Minuten beginnen, zusammenfassen'), onclick: () => { alertBundle = !alertBundle; paint(); } }, t('Zusammenhänge bündeln')),
           h('button', { class: `chip${alertOnlyActive ? ' on' : ''}`, onclick: () => { alertOnlyActive = !alertOnlyActive; paint(); } }, t('nur aktive')),
           h('div', { class: 'seg' }, [[1, '24 h'], [7, t('7 Tage')], [30, t('30 Tage')], [90, t('90 Tage')]].map(([v, l]) => h('button', { class: alertDays === v ? 'on' : '', onclick: () => { alertDays = v; paint(); } }, l))))),
       helpBox(h('p', {}, t('Ein Alarm entsteht, wenn ein Grenzwert länger als die Alarm-Dauer des Tests verletzt ist, und endet, wenn alles länger als die Entwarn-Dauer wieder in Ordnung ist. Beides legst du im Test oder im Grenzwert-Profil fest.'))),
-      h('div', { class: 'muted small' }, t('Lade …')));
-    loadInto(wrap, `${API}/probe-alerts?days=${alertDays}`, list => {
-      const rows = list.filter(a => (!alertOnlyActive || !a.ended_at) && visibleTenant(data.probes.find(p => p.id === a.probe_id)?.tenant_id ?? null));
-      const active = rows.filter(a => !a.ended_at);
-      const fmtAt = v => zf(v, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      const open = a => { section = `p:${a.probe_id}`; openTests.load(); openTests.add(a.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } paint(); };
-      put(wrap, wrap.firstChild, wrap.children[1],
-        h('div', { class: 'dhcp-kpis' },
-          kpi(t('Aktiv'), String(active.length), active.length ? t('{0} Fehler · {1} Warnung', active.filter(a => a.level === 'bad').length, active.filter(a => a.level === 'warn').length) : t('kein aktiver Alarm'), null, active.some(a => a.level === 'bad') ? ' warn' : active.length ? ' pend' : ''),
-          kpi(t('Im Zeitraum'), String(rows.length), t('Alarme gesamt')),
-          kpi(t('Dauer gesamt'), durText(rows.reduce((n, a) => n + a.duration_s, 0)), t('Summe aller Alarme')),
-          kpi(t('Häufigster Test'), (() => { const m = new Map(); for (const a of rows) m.set(`${a.test} · ${a.probe}`, (m.get(`${a.test} · ${a.probe}`) || 0) + 1); const top = [...m].sort((a, b) => b[1] - a[1])[0]; return top ? top[0] : '–'; })(), t('mit den meisten Alarmen'))),
-        rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
-          h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Test')), h('th', {}, t('Probe')), h('th', {}, t('Beginn')), h('th', {}, t('Ende')), h('th', { class: 'num' }, t('Dauer')), h('th', { class: 'num' }, t('Spitze')), h('th', {}, t('Meldung')))),
-          h('tbody', {}, rows.map(a => h('tr', { class: 'row', title: t('Verlauf öffnen'), onclick: () => open(a) },
-            h('td', { class: 'pick' }, lvDot(a.level)),
-            h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[a.kind], '', 'sm'), h('span', {}, a.test))),
-            h('td', {}, a.probe),
-            h('td', { class: 'nowrap small' }, fmtAt(a.started_at)),
-            h('td', { class: 'nowrap small' }, a.ended_at ? fmtAt(a.ended_at) : h('span', { class: 'chip tiny warn' }, t('läuft'))),
-            h('td', { class: 'num nowrap' }, durText(a.duration_s)),
-            h('td', { class: 'num mono small' }, a.peak === null ? '–' : fmt(a.peak, 2)),
-            h('td', { class: 'small muted' }, a.message || '')))))) : h('div', { class: 'ipam-empty muted' }, t('Keine Alarme im Zeitraum.')));
-    }, err => put(wrap, wrap.firstChild, h('div', { class: 'kv-error' }, err.message)));
+      body);
+    loadInto(body, `${API}/probe-alerts?days=${alertDays}`, list => {
+      const all = list.filter(a => visibleTenant(data.probes.find(p => p.id === a.probe_id)?.tenant_id ?? null));
+      // Filter
+      const q = input(alertF.q, { placeholder: t('Test, Probe oder Meldung …'), class: 'alert-q' });
+      const opt = (vals, cur, none) => { const s0 = selectEl([['', none], ...vals], cur); return s0; };
+      const pSel = opt([...new Map(all.map(a => [String(a.probe_id), a.probe])).entries()].sort((x, y) => x[1].localeCompare(y[1])), alertF.probe, t('alle Probes'));
+      const kSel = opt([...new Set(all.map(a => a.kind))].map(k => [k, KIND()[k] || k]).sort((x, y) => x[1].localeCompare(y[1])), alertF.kind, t('alle Arten'));
+      const lSel = opt([['bad', LEVEL().bad], ['warn', LEVEL().warn]], alertF.level, t('alle Stufen'));
+      const out = h('div', {});
+      const reset = h('button', { class: 'btn small-btn', onclick: () => { Object.assign(alertF, { q: '', probe: '', kind: '', level: '' }); paint(); } }, t('Filter zurücksetzen'));
+      const draw = () => {
+        const qq = alertF.q.trim().toLowerCase();
+        const rows = all.filter(a => (!alertOnlyActive || !a.ended_at) && (!alertF.probe || String(a.probe_id) === alertF.probe) && (!alertF.kind || a.kind === alertF.kind) && (!alertF.level || a.level === alertF.level)
+          && (!qq || `${a.test} ${a.probe} ${a.message}`.toLowerCase().includes(qq)));
+        reset.hidden = !(alertF.q || alertF.probe || alertF.kind || alertF.level);
+        const active = rows.filter(a => !a.ended_at);
+        const fmtAt = v => zf(v, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        const localTitle = (v, a) => (a.tz && a.tz !== viewTz() ? `${t('vor Ort')} (${a.probe}): ${zf(v, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }, a.tz)} ${zAbbr(v, a.tz)}` : '');
+        const open = a => { section = `p:${a.probe_id}`; openTests.load(); openTests.add(a.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } alarmRange(a); };
+        const dur = a => (a.duration_s < 60 ? t('< 1 min') : durText(a.duration_s));
+        const row = (a, cls = '') => h('tr', { class: `row ${cls}`, title: t('Verlauf um den Alarm öffnen'), onclick: () => open(a) },
+          h('td', { class: 'nowrap' }, h('span', { class: `probe-st-badge ${a.level}` }, LEVEL()[a.level])),
+          h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[a.kind], '', 'sm'), h('span', {}, a.test))),
+          h('td', {}, a.probe),
+          h('td', { class: 'nowrap small', title: localTitle(a.started_at, a) }, fmtAt(a.started_at)),
+          h('td', { class: 'nowrap small', title: a.ended_at ? localTitle(a.ended_at, a) : '' }, a.ended_at ? fmtAt(a.ended_at) : h('span', { class: 'chip tiny warn' }, t('läuft'))),
+          h('td', { class: 'num nowrap' }, dur(a)),
+          h('td', { class: 'num mono small nowrap', title: a.metric === 'loss' ? t('höchster Paketverlust') : a.metric === 'value' ? t('höchster Messwert') : '' }, peakText(a)),
+          h('td', { class: 'small muted' }, alertMsg(a)));
+        const head = h('thead', {}, h('tr', {}, h('th', {}, t('Stufe')), h('th', {}, t('Test')), h('th', {}, t('Probe')),
+          h('th', {}, `${t('Beginn')} (${zAbbr()})`), h('th', {}, `${t('Ende')} (${zAbbr()})`), h('th', { class: 'num' }, t('Dauer')), h('th', { class: 'num' }, t('Spitze')), h('th', {}, t('Meldung'))));
+        let trs;
+        if (alertBundle) {
+          trs = bundleAlerts(rows).flatMap(g => {
+            if (g.items.length === 1) return [row(g.items[0])];
+            const isOpen = alertOpen.has(g.key);
+            const worst = g.items.some(a => a.level === 'bad') ? 'bad' : 'warn';
+            const first = g.items[0];
+            const names = [...new Set(g.items.map(a => a.test))];
+            const toggle = () => { if (isOpen) alertOpen.delete(g.key); else alertOpen.add(g.key); draw(); };
+            return [h('tr', { class: `row alert-group ${isOpen ? 'open' : ''}`, onclick: toggle, title: isOpen ? t('Gruppe zuklappen') : t('Gruppe aufklappen') },
+              h('td', { class: 'nowrap' }, h('span', { class: `probe-st-badge ${worst}` }, LEVEL()[worst])),
+              h('td', { colspan: 2 }, h('span', { class: 'alert-g-t' }, h('span', { class: 'probe-caret' }, isOpen ? '▾' : '▸'), ' ', t('{0} Alarme gleichzeitig', g.items.length)),
+                h('div', { class: 'small muted' }, names.slice(0, 4).join(', ') + (names.length > 4 ? ` +${names.length - 4}` : ''))),
+              h('td', { class: 'nowrap small' }, fmtAt(g.start)),
+              h('td', { class: 'nowrap small' }, g.items.some(a => !a.ended_at) ? h('span', { class: 'chip tiny warn' }, t('läuft')) : fmtAt(g.items.map(a => a.ended_at).sort().pop())),
+              h('td', {}), h('td', {}),
+              h('td', { class: 'small' }, h('div', { class: 'alert-g-hint' }, groupHint(g.items)), h('div', { class: 'small muted' }, t('Zuerst: {0} – {1}', first.test, alertMsg(first))))),
+              ...(isOpen ? g.items.map(a => row(a, 'alert-child')) : [])];
+          });
+        } else trs = rows.map(a => row(a));
+        put(out,
+          h('div', { class: 'dhcp-kpis' },
+            kpi(t('Aktiv'), String(active.length), active.length ? t('{0} Fehler · {1} Warnung', active.filter(a => a.level === 'bad').length, active.filter(a => a.level === 'warn').length) : t('kein aktiver Alarm'), null, active.some(a => a.level === 'bad') ? ' warn' : active.length ? ' pend' : ''),
+            kpi(t('Im Zeitraum'), String(rows.length), rows.length === all.length ? t('Alarme gesamt') : t('von {0} (gefiltert)', all.length)),
+            kpi(t('Dauer gesamt'), durText(rows.reduce((n, a) => n + a.duration_s, 0)), t('Summe aller Alarme')),
+            kpi(t('Häufigster Test'), (() => { const m = new Map(); for (const a of rows) m.set(`${a.test} · ${a.probe}`, (m.get(`${a.test} · ${a.probe}`) || 0) + 1); const top = [...m].sort((x, y) => y[1] - x[1])[0]; return top ? top[0] : '–'; })(), t('mit den meisten Alarmen'))),
+          rows.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table alert-table' }, head, h('tbody', {}, trs)))
+            : h('div', { class: 'ipam-empty muted' }, all.length ? t('Kein Alarm passt zum Filter.') : t('Keine Alarme im Zeitraum.')));
+      };
+      let qt = null;
+      q.addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { alertF.q = q.value; draw(); }, 200); });
+      pSel.addEventListener('change', () => { alertF.probe = pSel.value; draw(); });
+      kSel.addEventListener('change', () => { alertF.kind = kSel.value; draw(); });
+      lSel.addEventListener('change', () => { alertF.level = lSel.value; draw(); });
+      put(body, h('div', { class: 'alert-filter' }, q, pSel, kSel, lSel, reset), out);
+      draw();
+    }, err => put(body, h('div', { class: 'kv-error' }, err.message)));
     return wrap;
   }
 

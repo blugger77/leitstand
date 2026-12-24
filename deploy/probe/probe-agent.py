@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-VERSION = '1.5.10'
+VERSION = '1.5.11'
 CONF_DIR = os.environ.get('LEITSTAND_PROBE_DIR', '/etc/leitstand-probe')
 DATA_DIR = os.environ.get('LEITSTAND_PROBE_DATA', '/var/lib/leitstand-probe')
 CONF_FILE = os.path.join(CONF_DIR, 'agent.json')
@@ -1224,9 +1224,16 @@ def test_snmp(p, test_id=None):
         t_now = time.time()
         values = compute_values(cfgs, _snmp_fetch(sess, lambda o: modes.get(o, 'get')), f'snmp{test_id}') if cfgs else []
         cols = {k: {} for k in IF_COLS}
+        # Zeitpunkt der Zähler: Mitte zwischen Beginn der Ein- und Ende der Aus-Abfrage (nicht vor allen Abfragen –
+        # sonst ergibt eine länger dauernde Abfrage eine zu hohe Rate, z. B. über 100 % Auslastung)
+        t_ctr = {}
         for k, oid in (IF_COLS.items() if not p.get('no_interfaces') else ()):
             try:
+                if k == 'in':
+                    t_ctr['a'] = time.time()
                 cols[k] = sess.walk(oid)
+                if k == 'out':
+                    t_ctr['b'] = time.time()
             except ValueError:
                 if k in ('name', 'alias'):
                     cols[k] = {}
@@ -1234,7 +1241,11 @@ def test_snmp(p, test_id=None):
                 raise
         for k, oid in (IF_FALLBACK.items() if not p.get('no_interfaces') else ()):
             if not cols.get(k):
+                if k == 'in':
+                    t_ctr['a'] = time.time()
                 cols[k] = sess.walk(oid)
+                if k == 'out':
+                    t_ctr['b'] = time.time()
                 if k == 'speed':  # ifSpeed in bit/s → Mbit/s wie ifHighSpeed
                     cols[k] = {i: str((_int(v) or 0) // 1000000) for i, v in cols[k].items()}
     finally:
@@ -1248,6 +1259,8 @@ def test_snmp(p, test_id=None):
         # ohne Auswahl: Interfaces, die verbunden sind (ohne Loopback/Null) – unbenutzte Switch-Ports bleiben weg
         sel = [i for i in idxs if _int(cols['oper'].get(i)) == 1 and not re.match(r'^(lo|loopback|null|nu)\d*$', names[i], re.I)]
     sel = sel[:64]
+    if 'a' in t_ctr and 'b' in t_ctr:
+        t_now = (t_ctr['a'] + t_ctr['b']) / 2
     prev = SNMP_STATE.get(test_id) or {}
     state = {'t': t_now, 'if': {}}
     ifs = []

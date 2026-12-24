@@ -23,9 +23,10 @@ export const raw = v => new Raw(v ?? '');
 // Fertige Texte ohne Schlüssel (z. B. aus der gemeinsamen Netzberechnung) über die Muster mit {0} … erkennen
 let patterns = null;
 function byPattern(text) {
+  // das genaueste Muster zuerst (meiste feste Zeichen) – sonst greift z. B. „{0} ({1})“ vor „Verlust {0} % (Grenze {1} %)“
   patterns ||= Object.keys(EN).filter(k => /\{\d+\}/.test(k)).map(k => ({
-    re: new RegExp(`^${k.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\d+)\}/g, '(.*?)')}$`), key: k
-  }));
+    re: new RegExp(`^${k.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\d+)\}/g, '(.*?)')}$`), key: k, fixed: k.replace(/\{\d+\}/g, '').length
+  })).sort((a, b) => b.fixed - a.fixed);
   for (const p of patterns) {
     const m = p.re.exec(text);
     if (m) return fill(EN[p.key], m.slice(1));

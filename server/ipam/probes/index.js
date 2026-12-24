@@ -223,6 +223,19 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'origin')) db.exec("ALTER TABLE probe_tests ADD COLUMN origin TEXT NOT NULL DEFAULT '{}'");
 
   // Schichten (DNS/HTTP): Zeiten Gateway/L3/L4 und je Schicht erreicht ja/nein (NULL = nicht gemessen)
+  const addCols0 = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); let added = false; for (const [c, d] of Object.entries(cols)) if (!have.has(c)) { db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); added = true; } return added; };
+  if (addCols0('probe_alerts', { metric: "TEXT NOT NULL DEFAULT ''", unit: "TEXT NOT NULL DEFAULT ''" })) {
+    // bisherige Alarme: bei Verlust die höchste Verlustrate aus den Einzelwerten (soweit noch vorhanden), sonst der Messwert mit Einheit
+    const U = { ping: 'ms', smoke: 'ms', dns: 'ms', http: 'ms', trace: 'ms', p2p: 'ms', speed: 'Mbit/s', snmp: '%', ntp: 'ms', dhcp: 'ms', ldap: 'ms', radius: 'ms', smtp: 'ms', tcp: 'ms', ssh: 'ms' };
+    for (const a of db.prepare('SELECT a.id, a.probe_id, a.test_id, a.started_at, a.ended_at, a.peak, a.message, t.kind FROM probe_alerts a JOIN probe_tests t ON t.id = a.test_id').all()) {
+      if (/^Verlust /.test(a.message || '')) {
+        const pk = db.prepare('SELECT MAX(a1) AS m FROM probe_results WHERE probe_id = ? AND test_id = ? AND at >= ? AND at <= ?').get(a.probe_id, a.test_id, a.started_at, a.ended_at || new Date().toISOString())?.m;
+        const m = /Verlust ([\d.]+)/.exec(a.message);
+        db.prepare("UPDATE probe_alerts SET metric = 'loss', unit = '%', peak = ? WHERE id = ?").run(pk ?? (m ? Number(m[1]) : null), a.id);
+      } else if (a.peak !== null && a.kind !== 'api' && a.kind !== 'trace') db.prepare("UPDATE probe_alerts SET metric = 'value', unit = ? WHERE id = ?").run(U[a.kind] || '', a.id);
+      else if (a.kind === 'trace' && a.peak === 0) db.prepare('UPDATE probe_alerts SET peak = NULL WHERE id = ?').run(a.id);
+    }
+  }
   const addCols = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, d] of Object.entries(cols)) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); };
   // Bereich (z. B. Edge/Core) für die Gliederung in der Seitenleiste, Typ (z. B. LXC Proxmox, Raspberry Pi 4) – leer: vom Agent erkannt
   addCols('probes', { area: "TEXT NOT NULL DEFAULT ''", platform: "TEXT NOT NULL DEFAULT ''" });
@@ -1303,7 +1316,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
           try {
             const last = { ok, value, a1, a2, data, at: iso };
             const lv = levelOf(t, last, p.id);
-            evalAlert(p, t, iso, lv, value, lv === 'ok' ? '' : data.error || valueProblem(t, { data: ds }) || thresholdText(t, last, lv, p.id));
+            const th = effTh(t);
+            const lossHit = LOSS_KINDS.has(t.kind) && a1 !== null && a1 >= (th.loss_warn ?? 1);
+            const pk = lossHit ? { metric: 'loss', v: a1, unit: '%' } : ok && value !== null && t.kind !== 'trace' ? { metric: 'value', v: value, unit: t.kind === 'api' ? '' : UNIT_OF[t.kind] || '' } : { metric: '', v: null, unit: '' };
+            const msg = lv === 'ok' ? '' : (!ok ? data.error || T('Messung fehlgeschlagen') : stateReason(t, { ...last, data: ds }, lv, p.id, data)) || (lv === 'bad' ? T('Fehlergrenze verletzt') : T('Warngrenze verletzt'));
+            evalAlert(p, t, iso, lv, pk, msg);
           } catch (err) { logger.warn?.('Probe-Alarm:', err.message); }
         }
       }
@@ -1704,7 +1721,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   // Kurzer Text, welcher Grenzwert verletzt ist (für Alarme ohne Fehlermeldung)
   function thresholdText(t, last, lv, probeId) {
     const th = effTh(t);
-    const r = x => +Number(x).toFixed(2);
+    const r = x => { const n = Number(x); return +n.toFixed(Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 10 ? 1 : 2); };
     if (probeId && levelOf0(t, last) !== lv) {
       const be = evalBaseline(t, probeId, last.value, Date.parse(last.at) || Date.now());
       if (be && be.level === lv) return be.method === 'pct' ? T('{0} % gegenüber der Baseline ({1} {2})', `${be.dev >= 0 ? '+' : ''}${Math.round(be.dev)}`, r(be.m), UNIT_OF[t.kind] || '') : T('{0} × Streuung gegenüber der Baseline ({1} {2})', `${be.dev >= 0 ? '+' : ''}${r(be.dev)}`, r(be.m), UNIT_OF[t.kind] || '');
@@ -1855,7 +1872,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
 
   // ---------- Alarme: erst nach der Alarm-Dauer, Entwarnung erst nach der Entwarn-Dauer ----------
   const LV = { ok: 0, warn: 1, bad: 2 };
-  function evalAlert(p, t, at, level, value, message) {
+  const LOSS_KINDS = new Set(['ping', 'smoke', 'p2p', 'tcp']);
+  // pk: { metric: 'loss' | 'value' | '', v, unit } – was die Spitze des Alarms misst
+  function evalAlert(p, t, at, level, pk, message) {
+    const value = pk?.v ?? null;
     if (level === 'none') return;
     const th = effTh(t);
     const breach = (th.breach_s ?? 0) * 1000;
@@ -1876,8 +1896,8 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
           if (st.alert_id) db.prepare('UPDATE probe_alerts SET ended_at = ?, last_value = ? WHERE id = ?').run(at, value, st.alert_id);
           st.alert_id = null;
         } else if (!st.alert_id) {
-          st.alert_id = Number(db.prepare('INSERT INTO probe_alerts (probe_id, test_id, level, started_at, peak, last_value, message) VALUES (?, ?, ?, ?, ?, ?, ?)')
-            .run(p.id, t.id, to, st.cand_since, value, value, String(message || '').slice(0, 300)).lastInsertRowid);
+          st.alert_id = Number(db.prepare('INSERT INTO probe_alerts (probe_id, test_id, level, started_at, peak, last_value, message, metric, unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(p.id, t.id, to, st.cand_since, value, value, String(message || '').slice(0, 300), pk?.metric || '', pk?.unit || '').lastInsertRowid);
         } else if (LV[to] > LV[db.prepare('SELECT level FROM probe_alerts WHERE id = ?').get(st.alert_id)?.level || 'ok']) {
           db.prepare('UPDATE probe_alerts SET level = ?, message = ? WHERE id = ?').run(to, String(message || '').slice(0, 300), st.alert_id);
         }
@@ -1885,8 +1905,12 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
       }
     }
     if (st.alert_id && value !== null && value !== undefined) {
-      const below = th.dir === 'below';
-      db.prepare(`UPDATE probe_alerts SET last_value = ?, peak = CASE WHEN peak IS NULL OR ? ${below ? '<' : '>'} peak THEN ? ELSE peak END WHERE id = ?`).run(value, value, value, st.alert_id);
+      // Spitze nur für dieselbe Kennzahl; ein Alarm ohne Kennzahl (Ausfall zuerst) übernimmt die erste, die kommt
+      const cur = db.prepare('SELECT metric FROM probe_alerts WHERE id = ?').get(st.alert_id)?.metric || '';
+      if (!cur || cur === pk.metric) {
+        const below = th.dir === 'below' && pk.metric === 'value';
+        db.prepare(`UPDATE probe_alerts SET last_value = ?, metric = ?, unit = ?, peak = CASE WHEN peak IS NULL OR ? ${below ? '<' : '>'} peak THEN ? ELSE peak END WHERE id = ?`).run(value, pk.metric, pk.unit, value, value, st.alert_id);
+      }
     }
     db.prepare(`INSERT INTO probe_alert_state (probe_id, test_id, level, since, cand, cand_since, alert_id) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (probe_id, test_id) DO UPDATE SET level = excluded.level, since = excluded.since, cand = excluded.cand, cand_since = excluded.cand_since, alert_id = excluded.alert_id`)
@@ -1901,10 +1925,10 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   function alerts(acc, q = {}) {
     const days = Math.min(400, Math.max(1, Number(q.days) || 30));
     const since = new Date(Date.now() - days * 86400000).toISOString();
-    const rows = db.prepare(`SELECT a.*, p.name AS probe, p.tenant_id AS ptid, t.name AS test, t.kind FROM probe_alerts a JOIN probes p ON p.id = a.probe_id JOIN probe_tests t ON t.id = a.test_id
+    const rows = db.prepare(`SELECT a.*, p.name AS probe, p.tenant_id AS ptid, t.name AS test, t.kind, t.interval_s FROM probe_alerts a JOIN probes p ON p.id = a.probe_id JOIN probe_tests t ON t.id = a.test_id
       WHERE (a.ended_at IS NULL OR a.started_at >= ?) ${q.probe ? 'AND a.probe_id = ?' : ''} ORDER BY a.ended_at IS NOT NULL, a.started_at DESC LIMIT 1000`).all(...[since, ...(q.probe ? [Number(q.probe)] : [])]);
     return rows.filter(r => allowed(acc, 'view', r.ptid)).map(r => ({ id: r.id, probe_id: r.probe_id, probe: r.probe, test_id: r.test_id, test: r.test, kind: r.kind, level: r.level,
-      started_at: r.started_at, ended_at: r.ended_at, peak: r.peak, last_value: r.last_value, message: r.message,
+      started_at: r.started_at, ended_at: r.ended_at, peak: r.peak, last_value: r.last_value, message: r.message, metric: r.metric || '', unit: r.unit || '', interval_s: r.interval_s, tz: tzOfProbe(r.probe_id),
       duration_s: Math.round(((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000) }));
   }
 
@@ -2020,7 +2044,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
         const ld = l ? labelIfs(t, data) : data;
         const lastValue = l && t.kind === 'snmp' && !json(t.params, {}).no_interfaces && ifBwMap(t).size && (ld.interfaces || []).some(e => typeof e.util === 'number')
           ? Math.max(...ld.interfaces.filter(e => typeof e.util === 'number').map(e => e.util)) : l?.value;
-        return { ...pubTest(t), reason, th_eff: { warn: eth.warn, crit: eth.crit, loss_warn: eth.loss_warn, loss_crit: eth.loss_crit, dir: eth.dir }, baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: lastValue, a1: l.a1, a2: l.a2, data: ld } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
+        // zuletzt beendeter Alarm der letzten 24 h – damit ein kurzer Alarm in der Zeile sichtbar bleibt
+        const ra = as?.alert ? null : db.prepare("SELECT id, level, started_at, ended_at, message FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? ORDER BY ended_at DESC LIMIT 1").get(p.id, t.id, new Date(Date.now() - 86400000).toISOString()) || null;
+        return { ...pubTest(t), recent_alert: ra, reason, th_eff: { warn: eth.warn, crit: eth.crit, loss_warn: eth.loss_warn, loss_crit: eth.loss_crit, dir: eth.dir }, baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: lastValue, a1: l.a1, a2: l.a2, data: ld } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
           value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
       })
     };
@@ -2384,7 +2410,16 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
     });
     return { bucketMs, points, stats: rangeStats(all, rows.length, okN, { a1: sent ? Math.round((1000 * (sent - recv)) / sent) / 10 : null, src: 'raw', pkts: all.length }) };
   }
+  // Verlauf mit den Alarmen, die in den Zeitraum fallen (für die Markierung im Diagramm)
   function series(acc, probeId, testId, hours, iface, valueIdx, from, to) {
+    const r = series0(acc, probeId, testId, hours, iface, valueIdx, from, to);
+    if (r && r.from && r.to) {
+      r.alarms = db.prepare('SELECT id, level, started_at, ended_at, message, peak, metric, unit FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND started_at <= ? AND (ended_at IS NULL OR ended_at >= ?) ORDER BY started_at LIMIT 500')
+        .all(Number(probeId), Number(testId), r.to, r.from);
+    }
+    return r;
+  }
+  function series0(acc, probeId, testId, hours, iface, valueIdx, from, to) {
     const p = probeRow(probeId);
     need(acc, 'view', p.tenant_id);
     const t = testRow(testId);
