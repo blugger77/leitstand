@@ -8,7 +8,7 @@ import { T } from './i18n.js';
 const CONCURRENCY = 32;
 const MAX_SCAN = 4096;
 
-export function ping(address, v6, wait = 1) {
+function ping(address, v6, wait = 1) {
   return new Promise(resolve => {
     const args = ['-c', '1', '-W', String(wait), ...(v6 ? ['-6'] : []), address];
     execFile('ping', args, { timeout: 4000 }, (err, stdout) => {

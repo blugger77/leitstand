@@ -1,4 +1,5 @@
 import { t, locale } from './i18n.js';
+import { healthDot, monitorSection } from './monitor-setup.js';
 
 // Geräte: ein Gerät (z. B. „iPhone Benjamin“) mit eindeutigem Namen und einer oder mehreren MACs.
 // Seine Adressen tragen den Namen des Geräts; wandert es auf eine neue IP, wird die alte nach der Frist wieder frei.
@@ -33,6 +34,33 @@ export function createDevicesUI(ctx) {
   const view = (() => { try { return { art: 'all', retired: false, ...JSON.parse(localStorage.getItem(VIEW_KEY) || '{}') }; } catch { return { art: 'all', retired: false }; } })();
   const saveView = () => { try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch { /* egal */ } };
   let busy = false;
+  // Health je Gerät (aus Monitoring: Quellen und Geräte-Tests) – nachgeladen, Liste nur bei Änderung neu zeichnen
+  let health = {};
+  let healthJson = '';
+  const loadHealth = async () => {
+    let hl; try { hl = await api('GET', `${API}/devmon/health`); } catch { return; }
+    const j = JSON.stringify(hl);
+    if (j === healthJson) return;
+    health = hl; healthJson = j;
+    paint();
+  };
+  // Geräte-Tests eines Geräts (für Rückfragen beim Ausmustern und Löschen)
+  const testsOf = async id => { try { return (await api('GET', `${API}/probe-device-tests/${id}`)).linked; } catch { return []; } };
+  // Ausmustern: was passiert mit den Geräte-Tests? behalten (ohne Alarme), pausieren oder löschen
+  async function askTestsAction(d) {
+    const tests = await testsOf(d.id);
+    if (!tests.length) return 'keep';
+    return new Promise(resolve => {
+      let done = false;
+      const pick = v => { if (done) return; done = true; resolve(v); m.close(); };
+      const m = openModal({ title: t('Gerät ausmustern: {0}', d.name), onClose: () => { if (!done) { done = true; resolve(null); } }, body: h('div', {},
+        h('p', {}, t('Mit dem Gerät sind {0} Tests der Probes verknüpft. Was soll mit ihnen passieren?', tests.length)),
+        h('ul', { class: 'small' }, tests.map(x => h('li', {}, x.name))),
+        h('p', { class: 'muted small' }, t('Behalten: die Messung läuft weiter, erzeugt aber keine Alarme. Pausieren: die Tests bleiben, messen aber nicht mehr. Löschen: die Tests werden entfernt (Rückgängig möglich).'))),
+        footer: [h('button', { class: 'btn', onclick: () => pick(null) }, t('Abbrechen')), h('button', { class: 'btn danger', onclick: () => pick('delete') }, t('Tests löschen')),
+          h('button', { class: 'btn', onclick: () => pick('pause') }, t('Tests pausieren')), h('button', { class: 'btn primary', onclick: () => pick('keep') }, t('Tests behalten'))] });
+    });
+  }
 
   const run = async (fn, okMsg) => {
     try {
@@ -75,21 +103,16 @@ export function createDevicesUI(ctx) {
     const mdl = input(d?.model ?? '', { placeholder: t('z. B. Pro Max 16 PoE') });
     const serial = input(d?.serial ?? '');
     const life = selectEl(Object.entries(LIFE()), d?.lifecycle || 'active');
-    // direkte Überwachung (Ping vom Leitstand-Server) – für Geräte, die keine Quelle (UniFi, Proxmox) meldet
-    const mon = d?.monitor || null;
-    const monOn = h('input', { type: 'checkbox', checked: !!mon });
-    const monTarget = input(mon?.target || '', { class: 'mono', placeholder: t('leer = erste Adresse des Geräts') });
-    const monEvery = selectEl([['1', t('jede Minute')], ['2', t('alle 2 Minuten')], ['5', t('alle 5 Minuten')], ['10', t('alle 10 Minuten')], ['30', t('alle 30 Minuten')], ['60', t('stündlich')]], String(mon?.every || 2));
-    const monAl = h('input', { type: 'checkbox', checked: mon ? mon.alarms !== false : true });
-    const monBox = h('div', { class: 'dev-mon', hidden: !mon }, h('div', { class: 'ipam-two' }, field(t('Ziel'), monTarget), field(t('Prüfen'), monEvery)),
-      h('label', { class: 'check-row' }, monAl, h('span', {}, t('Alarm, wenn das Gerät nicht antwortet'))));
-    monOn.addEventListener('change', () => { monBox.hidden = !monOn.checked; });
     const err = h('div', { class: 'kv-error' });
     const save = async () => {
       const body = { name: name.value.trim(), space_id: Number(space.value), kind: kind.value, owner: owner.value, description: desc.value, macs: macs.value, dynamic_dns: dyn.checked,
-        location_id: loc.value ? Number(loc.value) : null, vendor: vendor.value, model: mdl.value, serial: serial.value, lifecycle: life.value,
-        monitor: monOn.checked ? { method: 'ping', target: monTarget.value.trim(), every: Number(monEvery.value), alarms: monAl.checked } : null };
+        location_id: loc.value ? Number(loc.value) : null, vendor: vendor.value, model: mdl.value, serial: serial.value, lifecycle: life.value };
       if (preset.address_ids) body.address_ids = preset.address_ids;
+      if (d && body.lifecycle === 'retired' && (d.lifecycle || 'active') !== 'retired') {
+        const act = await askTestsAction(d);
+        if (!act) return;
+        body.tests_action = act;
+      }
       try {
         if (d) await api('PUT', `${API}/devices/${d.id}`, body);
         else await api('POST', `${API}/devices`, body);
@@ -107,11 +130,13 @@ export function createDevicesUI(ctx) {
         field(t('Beschreibung'), desc),
         h('div', { class: 'ipam-two' }, field(t('Standort'), loc, t('leer: vom Rack, in dem das Gerät eingebaut ist, sonst von der Monitoring-Quelle')), field(t('Seriennummer'), serial)),
         h('div', { class: 'ipam-two' }, field(t('Hersteller'), vendor), field(t('Modell'), mdl)),
-        field(t('Status'), life, t('Lager und ausgemustert: keine Alarme. Ausmustern markiert auch den Rack-Einbau als ausgemustert.')),
-        h('label', { class: 'check-row' }, monOn, h('span', {}, t('Direkt überwachen (Ping)'), h('div', { class: 'muted small' }, t('Für Geräte, die keine Quelle wie UniFi oder Proxmox meldet – z. B. NAS, Drucker, Firewall. Der Leitstand-Server pingt; das Gerät erscheint unter Monitoring › Geräte als Quelle „Direkt“.')))),
-        monBox,
+        field(t('Status'), life, t('Lager und ausgemustert: keine Alarme – auch die Geräte-Tests der Probes melden dann nichts. Ausmustern markiert auch den Rack-Einbau als ausgemustert.')),
         field(t('MAC-Adressen'), macs, t('eine je Zeile – z. B. eine je WLAN. Handys: „Private WLAN-Adresse“ für die eigenen WLANs auf „Fest“ stellen, sonst wechselt die MAC.')),
         h('label', { class: 'check-row' }, dyn, h('span', {}, t('DNS folgt der aktuellen IP'), h('div', { class: 'muted small' }, t('Ohne feste IP: der DNS-Name zeigt immer auf die Adresse, unter der das Gerät zuletzt gesehen wurde.')))),
+        // Überwachung: Geräte-Tests der Probes (erst nach dem Anlegen)
+        d ? h('div', { class: 'dev-mon-box' }, h('div', { class: 'section-title' }, t('Überwachung')),
+          h('p', { class: 'muted small' }, t('Tests der Probes, die zu diesem Gerät gehören. Sie laufen auf der Probe am Standort und bestimmen zusammen mit UniFi bzw. Proxmox den Gesundheitszustand.')),
+          monitorSection(ctx, d.id, loadHealth)) : null,
         err),
       footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')), h('button', { class: 'btn primary', onclick: save }, t('Speichern'))]
     });
@@ -119,7 +144,9 @@ export function createDevicesUI(ctx) {
   }
 
   async function removeDevice(d) {
-    if (!await confirmDialog({ title: t('Gerät löschen'), danger: true, confirmText: t('Löschen'), message: t('Gerät „{0}“ löschen? Die Adressen bleiben mit ihrem Namen bestehen, gehören dann aber zu keinem Gerät mehr. (Rückgängig möglich)', d.name) })) return;
+    const n = (await testsOf(d.id)).length;
+    const msg = t('Gerät „{0}“ löschen? Die Adressen bleiben mit ihrem Namen bestehen, gehören dann aber zu keinem Gerät mehr. (Rückgängig möglich)', d.name);
+    if (!await confirmDialog({ title: t('Gerät löschen'), danger: true, confirmText: t('Löschen'), message: n ? `${msg} ${t('{0} Tests der Probes laufen ohne Gerät als Dienst-Tests weiter.', n)}` : msg })) return;
     await run(() => api('DELETE', `${API}/devices/${d.id}`), t('Gerät „{0}“ gelöscht', d.name));
   }
 
@@ -135,7 +162,11 @@ export function createDevicesUI(ctx) {
     const needle = q.trim().toLowerCase();
     const shown = devices.filter(d => !needle || [d.name, d.owner, d.description, d.model, d.serial, ...d.macs, ...addrsOf(d).map(a => a.address)].join(' ').toLowerCase().includes(needle));
     const missing = all.filter(isMissing);
-    const setLife = (d, lifecycle, msg) => run(() => api('PUT', `${API}/devices/${d.id}`, { lifecycle }), msg);
+    const setLife = async (d, lifecycle, msg) => {
+      const body = { lifecycle };
+      if (lifecycle === 'retired') { const act = await askTestsAction(d); if (!act) return; body.tests_action = act; }
+      run(() => api('PUT', `${API}/devices/${d.id}`, body), msg);
+    };
     const missBox = missing.length ? h('details', { class: 'dhcp-howto dev-sugs dev-missing', open: true },
       h('summary', {}, t('Nicht mehr gemeldet ({0}) – bitte entscheiden', missing.length)),
       h('p', { class: 'muted small' }, t('Diese Geräte sind mit einer Monitoring-Quelle verknüpft, werden aber seit mehr als {0} Tagen nicht mehr gemeldet (z. B. aus UniFi entfernt). Nichts wird automatisch gelöscht.', MISSING_DAYS)),
@@ -158,9 +189,9 @@ export function createDevicesUI(ctx) {
     const canAny = spaces().some(sp => ctx.canWriteSpace(sp.id));
     const wrap = h('div', { class: 'ipam-detail full dev-view' },
       h('div', { class: 'ipam-dhead' },
-        h('div', { class: 'ipam-dtitle' }, icon('mdi-devices', '', 'sm'), h('span', { class: 'dt-net' }, t('Inventar')), h('span', { class: 'dt-name' }, t('{0} Geräte', devices.length))),
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-devices', '', 'sm'), h('span', { class: 'dt-net' }, t('CMDB')), h('span', { class: 'dt-name' }, t('{0} Geräte', devices.length))),
         h('div', { class: 'net-chips' }, canAny ? h('button', { class: 'btn small-btn primary', onclick: () => deviceDialog() }, t('Gerät anlegen …')) : null)),
-      helpBox(h('p', {}, t('Das Inventar ist der Stammsatz je Gerät – Infrastruktur (Switch, Server, VM …) wie Endgeräte (Handy, Laptop …). Rack-Einbau und Monitoring verknüpfen sich mit diesem Eintrag; Monitoring funktioniert aber auch ohne.')), h('p', {}, t('Ein Gerät hat einen Namen und eine oder mehrere MACs. Seine Adressen tragen diesen Namen – egal in welchem Netz. Taucht eine MAC des Geräts unter einer neuen IP auf, bekommt die neue Adresse den Namen automatisch, und die alte (dynamische) wird nach der Frist wieder frei. Reservierungen bleiben immer.'))),
+      helpBox(h('p', {}, t('Die CMDB (Configuration Management Database) ist der Stammsatz je Gerät – Infrastruktur (Switch, Server, VM …) wie Endgeräte (Handy, Laptop …). Rack-Einbau und Monitoring verknüpfen sich mit diesem Eintrag; Monitoring funktioniert aber auch ohne.')), h('p', {}, t('Ein Gerät hat einen Namen und eine oder mehrere MACs. Seine Adressen tragen diesen Namen – egal in welchem Netz. Taucht eine MAC des Geräts unter einer neuen IP auf, bekommt die neue Adresse den Namen automatisch, und die alte (dynamische) wird nach der Frist wieder frei. Reservierungen bleiben immer.'))),
       missBox, sugBox, cleanBox,
       h('div', { class: 'ipam-tabbar dns-filterbar' }, search, artSeg, retChip, h('span', { class: 'tb-space' }), h('span', { class: 'muted small' }, t('{0} von {1}', shown.length, all.length))),
       shown.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dev-table' },
@@ -170,10 +201,9 @@ export function createDevicesUI(ctx) {
           const last = as.map(seenOf).filter(Boolean).sort().pop() || '';
           const w = ctx.canWriteSpace(d.space_id);
           return h('tr', { class: `row${focusId === d.id ? ' dev-focus' : ''}`, dataset: { dev: d.id } },
-            h('td', {}, h('div', { class: 'dev-name' }, icon(KIND_ICON[d.kind] || 'mdi-devices', '', 'sm'), h('span', {}, d.name),
+            h('td', {}, h('div', { class: 'dev-name' }, health[d.id] || INFRA.has(d.kind) ? healthDot(h, health[d.id] || null, ago) : null, icon(KIND_ICON[d.kind] || 'mdi-devices', '', 'sm'), h('span', {}, d.name),
               (d.lifecycle || 'active') !== 'active' ? h('span', { class: `chip tiny${d.lifecycle === 'retired' ? '' : ' warn'}` }, LIFE()[d.lifecycle]) : null,
-              d.monitor ? h('span', { class: 'chip tiny', title: t('Direkt überwacht (Ping {0})', d.monitor.target || t('erste Adresse')) }, icon('mdi-pulse', '', 'xs'), ` ${t('Direkt')}`) : null,
-              d.mon_src && !d.monitor ? h('span', { class: 'chip tiny', title: t('Vom Monitoring gemeldet: {0}', d.mon_src) }, icon('mdi-pulse', '', 'xs'), ` ${d.mon_src}`) : null,
+              d.mon_src ? h('span', { class: 'chip tiny', title: t('Vom Monitoring gemeldet: {0}', d.mon_src) }, icon('mdi-pulse', '', 'xs'), ` ${d.mon_src}`) : null,
               isMissing(d) ? h('span', { class: 'chip tiny warn' }, t('nicht mehr gemeldet')) : null),
               h('div', { class: 'muted small' }, [KINDS().find(k => k[0] === d.kind)?.[1], [d.vendor, d.model].filter(Boolean).join(' '), d.location_id ? m.locations?.get?.(d.location_id)?.name : '', d.owner, m.spaces.length > 1 ? m.spaceById.get(d.space_id)?.name : ''].filter(x => x && x !== '–').join(' · '))),
             h('td', { class: 'mono small' }, d.macs.length ? d.macs.map(mac => h('div', {}, mac, ' ', h('span', { class: 'muted' }, ctx.vendorText(mac)))) : h('span', { class: 'muted' }, t('keine'))),
@@ -189,6 +219,7 @@ export function createDevicesUI(ctx) {
         : h('div', { class: 'ipam-empty muted' }, devices.length ? t('Nichts gefunden.') : t('Noch keine Geräte – unten aus den Vorschlägen anlegen, im IPAM Adressen markieren und „Zu Gerät …“ wählen, oder „Gerät anlegen …“.')));
     put(container, wrap);
     if (focusId) setTimeout(() => wrap.querySelector(`tr[data-dev="${focusId}"]`)?.scrollIntoView({ block: 'center' }), 50);
+    loadHealth();
     cachedDraw('sugs', `${API}/devices/suggestions`, sugBox, drawSuggestions);
     cachedDraw('clean', `${API}/devices/cleanup`, cleanBox, drawCleanup);
   }

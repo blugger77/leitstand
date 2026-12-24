@@ -6,7 +6,6 @@
 // Konfiguration (Quellen, Zuordnungen, Stummschaltungen) läuft über das Journal (Rückgängig, Zeitmaschine, Backup);
 // Messwerte und Alarme nicht – wie bei den Probes.
 import { cleanHost } from '../../public/ipam/dnsname.js';
-import { ping as pingHost } from './checks.js';
 
 const nowIso = () => new Date().toISOString();
 const json = (v, d) => { try { return JSON.parse(v || '') ?? d; } catch { return d; } };
@@ -16,8 +15,6 @@ const TICK = 15 * 1000;
 const KEEP_MISSING_DAYS = 30;
 const ALERT_KEEP_DAYS = 400;
 const FAILS_FOR_ALARM = 3;
-// „Direkt“: einzelne Geräte aus dem Inventar, die der Leitstand selbst anpingt (keine Integration)
-const DIRECT = 0;
 const MISSING_DAYS = 7;
 const RULE_FIELDS = ['name', 'model', 'ip', 'tags', 'kind'];
 
@@ -205,57 +202,8 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     } finally { running.delete(id); }
   }
 
-  // ---------- Direkt: einzelne Geräte aus dem Inventar anpingen (vom Leitstand-Server aus) ----------
-  const KIND_BACK = { network: 'network', server: 'server', vm: 'vm', camera: 'nvr', printer: 'network', iot: 'network', pc: 'server', tv: 'network' };
-  const directRunning = new Set();
-  const directDevices = () => db.prepare("SELECT id, space_id, name, kind, vendor, model, serial, lifecycle, monitor FROM devices WHERE monitor != ''").all()
-    .map(d => ({ ...d, mon: json(d.monitor, null) })).filter(d => d.mon?.method === 'ping');
-  const targetOf = d => d.mon.target || db.prepare('SELECT address FROM addresses WHERE device_id = ? ORDER BY family, skey LIMIT 1').get(d.id)?.address || '';
-  const upState = () => db.prepare(`INSERT INTO devmon_state (integration_id, ext_key, data, online, seen_at, changed_at) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT (integration_id, ext_key) DO UPDATE SET data = excluded.data, seen_at = excluded.seen_at,
-    changed_at = CASE WHEN devmon_state.online IS excluded.online THEN devmon_state.changed_at ELSE excluded.changed_at END, online = excluded.online`);
-  async function pollDirect(d) {
-    if (directRunning.has(d.id)) return { busy: true };
-    directRunning.add(d.id);
-    const key = `dev:${d.id}`;
-    const at = nowIso();
-    try {
-      const target = targetOf(d);
-      const prev = db.prepare('SELECT * FROM devmon_state WHERE integration_id = ? AND ext_key = ?').get(DIRECT, key);
-      const pd = json(prev?.data, {});
-      let ok = false, ms = null;
-      if (target) { const r = await pingHost(target, target.includes(':'), 2); ok = r.ok; ms = r.ms; }
-      const fails = ok ? 0 : (pd.fails || 0) + 1;
-      // erst nach zwei Fehlversuchen in Folge offline – ein verlorenes Paket ist kein Ausfall
-      const online = ok ? true : fails >= 2 || !prev ? false : !!prev.online;
-      const data = { key, mac: '', name: d.name, kind: KIND_BACK[d.kind] || 'network', vendor: d.vendor || '', model: d.model || '', serial: d.serial || '', ip: target, firmware: '', update: '',
-        online, state: online ? 1 : 0, uptime: null, cpu: null, mem: null, temp: null, clients: null, ports: [], lldp: [], parent: '', parent_port: null,
-        ms, fails, method: 'ping', note: target ? '' : 'Kein Ziel: IP am Gerät oder bei der Überwachung eintragen' };
-      upState().run(DIRECT, key, JSON.stringify(data), online ? 1 : 0, at, at);
-      if (d.mon.alarms !== false && (d.lifecycle || 'active') === 'active' && online === false && (fails >= 2 || !target)) raise(DIRECT, d.space_id, key, 'offline', '', 'bad', target ? 'Gerät offline (Ping)' : 'Kein Ziel für den Ping', at);
-      else clear(DIRECT, key, 'offline', '', at);
-      return { ok: true, online };
-    } finally { directRunning.delete(d.id); }
-  }
-  function tickDirect(now) {
-    const list = directDevices();
-    const keep = new Set(list.map(d => `dev:${d.id}`));
-    // nicht mehr überwacht: Zustand weg, laufende Alarme beenden
-    for (const r of db.prepare('SELECT ext_key FROM devmon_state WHERE integration_id = ?').all(DIRECT)) {
-      if (keep.has(r.ext_key)) continue;
-      db.prepare('DELETE FROM devmon_state WHERE integration_id = ? AND ext_key = ?').run(DIRECT, r.ext_key);
-      db.prepare('UPDATE devmon_alerts SET ended_at = ? WHERE integration_id = ? AND ext_key = ? AND ended_at IS NULL').run(nowIso(), DIRECT, r.ext_key);
-    }
-    for (const d of list) {
-      if (d.lifecycle === 'retired') continue;
-      const last = db.prepare('SELECT seen_at FROM devmon_state WHERE integration_id = ? AND ext_key = ?').get(DIRECT, `dev:${d.id}`)?.seen_at;
-      if (!last || now - Date.parse(last) >= (d.mon.every || 2) * 60000 - 2000) pollDirect(d).catch(err => logger.warn?.('Direkt-Überwachung:', err.message));
-    }
-  }
-
   function tick() {
     const now = Date.now();
-    try { tickDirect(now); } catch (err) { logger.warn?.('Direkt-Überwachung:', err.message); }
     for (const intg of integrations()) {
       const s = settingsOf(intg);
       if (!s.enabled || !intg.enabled || running.has(intg.id)) continue;
@@ -398,6 +346,57 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     }
   }
 
+  // ---------- Health ----------
+  // Bewertung je Dimension (Erreichbarkeit, Ressourcen, Schnittstellen, Funktion, Pflege); gesamt = schlechteste mit Begründung.
+  // Zustände: ok · warn · crit · unknown (keine/veraltete Daten, kein Messpunkt) · unmonitored (keine Quelle) · maint (Lager/ausgemustert).
+  // Begründungen als { k: Text mit {0}, a: Werte } – der Browser übersetzt.
+  const RANK = { unmonitored: 0, maint: 0, ok: 1, unknown: 2, warn: 3, crit: 4 };
+  const DIMS = ['reach', 'res', 'ports', 'func', 'care'];
+  const R = (k, ...a) => ({ k, a });
+  let probeHealth = () => new Map();
+  const setProbeHealth = fn => { probeHealth = fn; };
+  // Daten zu alt? Quelle seit mehr als 3 Intervallen (mindestens 10 Minuten) ohne erfolgreiche Abfrage
+  const freshLimit = s => Math.max(3 * (s.every_min || 2), 10) * 60000;
+  function healthOf(it, probeDims = []) {
+    const dims = Object.fromEntries(DIMS.map(k => [k, null]));
+    // je Dimension: eine echte Aussage (OK/Warnung/Kritisch) schlägt „unbekannt“ (z. B. Probe offline, aber UniFi meldet online); sonst gilt die schlechteste
+    const better = (nw, c) => !c || (c.state === 'unknown' && nw !== 'unknown') || (nw !== 'unknown' && RANK[nw] > RANK[c.state]);
+    const put = (k, state, reason) => { const c = dims[k]; if (better(state, c)) dims[k] = { state, reason, more: c ? (c.more || 0) + 1 : 0 }; else c.more = (c.more || 0) + 1; };
+    if (it.source_kind && it.source_kind !== 'cmdb') {
+      const d = it;
+      const tooOld = it.run_ok_at && Date.now() - Date.parse(it.run_ok_at) > it.fresh_ms;
+      if (!it.run_ok_at || tooOld) put('reach', 'unknown', R('Daten veraltet – {0} zuletzt erfolgreich {1}', it.source, it.run_ok_at || '–'));
+      else if (it.stale) put('reach', 'unknown', R('von {0} nicht mehr gemeldet', it.source));
+      else if (it.online === false) put('reach', 'crit', R(d.kind === 'vm' || d.kind === 'lxc' ? 'gestoppt ({0})' : 'offline ({0})', it.source));
+      else put('reach', 'ok', R('online ({0})', it.source));
+      if (it.online && !tooOld && !it.stale) {
+        const lim = (k, v, w, c, label, unit) => { if (v === null || v === undefined) return; if (v >= c) put('res', 'crit', R(`${label} {0} ${unit}`, Math.round(v))); else if (v >= w) put('res', 'warn', R(`${label} {0} ${unit}`, Math.round(v))); else put('res', 'ok', R('Ressourcen in Ordnung')); };
+        lim('cpu', d.cpu, 80, 95, 'CPU', '%');
+        lim('mem', d.mem, 85, 95, 'RAM', '%');
+        lim('temp', d.temp, 75, 85, 'Temperatur', '°C');
+        lim('disk', d.extra?.disk, 85, 95, 'Speicher', '%');
+        const portA = (it.alerts || []).filter(a => a.kind === 'port');
+        if (portA.length) put('ports', 'warn', portA.length === 1 ? R('Port {0} ohne Link (dokumentiert)', portA[0].port) : R('{0} dokumentierte Ports ohne Link', portA.length));
+        else if ((d.ports || []).length) put('ports', 'ok', R('{0} von {1} Ports verbunden', d.ports.filter(x => x.up).length, d.ports.length));
+        if (d.update) put('care', 'warn', R('Firmware-Update auf {0} verfügbar', d.update));
+        else if (d.firmware) put('care', 'ok', R('Firmware {0}', d.firmware));
+      }
+    }
+    for (const pd of probeDims) put(pd.dim, pd.state, pd.reason);
+    const active = DIMS.filter(k => k !== 'care' && dims[k]);
+    let state = 'unmonitored';
+    let reason = R('keine Quelle – Überwachung einrichten');
+    if (active.length) {
+      const worst = active.reduce((a, k) => (RANK[dims[k].state] > RANK[dims[a].state] ? k : a), active[0]);
+      state = dims[worst].state;
+      reason = dims[worst].reason;
+    }
+    // Pflege (Update) macht nie kritisch, nur einen Hinweis
+    const care = dims.care?.state === 'warn' ? dims.care.reason : null;
+    if (it.lifecycle === 'stock' || it.lifecycle === 'retired') return { state: 'maint', reason: R(it.lifecycle === 'stock' ? 'Lager – keine Alarme' : 'ausgemustert – keine Alarme'), dims, care, under: state };
+    return { state, reason, dims, care, muted: !!it.muted };
+  }
+
   // ---------- Übersicht ----------
   function overview(acc) {
     const locs = new Map(db.prepare('SELECT id, name FROM locations').all().map(l => [l.id, l.name]));
@@ -421,6 +420,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
         items.push({
           integration_id: intg.id, source: intg.name, source_kind: intg.kind, ext_key: r.ext_key, ...d,
           online: r.online === null ? null : !!r.online, seen_at: r.seen_at, changed_at: r.changed_at, stale: !!(run?.ok_at && r.seen_at < run.ok_at),
+          run_ok_at: run?.ok_at || null, fresh_ms: freshLimit(s), source_enabled: s.enabled,
           device_id: m.device_id, match: m.how, device: dev ? { id: dev.id, name: dev.name, kind: dev.kind } : null,
           lifecycle: dev ? db.prepare('SELECT lifecycle FROM devices WHERE id = ?').get(dev.id)?.lifecycle || 'active' : null,
           location_id: loc.id, location: loc.id ? locs.get(loc.id) || '' : '', loc_from: loc.from, racks,
@@ -429,29 +429,52 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
         });
       }
     }
-    // Direkt überwachte Inventar-Geräte
-    const directRows = db.prepare('SELECT * FROM devmon_state WHERE integration_id = ?').all(DIRECT);
-    let anyDirect = false;
-    for (const r of directRows) {
-      const id = Number(r.ext_key.slice(4));
-      const dev = db.prepare('SELECT id, name, kind, space_id, location_id, lifecycle FROM devices WHERE id = ?').get(id);
-      if (!dev || !canRead(acc, dev.space_id)) continue;
-      anyDirect = true;
-      const d = json(r.data, {});
+    // Alle Geräte der CMDB: ohne Quelle erscheinen sie als „nicht überwacht“ (oder mit Health aus Probe-Messungen)
+    const seen = new Set(items.filter(x => x.device_id).map(x => x.device_id));
+    const ph = probeHealth(acc);
+    const KIND_OF = { network: 'network', server: 'server', vm: 'vm', camera: 'nvr', printer: 'printer', phone: 'phone' };
+    for (const dev of db.prepare("SELECT id, space_id, name, kind, vendor, model, serial, location_id, lifecycle FROM devices WHERE lifecycle != 'retired' ORDER BY name").all()) {
+      if (seen.has(dev.id) || !canRead(acc, dev.space_id)) continue;
+      const sp = spaceRow(dev.space_id);
+      if (!sp || sp.is_template) continue;
       const loc = locationOf(dev.id, { location_id: null, loc_rules: [] });
-      items.push({
-        integration_id: DIRECT, source: 'Direkt', source_kind: 'direct', ext_key: r.ext_key, ...d,
-        online: r.online === null ? null : !!r.online, seen_at: r.seen_at, changed_at: r.changed_at, stale: false,
-        device_id: dev.id, match: 'link', device: { id: dev.id, name: dev.name, kind: dev.kind }, lifecycle: dev.lifecycle || 'active',
+      const ip = db.prepare('SELECT address FROM addresses WHERE device_id = ? ORDER BY family, skey LIMIT 1').get(dev.id)?.address || '';
+      const probes = ph.get(dev.id) || [];
+      // Endgeräte ohne Messung nicht aufblähen: nur Infrastruktur oder Geräte mit Probe-Messungen
+      if (!probes.length && !['network', 'server', 'vm', 'camera', 'printer'].includes(dev.kind)) continue;
+      items.push({ integration_id: null, source: probes.length ? 'Probe' : '', source_kind: 'cmdb', ext_key: `cmdb:${dev.id}`, key: `cmdb:${dev.id}`,
+        name: dev.name, kind: KIND_OF[dev.kind] || 'network', vendor: dev.vendor || '', model: dev.model || '', serial: dev.serial || '', ip, mac: '', ports: [], lldp: [],
+        online: null, seen_at: null, changed_at: null, stale: false, device_id: dev.id, match: 'cmdb', device: { id: dev.id, name: dev.name, kind: dev.kind }, lifecycle: dev.lifecycle || 'active',
         location_id: loc.id, location: loc.id ? locs.get(loc.id) || '' : '', loc_from: loc.from,
         racks: rackOf(dev.id).map(x => ({ rack_id: x.rack_id, item_id: x.item_id, rack: x.rack_name, item: x.item_name, port_map: json(x.port_map, {}) })),
-        alerts: db.prepare('SELECT ext_key, kind, port, level, message, muted, ack_at FROM devmon_alerts WHERE integration_id = ? AND ext_key = ? AND ended_at IS NULL').all(DIRECT, r.ext_key),
-        muted: db.prepare('SELECT * FROM devmon_mutes WHERE integration_id = ? AND ext_key = ? AND (until IS NULL OR until > ?)').get(DIRECT, r.ext_key, nowIso()) || null,
-        space_id: dev.space_id, tenant_id: tenantOfSpace(dev.space_id), can_write: canWrite(acc, dev.space_id)
-      });
+        alerts: [], muted: null, space_id: dev.space_id, tenant_id: sp.tenant_id ?? null, can_write: canWrite(acc, dev.space_id) });
     }
-    if (anyDirect) sources.push({ integration_id: DIRECT, kind: 'direct', name: 'Direkt', direct: true, settings: { enabled: true }, run: null, running: false, can_write: false });
+    for (const it of items) {
+      it.probes = it.device_id ? ph.get(it.device_id) || [] : [];
+      it.health = healthOf(it, it.probes);
+    }
+    // Abhängigkeit: hängt das Gerät an einem Uplink, der selbst offline ist, ist sein Zustand unbekannt (nicht kritisch)
+    for (const it of items) {
+      if (!it.parent || it.health.state !== 'crit' || it.health.dims.reach?.state !== 'crit') continue;
+      const up = items.find(x => x.integration_id === it.integration_id && x.ext_key === it.parent);
+      if (up && up.online === false) {
+        it.health.dims.reach = { state: 'unknown', reason: R('hinter {0} – Uplink offline', up.name) };
+        const rest = DIMS.filter(k => k !== 'care' && it.health.dims[k]).map(k => it.health.dims[k]);
+        const w = rest.reduce((a, b) => (RANK[b.state] > RANK[a.state] ? b : a), rest[0]);
+        Object.assign(it.health, { state: w.state, reason: w.reason, depends: up.name });
+      }
+    }
     return { sources, items, kinds: DEVICE_KINDS };
+  }
+  // Health je CMDB-Gerät (für CMDB-Liste, Rack, Pläne)
+  function healthByDevice(acc) {
+    const out = new Map();
+    for (const it of overview(acc).items) {
+      if (!it.device_id) continue;
+      const cur = out.get(it.device_id);
+      if (!cur || RANK[it.health.state] > RANK[cur.state]) out.set(it.device_id, { state: it.health.state, reason: it.health.reason, care: it.health.care, source: it.source });
+    }
+    return out;
   }
 
   // Live-Zustand je IPAM-Gerät für die Rack-Doku: erreichbar und Ports (Link, Speed, PoE)
@@ -468,12 +491,6 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
         for (const p of d.ports || []) ports[String(p.idx)] = { up: !!p.up, speed: p.speed || 0, poe_w: p.poe_w ?? null, duplex: p.duplex, err: p.err || 0, uplink: !!p.uplink, name: p.name || '' };
         out.set(m.device_id, { online: r.online === null ? null : !!r.online, seen_at: r.seen_at, ports, source: intg.name });
       }
-    }
-    for (const r of db.prepare('SELECT * FROM devmon_state WHERE integration_id = ?').all(DIRECT)) {
-      const id = Number(r.ext_key.slice(4));
-      const dev = db.prepare('SELECT space_id FROM devices WHERE id = ?').get(id);
-      if (!dev || out.has(id) || !canRead(acc, dev.space_id)) continue;
-      out.set(id, { online: r.online === null ? null : !!r.online, seen_at: r.seen_at, ports: null, source: 'Direkt' });
     }
     return out;
   }
@@ -517,9 +534,8 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     if (ignored) db.prepare('UPDATE devmon_alerts SET ended_at = ? WHERE integration_id = ? AND ext_key = ? AND ended_at IS NULL').run(nowIso(), intg.id, String(b.ext_key));
     return { ok: true, name: st.d.name };
   }
-  const directIntg = key => { const dev = db.prepare('SELECT space_id FROM devices WHERE id = ?').get(Number(String(key).slice(4))) || fail(T('Gerät nicht gefunden')); return { id: DIRECT, name: 'Direkt', space_id: dev.space_id }; };
   function addMute(acc, b = {}, user = '') {
-    const intg = Number(b.integration_id) === DIRECT ? directIntg(b.ext_key) : intgOf(b.integration_id);
+    const intg = intgOf(b.integration_id);
     needWrite(acc, intg.space_id);
     const key = String(b.ext_key || '');
     let until = b.until ? new Date(b.until) : null;
@@ -547,7 +563,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     const days = Math.min(400, Math.max(1, Number(q.days) || 30));
     const since = new Date(Date.now() - days * 864e5).toISOString();
     const locs = new Map(db.prepare('SELECT id, name FROM locations').all().map(l => [l.id, l.name]));
-    const rows = db.prepare('SELECT a.*, COALESCE(i.name, \'Direkt\') AS source FROM devmon_alerts a LEFT JOIN integrations i ON i.id = a.integration_id WHERE (a.ended_at IS NULL OR a.started_at >= ?) ORDER BY a.ended_at IS NOT NULL, a.started_at DESC LIMIT 1000').all(since);
+    const rows = db.prepare('SELECT a.*, i.name AS source FROM devmon_alerts a JOIN integrations i ON i.id = a.integration_id WHERE (a.ended_at IS NULL OR a.started_at >= ?) ORDER BY a.ended_at IS NOT NULL, a.started_at DESC LIMIT 1000').all(since);
     const out = [];
     const matchers = new Map();
     for (const r of rows) {
@@ -557,7 +573,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       if (!matchers.has(r.space_id)) matchers.set(r.space_id, matcher(r.space_id));
       const st = r.ext_key ? db.prepare('SELECT data FROM devmon_state WHERE integration_id = ? AND ext_key = ?').get(r.integration_id, r.ext_key) : null;
       const d = json(st?.data, {});
-      const m = r.integration_id === DIRECT ? { device_id: Number(String(r.ext_key).slice(4)) || null } : r.ext_key && st ? matchers.get(r.space_id)(intg.id, d) : { device_id: null };
+      const m = r.ext_key && st ? matchers.get(r.space_id)(intg.id, d) : { device_id: null };
       const loc = locationOf(m.device_id, s, d, tenantOfSpace(r.space_id));
       out.push({
         id: `d${r.id}`, src: 'dev', integration_id: r.integration_id, ext_key: r.ext_key, device_id: m.device_id || null, tenant_id: tenantOfSpace(r.space_id),
@@ -591,18 +607,17 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     return { ok: true, changed: n };
   }
   const unackedCount = acc => db.prepare('SELECT space_id FROM devmon_alerts WHERE ack_at IS NULL AND muted = 0 AND (ended_at IS NULL OR ended_at >= ?)').all(new Date(Date.now() - 7 * 864e5).toISOString()).filter(r => canRead(acc, r.space_id)).length;
-  const mutes = acc => db.prepare('SELECT m.*, COALESCE(i.name, \'Direkt\') AS source FROM devmon_mutes m LEFT JOIN integrations i ON i.id = m.integration_id WHERE m.until IS NULL OR m.until > ? ORDER BY m.created_at DESC').all(nowIso())
+  const mutes = acc => db.prepare('SELECT m.*, i.name AS source FROM devmon_mutes m JOIN integrations i ON i.id = m.integration_id WHERE m.until IS NULL OR m.until > ? ORDER BY m.created_at DESC').all(nowIso())
     .filter(mu => canRead(acc, mu.space_id)).map(mu => ({ ...mu, device: mu.ext_key ? deviceName(mu.integration_id, mu.ext_key) : null }));
 
   // Integration entfernt: Zustand, Läufe, Alarme und Einstellungen mit entfernen
   function cleanup() {
-    const ids = new Set([DIRECT, ...db.prepare('SELECT id FROM integrations').all().map(r => r.id)]);
+    const ids = new Set(db.prepare('SELECT id FROM integrations').all().map(r => r.id));
     for (const tb of ['devmon_state', 'devmon_runs', 'devmon_alerts']) {
       for (const r of db.prepare(`SELECT DISTINCT integration_id FROM ${tb}`).all()) if (!ids.has(r.integration_id)) db.prepare(`DELETE FROM ${tb} WHERE integration_id = ?`).run(r.integration_id);
     }
   }
   setInterval(cleanup, 3600 * 1000).unref?.();
 
-  const pollDevice = async (acc, id) => { const d = directDevices().find(x => x.id === Number(id)) || fail(T('Gerät wird nicht direkt überwacht')); needWrite(acc, d.space_id); return pollDirect(d); };
-  return { start, poll, pollDevice, overview, liveByDevice, saveSource, adopt, link, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
+  return { start, poll, overview, healthByDevice, setProbeHealth, liveByDevice, saveSource, adopt, link, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
 }

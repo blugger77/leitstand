@@ -4,6 +4,7 @@ import { createValuesKit, valueText as valText } from './probes-values.js';
 import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
 import { showTip } from './chart-tip.js';
 import { hasTestHelp, testHelpBody } from './probe-help.js';
+import { healthDot, reasonText } from './monitor-setup.js';
 import { zf, zAbbr, zOff, zp, zt, zMidnight, zSameDay, zName, zCity, toLocal, fromLocal, viewTz, tzMode, setTzMode, setSiteTz, siteTz, browserTz } from './tz.js';
 
 // Probes im Netzplan: Messpunkte an Standorten. Dashboard (Zustand aller Probes, Probleme, Standorte),
@@ -2827,8 +2828,19 @@ export function createProbesUI(ctx) {
   const testPick = new Set();
   // Liste „Tests“: Suche, Art- und Zustands-Filter (gemerkt), sortierbare Spalten
   const TF_KEY = 'leitstand.ipam.probes.testFilter';
-  const testFilter = (() => { try { const v = JSON.parse(localStorage.getItem(TF_KEY) || '{}'); return { q: '', kinds: Array.isArray(v.kinds) ? v.kinds : [], state: v.state || 'all', sort: v.sort || 'kind', dir: v.dir === -1 ? -1 : 1 }; } catch { return { q: '', kinds: [], state: 'all', sort: 'kind', dir: 1 }; } })();
-  const saveTestFilter = () => { try { localStorage.setItem(TF_KEY, JSON.stringify({ kinds: testFilter.kinds, state: testFilter.state, sort: testFilter.sort, dir: testFilter.dir })); } catch { /* egal */ } };
+  const testFilter = (() => { try { const v = JSON.parse(localStorage.getItem(TF_KEY) || '{}'); return { q: '', kinds: Array.isArray(v.kinds) ? v.kinds : [], state: v.state || 'all', sort: v.sort || 'kind', dir: v.dir === -1 ? -1 : 1, scope: ['svc', 'dev'].includes(v.scope) ? v.scope : 'all' }; } catch { return { q: '', kinds: [], state: 'all', sort: 'kind', dir: 1, scope: 'all' }; } })();
+  const saveTestFilter = () => { try { localStorage.setItem(TF_KEY, JSON.stringify({ kinds: testFilter.kinds, state: testFilter.state, sort: testFilter.sort, dir: testFilter.dir, scope: testFilter.scope })); } catch { /* egal */ } };
+  // Geräte-Tests: Gerätename aus der CMDB und Health je Gerät (nachgeladen)
+  const devName = id => (ctx.model().devices || []).find(d => d.id === id)?.name || `#${id}`;
+  let devHealth = {};
+  let devHealthJson = '';
+  const devOpen = new Set();
+  const loadDevHealth = async redraw => {
+    let hl; try { hl = await api('GET', `${API}/devmon/health`); } catch { return; }
+    const j = JSON.stringify(hl); if (j === devHealthJson) return;
+    devHealth = hl; devHealthJson = j; redraw?.();
+  };
+  const devChip = x => (x.device_id ? h('span', { class: 'chip tiny probe-dev-chip', title: t('Geräte-Test – gehört zu „{0}“ in der CMDB', devName(x.device_id)) }, icon('mdi-devices', '', 'xs'), ` ${devName(x.device_id)}`) : null);
   // Probes, auf denen ein Test wirklich läuft: direkt, über ihren Standort oder eine Standortgruppe, oder „alle“ (des Mandanten)
   const pkgsOfTest = x => (x.packages || []).map(id => (data.packages || []).find(q => q.id === id)).filter(Boolean);
   function runsOnTarget(tg, tenantId) {
@@ -2961,7 +2973,8 @@ export function createProbesUI(ctx) {
       const q = testFilter.q.trim().toLowerCase();
       const unassigned = x => !(x.packages || []).length && !assignItems(x).length;
       const stateOk = x => testFilter.state === 'all' || (testFilter.state === 'none' ? unassigned(x) : (testFilter.state === 'on') === !!x.enabled);
-      const byKind = list.filter(x => stateOk(x) && (!q || hay(x).includes(q)));
+      const scopeOk = x => testFilter.scope === 'all' || (testFilter.scope === 'dev') === !!x.device_id;
+      const byKind = list.filter(x => scopeOk(x) && stateOk(x) && (!q || hay(x).includes(q) || (x.device_id && devName(x.device_id).toLowerCase().includes(q))));
       const rows = byKind.filter(x => !testFilter.kinds.length || testFilter.kinds.includes(x.kind));
       const key = SORTS[testFilter.sort] || SORTS.kind;
       rows.sort((a, b) => { const va = key(a); const vb = key(b); return (va < vb ? -1 : va > vb ? 1 : 0) * testFilter.dir; });
@@ -2983,7 +2996,7 @@ export function createProbesUI(ctx) {
           h('tr', { class: 'probe-thsub' }, th('thw', h('span', {}, lvDot('warn'), ` ${t('Warnung')}`), 'num probe-thg-first'), th('thc', h('span', {}, lvDot('bad'), ` ${t('Fehler')}`), 'num'), th('thlw', h('span', {}, lvDot('warn'), ` ${t('Verlust')}`), 'num'), th('thlc', h('span', {}, lvDot('bad'), ` ${t('Verlust')}`), `num${anyExtra ? '' : ' probe-thg-last'}`), anyExtra ? th('thx', t('Profil'), 'probe-thg-last') : null)),
         h('tbody', {}, rows.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
           h('td', { class: 'pick' }, cb(x)),
-          h('td', {}, h('span', { class: 'probe-tl-name' }, x.name), tenantChip(x.tenant_id)),
+          h('td', {}, h('span', { class: 'probe-tl-name' }, x.name), tenantChip(x.tenant_id), testFilter.scope === 'dev' ? null : devChip(x)),
           h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
           h('td', { class: 'mono small probe-tl-target' }, clipCell(targetText(x), x)),
           h('td', { class: 'nowrap' }, everyText(x.interval)),
@@ -2997,6 +3010,25 @@ export function createProbesUI(ctx) {
       // nach Schicht (wie bei den Probes, gleiche Einstellung) oder eine Liste
       const osiHead = (g, items) => h('div', { class: 'probe-osi-head' }, h('span', { class: 'probe-osi-title' }, g.title), h('span', { class: 'muted small' }, g.sub),
         h('span', { class: 'probe-osi-count small' }, items.some(x => !x.enabled) ? h('span', { class: 'muted' }, t('{0} aus', items.filter(x => !x.enabled).length)) : null, h('span', { class: 'muted' }, t('{0} Tests', items.length))));
+      // Geräte-Tests: eine Zeile je Gerät (Health, Anzahl), aufklappbar
+      if (testFilter.scope === 'dev') {
+        const groups = new Map();
+        for (const x of rows) { if (!groups.has(x.device_id)) groups.set(x.device_id, []); groups.get(x.device_id).push(x); }
+        put(holder, rows.length ? h('div', { class: 'probe-dev-blocks' }, [...groups].sort((a, b) => devName(a[0]).localeCompare(devName(b[0]))).map(([id, items]) => {
+          const hl = devHealth[id] || null;
+          const isOpen = devOpen.has(id);
+          return h('div', { class: 'probe-dev-block' }, h('button', { type: 'button', class: 'probe-dev-head', onclick: () => { if (isOpen) devOpen.delete(id); else devOpen.add(id); renderTable(); } },
+            h('span', { class: 'probe-caret' }, isOpen ? '▾' : '▸'), healthDot(h, hl, ago), icon('mdi-devices', '', 'sm'), h('strong', {}, devName(id)),
+            hl ? h('span', { class: 'muted small' }, reasonText(hl.reason, ago)) : null, h('span', { class: 'tb-space' }),
+            items.some(x => !x.enabled) ? h('span', { class: 'muted small' }, t('{0} aus', items.filter(x => !x.enabled).length)) : null,
+            h('span', { class: 'muted small' }, t('{0} Tests', items.length)),
+            h('span', { class: 'link-btn small', onclick: e => { e.stopPropagation(); ctx.openDevmon?.(); } }, t('Monitoring › Geräte'))),
+          isOpen ? tableOf(items) : null);
+        })) : h('div', { class: 'ipam-empty muted' }, list.some(x => x.device_id) ? t('Kein Test passt zum Filter.') : t('Noch keine Geräte-Tests. In der CMDB beim Gerät „Überwachung einrichten …“ wählen oder hier im Test „Gehört zu Gerät“ setzen.')));
+        fitLater(holder, 'tests', 'c-name');
+        loadDevHealth(renderTable);
+        return;
+      }
       put(holder, rows.length ? (osiGroups
         ? h('div', { class: 'probe-osi-blocks' }, OSI().map(g => { const items = rows.filter(x => g.kinds.includes(x.kind)); return items.length ? h('div', { class: `probe-osi-block ${g.key}` }, osiHead(g, items), tableOf(items)) : null; }).filter(Boolean))
         : tableOf(rows))
@@ -3010,7 +3042,10 @@ export function createProbesUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon('mdi-clipboard-pulse-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Tests')), h('span', { class: 'dt-name' }, t('was die Probes messen'))),
         h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => templatePicker() }, t('Aus Vorlage …')), h('button', { class: 'btn small-btn', onclick: () => testDialog() }, t('Test anlegen …')))),
       helpBox(h('p', {}, t('Ein Test läuft auf allen Probes, denen er zugewiesen ist – direkt, über ihren Standort oder über eine Standortgruppe. Die Probe misst selbst und hält die Ergebnisse vor, bis der Leitstand sie hat.'))),
-      list.length ? [h('div', { class: 'probe-tl-tools' }, search, stateSeg,
+      list.length ? [h('div', { class: 'probe-tl-tools' }, search,
+        h('div', { class: 'seg small-seg', title: t('Dienst-Tests messen einen Dienst (Internet, DNS, Webseite). Geräte-Tests gehören zu einem Gerät der CMDB und bestimmen seinen Gesundheitszustand.') },
+          [['svc', t('Dienste')], ['dev', t('Geräte')], ['all', t('Alle')]].map(([v, l]) => h('button', { class: testFilter.scope === v ? 'on' : '', onclick: () => { testFilter.scope = v; saveTestFilter(); paint(); } }, l))),
+        stateSeg,
         h('div', { class: 'seg small-seg' }, [[true, t('nach Schicht')], [false, t('eine Liste')]].map(([v, l]) => h('button', { class: osiGroups === v ? 'on' : '', onclick: () => { osiGroups = v; try { localStorage.setItem(OSI_KEY, v ? '1' : '0'); } catch { /* egal */ } paint(); } }, l))),
         h('span', { class: 'tb-space' }), count), chips, bar, holder] : h('div', { class: 'ipam-empty muted' }, t('Noch kein Test.')));
   }
@@ -3026,7 +3061,7 @@ export function createProbesUI(ctx) {
     'p.count': t('Pakete / Versuche je Messung'), 'p.interval': t('Abstand der Pakete (s)'), 'p.size': t('Paketgröße (Byte)'), 'p.family': t('Adressfamilie'), 'p.type': t('Typ'), 'p.uncached': t('Ohne Cache messen'),
     'p.tcp': t('Über TCP statt UDP'), 'p.expect': t('Erwartete Antwort'), 'p.layers': t('Schichten mitmessen'), 'p.expect_status': t('Erwarteter Status'), 'p.contains': t('Muss enthalten'), 'p.verify_tls': t('Zertifikat prüfen'),
     'p.follow': t('Weiterleitungen folgen'), 'p.max_hops': t('Höchstens Hops'), 'p.port': t('Port'), 'p.version': t('SNMP-Version'), 'p.auth_proto': t('Authentifizierung'), 'p.priv_proto': t('Verschlüsselung'),
-    'p.profile_id': t('Geräteprofil / Vorlage'), 'p.no_interfaces': t('Ohne Interfaces'), 'p.values': t('Eigene Werte'), 'p.via': t('Weg zur Gegenstelle'), 'p.down_mb': t('Download (MB)'), 'p.up_mb': t('Upload (MB)'),
+    'p.profile_id': t('Messprofil / Vorlage'), 'p.no_interfaces': t('Ohne Interfaces'), 'p.values': t('Eigene Werte'), 'p.via': t('Weg zur Gegenstelle'), 'p.down_mb': t('Download (MB)'), 'p.up_mb': t('Upload (MB)'),
     'p.down_url': t('Download-Adresse'), 'p.up_url': t('Upload-Adresse'), 'p.method': t('Methode'), 'p.format': t('Format'), 'p.auth': t('Anmeldung'), 'p.auth_name': t('Name des Schlüssels'), 'p.auth_prefix': t('Vor den Schlüssel setzen'),
     'p.headers': t('Kopfzeilen'), 'p.body': t('Inhalt der Anfrage'), 'p.timeout': t('Zeitlimit (s)'), 'p.max_offset': t('Höchste Abweichung (ms)'), 'p.interface': t('Netzwerkkarte'), 'p.expect_server': t('Erwarteter DHCP-Server'),
     'p.random_mac': t('Zufällige MAC-Adresse'), 'p.tls': t('Verschlüsselung'), 'p.base': t('Suchbasis'), 'p.scope': t('Bereich'), 'p.filter': t('Filter'), 'p.min_entries': t('Mindestens Treffer'), 'p.proto': t('Protokoll'),
@@ -3660,6 +3695,30 @@ export function createProbesUI(ctx) {
     const desc = input(src?.description || '', { placeholder: t('optional') });
     const pv = src?.params || {};
     const thr = src?.thresholds || {};
+    // Gehört zu Gerät (CMDB): Geräte-Test zählt zum Gesundheitszustand des Geräts; leer = Dienst-Test
+    let devOpts = [];
+    const devSel = selectEl([['', t('– keinem Gerät (Dienst-Test) –')]], '');
+    const devSug = h('div', { class: 'small probe-dev-sug' });
+    const wantDev = src?.device_id ?? preset?.device_id ?? null;
+    const fillDevs = async keep => {
+      try { devOpts = await api('GET', `${API}/probe-device-options?tenant_id=${encodeURIComponent(tenant.value || '')}`); } catch { devOpts = []; }
+      devSel.replaceChildren(...[['', t('– keinem Gerät (Dienst-Test) –')], ...devOpts.map(d => [String(d.id), `${d.name}${d.lifecycle !== 'active' ? ` (${d.lifecycle === 'stock' ? t('Lager') : t('ausgemustert')})` : ''}`])].map(([v, l]) => h('option', { value: v }, l)));
+      devSel.value = devOpts.some(d => String(d.id) === String(keep ?? '')) ? String(keep) : '';
+      suggestDev();
+    };
+    // Vorschlag: Ziel des Tests ist eine Adresse eines CMDB-Geräts → verknüpfen? (nur auf Zustimmung)
+    const hostNow = () => { try { const pr = collect().params || {}; return String(pr.host || pr.target || pr.server || (pr.url ? String(pr.url).replace(/^https?:\/\//i, '').split(/[/:]/)[0] : '') || '').trim().toLowerCase(); } catch { return ''; } };
+    let sugT = null;
+    const suggestDev = () => {
+      clearTimeout(sugT);
+      sugT = setTimeout(() => {
+        const hv = hostNow();
+        const hit = !devSel.value && hv ? devOpts.find(d => d.ips.includes(hv) || d.name.toLowerCase() === hv) : null;
+        put(devSug, hit ? [icon('mdi-lightbulb-on-outline', '', 'xs'), ` ${t('{0} gehört zum Gerät „{1}“ in der CMDB.', hv, hit.name)} `,
+          h('button', { type: 'button', class: 'link-btn small', onclick: () => { devSel.value = String(hit.id); put(devSug); } }, t('Mit Gerät verknüpfen'))] : '');
+      }, 250);
+    };
+    devSel.addEventListener('change', suggestDev);
     const warn = input(thr.warn ?? '', { type: 'number', min: 0, class: 'dns-num', placeholder: 'ms' });
     const crit = input(thr.crit ?? '', { type: 'number', min: 0, class: 'dns-num', placeholder: 'ms' });
     const lossW = input(thr.loss_warn ?? '', { type: 'number', min: 0, max: 100, class: 'dns-num', placeholder: '1' });
@@ -3981,7 +4040,7 @@ export function createProbesUI(ctx) {
           !v3 ? field(t('Community'), f.community, t('nur lesend (read-only) einrichten')) : null,
           v3 ? h('div', { class: 'ipam-two' }, field(t('Benutzer'), f.suser), h('div', { class: 'ipam-two' }, field(t('Anmeldung'), f.aproto), field(t('Verschlüsselung'), f.pproto))) : null,
           v3 ? h('div', { class: 'ipam-two' }, field(t('Anmelde-Kennwort'), f.apass), field(t('Verschlüsselungs-Kennwort'), f.ppass)) : null,
-          h('div', { class: 'ipam-two' }, field(t('Geräteprofil'), f.sprof, t('fertige Werte für CPU, Speicher, Sitzungen – unter „Geräteprofile“ erweiterbar')), chk(f.snoif, t('Keine Interfaces abfragen'), t('nur die Werte aus Profil und unten'))),
+          h('div', { class: 'ipam-two' }, field(t('Messprofil'), f.sprof, t('fertige Werte für CPU, Speicher, Sitzungen – unter „Messprofile“ erweiterbar')), chk(f.snoif, t('Keine Interfaces abfragen'), t('nur die Werte aus Profil und unten'))),
           profValues(f.sprof, snmpVals),
           f.snoif.checked ? null : field(t('Interfaces'), f.sifs, t('Name oder Index, mit Komma getrennt. Am Gerät nur Lesezugriff (z. B. eigener SNMP-Benutzer) freigeben – und nur für die IP der Probe.')),
           f.snoif.checked ? null : field(t('Eigene Namen'), f.siflab, t('Index oder Name = Bezeichnung, mit Komma getrennt. Nur für die Anzeige – gemessen und gespeichert wird weiter je Index.')),
@@ -3996,7 +4055,7 @@ export function createProbesUI(ctx) {
         k === 'speed' ? [h('div', { class: 'ipam-two' }, field(t('Download (MB)'), f.dmb), field(t('Upload (MB)'), f.umb, t('0 = ohne Upload'))), volume,
           h('details', { class: 'dhcp-howto' }, h('summary', {}, t('Eigener Speedtest-Server')), field(t('Download-Adresse'), f.durl, t('{bytes} wird durch die Größe ersetzt')), field(t('Upload-Adresse'), f.uurl)),
           helpBox(h('p', {}, t('Misst gegen speed.cloudflare.com. Belastet die Leitung während der Messung voll – deshalb selten (Standard: stündlich) und mit kleinen Mengen messen.')))] : null,
-        k === 'api' ? [h('div', { class: 'ipam-two' }, field(t('Vorlage'), f.aprof, t('fertige Abfragen – unter „Geräteprofile“ eigene anlegen')), field(t('Adresse'), f.aurl, f.aprof.value ? t('Ohne Pfad: der Pfad der Vorlage wird angehängt') : t('mit Pfad, z. B. https://gerät/api/status'))),
+        k === 'api' ? [h('div', { class: 'ipam-two' }, field(t('Vorlage'), f.aprof, t('fertige Abfragen – unter „Messprofile“ eigene anlegen')), field(t('Adresse'), f.aurl, f.aprof.value ? t('Ohne Pfad: der Pfad der Vorlage wird angehängt') : t('mit Pfad, z. B. https://gerät/api/status'))),
           profValues(f.aprof, apiVals),
           h('div', { class: 'ipam-two' }, field(t('Anmeldung'), f.aauth), au === 'header' || au === 'query' ? field(t('Name des Schlüssels'), f.aname) : au === 'basic' ? field(t('Benutzer'), f.auser) : h('div', {})),
           au !== 'none' ? h('div', { class: 'ipam-two' }, field(au === 'basic' ? t('Kennwort') : t('Schlüssel / Token'), f.asecret, t('verschlüsselt gespeichert, nie im Browser angezeigt')), au === 'header' ? field(t('Vor den Schlüssel setzen'), f.aprefix) : h('div', {})) : null,
@@ -4066,6 +4125,7 @@ export function createProbesUI(ctx) {
           field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval), h('div', { class: 'span2 probe-tsec-check' }, chk(enabled, t('Eingeschaltet'), t('ausgeschaltet bleibt der Test mit allen Messwerten erhalten, die Probes messen ihn aber nicht')))),
         h('div', { class: 'muted small' }, t('Ping/DNS/HTTP/API/NTP/Port-Check/Probe zu Probe ab 15 s (ab Agent 1.5.9, ältere Agents messen höchstens alle 30 s), LDAP/RADIUS ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)')),
         field(t('Beschreibung'), desc),
+        field(t('Gehört zu Gerät'), devSel, t('Geräte-Test: zählt zum Gesundheitszustand des Geräts (Monitoring › Geräte). Ohne Gerät ist es ein Dienst-Test. Nur Geräte desselben Mandanten.')), devSug,
         originBox),
       sec('measure', KIND_ICON[kind.value] || 'mdi-tune', kindTitle, kindBox),
       sec('thresholds', 'mdi-alert-outline', t('Grenzwerte und Alarm'), thBox),
@@ -4079,6 +4139,9 @@ export function createProbesUI(ctx) {
       if (bodyEl) bodyEl.scrollTo({ top: el.offsetTop - nav.offsetHeight - 8, behavior: 'smooth' });
     } }, icon(ic, '', 'xs'), ` ${SEC_LABEL[id]}`)));
     const body = h('div', { class: 'dns-form probe-tdlg' }, nav, ...sections);
+    tenant.addEventListener('change', () => fillDevs(null));
+    body.addEventListener('input', suggestDev);
+    setTimeout(() => fillDevs(wantDev), 0);
     const collect = () => {
       const k = kind.value;
       const params = k === 'ping' || k === 'smoke' ? { target: f.target.value, count: f.count.value, interval: f.pint.value, size: f.size.value, family: f.family.value }
@@ -4098,6 +4161,7 @@ export function createProbesUI(ctx) {
                   : { target: f.target.value, max_hops: f.hops.value, count: f.tcount.value };
       return {
         kind: k, name: name.value, tenant_id: tenant.value || null, copy_from: isNew && src?.copy_from && src.kind === k ? src.copy_from : undefined, interval: Number(interval.value), params, enabled: enabled.checked, description: desc.value,
+        device_id: devSel.value ? Number(devSel.value) : null,
         target: tp.get(), packages: (data.packages || []).length ? [...pkgPick.set] : undefined,
         thresholds: { warn: warn.value, crit: crit.value, loss_warn: lossW.value, loss_crit: lossC.value, profile_id: thProf.value || null, dir: dir.value || undefined, lines: thLinesSel.value || undefined,
           breach_s: breach.value === '' ? undefined : Math.round(Number(breach.value) * 60), clear_s: clear.value === '' ? undefined : Math.round(Number(clear.value) * 60), bl: k === 'api' || k === 'snmp' ? undefined : blf.get() },
@@ -4794,7 +4858,7 @@ export function createProbesUI(ctx) {
           : data.canTests ? h('button', { class: 'btn small-btn', onclick: () => ackDialog([a.id], t('{0} auf {1}, {2}', a.test, a.probe, fmtAt(a.started_at)), a.src === 'dev' ? [] : [{ probe_id: a.probe_id, test_id: a.test_id }]) }, t('Quittieren')) : h('span', { class: 'muted' }, '–'));
         const row = (a, cls = '') => h('tr', { class: `row ${cls}`, title: a.src === 'dev' ? t('Gerät im Geräte-Monitoring öffnen') : t('Verlauf um den Alarm öffnen'), onclick: () => open(a) },
           h('td', { class: 'nowrap' }, h('span', { class: `probe-st-badge ${a.level}` }, LEVEL()[a.level]), a.muted ? h('span', { class: 'probe-muted-ic', title: t('stumm – während einer Stummschaltung entstanden') }, icon('mdi-bell-off-outline', '', 'sm')) : null),
-          h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[a.kind], '', 'sm'), h('span', {}, a.test))),
+          h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[a.kind], '', 'sm'), h('span', {}, a.test), a.device ? h('span', { class: 'chip tiny probe-dev-chip', title: t('Geräte-Test – gehört zu „{0}“ in der CMDB', a.device) }, icon('mdi-devices', '', 'xs'), ` ${a.device}`) : null)),
           h('td', {}, a.probe),
           h('td', { class: 'nowrap small', title: localTitle(a.started_at, a) }, fmtAt(a.started_at)),
           h('td', { class: 'nowrap small', title: a.ended_at ? localTitle(a.ended_at, a) : '' }, a.ended_at ? fmtAt(a.ended_at) : h('span', { class: 'chip tiny warn' }, t('läuft'))),
@@ -4910,7 +4974,73 @@ export function createProbesUI(ctx) {
     const m = modal(isNew ? t('Grenzwert-Profil anlegen') : t('Grenzwert-Profil bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-thresholds` : `${API}/probe-thresholds/${q.id}`, collect()), t('Gespeichert'), async () => { mm.close(); await refresh(); }), { wide: true, extra });
   }
 
-  // ---------- Geräteprofile: fertige Werte für eine Geräteart (mitgeliefert oder eigene) ----------
+  // ---------- Geräteprofile: welche Tests ein Gerät bekommt (Ping, SNMP mit Messprofil, API mit Messprofil) ----------
+  // „Überwachung einrichten“ an einem CMDB-Gerät legt daraus die Tests an. Mitgelieferte lassen sich kopieren und anpassen.
+  let devProfiles = null;
+  let devProfilesP = null;
+  const loadDevProfiles = () => (devProfilesP = (async () => { try { devProfiles = await api('GET', `${API}/probe-device-profiles`); } catch { devProfiles = []; } })());
+  const DEV_KIND_LABEL = () => ({ network: t('Netzwerkgerät'), server: t('Server'), vm: t('VM / Container'), camera: t('Kamera'), printer: t('Drucker'), iot: t('Smart Home / IoT'), other: t('Sonstiges') });
+  function devProfilesView() {
+    const box = h('div', {}, h('div', { class: 'muted small' }, t('Lade …')));
+    const draw = () => {
+      const list = (devProfiles || []).filter(q => !q.tenant_id || visibleTenant(q.tenant_id));
+      put(box, h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, t('Geräteprofil')), h('th', {}, t('Passt zu')), h('th', {}, t('Tests')), h('th', {}))),
+        h('tbody', {}, list.map(q => h('tr', { class: 'row', title: q.builtin ? t('Ansehen') : t('Bearbeiten'), onclick: () => devProfileDialog(q, draw) },
+          h('td', {}, t(q.name), tenantChip(q.tenant_id), q.builtin ? h('span', { class: 'chip tiny', title: t('mitgeliefert – zum Anpassen kopieren') }, t('mitgeliefert')) : null),
+          h('td', { class: 'small' }, q.kinds.length ? q.kinds.map(k => DEV_KIND_LABEL()[k] || k).join(', ') : t('alle Arten')),
+          h('td', { class: 'small' }, [q.ping ? t('Ping') : null, q.snmp ? `SNMP${q.snmp.name ? ` (${t(q.snmp.name)})` : ` (${t('nur Interfaces')})`}` : null, q.api ? `API (${t(q.api.name)})` : null].filter(Boolean).join(' · ')),
+          h('td', { class: 'nowrap' }, data.canTests ? h('button', { class: 'link-btn', onclick: e => { e.stopPropagation(); devProfileDialog({ ...q, id: null, builtin: false, key: null, name: t('{0} (Kopie)', t(q.name)) }, draw); } }, t('Kopieren')) : null)))))));
+    };
+    if (devProfiles) draw(); else loadDevProfiles().then(draw);
+    return h('div', { class: 'ipam-detail' },
+      h('div', { class: 'ipam-dhead' },
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-devices', '', 'sm'), h('span', { class: 'dt-net' }, t('Geräteprofile')), h('span', { class: 'dt-name' }, t('welche Tests ein Gerät bekommt'))),
+        h('div', { class: 'net-chips' }, data.canTests ? h('button', { class: 'btn small-btn', onclick: () => devProfileDialog({ ping: true, kinds: [] }, draw) }, t('Geräteprofil anlegen …')) : null)),
+      helpBox(h('p', {}, t('Ein Geräteprofil bündelt die Tests für eine Geräteart: Ping (Erreichbarkeit), SNMP mit einem Messprofil (Ressourcen, Schnittstellen, Routing-Tabelle) und API mit einem Messprofil (Funktion). In der CMDB wählt man beim Gerät „Überwachung einrichten …“ ein Geräteprofil – die Tests entstehen auf der Probe am Standort des Geräts und gehören gleich zum Gerät.')),
+        h('p', {}, t('Ein Geräteprofil ist eine Vorlage: Änderungen gelten für künftig eingerichtete Geräte, bestehende Tests bleiben, wie sie sind.'))),
+      box);
+  }
+  function devProfileDialog(q, done) {
+    const chk = (i, label, help) => h('label', { class: 'check-row' }, i, h('span', {}, label, help ? h('div', { class: 'muted small' }, help) : null));
+    const ro = !!q.builtin || !data.canTests;
+    const name = input(q.builtin ? t(q.name) : q.name || '');
+    const tenant = selectEl(tenantOptions(), String(q.tenant_id ?? (ctx.viewTenant?.() || '')));
+    const kinds = new Set(q.kinds || []);
+    const kindBox = h('div', { class: 'filter-chips' }, Object.entries(DEV_KIND_LABEL()).map(([k, l]) => { const b = h('button', { type: 'button', class: `chip${kinds.has(k) ? ' on' : ''}`, disabled: ro, onclick: () => { if (kinds.has(k)) kinds.delete(k); else kinds.add(k); b.classList.toggle('on'); } }, l); return b; }));
+    const ping = h('input', { type: 'checkbox', checked: q.ping !== false, disabled: ro });
+    const profs = kit.profilesNow();
+    const snmpSel = selectEl([['-', t('– kein SNMP –')], ['', t('nur Interfaces (ohne Messprofil)')], ...profs.filter(x => x.kind === 'snmp').map(x => [String(x.id), x.name])], q.snmp ? String(q.snmp.profile_id ?? '') : '-');
+    const apiSel = selectEl([['', t('– keine API –')], ...profs.filter(x => x.kind === 'api').map(x => [String(x.id), x.name])], q.api ? String(q.api.profile_id ?? '') : '');
+    const url = input(q.api?.url || 'https://{host}', { class: 'mono' });
+    const auth = selectEl([['none', t('keine')], ['header', t('Kopfzeile')], ['bearer', 'Bearer'], ['basic', 'Basic'], ['query', t('in der Adresse')]], q.api?.auth || 'none');
+    const authName = input(q.api?.auth_name || '', { placeholder: t('z. B. X-API-Key') });
+    const prefix = input(q.api?.auth_prefix || '');
+    const tls = h('input', { type: 'checkbox', checked: q.api?.verify_tls === true, disabled: ro });
+    const apiBox = h('div', { class: 'mon-cred' }, h('div', { class: 'ipam-two' }, field(t('Adresse'), url, t('{host} = Adresse des Geräts')), field(t('Anmeldung'), auth)),
+      h('div', { class: 'ipam-two' }, field(t('Name des Schlüssels'), authName), field(t('Vor den Schlüssel setzen'), prefix)), chk(tls, t('Zertifikat prüfen'), t('aus bei selbst signierten Zertifikaten (typisch bei Firewalls und Proxmox)')));
+    for (const el of [name, tenant, snmpSel, apiSel, url, auth, authName, prefix]) el.disabled = ro;
+    const syncApi = () => { apiBox.style.display = apiSel.value ? '' : 'none'; };
+    apiSel.addEventListener('change', syncApi); syncApi();
+    const body = h('div', { class: 'dns-form' },
+      ro && q.builtin ? h('div', { class: 'muted small' }, t('Mitgeliefertes Profil – zum Anpassen kopieren.')) : null,
+      h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Mandant'), tenant)),
+      field(t('Passt zu'), kindBox, t('wird bei diesen Geräte-Arten vorgeschlagen; ohne Auswahl bei allen')),
+      chk(ping, t('Ping – Erreichbarkeit'), t('zählt zur Dimension Erreichbarkeit')),
+      field(t('SNMP'), snmpSel, t('Ressourcen (CPU, RAM), Schnittstellen und – je nach Messprofil – Routing-Tabelle')),
+      field(t('API'), apiSel, t('Funktion und Ressourcen aus der Antwort des Geräts')), apiBox);
+    const extra = !q.builtin && q.id && data.canTests ? [h('button', { class: 'btn danger', onclick: async () => {
+      if (!(await confirmDialog({ title: t('Geräteprofil löschen'), danger: true, confirmText: t('Löschen'), message: t('Geräteprofil „{0}“ löschen? Bereits eingerichtete Tests bleiben. (Rückgängig möglich)', q.name) }))) return;
+      run(() => api('DELETE', `${API}/probe-device-profiles/${q.id}`), t('Gelöscht'), async () => { m.close(); await loadDevProfiles(); done?.(); paint(); });
+    } }, t('Löschen …'))] : [];
+    const m = ro ? openModal({ title: t(q.name), body, footer: [h('button', { class: 'btn', onclick: () => m.close() }, t('Schließen')), data.canTests ? h('button', { class: 'btn primary', onclick: () => { m.close(); devProfileDialog({ ...q, id: null, builtin: false, key: null, name: t('{0} (Kopie)', t(q.name)) }, done); } }, t('Kopieren …')) : null].filter(Boolean) })
+      : modal(q.id ? t('Geräteprofil bearbeiten') : t('Geräteprofil anlegen'), body, t('Speichern'), mm => run(() => api(q.id ? 'PUT' : 'POST', q.id ? `${API}/probe-device-profiles/${q.id}` : `${API}/probe-device-profiles`, {
+        name: name.value, tenant_id: tenant.value || null, kinds: [...kinds], ping: ping.checked, snmp: snmpSel.value === '-' ? null : snmpSel.value === '' ? '' : Number(snmpSel.value),
+        api: apiSel.value ? { profile_id: Number(apiSel.value), url: url.value, auth: auth.value, auth_name: authName.value, auth_prefix: prefix.value, verify_tls: tls.checked } : null
+      }), t('Gespeichert'), async () => { mm.close(); await loadDevProfiles(); done?.(); paint(); }), { extra });
+  }
+
+  // ---------- Messprofile: fertige Werte für eine Geräteart (mitgeliefert oder eigene) ----------
   function profilesView() {
     const list = kit.profilesNow().filter(q => !q.tenant_id || visibleTenant(q.tenant_id));
     const tbl = (kind, title) => {
@@ -4927,11 +5057,11 @@ export function createProbesUI(ctx) {
     };
     return h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
-        h('div', { class: 'ipam-dtitle' }, icon('mdi-file-cog-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Geräteprofile')), h('span', { class: 'dt-name' }, t('fertige Abfragen für eine Geräteart'))),
+        h('div', { class: 'ipam-dtitle' }, icon('mdi-file-cog-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Messprofile')), h('span', { class: 'dt-name' }, t('welche Werte eine Geräteart liefert'))),
         h('div', { class: 'net-chips' },
           h('button', { class: 'btn small-btn', onclick: () => profileDialog({ kind: 'api' }) }, t('API-Profil anlegen …')),
           h('button', { class: 'btn small-btn', onclick: () => profileDialog({ kind: 'snmp' }) }, t('SNMP-Profil anlegen …')))),
-      helpBox(h('p', {}, t('Ein Profil legt fest, welche Werte von einer Geräteart abgefragt werden – bei API mit Pfad und Anmeldeart, bei SNMP mit OIDs. Im Test wählt man das Profil und trägt nur noch Adresse und Zugangsdaten ein. Ändert man ein eigenes Profil, gilt das sofort für alle Tests damit.'))),
+      helpBox(h('p', {}, t('Ein Messprofil legt fest, welche Werte von einer Geräteart abgefragt werden – bei API mit Pfad und Anmeldeart, bei SNMP mit OIDs. Im Test wählt man das Profil und trägt nur noch Adresse und Zugangsdaten ein. Ändert man ein eigenes Profil, gilt das sofort für alle Tests damit.')), h('p', {}, t('Jeder Wert zählt zu einer Health-Dimension (Ressourcen, Schnittstellen, Funktion …). Welche Tests ein Gerät insgesamt bekommt, legen die Geräteprofile fest.'))),
       ...tbl('api', t('API (JSON/XML)')), ...tbl('snmp', 'SNMP'));
   }
   function profileDialog(q) {
@@ -4978,7 +5108,7 @@ export function createProbesUI(ctx) {
     } }, t('Löschen …'))] : [];
     const collect = () => ({ kind, name: name.value, tenant_id: tenant.value || null, hint: hint.value, values: ed.get(), path: path.value, auth: auth.value, auth_name: authName.value, auth_prefix: prefix.value, format: format.value, no_interfaces: noIf.checked });
     const m = ro ? openModal({ title: q.name, body, wide: true })
-      : modal(isNew ? t('Geräteprofil anlegen') : t('Geräteprofil bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-profiles` : `${API}/probe-profiles/${q.id}`, collect()), t('Gespeichert'), async () => { mm.close(); await refresh(); }), { wide: true, extra });
+      : modal(isNew ? t('Messprofil anlegen') : t('Messprofil bearbeiten'), body, t('Speichern'), mm => run(() => api(isNew ? 'POST' : 'PUT', isNew ? `${API}/probe-profiles` : `${API}/probe-profiles/${q.id}`, collect()), t('Gespeichert'), async () => { mm.close(); await refresh(); }), { wide: true, extra });
   }
 
   // ---------- Standortgruppen ----------
@@ -5336,7 +5466,8 @@ export function createProbesUI(ctx) {
         item('boards', t('Dashboards'), (data.boards || []).length || null, 'mdi-view-dashboard-variant-outline'),
         item('charts', t('Diagramme'), (data.charts || []).length || null, 'mdi-chart-multiple'),
         item('groups', t('Standortgruppen'), groups().length, 'mdi-folder-multiple-outline'),
-        item('profiles', t('Geräteprofile'), kit.profilesNow().length || null, 'mdi-file-cog-outline'),
+        item('devprofiles', t('Geräteprofile'), devProfiles?.length || (devProfiles === null && !devProfilesP && loadDevProfiles().then(() => paint()) && null), 'mdi-devices'),
+        item('profiles', t('Messprofile'), kit.profilesNow().length || null, 'mdi-file-cog-outline'),
         item('thresholds', t('Grenzwert-Profile'), (data.thresholdProfiles || []).length || null, 'mdi-tune-variant'),
         group(t('Verwaltung')),
         data.canAdmin ? item('areas', t('Einsatzbereiche'), String((data.areas || []).length), 'mdi-file-tree-outline') : null,
@@ -5349,6 +5480,7 @@ export function createProbesUI(ctx) {
     else if (section.startsWith('t:')) main = resultsView(section.slice(2).split(',').map(Number));
     else if (section === 'groups') main = groupsView();
     else if (section === 'profiles') main = profilesView();
+    else if (section === 'devprofiles') main = devProfilesView();
     else if (section === 'thresholds') main = thresholdsView();
     else if (section === 'alerts') main = alertsView();
     else if (section === 'boards') main = boardsView();

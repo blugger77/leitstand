@@ -208,12 +208,19 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const probes = createProbes({ db, logger, accounting, acl, AccessError, fail: store.internal.fail, isUserError: e => store.isUserError(e), secrets });
   // Geräte-Monitoring: nutzt die Integrationen des Abgleichs (Zugangsdaten), die IPAM-Geräte und die Rack-Doku
   const devmon = createDevmon({ db, acl, sync, devices, journal, accounting, fail: store.internal.fail, T, AccessError, logger });
-  racks.setLive(acc => devmon.liveByDevice(acc));
+  // Health aus Geräte-Tests der Probes fließt in das Geräte-Monitoring
+  devmon.setProbeHealth(acc => probes.deviceHealth(acc));
+  // Rack-Doku: Live-Ports und Health je verknüpftem CMDB-Gerät
+  racks.setLive(acc => {
+    const live = devmon.liveByDevice(acc);
+    for (const [id, hl] of devmon.healthByDevice(acc)) live.set(id, { online: null, ports: null, ...(live.get(id) || {}), health: hl });
+    return live;
+  });
   devmon.start();
   journal.setScoper(id => { const sc = acl.scopesOfBatch(id); accounting?.addScopes(sc); return sc; });
   // Rack-Doku, Pläne, Monitoring, Abgleich, Import-Profile in Rückgängig/Wiederholen und Zeitmaschine (Tabellen gibt es ab hier)
   journal.addTables(['racks', 'rack_items', 'diagrams', 'dns_zones', 'schedules', 'sync_ignores', 'import_profiles',
-    'probe_areas', 'probe_groups', 'probe_tests', 'probe_packages', 'probe_package_tests', 'probe_profiles', 'probe_thresholds', 'probe_mutes', 'probe_boards', 'probe_charts', 'probe_baselines']);
+    'probe_areas', 'probe_groups', 'probe_tests', 'probe_packages', 'probe_package_tests', 'probe_profiles', 'probe_device_profiles', 'probe_thresholds', 'probe_mutes', 'probe_boards', 'probe_charts', 'probe_baselines']);
   journal.addTables(DEVMON_CONFIG_TABLES);
   journal.addTables(['probes', 'probe_settings', 'integrations'], { snapshot: false });
   const router = express.Router();
@@ -747,7 +754,31 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // Geräte (je Bereich; Rechte wie die Adressen des Bereichs)
   const devScope = req => { const b = body(req); return acl.scopeOfSpace(b.space_id ?? devices.requireDevice(req.params.id).space_id); };
   router.post('/devices', route(req => { need(req, devScope(req)); return devices.create(body(req)); }));
-  router.put('/devices/:id', route(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); if (body(req).space_id) need(req, devScope(req)); return devices.update(req.params.id, body(req)); }));
+  router.put('/devices/:id', route(req => {
+    need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id));
+    if (body(req).space_id) need(req, devScope(req));
+    const b = body(req);
+    const r = devices.update(req.params.id, b);
+    // Ausmustern: Geräte-Tests behalten (Standard), pausieren oder löschen
+    if (b.lifecycle === 'retired' && ['pause', 'delete'].includes(b.tests_action)) {
+      const ids = db.prepare('SELECT id FROM probe_tests WHERE device_id = ?').all(r.id).map(x => x.id);
+      journal.run(`Geräte-Tests ${b.tests_action === 'pause' ? 'pausiert' : 'gelöscht'}: ${r.name}`, () => {
+        for (const id of ids) {
+          if (b.tests_action === 'pause') db.prepare('UPDATE probe_tests SET enabled = 0 WHERE id = ?').run(id);
+          else probes.removeTest(accOf(req), id);
+        }
+      });
+    }
+    return r;
+  }));
+  // Geräteprofile (welche Tests zu einer Geräteart gehören) und „Überwachung einrichten“ an einem CMDB-Gerät
+  router.get('/probe-device-profiles', read(req => probes.deviceProfiles(accOf(req))));
+  router.post('/probe-device-profiles', logged('Geräteprofil angelegt', req => probes.saveDeviceProfile(accOf(req), null, body(req))));
+  router.put('/probe-device-profiles/:id', logged('Geräteprofil geändert', req => probes.saveDeviceProfile(accOf(req), req.params.id, body(req))));
+  router.delete('/probe-device-profiles/:id', logged('Geräteprofil gelöscht', req => probes.removeDeviceProfile(accOf(req), req.params.id)));
+  router.get('/probe-device-tests/:id', read(req => probes.deviceTests(accOf(req), req.params.id)));
+  router.get('/probe-device-options', read(req => probes.deviceOptions(accOf(req), req.query.tenant_id)));
+  router.post('/probe-device-setup', logged(req => `Gerät überwachen: ${devices.requireDevice(body(req).device_id).name}`, req => probes.setupDevice(accOf(req), body(req))));
   router.delete('/devices/:id', route(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); return devices.remove(req.params.id); }));
   // Markierte Adressen: Schreibrechte im Bereich der Adressen (und des Ziel-Geräts)
   const needAddrSpaces = (req, ids) => devices.spacesOfAddresses(ids).forEach(id => need(req, acl.scopeOfSpace(id)));
@@ -923,10 +954,10 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     .map(a => ({ ...a, message: translate(a.message || '', langOf(req)) }))));
   // ---------- Geräte-Monitoring ----------
   router.get('/devmon', read(req => devmon.overview(accOf(req))));
+  router.get('/devmon/health', read(req => Object.fromEntries(devmon.healthByDevice(accOf(req)))));
   router.put('/devmon/sources/:id', logged(req => `Monitoring: Quelle geändert`, req => devmon.saveSource(accOf(req), req.params.id, body(req))));
   router.post('/devmon/sources/:id/poll', slow(req => { devmon.needWrite(accOf(req), req.params.id); return devmon.poll(req.params.id); }));
   router.post('/devmon/adopt', read(req => devmon.adopt(accOf(req), body(req))));
-  router.post('/devmon/devices/:id/poll', slow(req => devmon.pollDevice(accOf(req), req.params.id)));
   // Inventar: „nicht mehr gemeldet“ zur Kenntnis nehmen und behalten (bis die Quelle es wieder meldet)
   router.post('/devices/:id/keep', read(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); db.prepare('UPDATE devices SET mon_seen = NULL WHERE id = ?').run(Number(req.params.id)); return { ok: true }; }));
   router.put('/devmon/link', logged(req => `Monitoring: Zuordnung geändert`, req => devmon.link(accOf(req), body(req))));

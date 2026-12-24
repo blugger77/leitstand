@@ -382,7 +382,7 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', 'IPAM'], ['devices', t('Inventar')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['devmon', t('Geräte-Monitoring')], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['racks', t('Racks')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+  const MODES = [['nets', 'IPAM'], ['devices', t('CMDB')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['devmon', t('Geräte-Monitoring')], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['racks', t('Racks')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')], ['data', t('Daten')], ['iam', t('IAM')]];
   // frühere Ansicht „Verwaltung“ heißt jetzt IAM
   let mode = saved.mode === 'admin' ? 'iam' : MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
@@ -579,7 +579,7 @@ function createView(host, opts) {
     const narrow = isNarrow;
     const badge = a => a.id === 'dhcp' && model?.dhcpOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DHCP-Server', model.dhcpOpen) }, String(model.dhcpOpen))
       : a.id === 'dns' && dnsOpenShown() ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DNS-Server', dnsOpenShown()) }, String(dnsOpenShown()))
-      : a.id === 'infra' && invMissing() ? h('span', { class: 'mode-badge', title: t('{0} Geräte im Inventar werden nicht mehr gemeldet – bitte entscheiden', invMissing()) }, String(invMissing())) : null;
+      : a.id === 'infra' && invMissing() ? h('span', { class: 'mode-badge', title: t('{0} Geräte in der CMDB werden nicht mehr gemeldet – bitte entscheiden', invMissing()) }, String(invMissing())) : null;
     let n = 0;
     modeSeg.replaceChildren(...AREAS.map(a => {
       if (a.sep) return h('span', { class: 'seg-sep' });

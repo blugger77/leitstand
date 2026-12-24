@@ -107,7 +107,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
       .map(r => ({ ...r, items: itemsOf(r.id).map(it => {
         const lv = it.device_id ? live.get(it.device_id) : null;
         // Monitoring vor Ping: dort ist der Zustand frisch und je Port bekannt
-        return { ...it, online: lv && lv.online !== null ? lv.online : onlineOf(acc, it), live_ports: lv?.ports || null, live_src: lv ? lv.source : null, live_at: lv?.seen_at || null };
+        return { ...it, online: lv && lv.online !== null && lv.online !== undefined ? lv.online : onlineOf(acc, it), live_ports: lv?.ports || null, live_src: lv?.source || null, live_at: lv?.seen_at || null, health: lv?.health || null };
       }) }));
   }
   function rackFields(b, cur = {}) {

@@ -159,7 +159,7 @@ export const PROBE_SCHEMA = `
     sort       INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL
   );
-  -- Geräteprofile: welche Werte (OIDs bzw. Pfade) von einer Geräteart abgefragt werden; mitgelieferte (builtin) und eigene
+  -- Messprofile: welche Werte (OIDs bzw. Pfade) von einer Geräteart abgefragt werden; mitgelieferte (builtin) und eigene
   CREATE TABLE IF NOT EXISTS probe_profiles (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     builtin    TEXT,
@@ -221,6 +221,10 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   )`);
   // Herkunft beim Anlegen: aus Vorlage („Ping Internet“) oder Kopie eines Tests – nur zur Anzeige
   if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'origin')) db.exec("ALTER TABLE probe_tests ADD COLUMN origin TEXT NOT NULL DEFAULT '{}'");
+  // Geräteprofile (eigene): Bündel aus Tests für eine Geräteart – Ping, SNMP mit Messprofil, API mit Messprofil
+  db.exec(`CREATE TABLE IF NOT EXISTS probe_device_profiles (id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}', updated_at TEXT)`);
+  // Gerätebezug: ein Test gehört höchstens zu einem Gerät der CMDB (Geräte-Test); ohne = Dienst-Test (synthetisch)
+  if (!db.prepare('PRAGMA table_info(probe_tests)').all().some(c => c.name === 'device_id')) db.exec('ALTER TABLE probe_tests ADD COLUMN device_id INTEGER');
 
   // Schichten (DNS/HTTP): Zeiten Gateway/L3/L4 und je Schicht erreicht ja/nein (NULL = nicht gemessen)
   const addCols0 = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); let added = false; for (const [c, d] of Object.entries(cols)) if (!have.has(c)) { db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); added = true; } return added; };
@@ -744,7 +748,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const pubTest = t => ({
     id: t.id, tenant_id: t.tenant_id ?? null, name: t.name, kind: t.kind, params: maskParams(t.kind, json(t.params, {})), interval: t.interval_s,
     target: json(t.target, {}), thresholds: json(t.thresholds, {}), effective: effTh(t), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at, store: t.store || 'all',
-    packages: pkgsOf(t.id), origin: json(t.origin, {})
+    packages: pkgsOf(t.id), origin: json(t.origin, {}), device_id: t.device_id ?? null
   });
   const tests = acc => db.prepare('SELECT * FROM probe_tests ORDER BY kind, lower(name)').all().filter(t => allowed(acc, 'view', t.tenant_id)).map(pubTest);
   // Platzhalter, die jede Probe selbst füllt: ihr Gateway und ihre DNS-Server (für Testpakete an vielen Standorten)
@@ -911,6 +915,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     return fail(T('Unbekannte Testart'));
   }
   // Wert-Festlegungen (API: Pfad, SNMP: OID): Bezeichnung, Quelle, Art, Zusammenfassen, Faktor, Teiler, Grenzwerte
+  const VALUE_DIMS = ['reach', 'res', 'ports', 'func', 'care'];
   function cleanValues(list, kind) {
     const out = [];
     for (const v of (Array.isArray(list) ? list : []).slice(0, 30)) {
@@ -926,7 +931,9 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         kind: ['number', 'counter', 'text'].includes(v?.kind) ? v.kind : 'number',
         agg: ['first', 'sum', 'avg', 'min', 'max', 'count'].includes(v?.agg) ? v.agg : 'first',
         scale: n(v?.scale) ?? 1, unit: String(v?.unit || '').slice(0, 16), div: div.replace(/^\./, ''), div_mode: v?.div_mode === 'sum' ? 'sum' : 'div',
-        warn: n(v?.warn), crit: n(v?.crit), dir: v?.dir === 'below' ? 'below' : 'above', ok: String(v?.ok || '').slice(0, 200)
+        warn: n(v?.warn), crit: n(v?.crit), dir: v?.dir === 'below' ? 'below' : 'above', ok: String(v?.ok || '').slice(0, 200),
+        // Health-Dimension des Werts (Ressourcen, Funktion …); leer = nach Testart
+        dim: VALUE_DIMS.includes(v?.dim) ? v.dim : ''
       });
     }
     return out;
@@ -1038,6 +1045,16 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
       ['Speedtest Glasfaser', { warn: 200, crit: 50, dir: 'below', breach_s: 0, clear_s: 0, description: 'Download unter 200 bzw. 50 Mbit/s' }]
     ]) ins.run(n, JSON.stringify(d), nowIso());
   }
+  // Gerät der CMDB für einen Test: muss existieren und zum selben Mandanten gehören wie der Test
+  const deviceOf = id => db.prepare('SELECT d.id, d.name, d.kind, d.lifecycle, d.location_id, d.space_id, s.tenant_id FROM devices d JOIN spaces s ON s.id = d.space_id WHERE d.id = ?').get(Number(id));
+  function deviceRef(v, tid) {
+    if (v === null || v === undefined || v === '') return null;
+    const d = deviceOf(v) || fail(T('Gerät nicht gefunden'));
+    if ((d.tenant_id ?? null) !== (tid ?? null)) fail(T('Das Gerät „{0}“ gehört zu einem anderen Mandanten als der Test', raw(d.name)));
+    return d.id;
+  }
+  // Gerät im Lager oder ausgemustert: Messung läuft weiter, Alarme stumm
+  const devInactive = t => { if (!t?.device_id) return false; const d = db.prepare('SELECT lifecycle FROM devices WHERE id = ?').get(t.device_id); return !!d && (d.lifecycle || 'active') !== 'active'; };
   function saveTest(acc, id, b) {
     const cur = id ? testRow(id) : null;
     const tid = 'tenant_id' in b ? (b.tenant_id ? Number(b.tenant_id) : null) : cur?.tenant_id ?? null;
@@ -1058,6 +1075,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const pkgIds = Array.isArray(b.packages) ? [...new Set(b.packages.map(Number).filter(Boolean))] : !cur && b.package_id ? [Number(b.package_id)] : null;
     if (pkgIds) for (const pid of pkgIds) { const pk = pkgRow(pid); if (pk.tenant_id && tid && pk.tenant_id !== tid) fail(T('Paket „{0}“ gehört zu einem anderen Mandanten', raw(pk.name))); }
     const thresholds = cleanThresholds(b.thresholds ?? json(cur?.thresholds, {}), tid);
+    const deviceId = 'device_id' in b ? deviceRef(b.device_id, tid) : cur?.device_id ?? null;
     const store = ['all', 'hourly'].includes(b.store) ? b.store : cur?.store || 'all';
     const enabled = 'enabled' in b ? (b.enabled ? 1 : 0) : cur ? cur.enabled : 1;
     const desc = String(b.description ?? cur?.description ?? '').slice(0, 500);
@@ -1065,13 +1083,13 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const origin = cur ? null : from ? { type: 'copy', id: from.id, name: from.name }
       : b.origin?.type === 'tpl' && b.origin.name ? { type: 'tpl', name: String(b.origin.name).slice(0, 100) } : {};
     if (cur) {
-      db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ? WHERE id = ?')
-        .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, cur.id);
+      db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ?, device_id = ? WHERE id = ?')
+        .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, deviceId, cur.id);
       // Herkunft (Vorlage/Kopie) ist nur ein Hinweis – auf Wunsch entfernen
       if (b.origin === null) db.prepare("UPDATE probe_tests SET origin = '{}' WHERE id = ?").run(cur.id);
     } else {
-      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, JSON.stringify(origin)).lastInsertRowid);
+      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, origin, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, JSON.stringify(origin), deviceId).lastInsertRowid);
     }
     if (pkgIds) {
       const tId = cur ? cur.id : id;
@@ -1385,7 +1403,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     return out;
   }
 
-  // ---------- Geräteprofile (mitgeliefert und eigene) ----------
+  // ---------- Messprofile (mitgeliefert und eigene): welche Werte eine Geräteart liefert ----------
   const V = (label, src, o = {}) => ({ label, src, kind: 'number', agg: 'first', scale: 1, unit: '', div: '', div_mode: 'div', dir: 'above', ok: '', ...o });
   const BUILTIN_PROFILES = [
     { key: 'portainer', kind: 'api', name: 'Portainer', data: {
@@ -1396,35 +1414,217 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     { key: 'proxmox', kind: 'api', name: 'Proxmox VE', data: {
       hint: 'Adresse z. B. https://proxmox:8006 · Schlüssel: Benutzer@Bereich!TokenID=Geheimnis (API-Token, Rolle PVEAuditor reicht)', path: '/api2/json/nodes', auth: 'header', auth_name: 'Authorization', auth_prefix: 'PVEAPIToken=', format: 'json',
       values: [V('Knoten offline', 'data[?status!=online]', { agg: 'count', crit: 1 }), V('Knoten online', 'data[?status=online]', { agg: 'count' }),
-        V('CPU (höchster Knoten)', 'data[*].cpu', { agg: 'max', scale: 100, unit: '%', warn: 80, crit: 95 }),
-        V('RAM belegt', 'data[*].mem', { agg: 'sum', div: 'data[*].maxmem', scale: 100, unit: '%', warn: 85, crit: 95 })] } },
+        V('CPU (höchster Knoten)', 'data[*].cpu', { agg: 'max', scale: 100, unit: '%', warn: 80, crit: 95, dim: 'res' }),
+        V('RAM belegt', 'data[*].mem', { agg: 'sum', div: 'data[*].maxmem', scale: 100, unit: '%', warn: 85, crit: 95, dim: 'res' })] } },
     { key: 'opnsense-api', kind: 'api', name: 'OPNsense (API)', data: {
       hint: 'Adresse z. B. https://opnsense · Benutzer = API-Key, Kennwort = API-Secret (System › Zugang › Benutzer › API-Schlüssel)', path: '/api/diagnostics/system/system_resources', auth: 'basic', format: 'json',
-      values: [V('RAM belegt', 'memory.used', { div: 'memory.total', scale: 100, unit: '%', warn: 85, crit: 95 }), V('RAM gesamt', 'memory.total', { scale: 1 / 1048576, unit: 'MB' })] } },
+      values: [V('RAM belegt', 'memory.used', { div: 'memory.total', scale: 100, unit: '%', warn: 85, crit: 95, dim: 'res' }), V('RAM gesamt', 'memory.total', { scale: 1 / 1048576, unit: 'MB', dim: 'res' })] } },
     { key: 'homeassistant', kind: 'api', name: 'Home Assistant', data: {
       hint: 'Adresse z. B. http://homeassistant:8123 · Schlüssel: Profil › Sicherheit › Langlebiges Zugriffstoken', path: '/api/', auth: 'bearer', format: 'json',
       values: [V('Status', 'message', { kind: 'text', ok: 'API running.' })] } },
     { key: 'snmp-cisco', kind: 'snmp', name: 'Cisco (IOS/IOS-XE)', data: {
       hint: 'CPU und Speicher zusätzlich zu den Interfaces', values: [
-        V('CPU 5 min', '1.3.6.1.4.1.9.9.109.1.1.1.1.8', { mode: 'walk', agg: 'max', unit: '%', warn: 80, crit: 95 }),
-        V('CPU 1 min', '1.3.6.1.4.1.9.9.109.1.1.1.1.7', { mode: 'walk', agg: 'max', unit: '%' }),
-        V('Speicher belegt', '1.3.6.1.4.1.9.9.48.1.1.1.5.1', { mode: 'get', div: '1.3.6.1.4.1.9.9.48.1.1.1.6.1', div_mode: 'sum', scale: 100, unit: '%', warn: 85, crit: 95 })] } },
+        V('CPU 5 min', '1.3.6.1.4.1.9.9.109.1.1.1.1.8', { mode: 'walk', agg: 'max', unit: '%', warn: 80, crit: 95, dim: 'res' }),
+        V('CPU 1 min', '1.3.6.1.4.1.9.9.109.1.1.1.1.7', { mode: 'walk', agg: 'max', unit: '%', dim: 'res' }),
+        V('Speicher belegt', '1.3.6.1.4.1.9.9.48.1.1.1.5.1', { mode: 'get', div: '1.3.6.1.4.1.9.9.48.1.1.1.6.1', div_mode: 'sum', scale: 100, unit: '%', warn: 85, crit: 95, dim: 'res' }),
+        // Routing-Tabelle (IP-FORWARD-MIB ipCidrRouteDest): Anzahl Routen – ohne Grenzwert, weil nicht jedes Gerät die Tabelle liefert (in einer Kopie z. B. Fehler unter 1)
+        V('Routen', '1.3.6.1.2.1.4.24.4.1.1', { mode: 'walk', agg: 'count', dir: 'below', dim: 'func' })] } },
     { key: 'snmp-paloalto', kind: 'snmp', name: 'Palo Alto (PAN-OS)', data: {
       hint: 'Sitzungen und CPU zusätzlich zu den Interfaces', values: [
-        V('Sitzungen Auslastung', '1.3.6.1.4.1.25461.2.1.2.3.1.0', { mode: 'get', unit: '%', warn: 80, crit: 95 }),
-        V('Sitzungen aktiv', '1.3.6.1.4.1.25461.2.1.2.3.3.0', { mode: 'get' }), V('Sitzungen max.', '1.3.6.1.4.1.25461.2.1.2.3.2.0', { mode: 'get' }),
-        V('CPU Management', '1.3.6.1.2.1.25.3.3.1.2.1', { mode: 'get', unit: '%', warn: 80, crit: 95 }),
-        V('CPU Datenebene', '1.3.6.1.2.1.25.3.3.1.2.2', { mode: 'get', unit: '%', warn: 80, crit: 95 })] } },
+        V('Sitzungen Auslastung', '1.3.6.1.4.1.25461.2.1.2.3.1.0', { mode: 'get', unit: '%', warn: 80, crit: 95, dim: 'res' }),
+        V('Sitzungen aktiv', '1.3.6.1.4.1.25461.2.1.2.3.3.0', { mode: 'get', dim: 'res' }), V('Sitzungen max.', '1.3.6.1.4.1.25461.2.1.2.3.2.0', { mode: 'get', dim: 'res' }),
+        V('CPU Management', '1.3.6.1.2.1.25.3.3.1.2.1', { mode: 'get', unit: '%', warn: 80, crit: 95, dim: 'res' }),
+        V('CPU Datenebene', '1.3.6.1.2.1.25.3.3.1.2.2', { mode: 'get', unit: '%', warn: 80, crit: 95, dim: 'res' }),
+        V('Routen', '1.3.6.1.2.1.4.24.4.1.1', { mode: 'walk', agg: 'count', dir: 'below', dim: 'func' })] } },
     { key: 'snmp-netsnmp', kind: 'snmp', name: 'OPNsense / Linux (net-snmp)', data: {
       hint: 'OPNsense: Plugin os-net-snmp · Linux: snmpd', values: [
-        V('CPU', '1.3.6.1.2.1.25.3.3.1.2', { mode: 'walk', agg: 'avg', unit: '%', warn: 80, crit: 95 }),
-        V('Last 1 min', '1.3.6.1.4.1.2021.10.1.3.1', { mode: 'get' }),
-        V('RAM frei', '1.3.6.1.4.1.2021.4.6.0', { mode: 'get', div: '1.3.6.1.4.1.2021.4.5.0', scale: 100, unit: '%', dir: 'below', warn: 15, crit: 5 })] } }
+        V('CPU', '1.3.6.1.2.1.25.3.3.1.2', { mode: 'walk', agg: 'avg', unit: '%', warn: 80, crit: 95, dim: 'res' }),
+        V('Last 1 min', '1.3.6.1.4.1.2021.10.1.3.1', { mode: 'get', dim: 'res' }),
+        V('RAM frei', '1.3.6.1.4.1.2021.4.6.0', { mode: 'get', div: '1.3.6.1.4.1.2021.4.5.0', scale: 100, unit: '%', dir: 'below', warn: 15, crit: 5, dim: 'res' }),
+        V('Routen', '1.3.6.1.2.1.4.24.4.1.1', { mode: 'walk', agg: 'count', dir: 'below', dim: 'func' })] } }
   ];
   {
     const up = db.prepare(`INSERT INTO probe_profiles (builtin, tenant_id, kind, name, data, updated_at) VALUES (?, NULL, ?, ?, ?, ?)
       ON CONFLICT (builtin) WHERE builtin IS NOT NULL DO UPDATE SET kind = excluded.kind, name = excluded.name, data = excluded.data`);
     for (const b of BUILTIN_PROFILES) up.run(b.key, b.kind, b.name, JSON.stringify(b.data), nowIso());
+  }
+  // ---------- Geräteprofile: welche Tests zu einer Geräteart gehören ----------
+  // Bausteine sind Ping und die Messprofile (SNMP/API). „Überwachung einrichten“ an einem CMDB-Gerät legt daraus Tests
+  // auf der Probe am Standort an – mit Gerätebezug. Jeder Test zählt zu seiner Health-Dimension.
+  // Mitgelieferte Geräteprofile (fest, kopierbar). snmp: Messprofil-Schlüssel ('' = nur Interfaces); api: Messprofil plus Adresse ({host} = Gerät)
+  const BUILTIN_DEVICE_PROFILES = [
+    { key: 'reach', name: 'Nur Erreichbarkeit', kinds: [], ping: true, snmp: null, api: null },
+    { key: 'snmp-basic', name: 'SNMP Basis (Uptime, Interfaces)', kinds: [], ping: true, snmp: '', api: null },
+    { key: 'fw-opnsense', name: 'Firewall OPNsense', kinds: ['network'], ping: true, snmp: 'snmp-netsnmp', api: { profile: 'opnsense-api', url: 'https://{host}', auth: 'basic', verify_tls: false } },
+    { key: 'fw-paloalto', name: 'Firewall Palo Alto', kinds: ['network'], ping: true, snmp: 'snmp-paloalto', api: null },
+    { key: 'cisco', name: 'Router / Switch Cisco', kinds: ['network'], ping: true, snmp: 'snmp-cisco', api: null },
+    { key: 'linux', name: 'Linux-Server', kinds: ['server', 'vm'], ping: true, snmp: 'snmp-netsnmp', api: null },
+    { key: 'proxmox-host', name: 'Proxmox-Host', kinds: ['server'], ping: true, snmp: null, api: { profile: 'proxmox', url: 'https://{host}:8006', auth: 'header', auth_name: 'Authorization', auth_prefix: 'PVEAPIToken=', verify_tls: false } },
+    { key: 'docker', name: 'Docker-Host (Portainer)', kinds: ['server', 'vm'], ping: true, snmp: null, api: { profile: 'portainer', url: 'https://{host}:9443', auth: 'header', auth_name: 'X-API-Key', verify_tls: false } }
+  ];
+  const DEV_KINDS = ['network', 'server', 'vm', 'camera', 'printer', 'iot', 'other'];
+  // Messprofil zu Schlüssel (mitgeliefert) oder Nummer (eigenes)
+  const mprofOf = (ref, kind) => {
+    if (ref === null || ref === undefined) return null;
+    if (ref === '') return { id: null, name: '' };
+    const r = typeof ref === 'number' || /^\d+$/.test(String(ref)) ? db.prepare('SELECT * FROM probe_profiles WHERE id = ?').get(Number(ref)) : db.prepare('SELECT * FROM probe_profiles WHERE builtin = ?').get(String(ref));
+    return r && r.kind === kind ? { id: r.id, name: r.name, tenant_id: r.tenant_id } : null;
+  };
+  const pubDevProfile = (x, own = null) => {
+    const sp = mprofOf(x.snmp, 'snmp');
+    const ap = x.api ? mprofOf(x.api.profile, 'api') : null;
+    return { id: own?.id ?? null, key: x.key || `own:${own?.id}`, builtin: !own, tenant_id: own?.tenant_id ?? null, name: x.name, kinds: x.kinds || [], ping: !!x.ping,
+      snmp: x.snmp === null || x.snmp === undefined ? null : { profile_id: sp?.id ?? null, name: sp?.name || '' },
+      api: x.api ? { ...x.api, profile_id: ap?.id ?? null, name: ap?.name || '' } : null,
+      tests: [x.ping ? 'ping' : null, x.snmp !== null && x.snmp !== undefined ? 'snmp' : null, x.api ? 'api' : null].filter(Boolean),
+      needs: { snmp: x.snmp !== null && x.snmp !== undefined, api: x.api ? (ap ? db.prepare('SELECT builtin FROM probe_profiles WHERE id = ?').get(ap.id)?.builtin || 'own' : 'own') : null } };
+  };
+  function deviceProfiles(acc) {
+    const own = db.prepare('SELECT * FROM probe_device_profiles ORDER BY name').all().filter(r => !acc || allowed(acc, 'view', r.tenant_id ?? null)).map(r => pubDevProfile({ ...json(r.data, {}), name: r.name }, r));
+    return [...BUILTIN_DEVICE_PROFILES.map(x => pubDevProfile(x)), ...own];
+  }
+  const devProfileByKey = (acc, key) => deviceProfiles(acc).find(x => x.key === key) || null;
+  function saveDeviceProfile(acc, id, b = {}) {
+    const cur = id ? db.prepare('SELECT * FROM probe_device_profiles WHERE id = ?').get(Number(id)) || fail(T('Geräteprofil nicht gefunden')) : null;
+    const tid = 'tenant_id' in b ? (b.tenant_id === '' || b.tenant_id === null ? null : Number(b.tenant_id)) : cur?.tenant_id ?? null;
+    need(acc, 'tests', tid);
+    if (cur) need(acc, 'tests', cur.tenant_id ?? null);
+    const name = String(b.name ?? cur?.name ?? '').trim().slice(0, 80) || fail(T('Name fehlt'));
+    const snmp = b.snmp === null || b.snmp === undefined || b.snmp === false ? null : b.snmp === '' ? '' : (mprofOf(b.snmp, 'snmp') || fail(T('SNMP-Messprofil nicht gefunden'))).id;
+    let api = null;
+    if (b.api && b.api.profile_id) {
+      const ap = mprofOf(b.api.profile_id, 'api') || fail(T('API-Messprofil nicht gefunden'));
+      const url = String(b.api.url || '').trim();
+      if (!/^https?:\/\/\{host\}(:\d{1,5})?(\/\S*)?$/i.test(url)) fail(T('Adresse der API: https://{host} oder https://{host}:Port'));
+      api = { profile: ap.id, url, auth: ['none', 'header', 'bearer', 'basic', 'query'].includes(b.api.auth) ? b.api.auth : 'none', auth_name: String(b.api.auth_name || '').slice(0, 64),
+        auth_prefix: String(b.api.auth_prefix || '').replace(/[\r\n]/g, '').slice(0, 40), verify_tls: b.api.verify_tls === true };
+    }
+    const data = { kinds: (Array.isArray(b.kinds) ? b.kinds : []).filter(k => DEV_KINDS.includes(k)), ping: b.ping !== false, snmp, api };
+    if (!data.ping && data.snmp === null && !data.api) fail(T('Mindestens einen Test wählen'));
+    if (cur) db.prepare('UPDATE probe_device_profiles SET tenant_id = ?, name = ?, data = ?, updated_at = ? WHERE id = ?').run(tid, name, JSON.stringify(data), nowIso(), cur.id);
+    else id = Number(db.prepare('INSERT INTO probe_device_profiles (tenant_id, name, data, updated_at) VALUES (?, ?, ?, ?)').run(tid, name, JSON.stringify(data), nowIso()).lastInsertRowid);
+    note(cur ? 'Geräteprofil geändert' : 'Geräteprofil angelegt', name, tid);
+    const r = db.prepare('SELECT * FROM probe_device_profiles WHERE id = ?').get(Number(id));
+    return pubDevProfile({ ...json(r.data, {}), name: r.name }, r);
+  }
+  function removeDeviceProfile(acc, id) {
+    const r = db.prepare('SELECT * FROM probe_device_profiles WHERE id = ?').get(Number(id)) || fail(T('Geräteprofil nicht gefunden'));
+    need(acc, 'tests', r.tenant_id ?? null);
+    db.prepare('DELETE FROM probe_device_profiles WHERE id = ?').run(r.id);
+    note('Geräteprofil gelöscht', r.name, r.tenant_id);
+    return { ok: true };
+  }
+  function setupDevice(acc, b = {}) {
+    const dev = deviceOf(b.device_id) || fail(T('Gerät nicht gefunden'));
+    const tid = dev.tenant_id ?? null;
+    need(acc, 'tests', tid);
+    const dp = devProfileByKey(acc, b.profile) || fail(T('Unbekanntes Geräteprofil'));
+    const host = String(b.host || db.prepare('SELECT address FROM addresses WHERE device_id = ? ORDER BY family, skey LIMIT 1').get(dev.id)?.address || '').trim();
+    if (!hostOk(host)) fail(T('Adresse des Geräts angeben (IP oder Name)'));
+    // Messpunkt: gewählte Probes, sonst die Probes am Standort des Geräts
+    let probeIds = [...new Set((Array.isArray(b.probes) ? b.probes : []).map(Number).filter(Boolean))];
+    if (!probeIds.length && dev.location_id) probeIds = db.prepare('SELECT id FROM probes WHERE location_id = ? AND disabled = 0').all(dev.location_id).filter(p => (probeRow(p.id).tenant_id ?? null) === tid || !tid).map(p => p.id);
+    if (!probeIds.length) fail(T('Am Standort des Geräts gibt es keine Probe – bitte eine Probe wählen'));
+    // erst alles prüfen, dann anlegen (sonst bliebe bei einem Fehler die Hälfte stehen)
+    const specs = [];
+    if (dp.ping) specs.push({ kind: 'ping', name: `${dev.name} – Erreichbarkeit`, interval: 60, params: { target: host, count: 5 } });
+    if (dp.snmp) {
+      const sn = b.snmp || {};
+      specs.push({ kind: 'snmp', name: `${dev.name} – SNMP`, interval: 60, params: { host, port: Number(sn.port) || 161, version: sn.version === '3' ? '3' : '2c', community: sn.community, user: sn.user, auth_proto: sn.auth_proto, auth_pass: sn.auth_pass, priv_proto: sn.priv_proto, priv_pass: sn.priv_pass, profile_id: dp.snmp.profile_id } });
+    }
+    if (dp.api) {
+      const ap = b.api || {};
+      const { profile, profile_id, name: _n, ...def } = dp.api;
+      specs.push({ kind: 'api', name: `${dev.name} – API`, interval: 60, params: { ...def, url: def.url.replace('{host}', host), user: ap.user, secret: ap.secret, profile_id } });
+    }
+    // schon vorhandene gleichartige Geräte-Tests (gleiche Art und gleiches Messprofil) nicht doppelt anlegen
+    const have = db.prepare('SELECT kind, params FROM probe_tests WHERE device_id = ?').all(dev.id).map(r => `${r.kind}:${json(r.params, {}).profile_id || ''}`);
+    const todo = specs.filter(sp => !have.includes(`${sp.kind}:${sp.params.profile_id || ''}`));
+    const skipped = specs.length - todo.length;
+    if (!todo.length) fail(T('Diese Tests gibt es für das Gerät schon'));
+    for (const sp of todo) cleanParams(sp.kind, sp.params, {});
+    const made = todo.map(sp => saveTest(acc, null, { ...sp, tenant_id: tid, device_id: dev.id, target: { probes: probeIds }, origin: { type: 'tpl', name: dp.name } }));
+    note('Gerät überwachen', `${dev.name}: ${dp.name} (${made.length} Tests)`, tid);
+    return { tests: made, skipped };
+  }
+  // Ziel-Adresse eines Tests (für Vorschläge „gehört zu Gerät …“)
+  const hostOfTest = t => { const pr = json(t.params, {}); return String(pr.host || pr.target || (pr.url ? String(pr.url).replace(/^https?:\/\//i, '').split(/[/:]/)[0] : '') || '').trim().toLowerCase(); };
+  const ipsOfDevice = id => db.prepare('SELECT address FROM addresses WHERE device_id = ?').all(id).map(r => String(r.address).toLowerCase());
+  // Geräte eines Mandanten, mit denen ein Test verknüpft werden kann (für den Test-Dialog)
+  function deviceOptions(acc, tid) {
+    tid = tid === '' || tid === undefined || tid === null ? null : Number(tid);
+    if (!allowed(acc, 'view', tid)) return [];
+    return db.prepare("SELECT d.id, d.name, d.kind, d.lifecycle, d.location_id, s.tenant_id FROM devices d JOIN spaces s ON s.id = d.space_id WHERE s.is_template = 0 AND d.lifecycle != 'retired' ORDER BY d.name").all()
+      .filter(d => (d.tenant_id ?? null) === tid).map(d => ({ id: d.id, name: d.name, kind: d.kind, lifecycle: d.lifecycle, location_id: d.location_id, ips: ipsOfDevice(d.id) }));
+  }
+  // Tests eines Geräts plus Kandidaten zum Verknüpfen (gleicher Mandant, noch ohne Gerät; Treffer auf eine Adresse des Geräts zuerst)
+  function deviceTests(acc, deviceId) {
+    const dev = deviceOf(deviceId) || fail(T('Gerät nicht gefunden'));
+    const tid = dev.tenant_id ?? null;
+    if (!allowed(acc, 'view', tid)) throw new AccessError(T('Keine Berechtigung'));
+    const ips = ipsOfDevice(dev.id);
+    const hl = deviceHealth(acc).get(dev.id) || [];
+    const linked = db.prepare('SELECT * FROM probe_tests WHERE device_id = ? ORDER BY name').all(dev.id).map(t => ({ id: t.id, name: t.name, kind: t.kind, enabled: !!t.enabled, host: hostOfTest(t), health: hl.filter(x => x.test_id === t.id) }));
+    const candidates = db.prepare('SELECT * FROM probe_tests WHERE device_id IS NULL ORDER BY name').all().filter(t => (t.tenant_id ?? null) === tid)
+      .map(t => ({ id: t.id, name: t.name, kind: t.kind, host: hostOfTest(t), match: ips.includes(hostOfTest(t)) || hostOfTest(t) === dev.name.toLowerCase() }))
+      .sort((a, b) => Number(b.match) - Number(a.match) || a.name.localeCompare(b.name));
+    const prs = db.prepare('SELECT * FROM probes ORDER BY name').all().filter(p => !tid || (p.tenant_id ?? null) === tid || p.tenant_id === null)
+      .map(p => ({ id: p.id, name: p.name, location_id: p.location_id ?? null, online: online(p) }));
+    return { device: { id: dev.id, name: dev.name, kind: dev.kind, location_id: dev.location_id, tenant_id: tid, ips, lifecycle: dev.lifecycle }, linked, candidates, probes: prs, can_write: allowed(acc, 'tests', tid) };
+  }
+  // Health aus den Geräte-Tests: je Test und Probe der bestätigte Zustand; Probe offline = unbekannt
+  // keine Antwort vom Gerät (Zeitüberschreitung, abgewiesen, nicht erreichbar) zählt zur Erreichbarkeit
+  const NO_ANSWER = /timeout|no response|refused|unreachable|keine antwort|nicht erreichbar|zeitüberschreitung|ECONN|EHOSTUNREACH/i;
+  const RANK_H = { ok: 1, unknown: 2, warn: 3, crit: 4 };
+  const DIM_OF = { ping: 'reach', smoke: 'reach', trace: 'reach', p2p: 'reach', snmp: 'res', api: 'func' };
+  function deviceHealth(acc) {
+    const out = new Map();
+    const probesById = new Map(db.prepare('SELECT * FROM probes').all().map(p => [p.id, p]));
+    for (const t of db.prepare('SELECT * FROM probe_tests WHERE device_id IS NOT NULL').all()) {
+      if (!allowed(acc, 'view', t.tenant_id)) continue;
+      const list = out.get(t.device_id) || out.set(t.device_id, []).get(t.device_id);
+      if (!t.enabled) { list.push({ dim: DIM_OF[t.kind] || 'func', state: 'unknown', reason: { k: '{0}: pausiert', a: [t.name] }, test_id: t.id, test: t.name }); continue; }
+      const runs = db.prepare('SELECT * FROM probe_alert_state WHERE test_id = ?').all(t.id);
+      const lastOf = pid => db.prepare('SELECT at, data FROM probe_last WHERE probe_id = ? AND test_id = ?').get(pid, t.id);
+      if (!runs.length) { list.push({ dim: DIM_OF[t.kind] || 'func', state: 'unknown', reason: { k: '{0}: noch kein Ergebnis', a: [t.name] }, test_id: t.id, test: t.name }); continue; }
+      for (const st of runs) {
+        const p = probesById.get(st.probe_id);
+        if (!p) continue;
+        const base = { test_id: t.id, test: t.name, probe_id: p.id, probe: p.name, probe_location_id: p.location_id ?? null };
+        if (!online(p)) { list.push({ ...base, dim: DIM_OF[t.kind] || 'func', state: 'unknown', reason: { k: 'Probe {0} offline – kein Messpunkt', a: [p.name] } }); continue; }
+        const msg = st.alert_id ? db.prepare('SELECT message FROM probe_alerts WHERE id = ?').get(st.alert_id)?.message || '' : '';
+        const state = st.level === 'bad' ? 'crit' : st.level === 'warn' ? 'warn' : 'ok';
+        const last = lastOf(p.id);
+        const d = json(last?.data, {});
+        // SNMP/API mit Werten: jeder Wert zählt zu seiner Dimension (Messprofil), Interfaces zu Schnittstellen
+        if ((t.kind === 'snmp' || t.kind === 'api') && !d.error && (Array.isArray(d.values) || Array.isArray(d.interfaces))) {
+          const cfgs = mergedParams(t.kind, json(t.params, {})).values || [];
+          const byDim = new Map();
+          (d.values || []).forEach((v, i) => {
+            const lv = valueLevel(cfgs[i], v);
+            if (lv === 'none') return;
+            const dm = cfgs[i]?.dim || (t.kind === 'snmp' ? 'res' : 'func');
+            const stt = lv === 'bad' ? 'crit' : lv === 'warn' ? 'warn' : 'ok';
+            const cur = byDim.get(dm);
+            const txt = v.error || (v.text ?? (v.value === null ? '–' : `${+Number(v.value).toFixed(2)}${v.unit ? ` ${v.unit}` : ''}`));
+            if (!cur || RANK_H[stt] > RANK_H[cur.state]) byDim.set(dm, { state: stt, reason: stt === 'ok' ? { k: '{0}: OK', a: [t.name] } : { k: '{0}: {1}', a: [t.name, `${v.label} ${txt}`] } });
+          });
+          for (const [dm, x] of byDim) list.push({ ...base, dim: dm, ...x });
+          if (Array.isArray(d.interfaces) && d.interfaces.length) {
+            const down = d.interfaces.filter(x => x.oper && x.oper !== 'up');
+            list.push({ ...base, dim: 'ports', state: down.length ? 'warn' : 'ok', reason: down.length ? { k: '{0} Interfaces down ({1})', a: [down.length, down.slice(0, 3).map(x => x.alias || x.name).join(', ')] } : { k: 'Interfaces in Ordnung ({0})', a: [t.name] } });
+          }
+          // Gesamtstufe des Tests höher als alle Werte (z. B. Interface-Auslastung): als eigene Meldung dazu
+          const worstV = Math.max(0, ...[...byDim.values()].map(x => RANK_H[x.state]));
+          if (RANK_H[state] > worstV) list.push({ ...base, dim: NO_ANSWER.test(msg) ? 'reach' : t.kind === 'snmp' ? 'ports' : 'func', state, reason: { k: '{0}: {1}', a: [t.name, msg || (state === 'crit' ? 'Fehler' : 'Warnung')] } });
+          continue;
+        }
+        // keine Antwort vom Gerät (SNMP/API) bzw. Ping/Dienst: nach Testart
+        const dim = (d.error || NO_ANSWER.test(msg)) && (t.kind === 'snmp' || t.kind === 'api') ? 'reach' : DIM_OF[t.kind] || 'func';
+        list.push({ ...base, dim, state, reason: state === 'ok' ? { k: '{0}: OK', a: [t.name] } : { k: '{0}: {1}', a: [t.name, msg || d.error || (state === 'crit' ? 'Fehler' : 'Warnung')] } });
+      }
+    }
+    return out;
   }
   const pubProfile = r => ({ id: r.id, builtin: !!r.builtin, key: r.builtin || null, tenant_id: r.tenant_id, kind: r.kind, name: r.name, ...json(r.data, {}),
     used: db.prepare('SELECT COUNT(*) AS n FROM probe_tests WHERE json_extract(params, \'$.profile_id\') = ?').get(r.id).n });
@@ -1451,7 +1651,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     }
     if (cur) db.prepare('UPDATE probe_profiles SET tenant_id = ?, name = ?, data = ?, updated_at = ? WHERE id = ?').run(tid, name, JSON.stringify(d), nowIso(), cur.id);
     else id = Number(db.prepare('INSERT INTO probe_profiles (builtin, tenant_id, kind, name, data, updated_at) VALUES (NULL, ?, ?, ?, ?, ?)').run(tid, kind, name, JSON.stringify(d), nowIso()).lastInsertRowid);
-    note(cur ? 'Geräteprofil geändert' : 'Geräteprofil angelegt', name, tid);
+    note(cur ? 'Messprofil geändert' : 'Messprofil angelegt', name, tid);
     dirty = true;
     return pubProfile(db.prepare('SELECT * FROM probe_profiles WHERE id = ?').get(id));
   }
@@ -1462,7 +1662,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const n = pubProfile(r).used;
     if (n) fail(T('Profil wird noch von {0} Test(s) verwendet', n));
     db.prepare('DELETE FROM probe_profiles WHERE id = ?').run(r.id);
-    note('Geräteprofil gelöscht', r.name, r.tenant_id);
+    note('Messprofil gelöscht', r.name, r.tenant_id);
     return { ok: true };
   }
 
@@ -1906,9 +2106,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
           st.alert_id = null;
         } else if (!st.alert_id) {
           st.alert_id = Number(db.prepare('INSERT INTO probe_alerts (probe_id, test_id, level, started_at, peak, last_value, message, metric, unit, muted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(p.id, t.id, to, st.cand_since, value, value, String(message || '').slice(0, 300), pk?.metric || '', pk?.unit || '', muteFor(p.id, t.id, to) ? 1 : 0).lastInsertRowid);
+            .run(p.id, t.id, to, st.cand_since, value, value, String(message || '').slice(0, 300), pk?.metric || '', pk?.unit || '', muteFor(p.id, t.id, to) || devInactive(t) ? 1 : 0).lastInsertRowid);
         } else if (LV[to] > LV[db.prepare('SELECT level FROM probe_alerts WHERE id = ?').get(st.alert_id)?.level || 'ok']) {
-          db.prepare('UPDATE probe_alerts SET level = ?, message = ?, muted = ? WHERE id = ?').run(to, String(message || '').slice(0, 300), muteFor(p.id, t.id, to) ? 1 : 0, st.alert_id);
+          db.prepare('UPDATE probe_alerts SET level = ?, message = ?, muted = ? WHERE id = ?').run(to, String(message || '').slice(0, 300), muteFor(p.id, t.id, to) || devInactive(t) ? 1 : 0, st.alert_id);
         }
         st.level = to; st.since = at; st.cand = null; st.cand_since = null;
       }
@@ -2016,9 +2216,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   function alerts(acc, q = {}) {
     const days = Math.min(400, Math.max(1, Number(q.days) || 30));
     const since = new Date(Date.now() - days * 86400000).toISOString();
-    const rows = db.prepare(`SELECT a.*, p.name AS probe, p.tenant_id AS ptid, t.name AS test, t.kind, t.interval_s FROM probe_alerts a JOIN probes p ON p.id = a.probe_id JOIN probe_tests t ON t.id = a.test_id
+    const rows = db.prepare(`SELECT a.*, p.name AS probe, p.tenant_id AS ptid, t.name AS test, t.kind, t.interval_s, t.device_id, (SELECT name FROM devices WHERE id = t.device_id) AS device FROM probe_alerts a JOIN probes p ON p.id = a.probe_id JOIN probe_tests t ON t.id = a.test_id
       WHERE (a.ended_at IS NULL OR a.started_at >= ?) ${q.probe ? 'AND a.probe_id = ?' : ''} ORDER BY a.ended_at IS NOT NULL, a.started_at DESC LIMIT 1000`).all(...[since, ...(q.probe ? [Number(q.probe)] : [])]);
-    return rows.filter(r => allowed(acc, 'view', r.ptid)).map(r => ({ id: r.id, probe_id: r.probe_id, probe: r.probe, test_id: r.test_id, test: r.test, kind: r.kind, level: r.level,
+    return rows.filter(r => allowed(acc, 'view', r.ptid)).map(r => ({ id: r.id, probe_id: r.probe_id, probe: r.probe, test_id: r.test_id, test: r.test, kind: r.kind, level: r.level, device_id: r.device_id ?? null, device: r.device || null,
       started_at: r.started_at, ended_at: r.ended_at, peak: r.peak, last_value: r.last_value, message: r.message, metric: r.metric || '', unit: r.unit || '', interval_s: r.interval_s, tz: tzOfProbe(r.probe_id), ack_at: r.ack_at || null, ack_by: r.ack_by || '', ack_note: r.ack_note || '', muted: !!r.muted,
       duration_s: Math.round(((r.ended_at ? Date.parse(r.ended_at) : Date.now()) - Date.parse(r.started_at)) / 1000) }));
   }
@@ -3001,7 +3201,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setTimeout(() => { try { if (!db.prepare('SELECT 1 FROM probe_daily LIMIT 1').get()) rollupDaily(0); } catch (err) { logger.warn?.('Probes Tageswerte:', err.message); } }, 5000).unref?.();
 
   return {
-    ackAlerts, unackedCount, mutes, addMute, removeMute,
+    ackAlerts, unackedCount, mutes, addMute, removeMute, deviceProfiles, saveDeviceProfile, removeDeviceProfile, setupDevice, deviceHealth, deviceTests, deviceOptions,
     settings, putSettings, list, dataFrom, leitstandTz, probeTz, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,

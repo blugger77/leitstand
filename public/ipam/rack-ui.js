@@ -1,5 +1,6 @@
 // Rack-Dokumentation: Racks mit Vorder- und Rückansicht, Einbauten mit detailreicher Front je Geräteart,
 // Ziehen auf der HE-Skala, Kennzahlen (HE, Leistung, Gewicht), Export und Druck.
+import { reasonText } from './monitor-setup.js';
 import { t, locale } from './i18n.js';
 import { attachZoomPan, ZMIN, ZMAX } from './zoom-pan.js';
 import { deviceFace, sticker, FACE_DEFS, FACE_CSS } from './rack-faces.js';
@@ -212,6 +213,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true, dim = true, shade = 
       + (mine || it.show_name === 0 || it.kind === 'shelf' ? '' : sticker(cat ? Math.max(3.5, (iwid - Math.min(iwid, (cat.width_mm || 440) * (DW - 2) / 450)) / 2 + 3) : full ? 11 : 3.5, 1.4, it.name))
       + (it.status === 'spare' ? `<rect x="${iwid - 36}" y="1.6" width="24" height="6.4" rx="1.2" fill="#c9ad72" fill-opacity=".9"/><text x="${iwid - 24}" y="6.3" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
       + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="1" fill="none" stroke="${P.sel}" stroke-dasharray="3 2" stroke-width=".8"/>` : '')
+      + (mine && HL_STROKE[it.health?.state] ? `<rect x="-1" y="-.5" width="${iwid + 2}" height="${hh + 1}" rx="2" fill="none" stroke="${HL_STROKE[it.health.state]}" stroke-width="1.8"${it.health.state === 'unknown' ? ' stroke-dasharray="4 3"' : ''}><title>${esc(hlTip(it.health))}</title></rect>` : '')
       + (isSel(sel, it.id) ? `<rect x="-2" y="-1.5" width="${iwid + 4}" height="${hh + 3}" rx="2" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '')
       + '</g>');
   }
@@ -237,6 +239,9 @@ const RACK_CSS = P => `.rk-item.far{opacity:.5}.rk-hl-a{fill:none;stroke:${P.sel
     .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}
     .rk-rname{font-size:12px;font-weight:700;fill:${P.title}}`;
 
+// Health des verknüpften CMDB-Geräts als Umrandung (OK bleibt ohne Rahmen – ruhige Darstellung)
+const HL_STROKE = { warn: '#c4a35a', crit: '#b97a7a', unknown: '#8a9199' };
+const hlTip = hl => `${{ warn: t('Warnung'), crit: t('Kritisch'), unknown: t('Unbekannt') }[hl.state] || ''}${hl.reason ? ` – ${reasonText(hl.reason)}` : ''}`;
 export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true, rear = true, plain = false, dim = true, shade = true } = {}) {
   const P = THEME[theme] || THEME.dark;
   const F = drawSide(rack, 'front', P, sel, drag, { dim, shade }), R = rear ? drawSide(rack, 'rear', P, sel, drag, { dim, shade }) : { svg: '', width: 0 };
@@ -985,7 +990,7 @@ export function createRackUI(ctx) {
       h('div', { class: 'ipam-two' }, field(t('Management-IP'), f.ip), field(t('Ports'), f.ports)),
       patchBox,
       h('div', { class: 'ipam-two' }, field(t('Leistung (W)'), f.pw), field(t('Gewicht (kg)'), f.kg)),
-      h('div', { class: 'ipam-two' }, field(t('Status'), f.status), field(t('Gerät (aus dem Inventar)'), f.dev)),
+      h('div', { class: 'ipam-two' }, field(t('Status'), f.status), field(t('Gerät (aus der CMDB)'), f.dev)),
       pmBox,
       field(t('Notiz'), f.notes));
     const body = h('div', { class: 'rk-itemdlg' }, formCol, h('div', { class: 'rk-itemside' }, h('div', { class: 'section-title' }, t('Vorschau')), prevBox, specBox));

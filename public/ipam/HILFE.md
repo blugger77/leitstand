@@ -7,13 +7,15 @@ Der Netzplan ist das Netzwerk-Werkzeug im Leitstand: IP-Adressmanagement (Netze,
 Der Netzplan ist **ein** Datenmodell mit mehreren Blickwinkeln. Jedes Ding gibt es genau einmal; die Ansichten zeigen es nur aus ihrer Richtung.
 
 ```
-Mandant ── Bereich ── Netz ── Adresse ──(MAC)── Gerät (Inventar)
+Mandant ── Bereich ── Netz ── Adresse ──(MAC)── Gerät (CMDB)
                         │                         ├── Standort
                         └── VLAN, VRF, Zone       ├── Rack-Einbau ── Ports ── Gegenstelle
-                                                  └── Monitoring: Zustand, Ports, Alarme
-
-Probes ──────────── synthetische Tests von Standorten aus ──► gemeinsame Alarmliste
-Integrationen ───── OPNsense, UniFi, Proxmox, DNS, Ping ──► Abgleich, Geräte-Monitoring
+                                                  └── Health ◄── Quellen (UniFi, Proxmox)
+                                                         ▲  ◄── Geräte-Tests (Probe am Standort)
+                                                         │
+Probes ── Tests ─┬─ Dienst-Tests (Internet, DNS, Web) ───┼──► gemeinsame Alarmliste
+                 └─ Geräte-Tests ── gehören zu Gerät ────┘
+Geräteprofil ───── Bündel aus Tests (Ping, SNMP, API) mit Messprofilen
 IAM ─────────────── Netzplan global → Mandant → Bereich (Vererbung, Überschreibung)
 Sicherheitsnetz ─── Rückgängig · Zeitmaschine · Protokoll · Accounting-Log
 ```
@@ -21,11 +23,11 @@ Sicherheitsnetz ─── Rückgängig · Zeitmaschine · Protokoll · Accountin
 - **Mandant** – trennt Kunden oder Lebensbereiche (Firma, Privat …). Gewählt wird er rechts oben; er gilt im ganzen Tool: IPAM, DHCP, DNS, Geräte, Standorte, Racks, Pläne, Monitoring und Abgleich zeigen nur ihn (und, wenn nicht autark, die globalen Einträge).
 - **Bereich** – ein eigener Adressraum in einem Mandanten (oder global). Netze dürfen sich zwischen Bereichen überschneiden. Rechte lassen sich bis auf den Bereich herunter vergeben.
 - **Netz und Adresse** – das IPAM. Eine Adresse kann zu einem **Gerät** gehören (über die MAC).
-- **Gerät** – der **eine Stammsatz** für ein Ding im Netz: Name (wird Hostname und DNS-Name aller seiner Adressen), MACs, Standort, Hersteller, Modell, Seriennummer. Dasselbe Gerät ist im **Rack** eingebaut (Einbau → „Gerät“) und wird im **Monitoring** überwacht. Es gibt kein zweites Inventar.
+- **Gerät (CMDB)** – der **eine Stammsatz** für ein Ding im Netz (im ITIL-Sinn ein Configuration Item): Name (wird Hostname und DNS-Name aller seiner Adressen), MACs, Standort, Hersteller, Modell, Seriennummer, Lebenszyklus. Dasselbe Gerät ist im **Rack** eingebaut (Einbau → „Gerät“) und hat im **Monitoring** einen **Gesundheitszustand**. Es gibt keine zweite Geräteliste.
 - **Standort** – kommt beim Gerät aus drei Quellen, in dieser Reihenfolge: am Gerät eingetragen → vom Rack, in dem es steckt → Standard der Monitoring-Quelle. Netze erben Standort, VLAN-Gruppe, ASN und AD-Site vom übergeordneten Netz.
 - **Rack-Doku** – zeigt, wo ein Gerät steckt und was an welchem Port hängt (Patchfeld ↔ Switch, Steckdose ↔ Gerät). Mit dem Monitoring sieht man dort den **echten Link** je Port.
 - **Integrationen** – Verbindungen zu Fremdsystemen, eingerichtet einmal unter **Abgleich › Integrationen** (Adresse, Zugangsdaten verschlüsselt, Bereich). Der **Abgleich** vergleicht damit den Plan mit der Wirklichkeit; das **Geräte-Monitoring** liest daraus den Zustand der Geräte. Zugangsdaten verlassen nie den Server.
-- **Monitoring** – zwei Seiten einer Medaille: **Geräte** (wie geht es dem Gerät? – aus UniFi und Proxmox) und **Probes** (funktioniert der Dienst aus Sicht der Benutzer? – synthetische Tests). Beide melden in **eine gemeinsame Alarmliste**.
+- **Monitoring** – zwei Fragen: **Wie geht es dem Gerät?** (*Monitoring › Geräte* – Health aus UniFi, Proxmox und den Geräte-Tests der Probes) und **Funktioniert der Dienst aus Sicht der Benutzer?** (*Monitoring › Probes* – Dienst-Tests). Gemessen wird nie vom Leitstand-Server aus, sondern von der **Probe am Standort** (dort ist das Gerät erreichbar) oder über das zentrale System (Controller). Beide melden in **eine gemeinsame Alarmliste**.
 - **IAM** – wer was darf, unter **Verwaltung › IAM**. Rechte vererben sich von „Netzplan global“ über den Mandanten bis zum Bereich; ein Eintrag beim Bereich überschreibt das Geerbte.
 - **Sicherheitsnetz** – jede Änderung ist eine Aktion mit Namen: **Rückgängig/Wiederholen**, die **Zeitmaschine** sichert ganze Stände, das **Protokoll** und das **Accounting-Log** zeigen, wer was wann getan hat. Messwerte und Alarme laufen nicht über das Journal – die schreibt das System selbst.
 
@@ -39,7 +41,7 @@ Sicherheitsnetz ─── Rückgängig · Zeitmaschine · Protokoll · Accountin
 ## Navigation
 
 - **Bereiche oben:** IPAM · DHCP · DNS | Infrastruktur · Pläne | Monitoring – rechts abgesetzt der **Abgleich** (betrifft mehrere Bereiche, mit Zahl offener Punkte).
-- **Unterleiste:** zeigt die Ansichten des aktiven Bereichs – IPAM: Netze, VLANs, VRFs, ASNs, Zonen, AD-Sites; Infrastruktur: Standorte, Racks, Inventar; Pläne: Diagramme; Monitoring: Geräte, Probes (synthetisch); Verwaltung: IAM, Daten, Attribute. Jeder Bereich merkt sich die zuletzt benutzte Ansicht.
+- **Unterleiste:** zeigt die Ansichten des aktiven Bereichs – IPAM: Netze, VLANs, VRFs, ASNs, Zonen, AD-Sites; Infrastruktur: Standorte, Racks, CMDB; Pläne: Diagramme; Monitoring: Geräte, Probes (synthetisch); Verwaltung: IAM, Daten, Attribute. Jeder Bereich merkt sich die zuletzt benutzte Ansicht.
 - **Tastenkürzel:** Alt+1 … Alt+6 wechseln die Bereiche, Alt+7 öffnet den Abgleich, Alt+8 die Verwaltung.
 - **Mandant:** Links oben steht, in welchem Mandanten du bist (Global oder Name, „+ global“ / „autark“ / „nur Lesen“). Gewechselt wird rechts oben – über die Auswahl oder im Benutzer-Menü; das gilt für das ganze Tool. Angelegt, bearbeitet, gelöscht und mit globalen Einträgen versorgt werden Mandanten unter **Verwaltung › IAM**. Im IPAM-Baum hängen die Netzbereiche weiter unter ihrem Mandanten.
 - **Benutzer (rechts oben):** zeigt, als wer du angemeldet bist und deine Rolle (z. B. „Superuser“, „Privat: lesen“). Das Menü: **Meine Rechte …** (was du wo darfst), Mandant wechseln, **Ansicht als Benutzer oder Rolle …** (nur Superuser), **Benutzer und Rechte …**, **Abmelden**.
@@ -64,7 +66,7 @@ Die Ansichten:
 | **AD-Sites** | Active-Directory-Sites und welche Netze dazugehören |
 | **VRFs** | Routing-Instanzen mit RD/RT und Prüfung auf Überschneidungen |
 | **Zonen** | Sicherheitszonen (z. B. DMZ, Intern, Management) und welche Netze dazugehören |
-| **Inventar** (Infrastruktur) | Der Stammsatz je Gerät: Name, MACs, Standort, Hersteller, Modell, Seriennummer, Adressen |
+| **CMDB** (Infrastruktur) | Der Stammsatz je Gerät: Name, MACs, Standort, Hersteller, Modell, Seriennummer, Lebenszyklus, Adressen, Überwachung |
 | **Racks** | Racks mit Einbauten, Ports, Verkabelung und Strom – mit Live-Status aus dem Monitoring |
 | **Monitoring › Geräte** | Zustand der Geräte aus UniFi und Proxmox: online, Ports, PoE, Firmware, Auslastung, Alarme |
 | **Monitoring › Probes** | Synthetische Tests von Standorten aus: Ping, DNS, HTTP, DHCP, Speedtest … mit Verläufen und Alarmen |
@@ -322,14 +324,15 @@ Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt,
 
 ## Geräte
 
-Unter **Infrastruktur › Inventar** (im ITIL-Sinn ein Configuration Item, CI; das Inventar entspricht einer einfachen CMDB). Ein Gerät (z. B. „iPhone Benjamin“) hat einen **eindeutigen Namen** im Bereich, eine Art, einen Besitzer, eine oder mehrere **MACs** (z. B. eine je WLAN) sowie **Standort, Hersteller, Modell und Seriennummer**. Alle Adressen des Geräts tragen seinen Namen als Hostname und damit als DNS-Namen – egal in welchem Netz.
+Unter **Infrastruktur › CMDB** (Configuration Management Database; jeder Eintrag ist im ITIL-Sinn ein Configuration Item, CI). Ein Gerät (z. B. „iPhone Benjamin“) hat einen **eindeutigen Namen** im Bereich, eine Art, einen Besitzer, eine oder mehrere **MACs** (z. B. eine je WLAN) sowie **Standort, Hersteller, Modell und Seriennummer**. Alle Adressen des Geräts tragen seinen Namen als Hostname und damit als DNS-Namen – egal in welchem Netz.
 
 - **Infrastruktur, Endgeräte, Alle:** Der Umschalter über der Liste trennt nach Art. Infrastruktur sind Netzwerkgeräte, Server, VMs/Container, Kameras und Drucker; Endgeräte sind Handys, Tablets, Laptops, PCs, TVs und Smart Home. Geräte ohne Art stehen unter „Alle“.
-- **Lebenszyklus (Status):** *in Betrieb*, *Lager* oder *ausgemustert* (im ITIL-Sinn der Lifecycle eines CI). Lager und ausgemustert erzeugen keine Alarme. Ausmustern markiert auch den Rack-Einbau als ausgemustert (Port-Alarme entfallen), wieder in Betrieb nimmt das zurück. Ausgemusterte sind ausgeblendet („ausgemusterte zeigen“).
+- **Health-Punkt:** Vor dem Namen zeigt ein Punkt den Gesundheitszustand aus dem Monitoring (grün OK, gelb Warnung, rot kritisch, gestrichelt unbekannt, leerer Kreis nicht überwacht). Bei Infrastruktur-Geräten erscheint er immer, bei Endgeräten nur, wenn sie überwacht werden.
+- **Lebenszyklus (Status):** *in Betrieb*, *Lager* oder *ausgemustert* (im ITIL-Sinn der Lifecycle eines CI). Lager und ausgemustert erzeugen keine Alarme – auch die Geräte-Tests der Probes laufen dann stumm weiter. Beim **Ausmustern** fragt der Leitstand, was mit den verknüpften Tests passiert: **behalten** (messen weiter, ohne Alarme), **pausieren** oder **löschen**; das ist ein einziger Rückgängig-Schritt. Ausmustern markiert auch den Rack-Einbau als ausgemustert (Port-Alarme entfallen), wieder in Betrieb nimmt das zurück. Ausgemusterte sind ausgeblendet („ausgemusterte zeigen“).
 - **Nicht mehr gemeldet:** Ist ein Gerät mit einer Monitoring-Quelle verknüpft und meldet die Quelle es länger als 7 Tage nicht mehr (z. B. AP aus UniFi entfernt), erscheint es oben unter „Nicht mehr gemeldet – bitte entscheiden“: **Ausmustern**, **Ins Lager**, **Behalten** (bis es wieder gemeldet wird) oder **Löschen**. Gelöscht wird nie automatisch; die Zahl steht am Bereich „Infrastruktur“. Alles lässt sich rückgängig machen.
-- **Direkt überwachen (Ping):** für Geräte, die keine Quelle wie UniFi oder Proxmox meldet (NAS, Drucker, Firewall …). Im Gerät „Direkt überwachen“ einschalten, Ziel (leer = erste Adresse des Geräts), Intervall und Alarm wählen. Der Leitstand-Server pingt; das Gerät erscheint unter *Monitoring › Geräte* mit der Quelle **Direkt**, mit Alarm (nach zwei Fehlversuchen in Folge), Stummschalten und Rack-Status.
+- **Überwachung** (im Dialog *Bearbeiten*): zeigt die **Geräte-Tests** der Probes, die zu diesem Gerät gehören, mit ihrem Zustand. **Überwachung einrichten …** legt sie aus einem **Geräteprofil** an (siehe *Monitoring › Geräte*), **Vorhandenen Test verknüpfen …** hängt einen bestehenden Test an (Tests auf eine Adresse des Geräts stehen oben, mit ★), **Lösen** macht daraus wieder einen eigenständigen Dienst-Test.
 
-Das Gerät ist der **eine Stammsatz**: Derselbe Eintrag wird im Rack-Einbau gewählt (dann zeigt das Rack, wo es steckt) und mit dem Geräte-Monitoring verknüpft (dann gibt es Zustand und Ports). Adressen sind dafür nicht nötig – ein Gerät darf ganz ohne IP im Inventar stehen. Bleibt der Standort am Gerät leer, gilt der des Racks, sonst der Standard der Monitoring-Quelle.
+Das Gerät ist der **eine Stammsatz**: Derselbe Eintrag wird im Rack-Einbau gewählt (dann zeigt das Rack, wo es steckt), mit dem Geräte-Monitoring verknüpft (dann gibt es Zustand und Ports) und von Geräte-Tests der Probes gemessen. Adressen sind dafür nicht nötig – ein Gerät darf ganz ohne IP in der CMDB stehen. Bleibt der Standort am Gerät leer, gilt der des Racks, sonst der Standard der Monitoring-Quelle.
 
 - **Anlegen:** „Gerät anlegen …“, aus den **Vorschlägen** (Adressen mit gleichem Namen oder gleicher MAC) oder im IPAM Adressen markieren › **Zu Gerät …**. Die MACs der Adressen kommen zum Gerät.
 - **Automatisch zuordnen:** Taucht eine MAC des Geräts auf einer anderen Adresse auf (Abgleich oder von Hand), gehört die Adresse sofort zum Gerät und bekommt seinen Namen.
@@ -599,7 +602,9 @@ Ansicht **Monitoring › Probes** (synthetisches Monitoring). Neben jedem Testna
 - **Vorlagen und Kopien:** „Tests › Aus Vorlage …“ (Reiter je Kategorie, Suche) bietet Beispiel-Tests (Ping, DNS mit und ohne Cache, Filter wirkt, Webseite, Speedtest, SNMP für OPNsense/Cisco/Palo Alto, Portainer, Proxmox, Home Assistant). „Kopieren …“ im Test-Dialog klont einen eigenen Test samt gespeicherter Zugangsdaten.
 - **DNS-Tests:** Die Probe fragt den Server selbst, ohne Cache und Suchdomain. „Erwartete Antwort“ ist ein Teil der Antwort oder ein Antwortcode (NXDOMAIN, REFUSED, SERVFAIL, NOERROR) – z. B. NXDOMAIN, um zu prüfen, dass der Filter eine Domain sperrt. Bei Fehlern steht dabei, was meist dahintersteckt (Firewall, „Abfragen erlaubt von“, Filter). Die Hilfe im Test-Dialog zeigt typische Einstellungen.
 - **API-Tests:** Vorlage wählen oder selbst festlegen, Anmeldung (Kopfzeile, Bearer, Basic, Adresse) und Schlüssel eintragen. „Antwort von der Probe holen“ fragt das Gerät einmal über die Probe ab und zeigt die Antwort als Baum – ein Klick legt einen Wert an. Pfade: `data.cpu`, `[0]`, `[*]`, `[?status=online]`; XML mit `@attribut` und `#text`. Je Wert: Zahl, Zähler (pro Sekunde) oder Text, zusammenfassen (Summe, Durchschnitt, Anzahl …), Faktor, Einheit, geteilt durch, Grenzwerte. Die Probe zeigt die Werte als Tabelle mit Verlauf je Wert.
-- **Geräteprofile:** fertige Abfragen für eine Geräteart – API (Portainer, Proxmox VE, OPNsense, Home Assistant) und SNMP (Cisco, Palo Alto, net-snmp/OPNsense mit CPU, Speicher, Sitzungen). Mitgelieferte kopieren, eigene anlegen; Änderungen gelten für alle Tests mit dem Profil. Bei SNMP holt „Interfaces von der Probe holen“ die Interfaces zum Ankreuzen, „OIDs erkunden“ zeigt einen Teilbaum zum Übernehmen.
+- **Messprofile:** fertige Abfragen für eine Geräteart – API (Portainer, Proxmox VE, OPNsense, Home Assistant) und SNMP (Cisco, Palo Alto, net-snmp/OPNsense mit CPU, Speicher, Sitzungen und Anzahl der Routen). Jeder Wert gehört zu einer **Health-Dimension** (Ressourcen, Schnittstellen, Funktion …); das bestimmt, wo er im Gesundheitszustand eines Geräts zählt. Mitgelieferte kopieren, eigene anlegen; Änderungen gelten für alle Tests mit dem Profil. Die Routenzahl hat ab Werk keinen Grenzwert, weil nicht jedes Gerät die Routing-Tabelle per SNMP liefert – in einer Kopie z. B. „Fehler unter 1“ setzen. Bei SNMP holt „Interfaces von der Probe holen“ die Interfaces zum Ankreuzen, „OIDs erkunden“ zeigt einen Teilbaum zum Übernehmen.
+- **Geräteprofile:** Bündel aus Tests für eine Geräteart – Ping (Erreichbarkeit), SNMP mit Messprofil, API mit Messprofil (Adresse mit `{host}`, Anmeldeart). Mitgeliefert: Nur Erreichbarkeit, SNMP Basis, Firewall OPNsense, Firewall Palo Alto, Router/Switch Cisco, Linux-Server, Proxmox-Host, Docker-Host (Portainer). Zum Anpassen kopieren; eigene gehören einem Mandanten oder sind global. Ein Geräteprofil ist eine Vorlage: Änderungen wirken auf künftig eingerichtete Geräte, bestehende Tests bleiben.
+- **Dienst-Tests und Geräte-Tests:** Ein Test ohne Gerät ist ein **Dienst-Test** (Internet, DNS, Webseite …). Ein Test mit „**Gehört zu Gerät**“ ist ein **Geräte-Test** – er zählt zum Gesundheitszustand dieses CMDB-Geräts. Der Umschalter **Dienste | Geräte | Alle** über der Testliste trennt beides; unter *Geräte* steht je Gerät eine Zeile mit Zustand und Anzahl der Tests, aufklappbar. Misst ein Test eine Adresse, die einem CMDB-Gerät gehört, schlägt der Test-Dialog „Mit Gerät verknüpfen“ vor – verknüpft wird nur auf Klick. Nur Geräte desselben Mandanten; man braucht Schreibrecht für den Test. In der Alarmliste tragen Geräte-Tests das Gerät als kleines Kärtchen.
 - **Agent-Update:** Standardmäßig holen sich die Probes eine neue Version selbst (*Einrichtung › Agents automatisch aktualisieren*). Ein laufendes Update zeigt die Probe mit „Update läuft …“ (auch in der Seitenleiste). Läuft eine neue Version nicht an, kehrt die Probe zur vorherigen zurück und meldet das.
 - **Seitenleiste:** Lange Standortnamen werden mit „…“ gekürzt (ganzer Name beim Darüberfahren); „Kurzname“ oben zeigt nur das Standortkürzel.
 - **Grenzwert-Profile:** benannte Sätze aus Warnung, Fehler, Richtung (über/unter), Verlust (Ping), Alarm-Dauer und Entwarn-Dauer – im Test auswählbar; was im Test selbst steht, gilt vorrangig. Mitgeliefert: LAN streng, Internet normal, DNS, Webseite, Leitung Auslastung, Speedtest Glasfaser.
@@ -623,34 +628,68 @@ Ansicht **Monitoring › Probes** (synthetisches Monitoring). Neben jedem Testna
 
 ## Monitoring › Geräte
 
-Zeigt, **wie es den Geräten geht** – direkt aus den zentralen Systemen, ohne dass jedes Gerät einzeln abgefragt wird. Quellen sind die Integrationen **UniFi Network** (Switches, Access Points, Gateways mit Ports, PoE, LLDP) und **Proxmox VE** (Hosts, VMs, LXC). Ergänzt die **Probes**: Die Probes prüfen Dienste aus Sicht der Benutzer, die Geräte-Seite den Zustand der Technik.
+Die **eine Liste für den Gesundheitszustand (Health)** aller Geräte. Sie zeigt jedes **Infrastruktur-Gerät der CMDB** – auch ohne Quelle (dann „nicht überwacht“ mit **Überwachung einrichten …**) – und alles, was die Quellen melden, auch wenn es (noch) nicht in der CMDB steht („nicht in der CMDB“).
 
-**Quellen:** UniFi und Proxmox über Integrationen, dazu **Direkt** – einzelne Geräte aus dem Inventar, die der Leitstand selbst anpingt (im Inventar „Direkt überwachen“).
+**Woher die Daten kommen** – nie vom Leitstand-Server selbst, sondern von dort, wo das Gerät erreichbar ist:
+
+- **Quellen (zentral):** die Integrationen **UniFi Network** (Switches, Access Points, Gateways mit Ports, PoE, LLDP) und **Proxmox VE** (Hosts, VMs, LXC). Der Leitstand fragt nur den Controller bzw. Cluster ab, nicht jedes Gerät.
+- **Geräte-Tests (am Standort):** Tests der **Probes**, die zu einem CMDB-Gerät gehören – Ping, SNMP (CPU, RAM, Interfaces, Routing-Tabelle), API. Damit kommen Firewall, Server, NAS und alles ohne Controller ins Monitoring, auch an anderen Standorten, die nur von dort erreichbar sind.
+
+**Health-Modell.** Der Zustand eines Geräts setzt sich aus **Dimensionen** zusammen; jede hat einen Zustand und eine Begründung:
+
+| Dimension | Woher | Beispiel |
+|---|---|---|
+| **Erreichbarkeit** | Quelle (online/offline), Ping, keine Antwort per SNMP/API | „offline (UniFi)“, „Ping: Verlust 100 %“ |
+| **Ressourcen** | Quelle (CPU, RAM, Temperatur, Speicher), SNMP-/API-Werte | „CPU 97 %“ |
+| **Schnittstellen** | dokumentierte Ports ohne Link (Rack-Doku), SNMP-Interfaces | „Port 3 ohne Link (dokumentiert)“ |
+| **Funktion** | API-Werte, Dienste, Anzahl der Routen | „Routen 0“ |
+| **Pflege** | Firmware-Update verfügbar | nur Hinweis, nie kritisch |
+
+Zustände: **OK**, **Warnung**, **Kritisch**, **Unbekannt** (Daten veraltet, Probe offline, noch kein Ergebnis), **nicht überwacht** (keine Quelle, kein Test), **Wartung/Lager** (Lager oder ausgemustert – keine Alarme). Der **Gesamtzustand** ist der schlechteste der Dimensionen, mit der Begründung dieser Dimension. Je Dimension gilt: eine echte Aussage (OK/Warnung/Kritisch) schlägt „unbekannt“ – ist die Probe offline, UniFi meldet das Gerät aber online, bleibt die Erreichbarkeit OK. Grenzen der Quellen: CPU 80/95 %, RAM 85/95 %, Temperatur 75/85 °C, Speicher 85/95 %; bei Geräte-Tests die Grenzwerte des Tests bzw. Messprofils.
+
+**Abhängigkeiten:** Ist der Uplink (Switch bzw. Proxmox-Host) offline, gilt ein Gerät dahinter als **unbekannt**, nicht als kritisch – es gibt nur den Alarm des Uplinks. Ist die messende **Probe** offline oder gelöscht, ist der Zustand „Unbekannt – kein Messpunkt“.
+
+**Zeitstempel und Frische:**
+
+- **Stand** (Spalte) bzw. **Stand der Abfrage** (Details): wann die Quelle zuletzt erfolgreich abgefragt wurde.
+- **Beim Controller gemeldet** (UniFi): wann sich das Gerät zuletzt beim Controller gemeldet hat.
+- **Zuletzt in der Abfrage**: wann das Gerät zuletzt in einer Antwort der Quelle stand.
+- Sind die Daten älter als das Dreifache des Abfrage-Intervalls (mindestens 10 Minuten), ist der Zustand „**Unbekannt – Daten veraltet**“ statt des alten Werts.
 
 **Einrichten**
 
-1. **Integration anbinden** – unter *Abgleich › Integrationen* UniFi bzw. Proxmox anlegen (Adresse, Konto bzw. API-Token **nur mit Leserechten**, Bereich). Die Zugangsdaten liegen verschlüsselt dort und verlassen nie den Server.
-2. **Quelle einschalten** – hier unter **Quellen …**: an/aus, Intervall (1–60 Minuten), **Standard-Standort** und welche Alarme entstehen. „Jetzt abfragen“ holt sofort.
-3. **Mit dem Inventar verknüpfen (optional)** – Monitoring funktioniert **ohne** Inventar: Was die Quelle meldet, erscheint sofort mit Zustand, Ports und Alarmen. Die Verknüpfung bringt Extras (Rack-Port-Status, Standort vom Rack, Port-Alarme, VM-Alarme). Jedes gemeldete Gerät sucht sein Gerät im Inventar selbst: feste Verknüpfung → MAC → IP → Name, immer im Bereich der Integration. Fehlt es, legt **Ins Inventar übernehmen …** es an (Name, MAC, Hersteller, Modell, Seriennummer, Standort). **Mit Inventar verknüpfen …** setzt es fest, **Ignorieren …** blendet es aus (keine Alarme).
-4. **Ins Rack bringen** – im Rack-Einbau das Gerät wählen. Ab dann zeigt das Rack den echten Link je Port, und die Ports der Rack-Doku stehen in der Port-Tabelle des Geräts.
+1. **Quelle (für Geräte mit Controller)** – unter *Abgleich › Integrationen* UniFi bzw. Proxmox anlegen (Adresse, Konto bzw. API-Token **nur mit Leserechten**, Bereich; die Zugangsdaten liegen verschlüsselt dort und verlassen nie den Server). Dann hier unter **Quellen …** einschalten: Intervall (1–60 Minuten), **Standard-Standort**, Standort-Regeln und welche Alarme entstehen. „Jetzt abfragen“ holt sofort.
+2. **Geräte-Tests (für Geräte ohne Controller)** – das Gerät in der CMDB anlegen (mit Standort und Adresse) und **Überwachung einrichten …** wählen (in der CMDB im Gerät, oder hier in der Zeile eines nicht überwachten Geräts): **Geräteprofil** wählen (z. B. Firewall OPNsense), Adresse prüfen, Messpunkt – Standard sind die **Probes am Standort des Geräts** – und die Zugangsdaten (SNMP-Community bzw. v3, API-Schlüssel). Die Zugangsdaten werden verschlüsselt gespeichert und gehen nur an die Probe, nie zurück an den Browser. Schon vorhandene gleichartige Tests werden nicht doppelt angelegt. Bestehende Tests (z. B. ein vorhandener SNMP-Test der Firewall) muss man nicht neu anlegen: **Vorhandenen Test verknüpfen …** bzw. im Test „Gehört zu Gerät“.
+3. **Mit der CMDB verknüpfen** – gemeldete Geräte suchen ihr CMDB-Gerät selbst: feste Verknüpfung → MAC → IP → Name, immer im Bereich der Integration. Fehlt es, legt **In die CMDB übernehmen …** es an (Name, MAC, Hersteller, Modell, Seriennummer, Standort). **Mit CMDB verknüpfen …** setzt es fest, **Ignorieren …** blendet es aus (keine Alarme). Monitoring funktioniert auch ohne Verknüpfung; sie bringt Rack-Port-Status, Standort vom Rack, Port-Alarme und VM-Alarme dazu.
+4. **Ins Rack bringen** – im Rack-Einbau das Gerät wählen. Ab dann zeigt das Rack den echten Link je Port, und der Einbau ist bei Warnung gelb, bei Kritisch rot, bei Unbekannt gestrichelt umrandet (OK bleibt ohne Rahmen).
 
-**Die Liste** ist nach **Standort** gruppiert (abschaltbar) – die Grundlage für spätere Standort-Ansichten. Je Gerät: Zustand, Art, IP, Firmware (mit verfügbarem Update), Laufzeit, CPU, RAM, Temperatur, Ports (verbunden/gesamt, PoE gesamt), der Inventar-Eintrag und Hinweise. Oben: Geräte gesamt, offline, Updates, nicht im Inventar (Klick filtert). Ein Klick auf eine Zeile klappt die Details auf: Quelle, Hersteller/Modell, Seriennummer, MAC, „hängt an“ (Uplink bzw. Proxmox-Host), Standort mit Herkunft, Rack und die **Port-Tabelle** – Link, Geschwindigkeit, PoE, Fehler, was laut Rack-Doku dort hängt und der LLDP-Nachbar. Rot markiert: dokumentiert, aber kein Link; „nicht dokumentiert“: Link, aber in der Rack-Doku leer.
+**Regeln: was passiert, wenn …**
 
-**Standort eines Geräts:** im Inventar eingetragen → Standort des Racks, in dem es steckt → **Standort-Regeln** der Quelle → **Geräte-Muster am Standort** → Standard der Quelle. In den Details steht, woher er kommt.
+| Ereignis | Ergebnis |
+|---|---|
+| Gerät gelöscht | Die Geräte-Tests laufen als **Dienst-Tests** weiter (ohne Gerät). Der Lösch-Dialog nennt die Zahl; Rückgängig stellt die Verknüpfung wieder her. |
+| Gerät ins Lager / ausgemustert | Tests messen weiter, aber **ohne Alarme**; Zustand „Wartung/Lager“. Beim Ausmustern: Tests behalten, pausieren oder löschen. |
+| Verknüpfung gelöst | Der Test läuft als Dienst-Test weiter. |
+| Test gelöscht | Das Gerät bleibt; ohne Test und ohne Quelle ist es „nicht überwacht“. |
+| Probe offline oder gelöscht | „Unbekannt – kein Messpunkt“. |
+| Gerät steht jetzt an einem anderen Standort | Hinweis „Gerät steht an einem anderen Standort als die messende Probe – Messung umziehen?“. Verschoben wird nichts automatisch. |
+| Gerät in einen Bereich eines anderen Mandanten verschoben | Die Verknüpfung wird gelöst, der Test läuft weiter, Eintrag im Protokoll. |
+
+**Die Liste** ist nach **Standort** gruppiert (abschaltbar) – die Grundlage für spätere Standort-Ansichten. Je Gerät: Health-Punkt, Zustand mit Begründung, Art, IP, Firmware, Laufzeit, CPU, RAM, Temperatur, Ports (verbunden/gesamt, PoE gesamt), CMDB-Eintrag, Stand und Hinweise („Probe“ = es gibt Geräte-Tests). Oben die Kacheln Geräte, **Kritisch**, **Warnung**, **Unbekannt**, **Nicht überwacht**, Updates und Nicht in der CMDB – ein Klick filtert. Ein Klick auf eine Zeile klappt die Details auf: die **Kacheln je Dimension**, Quelle, Zeitstempel, Hersteller/Modell, Seriennummer, MAC, „hängt an“ (Uplink bzw. Proxmox-Host), Standort mit Herkunft, Rack, die **Geräte-Tests** mit Zustand und die **Port-Tabelle** – Link, Geschwindigkeit, PoE, Fehler, was laut Rack-Doku dort hängt und der LLDP-Nachbar. Rot markiert: dokumentiert, aber kein Link; „nicht dokumentiert“: Link, aber in der Rack-Doku leer.
+
+**Standort eines Geräts:** in der CMDB eingetragen → Standort des Racks, in dem es steckt → **Standort-Regeln** der Quelle → **Geräte-Muster am Standort** → Standard der Quelle. In den Details steht, woher er kommt.
 
 - **Standort-Regeln** (*Quellen …* › Standort-Regeln): Feld (Name, Modell, IP, Tags aus Proxmox, Art), Muster (regulärer Ausdruck) und Ziel. **Kürzel aus Treffer** nimmt die erste Klammer bzw. den ganzen Treffer und sucht den Standort mit diesem Kürzel oder Namen – z. B. Name `GAS-SW-01` mit `^([A-Z]+)-` → Kürzel `GAS`. **Fester Standort** ordnet alles, was passt, einem Standort zu (z. B. `^AP` → Bad Hofgastein). Die erste passende Regel gewinnt; unter jeder Regel steht, auf welche gemeldeten Geräte sie passt.
 - **Geräte-Muster am Standort** (*Standorte* › Bearbeiten): ein regulärer Ausdruck auf den Gerätenamen direkt beim Standort – praktisch, wenn die Namen den Ort schon enthalten (z. B. `(hofgastein|ATGASHO)`).
 - Angeboten und angenommen werden nur Standorte des passenden Mandanten (eigene und globale, bei autarken Mandanten nur eigene).
 
-**Alarme** (je Quelle abschaltbar) – sie stehen in der **gemeinsamen Alarmliste** unter *Probes › Alarme* („Test / Gerät“, „Probe / Standort“), mit Quittieren, Bündeln und Filtern wie bei den Probes:
+**Alarme** – sie stehen in der **gemeinsamen Alarmliste** unter *Probes › Alarme*, mit Quittieren, Bündeln und Filtern wie bei den Probes:
 
-- **Gerät offline** bzw. VM/LXC **gestoppt**. VMs und LXC alarmieren nur, wenn sie im Inventar sind (oder in der Quelle eingeschaltet).
-- **Port ohne Link** – nur für Ports, die in der Rack-Doku als belegt oder beschriftet stehen. So meldet sich ein abgezogenes Kabel, ohne dass jeder freie Port lärmt.
-- **Quelle nicht erreichbar** – nach drei Fehlversuchen in Folge. Solange bleibt der letzte Zustand der Geräte stehen, ohne Offline-Alarme.
-- **Abhängigkeiten:** Ist der Uplink-Switch bzw. der Proxmox-Host offline, gibt es nur dessen Alarm – nicht zusätzlich einen für jedes Gerät dahinter.
+- Aus den **Quellen** (je Quelle abschaltbar): **Gerät offline** bzw. VM/LXC **gestoppt** (VMs und LXC nur, wenn sie in der CMDB sind oder in der Quelle eingeschaltet); **Port ohne Link** – nur für Ports, die in der Rack-Doku als belegt oder beschriftet stehen; **Quelle nicht erreichbar** – nach drei Fehlversuchen in Folge, solange bleibt der letzte Zustand stehen, ohne Offline-Alarme.
+- Aus den **Geräte-Tests**: wie jeder Test der Probes (Grenzwerte, Alarm- und Entwarn-Dauer); in der Liste mit dem Gerät als Kärtchen. Ist das Gerät im Lager oder ausgemustert, werden sie stumm aufgezeichnet.
 - **Stummschalten** je Gerät (Stunden, Tage oder bis zum Aufheben, mit Notiz): Alarme werden aufgezeichnet, zählen aber nicht als offen.
 
-**Was wohin gehört:** Quellen, Zuordnungen, übernommene Geräte und Stummschaltungen sind Konfiguration – Rückgängig, Zeitmaschine und Protokoll gelten. Zustand, Messwerte und Alarme schreibt das System laufend selbst. Rechte: Sehen darf, wer den Bereich der Integration lesen darf; ändern, wer dort schreiben darf.
+**Was wohin gehört:** Quellen, Zuordnungen, übernommene Geräte, Geräteprofile, Verknüpfungen von Tests und Stummschaltungen sind Konfiguration – Rückgängig, Zeitmaschine und Protokoll gelten. Zustand, Messwerte und Alarme schreibt das System laufend selbst. Rechte: Quellen sieht, wer den Bereich der Integration lesen darf, und ändert, wer dort schreiben darf. Geräte-Tests verknüpfen darf, wer den Test pflegen darf; Test und Gerät müssen zum selben Mandanten gehören.
 
 ## Diagramme
 

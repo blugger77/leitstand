@@ -7,25 +7,27 @@ The network plan is the network tool in Leitstand: IP address management (networ
 The network plan is **one** data model with several viewpoints. Every thing exists exactly once; the views just show it from their angle.
 
 ```
-Tenant ── Space ── Network ── Address ──(MAC)── Device (inventory)
-                      │                          ├── Location
-                      └── VLAN, VRF, zone        ├── Rack item ── ports ── far end
-                                                 └── Monitoring: state, ports, alarms
-
-Probes ──────────── synthetic tests from sites ──► shared alarm list
-Integrations ────── OPNsense, UniFi, Proxmox, DNS, Ping ──► Sync, device monitoring
-IAM ─────────────── network plan global → tenant → space (inheritance, override)
-Safety net ──────── undo · time machine · log · accounting log
+Tenant ── Space ── Network ── Address ──(MAC)── Device (CMDB)
+                     │                           ├── Location
+                     └── VLAN, VRF, zone         ├── Rack item ── Ports ── Far end
+                                                 └── Health ◄── Sources (UniFi, Proxmox)
+                                                        ▲  ◄── Device tests (probe at location)
+                                                        │
+Probes ── Tests ─┬─ Service tests (internet, DNS, web) ─┼──► shared alert list
+                 └─ Device tests ── belong to device ───┘
+Device profile ─── bundle of tests (ping, SNMP, API) with measurement profiles
+IAM ────────────── Netzplan global → tenant → space (inheritance, override)
+Safety net ─────── Undo · Time machine · Log · Accounting log
 ```
 
 - **Tenant** – separates customers or areas of life (company, private …). It is chosen at the top right and applies to the whole tool: IPAM, DHCP, DNS, devices, locations, racks, plans, monitoring and Sync only show that tenant (and, unless autark, the global entries).
 - **Space** – an address space of its own inside a tenant (or global). Networks may overlap between spaces. Rights can be granted down to the space.
 - **Network and address** – the IPAM. An address can belong to a **device** (via the MAC).
-- **Device** – the **one master record** for a thing in the network: name (becomes host name and DNS name of all its addresses), MACs, location, vendor, model, serial number. The same device is mounted in the **rack** (rack item → “device”) and watched by **monitoring**. There is no second inventory.
+- **Device (CMDB)** – the **one master record** for a thing in the network (in ITIL terms a configuration item): name (becomes host name and DNS name of all its addresses), MACs, location, vendor, model, serial number, lifecycle. The same device is mounted in the **rack** (item → “Device”) and has a **health** in **monitoring**. There is no second device list.
 - **Location** – for a device it comes from three sources, in this order: set on the device → from the rack it is mounted in → default of the monitoring source. Networks inherit location, VLAN group, ASN and AD site from their parent network.
 - **Rack docs** – show where a device is mounted and what is connected to which port (patch panel ↔ switch, outlet ↔ device). With monitoring you see the **real link** per port there.
 - **Integrations** – connections to other systems, set up once under **Sync › Integrations** (address, credentials encrypted, space). **Sync** compares the plan with reality; **device monitoring** reads the state of the devices. Credentials never leave the server.
-- **Monitoring** – two sides of one coin: **devices** (how is the device doing? – from UniFi and Proxmox) and **probes** (does the service work from the users’ point of view? – synthetic tests). Both report into **one shared alarm list**.
+- **Monitoring** – two questions: **How is the device doing?** (*Monitoring › Devices* – health from UniFi, Proxmox and the probes' device tests) and **Does the service work from the users' point of view?** (*Monitoring › Probes* – service tests). Measuring never happens from the Leitstand server itself, but from the **probe at the location** (where the device is reachable) or via the central system (controller). Both report into **one shared alert list**.
 - **IAM** – who may do what, under **Administration › IAM**. Rights are inherited from “network plan global” via the tenant down to the space; an entry on the space overrides what is inherited.
 - **Safety net** – every change is a named action: **undo/redo**, the **time machine** saves whole states, the **log** and the **accounting log** show who did what and when. Measurements and alarms do not go through the journal – the system writes them itself.
 
@@ -39,7 +41,7 @@ Safety net ──────── undo · time machine · log · accounting lo
 ## Navigation
 
 - **Areas at the top:** IPAM · DHCP · DNS | Infrastructure · Plans | Monitoring – set apart on the right is **Sync** (covers several areas, with the number of open items).
-- **Sub-bar:** shows the views of the active area – IPAM: networks, VLANs, VRFs, ASNs, zones, AD sites; Infrastructure: locations, racks, inventory; Plans: diagrams; Monitoring: devices, probes (synthetic); Administration: IAM, data, attributes. Each area remembers the view used last.
+- **Sub-bar:** shows the views of the active area – IPAM: networks, VLANs, VRFs, ASNs, zones, AD sites; Infrastructure: locations, racks, CMDB; Plans: diagrams; Monitoring: devices, probes (synthetic); Administration: IAM, data, attributes. Each area remembers the view used last.
 - **Shortcuts:** Alt+1 … Alt+6 switch areas, Alt+7 opens Sync, Alt+8 Administration.
 - **Tenant:** the top left shows which tenant you are in (Global or its name, “+ global” / “autark” / “read only”). Switch at the top right – with the selector or in the user menu; it applies to the whole tool. Tenants are created, edited, deleted and given global entries under **Administration › IAM**. In the IPAM tree the spaces still hang below their tenant.
 - **User (top right):** shows who you are signed in as and your role (e.g. “Superuser”, “Private: read”). The menu: **My rights …** (what you may do where), switch tenant, **View as user or role …** (superusers only), **Users and rights …**, **Sign out**.
@@ -64,7 +66,7 @@ The views:
 | **AD sites** | Active Directory sites and which networks belong to them |
 | **VRFs** | Routing instances with RD/RT and an overlap check |
 | **Zones** | Security zones (e.g. DMZ, internal, management) and which networks belong to them |
-| **Inventory** (Infrastructure) | The master record per device: name, MACs, location, vendor, model, serial number, addresses |
+| **CMDB** (Infrastructure) | The master record per device: name, MACs, location, vendor, model, serial number, lifecycle, addresses, monitoring |
 | **Racks** | Racks with items, ports, cabling and power – with live state from monitoring |
 | **Monitoring › Devices** | State of devices from UniFi and Proxmox: online, ports, PoE, firmware, load, alarms |
 | **Monitoring › Probes** | Synthetic tests from sites: ping, DNS, HTTP, DHCP, speed test … with history and alarms |
@@ -324,14 +326,15 @@ The ASN view helps with backbone planning: which AS lies behind which, who peers
 
 ## Devices
 
-Under **Infrastructure › Inventory** (in ITIL terms a configuration item, CI; the inventory is a simple CMDB). A device (e.g. "Benjamin's iPhone") has a **unique name** in the space, a type, an owner, one or more **MACs** (e.g. one per Wi-Fi) and **location, vendor, model and serial number**. All addresses of the device carry its name as host name and therefore as DNS name – in any network.
+Under **Infrastructure › CMDB** (configuration management database; every entry is a configuration item, CI, in ITIL terms). A device (e.g. “Benjamin's iPhone”) has a **unique name** within the space, a type, an owner, one or more **MACs** (e.g. one per Wi-Fi) and **location, vendor, model and serial number**. All addresses of the device carry its name as host name and thus as DNS name – in whatever network.
 
-- **Infrastructure, end devices, all:** the switch above the list separates by type. Infrastructure is network devices, servers, VMs/containers, cameras and printers; end devices are phones, tablets, laptops, PCs, TVs and smart home. Devices without a type appear under “All”.
-- **Lifecycle (status):** *in operation*, *stock* or *retired* (in ITIL terms the lifecycle of a CI). Stock and retired raise no alarms. Retiring also marks the rack item as retired (port alarms stop), back in operation reverts that. Retired devices are hidden (“show retired”).
-- **No longer reported:** if a device is linked to a monitoring source and the source has not reported it for more than 7 days (e.g. AP removed from UniFi), it appears at the top under “No longer reported – please decide”: **Retire**, **To stock**, **Keep** (until it is reported again) or **Delete**. Nothing is deleted automatically; the count is shown on the “Infrastructure” area. Everything can be undone.
-- **Monitor directly (ping):** for devices no source like UniFi or Proxmox reports (NAS, printer, firewall …). Switch on “Monitor directly” in the device, choose target (empty = first address of the device), interval and alarm. The Leitstand server pings; the device appears under *Monitoring › Devices* with the source **Direct**, with alarm (after two failures in a row), mute and rack state.
+- **Infrastructure, end devices, all:** the switch above the list separates by type. Infrastructure is network devices, servers, VMs/containers, cameras and printers; end devices are phones, tablets, laptops, PCs, TVs and smart home. Devices without a type are under “All”.
+- **Health dot:** a dot in front of the name shows the health from monitoring (green OK, yellow warning, red critical, dashed unknown, empty circle not monitored). It always appears for infrastructure devices, for end devices only when they are monitored.
+- **Lifecycle (status):** *in operation*, *stock* or *retired* (in ITIL terms the lifecycle of a CI). Stock and retired raise no alerts – the probes' device tests keep running silently too. When **retiring**, Leitstand asks what happens to the linked tests: **keep** (keep measuring, without alerts), **pause** or **delete**; this is a single undo step. Retiring also marks the rack item as retired (port alerts stop), back in operation reverses that. Retired devices are hidden (“show retired”).
+- **No longer reported:** if a device is linked to a monitoring source and the source has not reported it for more than 7 days (e.g. AP removed from UniFi), it appears at the top under “No longer reported – please decide”: **Retire**, **To stock**, **Keep** (until it is reported again) or **Delete**. Nothing is deleted automatically; the number shows on the “Infrastructure” area. Everything can be undone.
+- **Monitoring** (in the *Edit* dialog): shows the probes' **device tests** that belong to this device, with their state. **Set up monitoring …** creates them from a **device profile** (see *Monitoring › Devices*), **Link existing test …** attaches an existing test (tests on an address of the device come first, marked ★), **Unlink** turns it back into a standalone service test.
 
-The device is the **one master record**: the same entry is chosen in the rack item (the rack then shows where it is mounted) and linked with device monitoring (then there is state and ports). Addresses are not needed – a device may be in the inventory without any IP. If the location on the device is empty, the rack’s applies, otherwise the default of the monitoring source.
+The device is the **one master record**: the same entry is chosen in the rack item (the rack then shows where it is mounted), linked with device monitoring (then there is state and ports) and measured by the probes' device tests. Addresses are not required – a device may be in the CMDB without any IP. If the location on the device is empty, the rack's applies, otherwise the default of the monitoring source.
 
 - **Create:** "Create device …", from the **suggestions** (addresses with the same name or MAC), or select addresses in IPAM › **To device …**. The addresses' MACs are added to the device.
 - **Automatic assignment:** If a MAC of the device appears on another address (sync or manual), the address immediately belongs to the device and gets its name.
@@ -598,7 +601,9 @@ View **Monitoring › Probes** (synthetic monitoring). Next to each test name th
 - **By OSI layer:** templates and a probe's tests are stacked like the OSI model – L7 (application) on top, L4 (port check TCP/UDP) below, L3 (ping, traceroute, probe to probe) at the bottom. A test sits in the highest layer it checks. In a test's history the time breakdown is on top (stacked, graded colours), below it the layers from L7 at the top to the gateway at the bottom. Icons are now served by Leitstand itself (no CDN needed).
 - **Compare with utilisation:** in a test's history show the utilisation of an SNMP interface behind it – shows whether bad values coincide with a full line. The dashboard shows under **Links** the most utilised interface per device.
 - **API tests:** read values from a device's JSON or XML response (e.g. containers in Portainer, nodes in Proxmox). Pick a template or define it yourself, choose the authentication (header, bearer, basic, URL) and enter the key (stored encrypted). “Fetch response from the probe” queries the device once via the probe and shows the response as a tree – a click creates a value. Paths: `data.cpu`, `[0]`, `[*]`, `[?status=online]`; XML with `@attribute` and `#text`. Per value: number, counter (per second) or text, aggregate (sum, average, count …), factor, unit, divided by, thresholds.
-- **Device profiles:** ready-made queries for a device type – API (Portainer, Proxmox VE, OPNsense, Home Assistant) and SNMP (Cisco, Palo Alto, net-snmp/OPNsense with CPU, memory, sessions). Copy built-in ones or create your own. For SNMP, “Fetch interfaces from the probe” lists the interfaces to tick, “Explore OIDs” shows a subtree to take values from.
+- **Measurement profiles:** ready-made queries for a device type – API (Portainer, Proxmox VE, OPNsense, Home Assistant) and SNMP (Cisco, Palo Alto, net-snmp/OPNsense with CPU, memory, sessions and number of routes). Each value belongs to a **health dimension** (resources, interfaces, function …); this decides where it counts in a device's health. Copy the built-in ones or create your own; changes apply to all tests using the profile. The route count has no threshold out of the box, because not every device delivers the routing table via SNMP – set e.g. “error below 1” in a copy. For SNMP, “Fetch interfaces from the probe” lists the interfaces to tick, “Explore OIDs” shows a subtree to take over.
+- **Device profiles:** bundles of tests for a device type – ping (reachability), SNMP with a measurement profile, API with a measurement profile (address with `{host}`, authentication). Built in: reachability only, SNMP basic, firewall OPNsense, firewall Palo Alto, router/switch Cisco, Linux server, Proxmox host, Docker host (Portainer). Copy to customise; your own belong to a tenant or are global. A device profile is a template: changes affect devices set up later, existing tests stay.
+- **Service tests and device tests:** a test without a device is a **service test** (internet, DNS, website …). A test with “**Belongs to device**” is a **device test** – it counts towards the health of that CMDB device. The switch **Services | Devices | All** above the test list separates both; under *Devices* there is one row per device with state and number of tests, expandable. If a test measures an address that belongs to a CMDB device, the test dialog suggests “Link with device” – it is only linked on click. Only devices of the same tenant; you need write access to the test. In the alert list device tests carry the device as a small chip.
 - **Tests list:** search, filter by kind and state (remembered), sortable columns, origin (template/copy), on/off right in the row, copy icon. Tick two or more tests of the same kind › **Compare …** shows the settings side by side and aligns chosen ones – target, server, user and credentials stay per test.
 - **Templates and copies:** “Tests › From template …” (tabs per category, search) offers example tests (ping, DNS with and without cache, filter works, website, speed test, SNMP, Portainer, Proxmox, Home Assistant). “Copy …” in the test dialog clones your own test including its stored credentials.
 - **DNS tests:** the probe asks the server itself, without cache and search domain. “Expected answer” is part of the answer or a response code (NXDOMAIN, REFUSED, SERVFAIL, NOERROR). Errors come with a hint what usually causes them; the help in the test dialog lists typical settings.
@@ -625,34 +630,68 @@ View **Monitoring › Probes** (synthetic monitoring). Next to each test name th
 
 ## Monitoring › Devices
 
-Shows **how the devices are doing** – straight from the central systems, without polling every device on its own. Sources are the integrations **UniFi Network** (switches, access points, gateways with ports, PoE, LLDP) and **Proxmox VE** (hosts, VMs, LXC). Complements the **probes**: probes check services from the users’ point of view, the device page the state of the hardware.
+The **one list for the health** of all devices. It shows every **infrastructure device in the CMDB** – also without a source (then “not monitored” with **Set up monitoring …**) – and everything the sources report, even if it is not (yet) in the CMDB (“not in the CMDB”).
 
-**Sources:** UniFi and Proxmox via integrations, plus **Direct** – single devices from the inventory that Leitstand pings itself (“Monitor directly” in the inventory).
+**Where the data comes from** – never from the Leitstand server itself, but from where the device is reachable:
+
+- **Sources (central):** the integrations **UniFi Network** (switches, access points, gateways with ports, PoE, LLDP) and **Proxmox VE** (hosts, VMs, LXC). Leitstand only queries the controller or cluster, not every device.
+- **Device tests (at the location):** tests of the **probes** that belong to a CMDB device – ping, SNMP (CPU, RAM, interfaces, routing table), API. This brings firewalls, servers, NAS and everything without a controller into monitoring, also at other locations that are only reachable from there.
+
+**Health model.** A device's state is made up of **dimensions**; each has a state and a reason:
+
+| Dimension | From | Example |
+|---|---|---|
+| **Reachability** | source (online/offline), ping, no answer via SNMP/API | “offline (UniFi)”, “Ping: loss 100 %” |
+| **Resources** | source (CPU, RAM, temperature, storage), SNMP/API values | “CPU 97 %” |
+| **Interfaces** | documented ports without link (rack docs), SNMP interfaces | “Port 3 without link (documented)” |
+| **Function** | API values, services, number of routes | “Routes 0” |
+| **Maintenance** | firmware update available | a note only, never critical |
+
+States: **OK**, **Warning**, **Critical**, **Unknown** (data stale, probe offline, no result yet), **not monitored** (no source, no test), **Maintenance/stock** (stock or retired – no alerts). The **overall state** is the worst of the dimensions, with that dimension's reason. Per dimension a real statement (OK/warning/critical) beats “unknown” – if the probe is offline but UniFi reports the device online, reachability stays OK. Source limits: CPU 80/95 %, RAM 85/95 %, temperature 75/85 °C, storage 85/95 %; for device tests the thresholds of the test or measurement profile.
+
+**Dependencies:** if the uplink (switch or Proxmox host) is offline, a device behind it counts as **unknown**, not critical – there is only the uplink's alert. If the measuring **probe** is offline or deleted, the state is “Unknown – no measuring point”.
+
+**Timestamps and freshness:**
+
+- **Last poll** (column and details): when the source was last polled successfully.
+- **Last seen by controller** (UniFi): when the device last checked in with the controller.
+- **Last in poll**: when the device last appeared in a response of the source.
+- If the data is older than three times the poll interval (at least 10 minutes), the state is “**Unknown – data stale**” instead of the old value.
 
 **Setup**
 
-1. **Connect the integration** – under *Sync › Integrations* add UniFi or Proxmox (address, account or API token **with read-only rights**, space). The credentials are stored encrypted there and never leave the server.
-2. **Switch the source on** – here under **Sources …**: on/off, interval (1–60 minutes), **default location** and which alarms are raised. “Poll now” fetches right away.
-3. **Link with the inventory (optional)** – monitoring works **without** the inventory: whatever the source reports appears right away with state, ports and alarms. Linking adds extras (rack port state, location from the rack, port alarms, VM alarms). Every reported device finds its inventory device itself: fixed link → MAC → IP → name, always in the integration’s space. If it is missing, **Add to inventory …** creates it (name, MAC, vendor, model, serial number, location). **Link with inventory …** fixes it, **Ignore …** hides it (no alarms).
-4. **Put it in the rack** – choose the device in the rack item. From then on the rack shows the real link per port, and the rack docs’ ports appear in the device’s port table.
+1. **Source (for devices with a controller)** – create UniFi or Proxmox under *Sync › Integrations* (address, account or API token **read-only**, space; the credentials are stored encrypted there and never leave the server). Then switch it on here under **Sources …**: interval (1–60 minutes), **default location**, location rules and which alerts are raised. “Poll now” fetches immediately.
+2. **Device tests (for devices without a controller)** – create the device in the CMDB (with location and address) and choose **Set up monitoring …** (in the CMDB on the device, or here in the row of a device that is not monitored): pick a **device profile** (e.g. firewall OPNsense), check the address, the measuring point – default is the **probes at the device's location** – and the credentials (SNMP community or v3, API key). The credentials are stored encrypted and only go to the probe, never back to the browser. Tests of the same kind that already exist are not created twice. Existing tests (e.g. an existing SNMP test of the firewall) need not be recreated: **Link existing test …** or “Belongs to device” in the test.
+3. **Link with the CMDB** – reported devices look for their CMDB device themselves: fixed link → MAC → IP → name, always in the integration's space. If it is missing, **Add to the CMDB …** creates it (name, MAC, vendor, model, serial number, location). **Link with CMDB …** fixes it, **Ignore …** hides it (no alerts). Monitoring also works without a link; the link adds rack port status, location from the rack, port alerts and VM alerts.
+4. **Put it in the rack** – choose the device in the rack item. From then on the rack shows the real link per port, and the item is outlined yellow on warning, red on critical and dashed on unknown (OK stays without an outline).
 
-**The list** is grouped by **location** (can be switched off) – the basis for later location views. Per device: state, type, IP, firmware (with available update), uptime, CPU, RAM, temperature, ports (connected/total, total PoE), the inventory entry and hints. At the top: devices total, offline, updates, not in inventory (click filters). Clicking a row opens the details: source, vendor/model, serial number, MAC, “connected to” (uplink or Proxmox host), location with its origin, rack and the **port table** – link, speed, PoE, errors, what the rack docs say is connected and the LLDP neighbour. Red: documented but no link; “not documented”: link, but empty in the rack docs.
+**Rules: what happens when …**
 
-**Location of a device:** set in the inventory → location of the rack it is mounted in → **location rules** of the source → **device pattern on the location** → default of the source. The details say where it comes from.
+| Event | Result |
+|---|---|
+| Device deleted | The device tests keep running as **service tests** (without a device). The delete dialog shows the number; undo restores the link. |
+| Device to stock / retired | Tests keep measuring, but **without alerts**; state “Maintenance/stock”. When retiring: keep, pause or delete the tests. |
+| Link removed | The test keeps running as a service test. |
+| Test deleted | The device stays; without a test and without a source it is “not monitored”. |
+| Probe offline or deleted | “Unknown – no measuring point”. |
+| Device is now at another location | Note “The device is at a different location than the measuring probe – move the measurement?”. Nothing moves automatically. |
+| Device moved to a space of another tenant | The link is removed, the test keeps running, an entry goes to the log. |
 
-- **Location rules** (*Sources …* › Location rules): field (name, model, IP, tags from Proxmox, type), pattern (regular expression) and target. **Code from match** takes the first group or the whole match and looks for the location with this code or name – e.g. name `GAS-SW-01` with `^([A-Z]+)-` → code `GAS`. **Fixed location** assigns everything that matches to one location (e.g. `^AP` → Bad Hofgastein). The first matching rule wins; below each rule you see which reported devices it matches.
-- **Device pattern on the location** (*Locations* › Edit): a regular expression on the device name right at the location – handy when names already contain the place (e.g. `(hofgastein|ATGASHO)`).
-- Only locations of the matching tenant are offered and accepted (own and global ones, for autark tenants only their own).
+**The list** is grouped by **location** (can be switched off) – the basis for later location views. Per device: health dot, state with reason, type, IP, firmware, uptime, CPU, RAM, temperature, ports (connected/total, total PoE), CMDB entry, last poll and notes (“Probe” = there are device tests). At the top the tiles devices, **critical**, **warning**, **unknown**, **not monitored**, updates and not in the CMDB – a click filters. A click on a row expands the details: the **tiles per dimension**, source, timestamps, vendor/model, serial number, MAC, “connected to” (uplink or Proxmox host), location with origin, rack, the **device tests** with state and the **port table** – link, speed, PoE, errors, what the rack docs say is connected and the LLDP neighbour. Marked red: documented but no link; “not documented”: link, but empty in the rack docs.
 
-**Alarms** (can be switched off per source) – they appear in the **shared alarm list** under *Probes › Alarms* (“Test / device”, “Probe / location”), with acknowledge, bundling and filters as for probes:
+**Location of a device:** set in the CMDB → location of the rack it is mounted in → **location rules** of the source → **device pattern at the location** → default of the source. The details show where it comes from.
 
-- **Device offline** or VM/LXC **stopped**. VMs and LXC only alarm when they are in the inventory (or switched on in the source).
-- **Port without link** – only for ports recorded as in use or labelled in the rack docs. So an unplugged cable reports itself without every free port making noise.
-- **Source unreachable** – after three failed attempts in a row. Meanwhile the last state of the devices stays, without offline alarms.
-- **Dependencies:** if the uplink switch or the Proxmox host is offline, only its alarm is raised – not one more for every device behind it.
-- **Mute** per device (hours, days or until lifted, with a note): alarms are recorded but do not count as open.
+- **Location rules** (*Sources …* › Location rules): field (name, model, IP, tags from Proxmox, type), pattern (regular expression) and target. **Code from match** takes the first group or the whole match and looks for the location with that code or name – e.g. name `GAS-SW-01` with `^([A-Z]+)-` → code `GAS`. **Fixed location** assigns everything that matches to one location (e.g. `^AP` → Bad Hofgastein). The first matching rule wins; below each rule you see which reported devices it matches.
+- **Device pattern at the location** (*Locations* › Edit): a regular expression on the device name directly at the location – handy when the names already contain the place (e.g. `(hofgastein|ATGASHO)`).
+- Only locations of the matching tenant are offered and accepted (own and global ones, for autonomous tenants only their own).
 
-**What goes where:** sources, assignments, adopted devices and mutes are configuration – undo, time machine and log apply. State, measurements and alarms are written by the system continuously. Rights: whoever may read the integration’s space may see; whoever may write there may change.
+**Alerts** – they appear in the **shared alert list** under *Probes › Alerts*, with acknowledging, grouping and filters as for the probes:
+
+- From the **sources** (can be switched off per source): **device offline** or VM/LXC **stopped** (VMs and LXC only when they are in the CMDB or switched on in the source); **port without link** – only for ports marked as used or labelled in the rack docs; **source unreachable** – after three failed attempts in a row, meanwhile the last state stays, without offline alerts.
+- From the **device tests**: like any probe test (thresholds, alert and clear duration); in the list with the device as a chip. If the device is in stock or retired, they are recorded silently.
+- **Mute** per device (hours, days or until lifted, with a note): alerts are recorded but do not count as open.
+
+**What belongs where:** sources, assignments, adopted devices, device profiles, test links and mutes are configuration – undo, time machine and log apply. State, measurements and alerts are written continuously by the system itself. Rights: sources can be seen by whoever may read the integration's space and changed by whoever may write there. Linking device tests requires the right to maintain the test; test and device must belong to the same tenant.
 
 ## Diagrams
 

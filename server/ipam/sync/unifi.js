@@ -207,6 +207,8 @@ export function createClient(cfg, { request }) {
           vendor: 'Ubiquiti', model: String(d.model_name || d.model || '').slice(0, 60), serial: String(d.serial || '').slice(0, 60),
           ip: String(d.ip || ''), firmware: String(d.version || '').slice(0, 40), update: d.upgradable ? String(d.upgrade_to_firmware || '?').slice(0, 40) : '',
           online: Number(d.state) === 1, state: Number(d.state) || 0, uptime: num(d.uptime), cpu: num(ss.cpu), mem: num(ss.mem), temp,
+          // wann sich das Gerät zuletzt beim Controller gemeldet hat (kann älter sein als unsere Abfrage)
+          last_seen: num(d.last_seen) ? new Date(num(d.last_seen) * 1000).toISOString() : null,
           clients: num(d.num_sta), ports,
           lldp: (d.lldp_table || []).slice(0, 64).map(l => ({ mac: macOf(l.chassis_id), port: String(l.port_id || '').slice(0, 40), local: Number(l.local_port_idx) || null, name: String(l.chassis_name || l.system_name || '').slice(0, 80) })),
           parent: macOf(up.uplink_mac) || '', parent_port: Number(up.uplink_remote_port) || null
