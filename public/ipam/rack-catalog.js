@@ -175,6 +175,8 @@ const screw = (x, y, r = 1.5) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" f
 
 // Front oder Rückseite eines Katalog-Geräts. w/hgt: ganze Fläche im Rack (bei Montage auf den Schienen inkl. Winkel),
 // ear: Breite der Winkel auf den Schienen; opening: Breite der 19"-Öffnung in px (für den Maßstab)
+// Port gilt als gesteckt, wenn er als belegt markiert, verbunden oder beschriftet ist (Beschriftung = dort ist etwas gepatcht)
+const patched = e => !!(e && (e.used || e.peer || String(e.to || '').trim()));
 export const portMapOf = it => { try { return typeof it.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it.port_map || {}; } catch { return {}; } };
 // gesteckter RJ45-Stecker von vorne: Knickschutz in Kabelfarbe genau in der Portöffnung, Kabel mittig, Lichtkante
 const boot = (x, y, w, h, col = '#4f8f78') => {
@@ -245,13 +247,12 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
         const mark = e.poe2 && nr >= e.poe2.from ? e.poe2.mark : e.poe || '';
         const pe = pm[key] || null;
         const lbl = e.labels ? e.labels[i] : String(nr);
-        const tip = [e.labels ? lbl : `Port ${nr}`, pe?.to, pe?.used ? '● belegt' : '', pe?.note].filter(Boolean).join(' · ');
+        const tip = [e.labels ? lbl : `Port ${nr}`, pe?.to, patched(pe) ? '● belegt' : '', pe?.note].filter(Boolean).join(' · ');
         o.push(`<g data-port="${key}"><title>${esc(tip)}</title>${e.keystone ? `<rect x="${f1(px - .1)}" y="${f1(y - .6)}" width="${f1(w0 + .2)}" height="${f1(hh + 1.2)}" rx=".3" fill="${C.frame}"/>` : ''}<rect x="${f1(px)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".25" fill="${C.jack}" stroke="#000" stroke-opacity=".45" stroke-width=".25"/>`
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)} V${f1(oy + oh)} H${f1(ox + ow * .66)} V${f1(oy + oh + hh * .14)} H${f1(ox + ow * .34)} V${f1(oy + oh)} H${f1(ox)} Z" fill="${C.jackIn}"/>`
           + `<rect x="${f1(ox + ow * .12)}" y="${f1(oy + .35)}" width="${f1(ow * .76)}" height=".45" fill="#b89b5e" fill-opacity=".8"/>`
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)}" stroke="#fff" stroke-opacity=".08" stroke-width=".3"/>`
-          + (pe?.used || pe?.peer ? boot(ox, oy, ow, oh + hh * .14) + `<circle cx="${f1(px + w0 * .82)}" cy="${f1(y + hh * .09)}" r=".38" fill="#8fd18f"/>` : '')
-          + (pe?.to && !pe.used && !pe.peer ? `<circle cx="${f1(px + w0 - .7)}" cy="${f1(y + .7)}" r=".45" fill="#c9ad72"/>` : '')
+          + (patched(pe) ? boot(ox, oy, ow, oh + hh * .14) + `<circle cx="${f1(px + w0 * .82)}" cy="${f1(y + hh * .09)}" r=".38" fill="#8fd18f"/>` : '')
           + `<text x="${f1(px + w0 / 2)}" y="${f1(e.labelPos === 'above' ? y - 1.5 : y + hh + 2.9)}" class="rkc-num" style="fill:${C.text}" text-anchor="middle">${esc(lbl)}${mark ? `<tspan class="rkc-poe">ϟ${mark}</tspan>` : ''}</text></g>`);
       }
     }
@@ -293,7 +294,7 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
         o.push(`<circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r)}" fill="#1d1e21" stroke="#3a3c40" stroke-width=".35"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .7)}" fill="#0a0b0c"/>`
           + `<g transform="rotate(${e.rot || 0} ${f1(cx)} ${f1(y)})"><circle cx="${f1(cx - r * .3)}" cy="${f1(y)}" r=".55" fill="#000" stroke="#2b2e33" stroke-width=".25"/><circle cx="${f1(cx + r * .3)}" cy="${f1(y)}" r=".55" fill="#000" stroke="#2b2e33" stroke-width=".25"/>`
           + `<rect x="${f1(cx - .7)}" y="${f1(y - r * .7)}" width="1.4" height=".8" fill="#9aa1a8"/><rect x="${f1(cx - .7)}" y="${f1(y + r * .7 - .8)}" width="1.4" height=".8" fill="#9aa1a8"/></g>`
-          + (pe?.peer || pe?.used ? `<rect x="${f1(cx - r * .2)}" y="${f1(y + r * .5)}" width="${f1(r * .4)}" height="${f1(bh)}" fill="#1b1d20"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .8)}" fill="#2f3236" stroke="#6fb59a" stroke-width=".8"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .8)}" fill="url(#rkf-sheen)"/><rect x="${f1(cx - r * .42)}" y="${f1(y - r * .14)}" width="${f1(r * .84)}" height="${f1(r * .28)}" rx="${f1(r * .1)}" fill="#1f2124"/>` : '') + '</g>');
+          + (patched(pe) ? `<rect x="${f1(cx - r * .2)}" y="${f1(y + r * .5)}" width="${f1(r * .4)}" height="${f1(bh)}" fill="#1b1d20"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .8)}" fill="#2f3236" stroke="#6fb59a" stroke-width=".8"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .8)}" fill="url(#rkf-sheen)"/><rect x="${f1(cx - r * .42)}" y="${f1(y - r * .14)}" width="${f1(r * .84)}" height="${f1(r * .28)}" rx="${f1(r * .1)}" fill="#1f2124"/>` : '') + '</g>');
       }
     }
     if (e.t === 'cap') o.push(`<rect x="${f1(X(e.x, e.w))}" y="${f1(by)}" width="${f1(e.w * bw)}" height="${f1(bh)}" rx=".8" fill="#141517"/><rect x="${f1(X(e.x, e.w))}" y="${f1(by)}" width="${f1(e.w * bw)}" height="${f1(bh)}" rx=".8" fill="url(#rkf-sheen)"/>`);
@@ -312,7 +313,7 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
         o.push(`<g data-port="${sk}"><title>${esc([`Port ${e.start + i} (SFP)`, se?.to, se?.note].filter(Boolean).join(' · '))}</title><rect x="${f1(cx)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".3" fill="url(#rkf-metal)" stroke="#2a2d31" stroke-width=".35"/><rect x="${f1(cx + .7)}" y="${f1(y + .7)}" width="${f1(w0 - 1.4)}" height="${f1(hh - 1.4)}" fill="#0b0c0e"/>`
           + `<rect x="${f1(cx + w0 * .3)}" y="${f1(y + hh - 1.6)}" width="${f1(w0 * .4)}" height=".6" fill="#6b7178"/>`
           + (e.led ? `<rect x="${f1(cx + w0 / 2 - .7)}" y="${f1(y - 2.6)}" width="1.4" height="1.3" fill="#15181b"/>` : '')
-          + (se?.used || se?.peer ? `<rect x="${f1(cx + .9)}" y="${f1(y + .9)}" width="${f1(w0 - 1.8)}" height="${f1(hh - 1.8)}" rx=".3" fill="#2f6f9f"/><rect x="${f1(cx + w0 * .35)}" y="${f1(y + hh * .35)}" width="${f1(w0 * .3)}" height="${f1(hh * .3)}" rx=".2" fill="#e7c06a" fill-opacity=".9"/>` : '')
+          + (patched(se) ? `<rect x="${f1(cx + .9)}" y="${f1(y + .9)}" width="${f1(w0 - 1.8)}" height="${f1(hh - 1.8)}" rx=".3" fill="#2f6f9f"/><rect x="${f1(cx + w0 * .35)}" y="${f1(y + hh * .35)}" width="${f1(w0 * .3)}" height="${f1(hh * .3)}" rx=".2" fill="#e7c06a" fill-opacity=".9"/>` : '')
           + `<text x="${f1(cx + w0 / 2)}" y="${f1(y + hh + 2.6)}" class="rkc-num" style="fill:${C.text}" text-anchor="middle">${e.start + i}</text></g>`);
       }
     }

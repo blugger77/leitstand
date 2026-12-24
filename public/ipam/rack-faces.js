@@ -77,7 +77,9 @@ const boot = (x, y, w, h, col = '#4f8f78') => {
 };
 // Port-Belegung eines Einbaus (für Tooltip und Stecker)
 const pmOf = it => { try { return typeof it?.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it?.port_map || {}; } catch { return {}; } };
-const tipOf = (lbl, e) => esc([lbl, e?.to, e?.used ? '● belegt' : '', e?.note].filter(Boolean).join(' · '));
+// Port gilt als gesteckt, wenn er als belegt markiert, verbunden oder beschriftet ist (Beschriftung = dort ist etwas gepatcht)
+const patched = e => !!(e && (e.used || e.peer || String(e.to || '').trim()));
+const tipOf = (lbl, e) => esc([lbl, e?.to, patched(e) ? '● belegt' : '', e?.note].filter(Boolean).join(' · '));
 function portField(x, y, room, hgt, n, pm = {}, start = 1) {
   // Ports in Blöcken zu 6 Spalten; ab 12 Ports zwei Reihen (obere Reihe nach oben, untere nach unten offen)
   const rows = n >= 12 && hgt >= UH ? 2 : 1;
@@ -98,8 +100,8 @@ function portField(x, y, room, hgt, n, pm = {}, start = 1) {
       if (idx >= n) continue;
       const nr = start + idx, e = pm[nr];
       const py = yTop + r * (ph + 1.8);
-      o.push(`<g data-port="${nr}"><title>${tipOf(`Port ${nr}`, e)}</title>${rj45(px, py, pw, ph, r === 1, e ? !!e.used : (idx * 7) % 5 !== 3)}`
-        + (e?.used || e?.peer ? boot(px + pw * .14, py + ph * .16, pw * .72, ph * .7) : '') + '</g>');
+      o.push(`<g data-port="${nr}"><title>${tipOf(`Port ${nr}`, e)}</title>${rj45(px, py, pw, ph, r === 1, e ? patched(e) : (idx * 7) % 5 !== 3)}`
+        + (patched(e) ? boot(px + pw * .14, py + ph * .16, pw * .72, ph * .7) : '') + '</g>');
     }
   }
   return { svg: o.join(''), w: cols * (pw + .8) + (blocks - 1) * 2.6 };
@@ -295,7 +297,7 @@ function frontFace(it, w, hgt, full, EAR) {
         // MPO/MTP: breite Kupplung mit Schlitz und Führungsnase
         s = `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".5" fill="${fc}" stroke="#000" stroke-opacity=".45" stroke-width=".3"/><rect x="${f1(x + kw * .12)}" y="${f1(y + kh * .38)}" width="${f1(kw * .76)}" height="${f1(kh * .26)}" rx=".2" fill="#0a0b0c"/><rect x="${f1(x + kw / 2 - .6)}" y="${f1(y + kh * .16)}" width="1.2" height="${f1(kh * .16)}" fill="#0a0b0c"/>`;
       }
-      const on = pm[idx + 1]?.used || pm[idx + 1]?.peer;
+      const on = patched(pm[idx + 1]);
       const fplug = conn === 'lc' ? [[.12, .32], [.56, .32]] : [[.22, .56]];
       o.push(`<g data-port="${idx + 1}"><title>${tipOf(`Port ${idx + 1}`, pm[idx + 1])}</title>` + s + (on ? (fiber
         ? fplug.map(([a, w]) => `<rect x="${f1(x + kw * a)}" y="${f1(y + kh * .22)}" width="${f1(kw * w)}" height="${f1(kh * .56)}" rx=".25" fill="#e9ecef" stroke="#000" stroke-opacity=".35" stroke-width=".2"/><rect x="${f1(x + kw * (a + w * .3))}" y="${f1(y + kh * .38)}" width="${f1(kw * w * .4)}" height="${f1(kh * .24)}" fill="${fc}"/>`).join('')
@@ -368,7 +370,7 @@ function frontFace(it, w, hgt, full, EAR) {
       o.push(`<g data-port="p${i + 1}"><title>${tipOf(`Dose ${i + 1}`, pe)}</title><circle cx="${f1(cx)}" cy="${f1(mid)}" r="${f1(r)}" fill="#141517" stroke="#4a4f56" stroke-width=".45"/><circle cx="${f1(cx)}" cy="${f1(mid)}" r="${f1(r * .72)}" fill="#0a0b0c"/>`
         + `<circle cx="${f1(cx - r * .3)}" cy="${f1(mid)}" r=".75" fill="#000" stroke="#2b2e33" stroke-width=".3"/><circle cx="${f1(cx + r * .3)}" cy="${f1(mid)}" r=".75" fill="#000" stroke="#2b2e33" stroke-width=".3"/>`
         + `<rect x="${f1(cx - .9)}" y="${f1(mid - r * .72)}" width="1.8" height="1" fill="#9aa1a8"/><rect x="${f1(cx - .9)}" y="${f1(mid + r * .72 - 1)}" width="1.8" height="1" fill="#9aa1a8"/>`
-        + (pe?.peer || pe?.used ? `<rect x="${f1(cx - r * .2)}" y="${f1(mid + r * .5)}" width="${f1(r * .4)}" height="${f1(hgt - mid - r * .5)}" fill="#1b1d20"/><circle cx="${f1(cx)}" cy="${f1(mid)}" r="${f1(r * .8)}" fill="#2f3236" stroke="#6fb59a" stroke-width=".8"/><rect x="${f1(cx - r * .42)}" y="${f1(mid - r * .14)}" width="${f1(r * .84)}" height="${f1(r * .28)}" rx="${f1(r * .1)}" fill="#1f2124"/>` : '') + '</g>');
+        + (patched(pe) ? `<rect x="${f1(cx - r * .2)}" y="${f1(mid + r * .5)}" width="${f1(r * .4)}" height="${f1(hgt - mid - r * .5)}" fill="#1b1d20"/><circle cx="${f1(cx)}" cy="${f1(mid)}" r="${f1(r * .8)}" fill="#2f3236" stroke="#6fb59a" stroke-width=".8"/><rect x="${f1(cx - r * .42)}" y="${f1(mid - r * .14)}" width="${f1(r * .84)}" height="${f1(r * .28)}" rx="${f1(r * .1)}" fill="#1f2124"/>` : '') + '</g>');
     }
     return o.join('');
   }

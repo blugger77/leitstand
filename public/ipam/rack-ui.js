@@ -14,6 +14,8 @@ const CAP = 24; // Dach/Boden
 const SIDE = 16; // Kanal für 0-HE-Geräte
 const NUM = 26; // Spalte für HE-Nummern
 
+// Port gilt als gesteckt: belegt markiert, verbunden oder beschriftet
+const patchedPort = e => !!(e && (e.used || e.peer || String(e.to || '').trim()));
 export const KINDS = {
   server: { label: 'Server', u: 1 }, switch: { label: 'Switch', u: 1 }, router: { label: 'Router', u: 1 }, firewall: { label: 'Firewall', u: 1 },
   patch: { label: 'Patchfeld', u: 1 }, storage: { label: 'Storage', u: 2 }, ups: { label: 'USV', u: 2 }, pdu: { label: 'PDU', u: 1 },
@@ -814,8 +816,8 @@ export function createRackUI(ctx) {
       pmRows.replaceChildren(...Array.from({ length: n }, (_, i) => {
         const nr = i + 1, e = prev[nr] || pm0[nr] || {};
         return h('div', { class: 'rk-pm-row', 'data-nr': String(nr) }, h('span', { class: 'mono muted' }, String(nr)),
-          input(e.to || '', { placeholder: t('z. B. Büro OG – Dose 3'), 'data-f': 'to' }),
-          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!e.used, 'data-f': 'used' }), h('span', {}, t('belegt'))),
+          input(e.to || '', { placeholder: t('z. B. Büro OG – Dose 3'), 'data-f': 'to', oninput: ev => { if (ev.target.value.trim()) ev.target.parentElement.querySelector('[data-f="used"]').checked = true; } }),
+          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: patchedPort(e), 'data-f': 'used' }), h('span', {}, t('belegt'))),
           input(e.note || '', { placeholder: t('Notiz'), 'data-f': 'note' }));
       }));
     };
@@ -825,7 +827,7 @@ export function createRackUI(ctx) {
       for (const r of pmRows.querySelectorAll('.rk-pm-row')) {
         const q = k => r.querySelector(`[data-f="${k}"]`);
         const k = r.dataset.nr, old = pm0[k] || {};
-        const e = { ...old, to: q('to').value.trim(), used: q('used').checked, note: q('note').value.trim() };
+        const e = { ...old, to: q('to').value.trim(), used: q('used').checked || !!q('to').value.trim(), note: q('note').value.trim() };
         if (e.to || e.used || e.note || e.peer) out[k] = e; else delete out[k];
       }
       return out;
@@ -1147,7 +1149,9 @@ export function createRackUI(ctx) {
     const e = pm[nr] || {};
     const power = nr.startsWith('p');
     const to = input(e.to || '', { placeholder: power ? t('z. B. NAS1') : t('z. B. Büro OG – Dose 3') });
-    const used = h('input', { type: 'checkbox', checked: !!e.used });
+    const used = h('input', { type: 'checkbox', checked: patchedPort(e) });
+    // Beschriftung heißt: dort ist etwas gesteckt
+    to.addEventListener('input', () => { if (to.value.trim()) used.checked = true; });
     const note = input(e.note || '', { placeholder: t('Notiz') });
     const can = ctx.canWrite(cur?.tenant_id ?? null);
     const devs = cur.items.filter(o => o.id !== it.id && o.kind !== 'shelf' && o.kind !== 'blank' && o.kind !== 'cable').sort((a, b) => a.name.localeCompare(b.name));
@@ -1164,7 +1168,7 @@ export function createRackUI(ctx) {
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), async () => {
       if (!can) return m.close();
       const next = { ...pm };
-      const v = { ...e, to: to.value.trim(), used: used.checked, note: note.value.trim() };
+      const v = { ...e, to: to.value.trim(), used: used.checked || !!to.value.trim(), note: note.value.trim() };
       if (power) { const d = devs.find(o => o.id === Number(devSel.value)); if (d) { v.peer = { id: d.id, port: 'power' }; v.used = true; if (!v.to) v.to = d.name; } else delete v.peer; }
       if (v.to || v.used || v.note || v.peer) next[nr] = v; else delete next[nr];
       const r = await run(() => api('PUT', `${API}/rack-items/${it.id}`, { port_map: next }));
@@ -1566,8 +1570,8 @@ export function createRackUI(ctx) {
           return h('div', { class: 'rk-pmlist' },
             power.length ? h('div', { class: 'section-title' }, t('Strom')) : null,
             ...power.map(p => h('button', { class: 'rk-pmitem used', onclick: () => { sel = p.pdu.id; paintCanvas(); paintSide(); } }, h('span', { class: 'mono' }, '⏻'), h('span', {}, `${p.pdu.name} · ${portLabel(p.key)}`))),
-            keys.length ? h('div', { class: 'section-title' }, t('Belegung · {0} von {1} Ports belegt', keys.filter(k => pm[k].used || pm[k].peer).length, it.ports || keys.length)) : null,
-            ...keys.map(k => h('button', { class: `rk-pmitem${pm[k].used || pm[k].peer ? ' used' : ''}`, onclick: () => portDialog(it, k) }, h('span', { class: 'mono' }, portLabel(k, true)), h('span', {}, peerText(pm[k]) || pm[k].to || '–'), pm[k].note ? h('span', { class: 'muted small' }, pm[k].note) : '')));
+            keys.length ? h('div', { class: 'section-title' }, t('Belegung · {0} von {1} Ports belegt', keys.filter(k => patchedPort(pm[k])).length, it.ports || keys.length)) : null,
+            ...keys.map(k => h('button', { class: `rk-pmitem${patchedPort(pm[k]) ? ' used' : ''}`, onclick: () => portDialog(it, k) }, h('span', { class: 'mono' }, portLabel(k, true)), h('span', {}, peerText(pm[k]) || pm[k].to || '–'), pm[k].note ? h('span', { class: 'muted small' }, pm[k].note) : '')));
         })(),
         h('div', { class: 'muted small' }, t('Ziehen verschiebt auf der HE-Skala; Klick auf eine freie HE baut dort ein. Strg/⌘ + Klick wählt mehrere Geräte; Pfeil ↑/↓ verschiebt, Entf entfernt.'))));
       return;
