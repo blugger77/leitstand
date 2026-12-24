@@ -33,6 +33,7 @@ const led = (x, y, c = '#7fc47f', r = .85) => `<circle cx="${f1(x)}" cy="${f1(y)
 const ledOff = (x, y, r = .8) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" fill="#0c0d0f" stroke="#000" stroke-opacity=".5" stroke-width=".25"/>`;
 const plate = (x, y, w, txt, size = 6.6) => {
   const s = String(txt || '');
+  if (!s) return ''; // Name ausgeblendet: kein Typenschild
   const max = Math.max(3, Math.floor((w - 4) / (size * 0.56)));
   return `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(size + 3.2)}" rx=".8" fill="#0d0f11" fill-opacity=".55" stroke="#000" stroke-opacity=".35" stroke-width=".3"/>`
     + `<text x="${f1(x + 2)}" y="${f1(y + size + 0.9)}" class="rkf-lbl" style="font-size:${size}px">${esc(s.length > max ? `${s.slice(0, max - 1)}…` : s)}</text>`;
@@ -353,7 +354,8 @@ export const sticker = (x, y, txt) => {
 // Gerät zeichnen: view = front (eigene Seite) | rear (volle Tiefe, von der anderen Seite gesehen)
 // ear: Breite der Montagewinkel (Standard 9; im Rack so breit wie die Schiene, damit sie darauf liegen)
 export function deviceFace(it, w, hgt, { view = 'front', full = true, ear = EAR } = {}) {
-  const s = view === 'rear' ? rearFace(it, w, hgt, full, 1) : frontFace(it, w, hgt, full, ear);
+  const dev = it.show_name === 0 ? { ...it, name: '' } : it;
+  const s = view === 'rear' ? rearFace(dev, w, hgt, full, 1) : frontFace(dev, w, hgt, full, ear);
   return s.replace(/width="-[\d.]+"/g, 'width="0"').replace(/height="-[\d.]+"/g, 'height="0"');
 }
 export const FACE_CSS = `.rkf-lbl{font-family:Inter,"Segoe UI",Arial,sans-serif;font-weight:600;fill:#e6eaee}.rkf-sub{font-size:6.6px;fill:#b9c0c8}

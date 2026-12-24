@@ -109,7 +109,7 @@ function drawSide(rack, side, P, sel, drag, { nums = true } = {}) {
     const hh = it.u_height * UH;
     const planned = it.status === 'planned' || it.status === 'retired';
     o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full, ear: onRails ? EARW : 9 })}`
-      + (mine ? '' : sticker(full ? 11 : 3.5, 1.4, it.name))
+      + (mine || it.show_name === 0 ? '' : sticker(full ? 11 : 3.5, 1.4, it.name))
       + (it.status === 'spare' ? `<rect x="${iwid - 36}" y="1.6" width="24" height="6.4" rx="1.2" fill="#c9ad72" fill-opacity=".9"/><text x="${iwid - 24}" y="6.3" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
       + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="1" fill="none" stroke="${P.sel}" stroke-dasharray="3 2" stroke-width=".8"/>` : '')
       + (sel === it.id ? `<rect x="-2" y="-1.5" width="${iwid + 4}" height="${hh + 3}" rx="2" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '')
@@ -382,6 +382,7 @@ export function createRackUI(ctx) {
     const f = {
       kind: selectEl(Object.entries(KINDS).map(([k, x]) => [k, t(x.label)]), v.kind || 'server'),
       name: input(v.name || '', { placeholder: t('z. B. SW-CORE-01') }),
+      showName: h('input', { type: 'checkbox', checked: v.show_name !== 0 }),
       u: input(v.u_pos ?? '', { type: 'number', min: 1, max: cur.height_u, placeholder: t('frei = erste freie HE') }),
       hu: input(String(v.u_height ?? 1), { type: 'number', min: 0, max: cur.height_u }),
       face: selectEl([['front', t('Vorderseite')], ['rear', t('Rückseite')]], v.face || 'front'),
@@ -401,6 +402,7 @@ export function createRackUI(ctx) {
     f.hu.addEventListener('input', () => { f.hu.dataset.touched = '1'; });
     const body = h('div', {},
       h('div', { class: 'ipam-two' }, field(t('Art'), f.kind), field(t('Name'), f.name)),
+      h('label', { class: 'check' }, f.showName, h('span', {}, t('Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)'))),
       h('div', { class: 'ipam-three' }, field(t('Unterste HE'), f.u), field(t('Höhe (HE)'), f.hu), field(t('Einbau'), f.side)),
       h('div', { class: 'ipam-two' }, field(t('Seite'), f.face), field(t('Tiefe'), f.depth)),
       h('div', { class: 'ipam-three' }, field(t('Breite (%)'), f.wpct), field(t('Abstand links (%)'), f.xpct), field(t('Schnellwahl'), f.preset)),
@@ -417,7 +419,7 @@ export function createRackUI(ctx) {
       const wf = Math.max(0.05, Math.min(1, Number(f.wpct.value || 100) / 100)), xf = Math.max(0, Math.min(1 - wf, Number(f.xpct.value || 0) / 100));
       let u = f.u.value === '' ? null : Number(f.u.value);
       if (!f.side.value && u === null) { const ok = freeAt(cur, f.face.value, hu, f.depth.value, it?.id, xf, wf); for (let k = 1; k <= cur.height_u; k++) if (ok(k)) { u = k; break; } if (u === null) throw new Error(t('Kein freier Platz für {0} HE', hu)); }
-      return { x_frac: xf, w_frac: wf, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
+      return { x_frac: xf, w_frac: wf, show_name: f.showName.checked ? 1 : 0, kind: f.kind.value, name: f.name.value.trim() || t(KINDS[f.kind.value].label), u_pos: f.side.value ? null : u, u_height: hu, face: f.face.value, depth: f.depth.value, side: f.side.value, status: f.status.value,
         vendor: f.vendor.value, model: f.model.value, serial: f.serial.value, asset: f.asset.value, ip: f.ip.value, ports: f.ports.value === '' ? null : Number(f.ports.value),
         power_w: f.pw.value === '' ? null : Number(f.pw.value), weight_kg: f.kg.value === '' ? null : Number(f.kg.value), device_id: f.dev.value || null, notes: f.notes.value };
     };
@@ -485,6 +487,7 @@ export function createRackUI(ctx) {
       return ctx.showMenu(x, y, [
         { label: t('Bearbeiten …'), icon: 'mdi-pencil-outline', key: t('Doppelklick'), on: can, run: () => editDialog(it) },
         { label: t('Duplizieren'), icon: 'mdi-content-copy', on: can, run: () => duplicate(it) },
+        { label: it.show_name === 0 ? t('Name einblenden') : t('Name ausblenden'), icon: it.show_name === 0 ? 'mdi-label-outline' : 'mdi-label-off-outline', on: can, run: () => putItem(it, { show_name: it.show_name === 0 ? 1 : 0 }) },
         { sep: true },
         { label: other === 'rear' ? t('Auf die Rückseite') : t('Auf die Vorderseite'), icon: 'mdi-swap-horizontal', on: can && !it.side, run: () => putItem(it, { face: other }) },
         { label: it.depth === 'full' ? t('Halbe Tiefe (nur diese Seite)') : t('Volle Tiefe (beide Seiten)'), icon: 'mdi-arrow-collapse-horizontal', on: can && !it.side, run: () => putItem(it, { depth: it.depth === 'full' ? 'half' : 'full' }) },

@@ -5610,5 +5610,8 @@ export default {
   'Kabelführung einsetzen': 'Insert cable manager',
   'Fachboden hier (0 HE)': 'Shelf here (0U)',
   'Einbau hinzufügen …': 'Add equipment …',
-  'Zur Raumansicht': 'To room view'
+  'Zur Raumansicht': 'To room view',
+  'Name auf dem Gerät zeigen (Typenschild vorne, Etikett hinten)': 'Show the name on the device (name plate at the front, label at the rear)',
+  'Name einblenden': 'Show name',
+  'Name ausblenden': 'Hide name'
 };

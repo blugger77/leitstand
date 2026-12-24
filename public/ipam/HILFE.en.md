@@ -592,7 +592,7 @@ Under **Racks** you document cabinets and what is inside them – to scale, fron
 - **Partial width and shelves:** with **Width** and **Offset left** (or the quick pick half, third, quarter) devices sit side by side. A **shelf** may be **0U** high: it is then just a tray at the bottom edge of the U and takes no space; the devices on it get their own height and position.
 - **0U on the side:** vertical PDUs and cable managers sit in the left or right side channel.
 - **Moving:** drag devices along the U scale; partial-width devices also horizontally. Occupied places are refused in red.
-- **Right-click:** on a device: edit, duplicate, switch side, toggle depth, one U up or down, set status, remove. On a free U: mount here, insert a blank panel, cable manager or shelf directly. On a rack in the room view: open, edit, delete.
+- **Right-click:** on a device: edit, duplicate, show or hide the name, switch side, toggle depth, one U up or down, set status, remove. On a free U: mount here, insert a blank panel, cable manager or shelf directly. On a rack in the room view: open, edit, delete.
 - **Room view:** a click on the room (in the list or in the path bar) shows all racks of the room side by side in front view, to scale with floor and height scale. Wall racks hang at their mounting height. Click a rack to zoom in, the arrows next to its name go to the neighbouring rack, dragging changes the order.
 - **Figures:** on the right you see used U front and rear, power against the budget and weight against the load limit.
 - **Output:** dark or light, print (always light, A4), SVG and PNG – for one rack or the whole room.
