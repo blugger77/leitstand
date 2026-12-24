@@ -16,8 +16,14 @@ export function tipNodes(h, spec) {
     if (typeof r.sw === 'object') return h('span', { class: `ct-sw ${r.shape || 'box'}`, style: { background: r.sw.color } });
     return h('span', { class: `ct-sw ${r.shape || 'box'} sw probe-sw ${r.sw}` });
   };
-  const row = r => h('div', { class: `ct-row${r.muted ? ' muted' : ''}${r.strong ? ' strong' : ''}` }, sw(r), h('span', { class: 'ct-l' }, r.label),
-    h('span', { class: 'ct-v' }, r.value ?? '–', r.note ? h('span', { class: 'ct-n' }, ` ${r.note}`) : null));
+  // lange Werte (z. B. Fehlermeldungen) bekommen eine eigene, umbrechende Zeile unter der Bezeichnung –
+  // sonst schieben sie die Wert-Spalte aller Zeilen nach rechts und laufen aus dem Tooltip
+  const isLong = r => String(r.value ?? '').length > 24 || (String(r.label ?? '').length > 40 && (r.value === undefined || r.value === null || r.value === '–'));
+  const row = r => (isLong(r)
+    ? h('div', { class: `ct-row long${r.muted ? ' muted' : ''}${r.strong ? ' strong' : ''}` }, sw(r),
+      h('span', { class: 'ct-l' }, r.label || ''), r.value !== undefined && r.value !== null && r.value !== '–' ? h('span', { class: 'ct-v' }, r.value, r.note ? h('span', { class: 'ct-n' }, ` ${r.note}`) : null) : null)
+    : h('div', { class: `ct-row${r.muted ? ' muted' : ''}${r.strong ? ' strong' : ''}` }, sw(r), h('span', { class: 'ct-l' }, r.label),
+      h('span', { class: 'ct-v' }, r.value ?? '–', r.note ? h('span', { class: 'ct-n' }, ` ${r.note}`) : null)));
   return [
     spec.title ? h('div', { class: 'ct-title' }, spec.title) : null,
     spec.sub ? h('div', { class: 'ct-sub' }, spec.sub) : null,

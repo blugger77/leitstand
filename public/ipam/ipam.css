@@ -2058,6 +2058,12 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .chart-tip .ct-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .chart-tip .ct-row.strong .ct-l { color: var(--text); }
 .chart-tip .ct-v { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; color: var(--text); }
+/* lange Werte und Meldungen: unter der Bezeichnung, umbrechend, innerhalb des Tooltips */
+.chart-tip .ct-row.long { grid-template-columns: 12px minmax(0, 1fr); align-items: start; row-gap: 1px; }
+.chart-tip .ct-row.long .ct-sw { margin-top: 3px; }
+.chart-tip .ct-row.long .ct-l { white-space: normal; overflow-wrap: anywhere; }
+.chart-tip .ct-row.long .ct-v { grid-column: 2; white-space: normal; overflow-wrap: anywhere; text-align: left; font-variant-numeric: normal; }
+.chart-tip { max-width: 360px; }
 .chart-tip .ct-n { color: var(--muted); font-weight: 400; }
 .chart-tip .ct-total { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
 .chart-tip .ct-foot { margin-top: 6px; color: var(--muted); font-size: 11px; }
