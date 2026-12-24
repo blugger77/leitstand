@@ -28,25 +28,45 @@ const THEME = {
   light: { bg: '#ffffff', text: '#2b333c', muted: '#5b6570', frame: '#c4c9cf', frame2: '#a9afb6', edge: '#7d848c', inside: '#d9dde1', inside2: '#e6e9ec', chan: '#cfd3d8',
     rail: '#9aa1a8', rail2: '#7b828a', hole: '#3a3f45', num: '#7a838d', sel: '#c98a1c', title: '#1f2730', uline: '#000000' }
 };
+const f1 = v => Math.round(v * 10) / 10;
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const fmtN = (v, d = 0) => Number(v).toLocaleString(locale(), { maximumFractionDigits: d });
 // Verläufe und Muster des Schranks (je Farbgebung)
 // Verläufe des Schranks je Farbe (eigene IDs, damit dunkle und helle Schränke in einer Raumansicht nebeneinander passen)
 const cabDefs = (P, x) => `<linearGradient id="rk-side${x}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.frame2}"/><stop offset=".5" stop-color="${P.frame}"/><stop offset="1" stop-color="${P.frame2}"/></linearGradient>
-  <linearGradient id="rk-rail${x}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.rail2}"/><stop offset=".35" stop-color="${P.rail}"/><stop offset=".7" stop-color="${P.rail}"/><stop offset="1" stop-color="${P.rail2}"/></linearGradient>
+  <linearGradient id="rk-rail${x}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.rail2}"/><stop offset=".22" stop-color="${P.rail}"/><stop offset=".42" stop-color="${P.railHi || P.rail}"/><stop offset=".58" stop-color="${P.rail}"/><stop offset="1" stop-color="${P.rail2}"/></linearGradient>
   <linearGradient id="rk-depth${x}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${P.inside}"/><stop offset=".12" stop-color="${P.inside2}"/><stop offset=".88" stop-color="${P.inside2}"/><stop offset="1" stop-color="${P.inside}"/></linearGradient>
   <linearGradient id="rk-cap${x}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${P.frame}"/><stop offset="1" stop-color="${P.frame2}"/></linearGradient>`;
-const rackDefs = P => `${FACE_DEFS}${cabDefs(P, '')}`;
+// Schatten im Rack: oben unter dem Dach und an den Seiten dunkler (liegt über den Geräten, nimmt keine Klicks)
+const AMB = `<linearGradient id="rk-amb-v" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".42"/><stop offset=".12" stop-color="#000" stop-opacity=".1"/><stop offset=".85" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></linearGradient>
+  <linearGradient id="rk-amb-h" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity=".3"/><stop offset=".1" stop-color="#000" stop-opacity="0"/><stop offset=".9" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".3"/></linearGradient>`;
+const rackDefs = P => `${FACE_DEFS}${AMB}${cabDefs(P, '')}`;
+// Schienenfarben (Metalloptik); leer = passend zum Schrank
+const RAILS = {
+  metal: { rail: '#b4b9bf', rail2: '#6a7076', railHi: '#e3e7ea', hole: '#23272b' },
+  grey: { rail: '#8a9096', rail2: '#565c62', railHi: '#b3b8bd', hole: '#1d2024' },
+  anthracite: { rail: '#4b5056', rail2: '#2a2e32', railHi: '#727880', hole: '#0b0c0e' },
+  black: { rail: '#2c2f33', rail2: '#131517', railHi: '#4b5056', hole: '#000000' }
+};
+const DARK_IN = { inside: '#0c0e10', inside2: '#16191d', chan: '#121417', uline: '#ffffff' };
+// Farben eines Schranks: Thema + Schrankfarbe + Innenraum + Schienen
+const cabOf = (rack, P0) => {
+  const col = rack.color === 'light-dark' ? 'light' : rack.color;
+  const dark = Number(rack.dark_inside) === 1 || rack.color === 'light-dark';
+  const P = { ...P0, ...(CABINET[col] || {}), ...(dark ? DARK_IN : {}), ...(RAILS[rack.rail_color] || {}) };
+  const sx = `-${col || 'x'}${dark ? '-d' : ''}${rack.rail_color ? `-${rack.rail_color}` : ''}`;
+  return { P, sx };
+};
 
 // ---------- ein Rack zeichnen (eine Seite) ----------
 // Koordinaten: links oben = (0,0); HE-Raster und Maße bleiben gleich (Ziehen, Klicken, Raumansicht)
 export const FRAME_W = SIDE + RAIL + DW + RAIL + SIDE;
 const CABINET = {
-  light: { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#c9cbc5', inside2: '#dcddd8', chan: '#c3c5bf', rail: '#9ea4aa', rail2: '#6c7278', hole: '#3a3f45', uline: '#000000' },
+  light: { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#4f514d', inside2: '#62645f', chan: '#5a5c57', rail: '#9ea4aa', rail2: '#6c7278', hole: '#3a3f45', uline: '#000000' },
   // hellgrauer Schrank, Innenraum (Rückwand, Kanäle) dunkel
   'light-dark': { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#0c0e10', inside2: '#16191d', chan: '#121417', rail: '#9ea4aa', rail2: '#6c7278', hole: '#3a3f45', uline: '#ffffff' },
   // etwas dunkleres Grau und Anthrazit (RAL 7016)
-  grey: { frame: '#a9adb0', frame2: '#93979b', edge: '#6c7074', inside: '#878b8f', inside2: '#9a9ea2', chan: '#83878b', rail: '#8c9298', rail2: '#5f656b', hole: '#2a2e33', uline: '#000000' },
+  grey: { frame: '#a9adb0', frame2: '#93979b', edge: '#6c7074', inside: '#36393c', inside2: '#43464a', chan: '#3d4043', rail: '#8c9298', rail2: '#5f656b', hole: '#2a2e33', uline: '#000000' },
   anthracite: { frame: '#3d4146', frame2: '#2c3034', edge: '#1a1c1f', inside: '#0c0e10', inside2: '#16191d', chan: '#121417', rail: '#7d848b', rail2: '#50565c', hole: '#07080a', uline: '#ffffff' }
 };
 // Freiraum über/unter den Profilschienen in px (Kabeleinführung u. ä.)
@@ -73,13 +93,13 @@ function entryAt(kind, cx, y, w, hh) {
   return `<rect x="${ex - 2}" y="${ey - 1.5}" width="${w + 4}" height="${eh + 3}" rx="1.5" fill="#2b2d31" stroke="#17181a" stroke-width=".4"/><rect x="${ex}" y="${ey}" width="${w}" height="${eh}" fill="#0b0c0d"/>`
     + `<path d="${Array.from({ length: n }, (_, i) => `M${(ex + .7 + i * 1.4).toFixed(1)},${ey} V${(ey + eh / 2 - .3).toFixed(1)} M${(ex + .7 + i * 1.4).toFixed(1)},${(ey + eh).toFixed(1)} V${(ey + eh / 2 + .3).toFixed(1)}`).join(' ')}" stroke="#3d4046" stroke-width=".45"/>`;
 }
-function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
-  const P = CABINET[rack.color] ? { ...P0, ...CABINET[rack.color] } : P0;
-  const sx = CABINET[rack.color] ? `-${rack.color}` : '';
+function drawSide(rack, side, P0, sel, drag, { nums = true, dim = true, shade = true } = {}) {
+  const { P, sx } = cabOf(rack, P0);
+  const rails = side === 'front' || Number(rack.rear_rails ?? 1) === 1; // hinten ggf. ohne Schienen
   const H = rack.height_u;
   const top = U => (rack.numbering === 'top' ? (U - 1) * UH : (H - U) * UH); // Oberkante der HE U
   const iw = FRAME_W;
-  const o = [sx ? `<defs>${cabDefs(P, sx)}</defs>` : ''];
+  const o = [`<defs>${cabDefs(P, sx)}</defs>`];
   const x0 = nums ? NUM : 0; // Rahmen beginnt nach der Nummern-Spalte
   const SP = spaceOf(rack);
   const y0 = CAP + SP.top, hIn = H * UH, hAll = hIn + CAP * 2 + SP.top + SP.bot;
@@ -102,20 +122,24 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
     o.push(`<rect x="${cx + 2}" y="${y0}" width="${SIDE - 4}" height="${hIn}" fill="${P.chan}"/>`);
     for (let y = y0 + 10; y < y0 + hIn - 14; y += UH * 3) o.push(`<rect x="${cx + SIDE / 2 - 2.2}" y="${y}" width="4.4" height="12" rx="2.2" fill="#000" fill-opacity=".45"/>`);
   }
-  // Innenraum mit Tiefe, feine HE-Linien
+  // Innenraum mit Tiefe (Rückwand glatt, gelocht, geschlitzt oder Wabengitter), feine HE-Linien
   o.push(`<rect x="${railL}" y="${y0}" width="${RAIL * 2 + DW}" height="${hIn}" fill="url(#rk-depth${sx})"/>`);
+  const BW = { perf: 'rkf-perf', slots: 'rkf-slots', hex: 'rkf-hex' }[rack.back_wall];
+  if (BW) o.push(`<rect x="${railL + RAIL}" y="${y0}" width="${DW}" height="${hIn}" fill="url(#${BW})" opacity=".55"/>`);
   for (let U = 1; U < H; U++) o.push(`<path d="M${dx},${y0 + U * UH} H${dx + DW}" stroke="${P.uline}" stroke-opacity=".045" stroke-width=".5"/>`);
   for (let U = 1; U <= H; U++) o.push(`<rect data-slot="${U}" data-face="${side}" x="${dx}" y="${y0 + top(U)}" width="${DW}" height="${UH}" fill="transparent" class="rk-free"/>`);
-  // Profilschienen: Blech mit Kante, Vierkantlöcher (3 je HE), HE-Teilung, Nummern
-  for (const rx of [railL, railR]) {
-    o.push(`<rect x="${rx}" y="${y0}" width="${RAIL}" height="${hIn}" fill="url(#rk-rail${sx})"/><path d="M${rx + .4},${y0} V${y0 + hIn} M${rx + RAIL - .4},${y0} V${y0 + hIn}" stroke="#000" stroke-opacity=".35" stroke-width=".5"/>`);
-    for (let U = 1; U <= H; U++) {
-      const y = y0 + top(U);
-      for (let k = 0; k < 3; k++) {
-        const hy = y + 3.5 + k * 7;
-        o.push(`<rect x="${rx + RAIL / 2 - 2.2}" y="${hy}" width="4.4" height="4.4" fill="${P.hole}"/><path d="M${rx + RAIL / 2 - 2.2},${hy + 4.4} H${rx + RAIL / 2 + 2.2}" stroke="#fff" stroke-opacity=".18" stroke-width=".4"/>`);
+  if (rails) {
+    // Profilschienen: Blech mit Kante, Vierkantlöcher (3 je HE), HE-Teilung, Nummern
+    for (const rx of [railL, railR]) {
+      o.push(`<rect x="${rx}" y="${y0}" width="${RAIL}" height="${hIn}" fill="url(#rk-rail${sx})"/><rect x="${rx}" y="${y0}" width="${RAIL}" height="${hIn}" fill="url(#rkf-brush)" opacity=".45"/><path d="M${rx + .4},${y0} V${y0 + hIn} M${rx + RAIL - .4},${y0} V${y0 + hIn}" stroke="#000" stroke-opacity=".35" stroke-width=".5"/>`);
+      for (let U = 1; U <= H; U++) {
+        const y = y0 + top(U);
+        for (let k = 0; k < 3; k++) {
+          const hy = y + UH * .146 + k * UH * .292;
+          o.push(`<rect x="${rx + RAIL / 2 - 2.2}" y="${hy}" width="4.4" height="4.4" fill="${P.hole}"/><path d="M${rx + RAIL / 2 - 2.2},${hy + 4.4} H${rx + RAIL / 2 + 2.2}" stroke="#fff" stroke-opacity=".18" stroke-width=".4"/>`);
+        }
+        if (U < H || rack.numbering === 'top') o.push(`<path d="M${rx + 1.2},${y + UH} H${rx + 4}" stroke="#000" stroke-opacity=".55" stroke-width=".5"/><path d="M${rx + RAIL - 4},${y + UH} H${rx + RAIL - 1.2}" stroke="#000" stroke-opacity=".55" stroke-width=".5"/>`);
       }
-      if (U < H || rack.numbering === 'top') o.push(`<path d="M${rx + 1.2},${y + UH} H${rx + 4}" stroke="#000" stroke-opacity=".55" stroke-width=".5"/><path d="M${rx + RAIL - 4},${y + UH} H${rx + RAIL - 1.2}" stroke="#000" stroke-opacity=".55" stroke-width=".5"/>`);
     }
   }
   if (nums) for (let U = 1; U <= H; U++) {
@@ -171,18 +195,21 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
       + Array.from({ length: Math.max(0, n) }, (_, i) => `<path d="M2.5,${22 + i * 11} h${bw - 5} v5.2 l-1.4,1.4 h-${bw - 7.8} l-1.4,-1.4 z" fill="#0b0c0e" stroke="#5a5f66" stroke-width=".35"/>`).join('')
       + (isSel(sel, it.id) ? `<rect x="-2" y="-2" width="${bw + 4}" height="${bh + 4}" rx="3" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '') + '</g>');
   }
-  return { svg: o.join(''), width: nums ? NUM * 2 + iw : iw, height: hAll };
+  // Schatten im Rack (oben unter dem Dach, an den Seiten) über den Geräten
+  if (shade) o.push(`<g pointer-events="none"><rect x="${railL}" y="${y0 - SP.top}" width="${RAIL * 2 + DW}" height="${hIn + SP.top + SP.bot}" fill="url(#rk-amb-v)"/><rect x="${railL}" y="${y0 - SP.top}" width="${RAIL * 2 + DW}" height="${hIn + SP.top + SP.bot}" fill="url(#rk-amb-h)"/></g>`);
+  const out = o.join('');
+  return { svg: dim ? out : out.replace(/ far"/g, '"').replace(/ far /g, ' '), width: nums ? NUM * 2 + iw : iw, height: hAll };
 }
-const RACK_CSS = P => `.rk-item.far{opacity:.5}text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:${P.text}}
+const RACK_CSS = P => `.rk-item.far{opacity:.5}.rk-hl-a{fill:none;stroke:${P.sel};stroke-width:1.2}.rk-hl-b{fill:${P.sel};fill-opacity:.14;stroke:${P.sel};stroke-width:1.2;stroke-dasharray:2 1.2}.rk-hl-l{fill:none;stroke:${P.sel};stroke-width:.9;stroke-dasharray:3 2;opacity:.85}[data-port]{cursor:pointer}[data-port]:hover>*:not(title):first-of-type{stroke:${P.sel};stroke-width:.7}text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:${P.text}}
     .rk-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:7.5px;fill:${P.num}}
     .rk-tag{font-size:4.6px;font-weight:700;fill:#1b1b1b}.rk-pdu{font-family:"JetBrains Mono",Consolas,monospace;font-size:4.4px;fill:#9fd09f}
     .rear{opacity:.78}.ghost{opacity:.5}.planned{opacity:.6}${FACE_CSS}${CATALOG_CSS}
     .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}
     .rk-rname{font-size:12px;font-weight:700;fill:${P.title}}`;
 
-export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true, rear = true, plain = false } = {}) {
+export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true, rear = true, plain = false, dim = true, shade = true } = {}) {
   const P = THEME[theme] || THEME.dark;
-  const F = drawSide(rack, 'front', P, sel, drag), R = rear ? drawSide(rack, 'rear', P, sel, drag) : { svg: '', width: 0 };
+  const F = drawSide(rack, 'front', P, sel, drag, { dim, shade }), R = rear ? drawSide(rack, 'rear', P, sel, drag, { dim, shade }) : { svg: '', width: 0 };
   const gap = rear ? 60 : 0, head = title ? 88 : 30;
   const W = F.width + gap + R.width + 40, H = head + F.height + 40;
   const css = RACK_CSS(P);
@@ -249,6 +276,61 @@ const freeAt = (rack, face, height, depth, skipId = null, x = 0, w = 1, free = n
     return !others.some(o => { const [ob, ot] = rangeMM(rack, o); return b < ot - 0.5 && ob < tp - 0.5; });
   };
 };
+// Schienen in der Tiefe: Abstand Front → vordere Schiene und vordere → hintere Schiene (mm)
+export const railsOf = r => {
+  const D = Number(r.depth_mm) || 600;
+  const f = Number.isFinite(Number(r.rail_f_mm)) && r.rail_f_mm !== null ? Number(r.rail_f_mm) : Math.round(Math.min(100, D * .12));
+  const g = Number.isFinite(Number(r.rail_gap_mm)) && r.rail_gap_mm !== null ? Number(r.rail_gap_mm) : Math.max(50, D - f * 2);
+  return { D, f: Math.max(0, Math.min(D - 10, f)), g: Math.max(20, Math.min(D - f, g)) };
+};
+// Seitenansicht: Tiefe waagrecht (vorne links), gleicher Maßstab wie die HE; Schienen lassen sich ziehen
+export function drawRackSide(rack, { theme = 'dark', plain = false, title = true, rails: ov = null } = {}) {
+  const P0 = THEME[theme] || THEME.dark;
+  const { P, sx } = cabOf(rack, P0);
+  const S = UH / MMU; // px je mm
+  const R = { ...railsOf(rack), ...(ov || {}) };
+  const H = rack.height_u, SP = spaceOf(rack);
+  const head = title ? 88 : 30, lx = 60;
+  const dw = R.D * S, y0 = CAP + SP.top, hIn = H * UH, hAll = hIn + CAP * 2 + SP.top + SP.bot;
+  const top = U => (rack.numbering === 'top' ? (U - 1) * UH : (H - U) * UH);
+  const W = lx + dw + 80, Ht = head + hAll + 90;
+  const xF = R.f * S, xR = (R.f + R.g) * S;
+  const o = [`<defs>${cabDefs(P, sx)}</defs>`];
+  // Seitenwand (durchsichtig gedacht): Rahmen, Dach, Boden, Innenraum
+  o.push(`<rect x="0" y="0" width="${dw}" height="${hAll}" rx="3" fill="url(#rk-depth${sx})" stroke="${P.edge}" stroke-width=".8"/>`,
+    `<rect x="0" y="0" width="${dw}" height="${CAP}" rx="2" fill="url(#rk-cap${sx})"/><rect x="0" y="${hAll - CAP}" width="${dw}" height="${CAP}" rx="2" fill="url(#rk-cap${sx})"/>`,
+    `<rect x="0" y="0" width="4" height="${hAll}" fill="${P.frame2}"/><rect x="${dw - 4}" y="0" width="4" height="${hAll}" fill="${P.frame2}"/>`);
+  for (let U = 1; U < H; U++) o.push(`<path d="M4,${y0 + U * UH} H${dw - 4}" stroke="${P.uline}" stroke-opacity=".04" stroke-width=".5"/>`);
+  // Geräte: Tiefe aus dem Katalog, sonst volle Tiefe = Schienenabstand, halbe = die Hälfte
+  for (const it of (rack.items || []).filter(x => x.u_pos !== null && x.u_pos !== undefined)) {
+    const cat = CATALOG[it.model_key];
+    const free = isFree(it);
+    const [bmm, tmm] = rangeMM(rack, it);
+    const yb = y0 + hIn - bmm * S, yt = y0 + hIn - tmm * S;
+    const dmm = cat?.depth_mm || (it.kind === 'shelf' ? (Number(rack.rear_rails ?? 1) === 1 ? R.g : Math.min(R.g, 350)) : it.depth === 'full' ? R.g : Math.min(R.g * .5, 300));
+    const fromRear = it.face === 'rear';
+    const x1 = fromRear ? xR + 4 - dmm * S : xF - (free ? -2 : 4), x2 = x1 + dmm * S + (free ? 0 : 4);
+    const acc = KINDS[it.kind] ? (it.kind === 'shelf' ? '#5a6068' : '#46607a') : '#46607a';
+    o.push(`<g data-item="${it.id}" class="rk-item"><rect x="${f1(Math.max(2, x1))}" y="${f1(yt + .6)}" width="${f1(Math.max(2, Math.min(dw - 2, x2) - Math.max(2, x1)))}" height="${f1(Math.max(1.6, yb - yt - 1.2))}" rx="1.2" fill="${acc}" fill-opacity=".85" stroke="#000" stroke-opacity=".5" stroke-width=".5"/>`
+      + (yb - yt > 9 && it.show_name !== 0 ? `<text x="${f1(Math.max(2, x1) + 4)}" y="${f1(Math.min(yb - 3, yt + 9))}" class="rk-sname">${esc(it.name)}${cat?.depth_mm ? ` · ${cat.depth_mm} mm` : ''}</text>` : '') + '</g>');
+  }
+  // Schienen (ziehbar): vorne und – falls vorhanden – hinten
+  const rail = (x, k) => `<g data-rail="${k}" class="rk-railgrip"><rect x="${f1(x - 6)}" y="${y0 - 4}" width="12" height="${hIn + 8}" fill="transparent"/><rect x="${f1(x - 2.5)}" y="${y0}" width="5" height="${hIn}" rx="1" fill="url(#rk-rail${sx})" stroke="#000" stroke-opacity=".4" stroke-width=".4"/></g>`;
+  o.push(rail(xF, 'f'));
+  if (Number(rack.rear_rails ?? 1) === 1) o.push(rail(xR, 'r'));
+  // Maßkette unten: Front → vordere Schiene → hintere Schiene → Rückseite
+  const yd = hAll + 22;
+  const dim = (a, b, label, y = yd) => b - a < 1 ? '' : `<path d="M${f1(a)},${y} H${f1(b)} M${f1(a)},${y - 5} V${y + 5} M${f1(b)},${y - 5} V${y + 5}" stroke="${P.muted}" stroke-width=".8"/><text x="${f1((a + b) / 2)}" y="${y - 4}" class="rk-dim" text-anchor="middle">${esc(label)}</text>`;
+  const rearOn = Number(rack.rear_rails ?? 1) === 1;
+  o.push(dim(0, xF, `${Math.round(R.f)} mm`), rearOn ? dim(xF, xR, `${Math.round(R.g)} mm`) : '', dim(rearOn ? xR : xF, dw, `${Math.round(R.D - R.f - (rearOn ? R.g : 0))} mm`), dim(0, dw, `${t('Tiefe')} ${Math.round(R.D)} mm`, yd + 26));
+  const css = RACK_CSS(P0) + `.rk-sname{font-size:7px;font-weight:600;fill:#e6eaee}.rk-dim{font-size:8px;fill:${P0.text}}.rk-railgrip{cursor:ew-resize}`;
+  const meta = [`${H} ${t('HE')}`, `${rack.width_mm} × ${rack.depth_mm} mm`, t('Seitenansicht – Schienen lassen sich ziehen')].join(' · ');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${Ht}" width="${W}" height="${Ht}"><defs>${rackDefs(P0)}</defs><style>${scopeCss(css, 'rksvg')}</style>${plain ? '' : `<rect width="${W}" height="${Ht}" fill="${P0.bg}"/>`}`
+    + (title ? `<text x="20" y="28" class="rk-head">${esc(rack.name)}</text><text x="20" y="46" class="rk-meta">${esc(meta)}</text>` : '')
+    + `<text x="${lx}" y="${head - 12}" class="rk-side">${esc(t('VORNE'))}</text><text x="${lx + dw}" y="${head - 12}" class="rk-side" text-anchor="end">${esc(t('HINTEN'))}</text>`
+    + `<g transform="translate(${lx},${head})">${o.join('')}</g></svg>`;
+  return { svg, width: W, height: Ht, head, lx, S };
+}
 // Raumansicht: alle Racks eines Raums in Frontansicht nebeneinander, maßstabsgetreu (mm), Wandracks in Montagehöhe
 const K = 0.3; // Pixel je mm
 export function drawRoom(list, { theme = 'dark', title = '', sel = null, drag = null } = {}) {
@@ -309,7 +391,12 @@ export function createRackUI(ctx) {
   const roomTitle = key => { const [l, rm] = key.split('|'); return [locName(Number(l)) || t('ohne Standort'), rm || t('ohne Raum')].join(' › '); };
   // Rückseite zeigen (gilt für alle Racks, wird gemerkt)
   const REAR_KEY = 'leitstand.ipam.rack.rear';
-  let showRear = (() => { try { return localStorage.getItem(REAR_KEY) !== '0'; } catch { return true; } })();
+  // rackView: 'both' | 'front' | 'side'
+  let rackView = (() => { try { const v = localStorage.getItem(REAR_KEY); return v === '0' ? 'front' : v === 'side' ? 'side' : 'both'; } catch { return 'both'; } })();
+  const OPT_KEY = 'leitstand.ipam.rack.opts';
+  let opts = (() => { try { return { dim: true, shade: true, ...JSON.parse(localStorage.getItem(OPT_KEY) || '{}') }; } catch { return { dim: true, shade: true }; } })();
+  const saveOpts = () => { try { localStorage.setItem(OPT_KEY, JSON.stringify(opts)); } catch { /* egal */ } };
+  let railDrag = null;
   let theme = (() => { try { return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } })();
   const els = {};
 
@@ -328,7 +415,8 @@ export function createRackUI(ctx) {
   function paintCanvas() {
     if (!els.paper || !cur) return;
     const r = view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme, title: roomTitle(roomKey(cur)), sel: cur.id, drag: roomDrag && roomDrag.moved ? roomDrag : null })
-      : drawRack(cur, { theme, rear: showRear, plain: theme === 'dark', sel: picked().length > 1 ? multi : sel, drag: drag && drag.moved ? drag : null });
+      : rackView === 'side' ? drawRackSide(cur, { theme, plain: theme === 'dark', rails: railDrag ? railDrag.now : null })
+      : drawRack(cur, { theme, rear: rackView === 'both', dim: opts.dim, shade: opts.shade, plain: theme === 'dark', sel: picked().length > 1 ? multi : sel, drag: drag && drag.moved ? drag : null });
     els.paper.innerHTML = r.svg;
     els.size = r;
     fit();
@@ -355,6 +443,16 @@ export function createRackUI(ctx) {
   };
   function onDown(ev) {
     if (ev.button !== 0) return;
+    if (link && view === 'rack') { ev.preventDefault(); linkClick(ev); return; }
+    if (view === 'rack' && rackView === 'side') {
+      const g = ev.target.closest('[data-rail]');
+      if (g && ctx.canWrite(cur?.tenant_id ?? null)) {
+        ev.preventDefault();
+        const p = svgPt(ev); const R = railsOf(cur);
+        railDrag = { k: g.dataset.rail, x0: p.x, base: R, now: { ...R } };
+        return;
+      }
+    }
     if (view === 'room') {
       const rg = ev.target.closest('[data-rack]');
       if (!rg) return;
@@ -384,7 +482,7 @@ export function createRackUI(ctx) {
       ev.preventDefault();
       const p = svgPt(ev);
       if (group) { drag = { id: it.id, group: picked().filter(x => x.u_pos !== null && x.u_pos !== undefined).map(x => x.id), start: uAt(p.y), du: 0, moved: false, ok: true }; return; }
-      drag = { id: it.id, start: uAt(p.y), sx: p.x, sy: p.y, u0: it.u_pos, u: it.u_pos, x0: it.x_frac ?? 0, x: it.x_frac ?? 0, moved: false, ok: true, face: it.face, port: portEl ? Number(portEl.dataset.port) : null,
+      drag = { id: it.id, start: uAt(p.y), sx: p.x, sy: p.y, u0: it.u_pos, u: it.u_pos, x0: it.x_frac ?? 0, x: it.x_frac ?? 0, moved: false, ok: true, face: it.face, port: portEl ? portEl.dataset.port : null,
         ...(isFree(it) ? { b0: bottomOf(cur, it), lift0: Number(it.lift_mm) || 0, lift: Number(it.lift_mm) || 0 } : {}) };
       return;
     }
@@ -392,6 +490,16 @@ export function createRackUI(ctx) {
     if (sel || multi.size) { sel = null; clearMulti(); paintSide(); paintCanvas(); }
   }
   function onMove(ev) {
+    if (railDrag) {
+      // 5-mm-Raster (Alt: 1 mm); vordere Schiene verschiebt beide nicht, sondern nur sich selbst – die hintere bleibt stehen
+      const p = svgPt(ev); const S = els.size.S;
+      const d = (p.x - railDrag.x0) / S, step = ev.altKey ? 1 : 5, B = railDrag.base;
+      const snap = v => Math.round(v / step) * step;
+      if (railDrag.k === 'f') { const f = Math.max(0, Math.min(B.f + B.g - 20, snap(B.f + d))); railDrag.now = { ...B, f, g: B.f + B.g - f }; }
+      else railDrag.now = { ...B, g: Math.max(20, Math.min(B.D - B.f, snap(B.g + d))) };
+      paintCanvas();
+      return;
+    }
     if (roomDrag) {
       const p = svgPt(ev);
       roomDrag.dx = p.x - roomDrag.x0;
@@ -458,6 +566,12 @@ export function createRackUI(ctx) {
     paintCanvas();
   }
   async function onUp() {
+    if (railDrag) {
+      const d = railDrag; railDrag = null;
+      if (d.now.f === d.base.f && d.now.g === d.base.g) { paintCanvas(); return; }
+      await run(() => api('PUT', `${API}/racks/${cur.id}`, { rail_f_mm: Math.round(d.now.f), rail_gap_mm: Math.round(d.now.g) }), t('Schienen verschoben'));
+      return;
+    }
     if (roomDrag) {
       const d = roomDrag; roomDrag = null;
       if (!d.moved) { cur = racks.find(r => r.id === d.id) || cur; view = 'rack'; sel = null; remember(); paint(); return; }
@@ -493,7 +607,13 @@ export function createRackUI(ctx) {
       edge: selectEl([['top', t('oben')], ['bottom', t('unten')]], 'top'),
       cat: h('input', { type: 'hidden', value: rk?.model_key || '' }),
       stop: input(String(rk?.space_top_mm ?? 0), { type: 'number', min: 0, max: 1000 }), sbot: input(String(rk?.space_bot_mm ?? 0), { type: 'number', min: 0, max: 1000 }),
+      darkIn: h('input', { type: 'checkbox', checked: Number(rk?.dark_inside) === 1 || rk?.color === 'light-dark' }),
+      rearRails: h('input', { type: 'checkbox', checked: Number(rk?.rear_rails ?? 1) === 1 }),
+      railCol: selectEl([['', t('passend zum Schrank')], ['metal', t('metallisch (verzinkt)')], ['grey', t('grau, metallisch')], ['anthracite', t('anthrazit, metallisch')], ['black', t('schwarz, metallisch')]], rk?.rail_color || ''),
+      railF: input(rk?.rail_f_mm ?? '', { type: 'number', min: 0, max: 1600, placeholder: t('automatisch') }),
+      railG: input(rk?.rail_gap_mm ?? '', { type: 'number', min: 50, max: 1600, placeholder: t('automatisch') }),
       roof: selectEl(VENTS(), rk?.roof || 'perf'), floor: selectEl(VENTS(), rk?.floor || 'slots'),
+      back: selectEl([['plain', t('glatt')], ['perf', t('gelocht')], ['slots', t('geschlitzt')], ['hex', t('Wabengitter')]], rk?.back_wall || 'plain'),
       etop: selectEl([['none', t('keine')], ['brush', t('Bürstenleiste')], ['open', t('offener Ausbruch')]], rk?.entry_top || 'none'),
       ebot: selectEl([['none', t('keine')], ['brush', t('Bürstenleiste')], ['open', t('offener Ausbruch')]], rk?.entry_bot || 'none'),
       num: selectEl([['bottom', t('von unten (HE 1 unten)')], ['top', t('von oben (HE 1 oben)')]], rk?.numbering || 'bottom'),
@@ -501,7 +621,7 @@ export function createRackUI(ctx) {
       vendor: input(rk?.vendor || ''), model: input(rk?.model || ''), asset: input(rk?.asset || ''), notes: h('textarea', { rows: 3 }, rk?.notes || ''),
       mount: selectEl([['floor', t('Standrack (Boden)')], ['wall', t('Wandrack (hängt an der Wand)')]], rk?.mount || 'floor'),
       mmm: input(rk?.mount_mm ?? '', { type: 'number', min: 0, max: 5000, placeholder: t('z. B. 1200') }),
-      color: selectEl([['dark', t('schwarz (RAL 9005)')], ['anthracite', t('anthrazit (RAL 7016)')], ['grey', t('grau (etwas dunkler)')], ['light', t('hellgrau (RAL 7035)')], ['light-dark', t('hellgrau (RAL 7035), Innenraum dunkel')]], rk?.color || 'dark')
+      color: selectEl([['dark', t('schwarz (RAL 9005)')], ['anthracite', t('anthrazit (RAL 7016)')], ['grey', t('grau (etwas dunkler)')], ['light', t('hellgrau (RAL 7035)')]], rk?.color === 'light-dark' ? 'light' : rk?.color || 'dark')
     };
     // Höhe geändert: an welcher Kante kommen HE dazu bzw. fallen weg? Die Geräte bleiben, wo sie sind.
     const edgeHint = h('div', { class: 'muted small' });
@@ -529,26 +649,46 @@ export function createRackUI(ctx) {
       f.cat.value = k; f.hu.value = String(m0.u); f.wmm.value = String(m0.width_mm); f.dmm.value = String(m0.depth_mm);
       f.mount.value = m0.mount; f.color.value = m0.color; f.vendor.value = m0.vendor; f.model.value = `${m0.series} ${m0.sku}`.trim();
       if (m0.max_kg) f.kg.value = String(m0.max_kg);
-      paintRackPick(); syncEdge();
+      paintRackPick(); syncEdge(); paintRackPrev();
     }));
     paintRackPick();
-    const m = openModal({ title: rk ? t('Rack bearbeiten') : t('Rack anlegen'), body: h('div', {},
+    const formCol = h('div', {},
       field(t('Schrank-Modell'), pick, t('optional – Hersteller-Rack aus dem Katalog; die Felder bleiben änderbar')),
       h('div', { class: 'ipam-two' }, field(t('Name'), f.name), field(t('Standort'), f.loc)),
       h('div', { class: 'ipam-two' }, field(t('Raum'), f.room), field(t('Position'), f.row)),
       h('div', { class: 'ipam-two' }, field(t('Höhe (HE)'), f.hu), field(t('Zählung der HE'), f.num)), edgeBox,
       h('div', { class: 'ipam-two' }, field(t('Montage'), f.mount), field(t('Unterkante über dem Boden (mm)'), f.mmm, t('nur bei Wandrack'))),
-      field(t('Farbe des Schranks'), f.color),
-      h('div', { class: 'ipam-two' }, field(t('Dach'), f.roof), field(t('Boden'), f.floor)),
+      h('div', { class: 'ipam-two' }, field(t('Farbe des Schranks'), f.color), field(t('Schienen'), f.railCol)),
+      h('div', { class: 'ipam-two' }, h('label', { class: 'check' }, f.darkIn, h('span', {}, t('Innenraum dunkel (Rückwand, Kanäle)'))), h('label', { class: 'check' }, f.rearRails, h('span', {}, t('Hintere Schienen vorhanden')))),
+      h('div', { class: 'ipam-two' }, field(t('Front → vordere Schiene (mm)'), f.railF), field(t('Abstand der Schienen (mm)'), f.railG, t('auch in der Seitenansicht ziehen'))),
+      h('div', { class: 'ipam-three' }, field(t('Dach'), f.roof), field(t('Boden'), f.floor), field(t('Rückwand'), f.back)),
       h('div', { class: 'ipam-two' }, field(t('Breite (mm)'), f.wmm), field(t('Tiefe (mm)'), f.dmm)),
       h('div', { class: 'ipam-two' }, field(t('Freiraum unter den Schienen (mm)'), f.sbot, t('z. B. Platz für die Kabeleinführung')), field(t('Kabeleinführung unten'), f.ebot)),
       h('div', { class: 'ipam-two' }, field(t('Freiraum über den Schienen (mm)'), f.stop), field(t('Kabeleinführung oben'), f.etop)),
       h('div', { class: 'ipam-two' }, field(t('Max. Last (kg)'), f.kg), field(t('Leistungsbudget (W)'), f.pw)),
       h('div', { class: 'ipam-two' }, field(t('Hersteller'), f.vendor), field(t('Modell'), f.model)),
-      field(t('Inventarnummer'), f.asset), field(t('Notiz'), f.notes)) });
+      field(t('Inventarnummer'), f.asset), field(t('Notiz'), f.notes));
+    // Live-Vorschau rechts: Vorderseite (mit den vorhandenen Einbauten) und Seite
+    const prevBox = h('div', { class: 'rk-prev rk-rprev' });
+    const readRack = () => ({ ...(rk || {}), items: rk?.items || [], name: f.name.value || t('Neues Rack'), height_u: Math.max(1, Math.min(60, Number(f.hu.value) || 1)), width_mm: Number(f.wmm.value) || 600, depth_mm: Number(f.dmm.value) || 600, numbering: f.num.value,
+      color: f.color.value, dark_inside: f.darkIn.checked ? 1 : 0, rear_rails: f.rearRails.checked ? 1 : 0, rail_color: f.railCol.value, rail_f_mm: f.railF.value === '' ? null : Number(f.railF.value), rail_gap_mm: f.railG.value === '' ? null : Number(f.railG.value),
+      space_top_mm: Number(f.stop.value) || 0, space_bot_mm: Number(f.sbot.value) || 0, entry_top: f.etop.value, entry_bot: f.ebot.value, roof: f.roof.value, floor: f.floor.value, back_wall: f.back.value, mount: f.mount.value });
+    let pvT = 0;
+    const paintRackPrev = () => { clearTimeout(pvT); pvT = setTimeout(() => {
+      const r = readRack();
+      // bei geänderter Höhe zeigt die Vorschau die Einbauten nur, wenn sie noch passen
+      if (rk && r.height_u !== rk.height_u) r.items = [];
+      const a = drawRack(r, { theme, title: false, rear: false, plain: true, dim: opts.dim, shade: opts.shade }), b = drawRackSide(r, { theme, title: false, plain: true });
+      prevBox.innerHTML = `<div class="rk-rprev-f">${a.svg}</div><div class="rk-rprev-s">${b.svg}</div>`;
+    }, 60); };
+    const body0 = h('div', { class: 'rk-itemdlg' }, formCol, h('div', { class: 'rk-itemside' }, h('div', { class: 'section-title' }, t('Vorschau')), prevBox, h('div', { class: 'muted small' }, t('Vorderseite und Seitenansicht folgen jeder Eingabe.'))));
+    formCol.addEventListener('input', paintRackPrev); formCol.addEventListener('change', paintRackPrev);
+    const m = openModal({ title: rk ? t('Rack bearbeiten') : t('Rack anlegen'), wide: 'xl', body: body0 });
+    paintRackPrev();
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, rk ? t('Speichern') : t('Anlegen'), async () => {
       const body = { name: f.name.value.trim(), location_id: f.loc.value || null, room: f.room.value, row_pos: f.row.value, height_u: Number(f.hu.value), width_mm: Number(f.wmm.value), depth_mm: Number(f.dmm.value),
-        numbering: f.num.value, color: f.color.value, model_key: f.cat.value, space_top_mm: Number(f.stop.value) || 0, space_bot_mm: Number(f.sbot.value) || 0, entry_top: f.etop.value, entry_bot: f.ebot.value, roof: f.roof.value, floor: f.floor.value, ...(rk && Number(f.hu.value) !== rk.height_u ? { resize_edge: f.edge.value } : {}), mount: f.mount.value, mount_mm: f.mmm.value === '' ? null : Number(f.mmm.value), max_kg: f.kg.value === '' ? null : Number(f.kg.value), power_w: f.pw.value === '' ? null : Number(f.pw.value), vendor: f.vendor.value, model: f.model.value, asset: f.asset.value, notes: f.notes.value };
+        numbering: f.num.value, color: f.color.value === 'light-dark' ? 'light' : f.color.value, dark_inside: f.darkIn.checked || f.color.value === 'light-dark' ? 1 : 0, rear_rails: f.rearRails.checked ? 1 : 0, rail_color: f.railCol.value,
+        rail_f_mm: f.railF.value === '' ? null : Number(f.railF.value), rail_gap_mm: f.railG.value === '' ? null : Number(f.railG.value), model_key: f.cat.value, space_top_mm: Number(f.stop.value) || 0, space_bot_mm: Number(f.sbot.value) || 0, entry_top: f.etop.value, entry_bot: f.ebot.value, roof: f.roof.value, floor: f.floor.value, back_wall: f.back.value, ...(rk && Number(f.hu.value) !== rk.height_u ? { resize_edge: f.edge.value } : {}), mount: f.mount.value, mount_mm: f.mmm.value === '' ? null : Number(f.mmm.value), max_kg: f.kg.value === '' ? null : Number(f.kg.value), power_w: f.pw.value === '' ? null : Number(f.pw.value), vendor: f.vendor.value, model: f.model.value, asset: f.asset.value, notes: f.notes.value };
       if (!body.name) return toast(t('Name fehlt'), 'error');
       const r = await run(() => (rk ? api('PUT', `${API}/racks/${rk.id}`, body) : api('POST', `${API}/racks`, body)), rk ? t('Rack gespeichert') : t('Rack angelegt'));
       if (r) { m.close(); cur = racks.find(x => x.id === r.id) || cur; remember(); paint(); }
@@ -635,13 +775,15 @@ export function createRackUI(ctx) {
       }));
     };
     function readPm() {
-      const out = {};
+      if (!pmRows.childElementCount) return pm0;
+      const out = { ...pm0 };
       for (const r of pmRows.querySelectorAll('.rk-pm-row')) {
         const q = k => r.querySelector(`[data-f="${k}"]`);
-        const e = { to: q('to').value.trim(), used: q('used').checked, note: q('note').value.trim() };
-        if (e.to || e.used || e.note) out[r.dataset.nr] = e;
+        const k = r.dataset.nr, old = pm0[k] || {};
+        const e = { ...old, to: q('to').value.trim(), used: q('used').checked, note: q('note').value.trim() };
+        if (e.to || e.used || e.note || e.peer) out[k] = e; else delete out[k];
       }
-      return Object.keys(out).length || pmRows.childElementCount ? out : pm0;
+      return out;
     }
     const pmBox = h('details', { class: 'rk-pmbox' }, h('summary', {}, t('Belegung der Ports (Ziel, belegt, Notiz)')), pmRows);
     pmBox.addEventListener('toggle', () => { if (pmBox.open && !pmRows.childElementCount) paintPm(); });
@@ -896,23 +1038,127 @@ export function createRackUI(ctx) {
     return run(() => api('POST', `${API}/racks/${cur.id}/items`, v), t('Eingebaut'));
   }
   // Belegung eines Ports (Klick auf den Port)
+  // ---- Ports: Belegung, Verbindungen (beidseitig) und Strom
+  const portSort = (a, b) => { const pa = /^([rp]?)(\d+)$/.exec(a) || [], pb = /^([rp]?)(\d+)$/.exec(b) || []; return (pa[1] || '').localeCompare(pb[1] || '') || Number(pa[2]) - Number(pb[2]); };
+  const portLabel = (k, short = false) => { const m = /^([rp]?)(\d+)$/.exec(String(k)) || []; return m[1] === 'p' ? t('Dose {0}', m[2]) : m[1] === 'r' ? (short ? `↩${m[2]}` : t('Port {0} hinten', m[2])) : (short ? String(m[2] ?? k) : t('Port {0}', m[2] ?? k)); };
+  const itemById = id => cur?.items.find(x => x.id === Number(id));
+  const peerText = e => { if (!e?.peer) return ''; const o = itemById(e.peer.id); return o ? (e.peer.port === 'power' ? `${o.name} (${t('Strom')})` : `${o.name} · ${portLabel(e.peer.port)}`) : ''; };
+  // Steckdosen, an denen ein Gerät hängt
+  const powerOf = it => cur.items.flatMap(pdu => Object.entries(portMapOf(pdu)).filter(([k, e]) => k.startsWith('p') && e.peer?.id === it.id && e.peer.port === 'power').map(([key]) => ({ pdu, key })));
+  // Änderungen an mehreren Einbauten sammeln und dann speichern
+  function batch() {
+    const maps = new Map();
+    const get = id => { if (!maps.has(id)) maps.set(id, { ...portMapOf(itemById(id) || {}) }); return maps.get(id); };
+    const unlink = (id, k) => {
+      const m = get(id), e = m[k];
+      if (!e?.peer) return;
+      if (e.peer.port !== 'power') {
+        const pm2 = get(e.peer.id), back = pm2[e.peer.port];
+        if (back?.peer?.id === id && back.peer.port === k) { const { peer, ...rest } = back; const auto = rest.to === `${itemById(id)?.name} · ${portLabel(k)}`; pm2[e.peer.port] = { ...rest, to: auto ? '' : rest.to, used: auto ? false : rest.used }; }
+      }
+      const { peer, ...rest } = e; const auto = rest.to === peerText(e);
+      m[k] = { ...rest, to: auto ? '' : rest.to, used: auto ? false : rest.used };
+    };
+    const save = () => run(async () => { for (const [id, m] of maps) await api('PUT', `${API}/rack-items/${id}`, { port_map: m }); });
+    return { get, unlink, save };
+  }
+  async function connectPorts(a, ka, b, kb) {
+    if (a.id === b.id && ka === kb) return;
+    const B = batch();
+    B.unlink(a.id, ka); B.unlink(b.id, kb);
+    const ea = B.get(a.id)[ka] || {}, eb = B.get(b.id)[kb] || {};
+    B.get(a.id)[ka] = { ...ea, used: true, to: ea.to || `${b.name} · ${portLabel(kb)}`, peer: { id: b.id, port: kb } };
+    B.get(b.id)[kb] = { ...eb, used: true, to: eb.to || `${a.name} · ${portLabel(ka)}`, peer: { id: a.id, port: ka } };
+    await B.save(); toast(t('Verbunden: {0} ↔ {1}', `${a.name} ${portLabel(ka)}`, `${b.name} ${portLabel(kb)}`));
+  }
+  async function assignPower(pdu, key, dev) {
+    const B = batch();
+    const e = B.get(pdu.id)[key] || {};
+    B.get(pdu.id)[key] = { ...e, used: true, to: dev.name, peer: { id: dev.id, port: 'power' } };
+    await B.save(); toast(t('{0} hängt an {1} · {2}', dev.name, pdu.name, portLabel(key)));
+  }
+  async function disconnect(it, k) { const B = batch(); B.unlink(it.id, k); await B.save(); }
+  // Verbinden: erst einen Port, dann den Gegen-Port anklicken (bei Steckdosen: das Gerät); Esc bricht ab
+  let link = null;
+  function startLink(it, k) {
+    link = { id: it.id, port: k };
+    els.canvas.classList.add('rk-linking');
+    toast(k.startsWith('p') ? t('Jetzt das Gerät anklicken, das an {0} hängt (Esc bricht ab)', portLabel(k)) : t('Jetzt den Gegen-Port anklicken (Esc bricht ab)'));
+  }
+  const stopLink = () => { link = null; els.canvas?.classList.remove('rk-linking'); clearHl(); };
+  function linkClick(ev) {
+    const g = ev.target.closest('[data-item]'), pe = ev.target.closest('[data-port]');
+    const from = itemById(link.id), to = g ? itemById(g.dataset.item) : null;
+    const L = link; stopLink();
+    if (!from || !to) return;
+    if (L.port.startsWith('p')) { if (to.id !== from.id) assignPower(from, L.port, to); return; }
+    if (pe && pe.dataset.port.startsWith('p')) { assignPower(to, pe.dataset.port, from); return; }
+    if (!pe) return toast(t('Bitte direkt auf einen Port klicken'), 'error');
+    connectPorts(from, L.port, to, pe.dataset.port);
+  }
   function portDialog(it, nr) {
+    nr = String(nr);
     const pm = portMapOf(it);
     const e = pm[nr] || {};
-    const to = input(e.to || '', { placeholder: t('z. B. Büro OG – Dose 3') });
+    const power = nr.startsWith('p');
+    const to = input(e.to || '', { placeholder: power ? t('z. B. NAS1') : t('z. B. Büro OG – Dose 3') });
     const used = h('input', { type: 'checkbox', checked: !!e.used });
     const note = input(e.note || '', { placeholder: t('Notiz') });
     const can = ctx.canWrite(cur?.tenant_id ?? null);
-    const m = openModal({ title: t('{0} · Port {1}', it.name, nr), body: h('div', {}, field(t('Ziel (Raum, Dose, Gerät)'), to), h('label', { class: 'check' }, used, h('span', {}, t('belegt (Kabel gesteckt)'))), field(t('Notiz'), note)) });
+    const devs = cur.items.filter(o => o.id !== it.id && o.kind !== 'shelf' && o.kind !== 'blank' && o.kind !== 'cable').sort((a, b) => a.name.localeCompare(b.name));
+    const devSel = power ? selectEl([['', t('– keines –')], ...devs.map(o => [String(o.id), o.name])], e.peer?.port === 'power' ? String(e.peer.id) : '') : null;
+    const peerBox = !power && e.peer ? h('div', { class: 'rk-peer' }, icon('mdi-link-variant', '', 'sm'), h('span', {}, t('Verbunden mit {0}', peerText(e))),
+      can ? h('button', { type: 'button', class: 'btn small-btn', onclick: async () => { m.close(); await disconnect(it, nr); } }, icon('mdi-link-variant-off', '', 'sm'), ` ${t('Verbindung lösen')}`) : null) : null;
+    const linkBtn = can ? h('button', { type: 'button', class: 'btn small-btn', onclick: () => { m.close(); startLink(it, nr); } }, icon('mdi-cursor-default-click-outline', '', 'sm'), ` ${power ? t('Gerät im Rack anklicken …') : t('Mit anderem Port verbinden …')}`) : null;
+    const m = openModal({ title: `${it.name} · ${portLabel(nr)}`, body: h('div', {},
+      peerBox,
+      power ? field(t('Angeschlossenes Gerät'), devSel, t('oder im Rack anklicken')) : null,
+      field(power ? t('Beschriftung') : t('Ziel (Raum, Dose, Gerät)'), to), h('label', { class: 'check' }, used, h('span', {}, power ? t('belegt (Stecker steckt)') : t('belegt (Kabel gesteckt)'))), field(t('Notiz'), note),
+      linkBtn ? h('div', { class: 'dg-btnrow' }, linkBtn) : null,
+      h('p', { class: 'muted small' }, power ? t('Tipp: Fährst du mit der Maus über eine Dose, wird das Gerät hervorgehoben – und umgekehrt.') : t('Tipp: Fährst du mit der Maus über einen verbundenen Port, wird die Gegenseite hervorgehoben.'))) });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, footer(m, t('Speichern'), async () => {
       if (!can) return m.close();
       const next = { ...pm };
-      const v = { to: to.value.trim(), used: used.checked, note: note.value.trim() };
-      if (v.to || v.used || v.note) next[nr] = v; else delete next[nr];
+      const v = { ...e, to: to.value.trim(), used: used.checked, note: note.value.trim() };
+      if (power) { const d = devs.find(o => o.id === Number(devSel.value)); if (d) { v.peer = { id: d.id, port: 'power' }; v.used = true; if (!v.to) v.to = d.name; } else delete v.peer; }
+      if (v.to || v.used || v.note || v.peer) next[nr] = v; else delete next[nr];
       const r = await run(() => api('PUT', `${API}/rack-items/${it.id}`, { port_map: next }));
       if (r) m.close();
     })));
     setTimeout(() => to.focus(), 50);
+  }
+  // Hervorheben beim Überfahren: Port und Gegenseite (bzw. Steckdose ↔ Gerät), mit Linie
+  function clearHl() { els.paper?.querySelector('#rk-hl')?.remove(); }
+  function hlFor(target) {
+    const g = target.closest('[data-item]'); if (!g) return [];
+    const it = itemById(g.dataset.item); if (!it) return [];
+    const pe = target.closest('[data-port]');
+    const root = els.paper.firstElementChild;
+    const sel2 = s => [...root.querySelectorAll(s)];
+    if (pe) {
+      const e = portMapOf(it)[pe.dataset.port];
+      if (!e?.peer) return [];
+      return [[pe], e.peer.port === 'power' ? sel2(`[data-item="${e.peer.id}"]`) : sel2(`[data-item="${e.peer.id}"] [data-port="${e.peer.port}"]`)];
+    }
+    const pw = powerOf(it);
+    if (!pw.length) return [];
+    return [sel2(`[data-item="${it.id}"]`), pw.flatMap(p => sel2(`[data-item="${p.pdu.id}"] [data-port="${p.key}"]`))];
+  }
+  function onHover(ev) {
+    if (view !== 'rack' || rackView === 'side' || drag) return;
+    clearHl();
+    const [a = [], b = []] = hlFor(ev.target);
+    if (!b.length) return;
+    const root = els.paper.firstElementChild;
+    const inv = root.getScreenCTM().inverse();
+    const box = el => { const bb = el.getBBox(), M = inv.multiply(el.getScreenCTM()); const p1 = new DOMPoint(bb.x, bb.y).matrixTransform(M), p2 = new DOMPoint(bb.x + bb.width, bb.y + bb.height).matrixTransform(M); return { x: Math.min(p1.x, p2.x), y: Math.min(p1.y, p2.y), w: Math.abs(p2.x - p1.x), h: Math.abs(p2.y - p1.y) }; };
+    const A = a.map(box), Bx = b.map(box);
+    const ns = 'http://www.w3.org/2000/svg';
+    const gg = document.createElementNS(ns, 'g'); gg.id = 'rk-hl'; gg.setAttribute('pointer-events', 'none');
+    const rect = (r, cls) => { const e = document.createElementNS(ns, 'rect'); e.setAttribute('x', r.x - 1.5); e.setAttribute('y', r.y - 1.5); e.setAttribute('width', r.w + 3); e.setAttribute('height', r.h + 3); e.setAttribute('rx', 1.5); e.setAttribute('class', cls); gg.append(e); };
+    A.forEach(r => rect(r, 'rk-hl-a')); Bx.forEach(r => rect(r, 'rk-hl-b'));
+    if (A[0] && Bx[0]) { const l = document.createElementNS(ns, 'path'); const c = r => [r.x + r.w / 2, r.y + r.h / 2]; const [x1, y1] = c(A[0]), [x2, y2] = c(Bx[0]); l.setAttribute('d', `M${x1},${y1} C${x1},${(y1 + y2) / 2} ${x2},${(y1 + y2) / 2} ${x2},${y2}`); l.setAttribute('class', 'rk-hl-l'); gg.append(l); }
+    root.append(gg);
   }
   // Rack klonen: leer, mit allem oder mit ausgewählten Einbauten
   function cloneDialog(rk = cur) {
@@ -1110,6 +1356,7 @@ export function createRackUI(ctx) {
     if (one && can && isFree(one) && ev.key.startsWith('Arrow')) { nudgeFree(one, ev.key, ev.shiftKey); return true; }
     if (one && can && (one.w_frac ?? 1) < 0.99 && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) { nudgeFree(one, ev.key, ev.shiftKey); return true; }
     if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && can && targets().length) { nudge(ev.key === 'ArrowUp' ? 1 : -1); return true; }
+    if (ev.key === 'Escape' && link) { stopLink(); toast(t('Verbinden abgebrochen')); return true; }
     if (ev.key === 'Escape' && (sel || multi.size)) { sel = null; clearMulti(); paintCanvas(); paintSide(); return true; }
     if ((ev.key === 'a' || ev.key === 'A') && (ev.ctrlKey || ev.metaKey)) { multi = new Set(cur.items.filter(o => o.u_pos !== null && o.u_pos !== undefined).map(o => o.id)); paintCanvas(); paintSide(); return true; }
     return false;
@@ -1192,7 +1439,7 @@ export function createRackUI(ctx) {
   }
 
   // ---- Export
-  const cleanSvg = th => (view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme: th, title: roomTitle(roomKey(cur)) }).svg : drawRack(cur, { theme: th, rear: showRear }).svg);
+  const cleanSvg = th => (view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme: th, title: roomTitle(roomKey(cur)) }).svg : (rackView === 'side' ? drawRackSide(cur, { theme: th }) : drawRack(cur, { theme: th, rear: rackView === 'both', dim: opts.dim, shade: opts.shade })).svg);
   const fileName = ext => `${(cur.name || 'rack').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'rack'}.${ext}`;
   const download = (blob, name) => { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
   function exportPng() {
@@ -1268,10 +1515,14 @@ export function createRackUI(ctx) {
         // Belegung der Ports (Patchfeld): Liste der eingetragenen Ziele, Klick öffnet den Port
         (() => {
           const pm = portMapOf(it);
-          const keys = Object.keys(pm).map(Number).sort((a, b) => a - b);
-          if (!keys.length) return null;
-          return h('div', { class: 'rk-pmlist' }, h('div', { class: 'section-title' }, t('Belegung · {0} von {1} Ports belegt', keys.filter(k => pm[k].used).length, it.ports || keys.length)),
-            ...keys.map(k => h('button', { class: `rk-pmitem${pm[k].used ? ' used' : ''}`, onclick: () => portDialog(it, k) }, h('span', { class: 'mono' }, String(k)), h('span', {}, pm[k].to || '–'), pm[k].note ? h('span', { class: 'muted small' }, pm[k].note) : '')));
+          const keys = Object.keys(pm).sort(portSort);
+          const power = powerOf(it);
+          if (!keys.length && !power.length) return null;
+          return h('div', { class: 'rk-pmlist' },
+            power.length ? h('div', { class: 'section-title' }, t('Strom')) : null,
+            ...power.map(p => h('button', { class: 'rk-pmitem used', onclick: () => { sel = p.pdu.id; paintCanvas(); paintSide(); } }, h('span', { class: 'mono' }, '⏻'), h('span', {}, `${p.pdu.name} · ${portLabel(p.key)}`))),
+            keys.length ? h('div', { class: 'section-title' }, t('Belegung · {0} von {1} Ports belegt', keys.filter(k => pm[k].used || pm[k].peer).length, it.ports || keys.length)) : null,
+            ...keys.map(k => h('button', { class: `rk-pmitem${pm[k].used || pm[k].peer ? ' used' : ''}`, onclick: () => portDialog(it, k) }, h('span', { class: 'mono' }, portLabel(k, true)), h('span', {}, peerText(pm[k]) || pm[k].to || '–'), pm[k].note ? h('span', { class: 'muted small' }, pm[k].note) : '')));
         })(),
         h('div', { class: 'muted small' }, t('Ziehen verschiebt auf der HE-Skala; Klick auf eine freie HE baut dort ein. Strg/⌘ + Klick wählt mehrere Geräte; Pfeil ↑/↓ verschiebt, Entf entfernt.'))));
       return;
@@ -1324,6 +1575,8 @@ export function createRackUI(ctx) {
     els.paper = h('div', { class: 'dg-paper' });
     els.canvas = h('div', { class: `dg-canvas rk-canvas${view === 'room' ? ' rk-roomview' : ''}` }, els.paper);
     els.canvas.addEventListener('pointerdown', onDown);
+    els.canvas.addEventListener('pointerover', onHover);
+    els.canvas.addEventListener('pointerleave', () => clearHl());
     els.canvas.addEventListener('contextmenu', ev => { ev.preventDefault(); contextMenu(ev, can); });
     els.canvas.addEventListener('dblclick', ev => { const g = ev.target.closest('[data-item]'); if (g && can) { const it = cur.items.find(x => x.id === Number(g.dataset.item)); if (it) editDialog(it); } });
     els.side = h('div', { class: 'dg-side' });
@@ -1350,7 +1603,10 @@ export function createRackUI(ctx) {
         })(),
         h('span', { class: 'dg-spacer' }),
         h('div', { class: 'dg-zoom', title: t('Mausrad zoomt an der Mausposition · mittlere Maustaste oder Leertaste + Ziehen verschiebt') }, btn('mdi-minus', t('Verkleinern (−)'), () => zp.zoomAt((els.z || 1) / 1.2)), els.zoomLbl, btn('mdi-plus', t('Vergrößern (+)'), () => zp.zoomAt((els.z || 1) * 1.2)), els.fitBtn),
-        view === 'rack' ? h('div', { class: 'seg small', title: t('Rückseite anzeigen (gilt für alle Racks)') }, ...[[true, t('Vorne + hinten')], [false, t('Nur vorne')]].map(([v, l]) => h('button', { class: v === showRear ? 'on' : '', onclick: () => { showRear = v; try { localStorage.setItem(REAR_KEY, v ? '1' : '0'); } catch { /* egal */ } zoom = 'fit'; paint(); } }, l))) : null,
+        view === 'rack' ? h('div', { class: 'seg small', title: t('Ansicht (gilt für alle Racks)') }, ...[['both', t('Vorne + hinten')], ['front', t('Nur vorne')], ['side', t('Seite')]].map(([v, l]) => h('button', { class: v === rackView ? 'on' : '', onclick: () => { rackView = v; try { localStorage.setItem(REAR_KEY, v === 'front' ? '0' : v === 'side' ? 'side' : '1'); } catch { /* egal */ } zoom = 'fit'; lastView = ''; paint(); } }, l))) : null,
+        view === 'rack' && rackView !== 'side' ? h('button', { class: 'icon-btn', title: t('Darstellung'), onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(); ctx.showMenu?.(r.left, r.bottom + 4, [
+          { label: t('Geräte hinten gedämpft zeigen'), icon: opts.dim ? 'mdi-checkbox-marked-outline' : 'mdi-checkbox-blank-outline', run: () => { opts.dim = !opts.dim; saveOpts(); paintCanvas(); } },
+          { label: t('Schatten im Rack'), icon: opts.shade ? 'mdi-checkbox-marked-outline' : 'mdi-checkbox-blank-outline', run: () => { opts.shade = !opts.shade; saveOpts(); paintCanvas(); } }]); } }, icon('mdi-tune-variant', '', 'sm')) : null,
         h('div', { class: 'seg small' }, ...[['dark', t('Dunkel')], ['light', t('Hell')]].map(([v, l]) => h('button', { class: v === theme ? 'on' : '', onclick: () => { theme = v; try { localStorage.setItem(THEME_KEY, v); } catch { /* egal */ } paint(); } }, l))),
         h('button', { class: 'btn small-btn', onclick: printIt, title: t('Druckt immer hell auf weißem Papier') }, icon('mdi-printer-outline', '', 'sm'), ` ${t('Drucken')}`),
         h('button', { class: 'btn small-btn', onclick: () => download(new Blob([cleanSvg(theme)], { type: 'image/svg+xml' }), fileName('svg')) }, icon('mdi-download', '', 'sm'), ' SVG'),

@@ -68,7 +68,10 @@ const psu = (x, y, w, h) => {
 };
 
 // ---------- Vorderseiten ----------
-function portField(x, y, room, hgt, n) {
+// Port-Belegung eines Einbaus (für Tooltip und Stecker)
+const pmOf = it => { try { return typeof it?.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it?.port_map || {}; } catch { return {}; } };
+const tipOf = (lbl, e) => esc([lbl, e?.to, e?.used ? '● belegt' : '', e?.note].filter(Boolean).join(' · '));
+function portField(x, y, room, hgt, n, pm = {}, start = 1) {
   // Ports in Blöcken zu 6 Spalten; ab 12 Ports zwei Reihen (obere Reihe nach oben, untere nach unten offen)
   const rows = n >= 12 && hgt >= UH ? 2 : 1;
   let cols = Math.ceil(n / rows);
@@ -86,7 +89,10 @@ function portField(x, y, room, hgt, n) {
     for (let r = 0; r < rows; r++) {
       const idx = c * rows + r;
       if (idx >= n) continue;
-      o.push(rj45(px, yTop + r * (ph + 1.8), pw, ph, r === 1, (idx * 7) % 5 !== 3));
+      const nr = start + idx, e = pm[nr];
+      const py = yTop + r * (ph + 1.8);
+      o.push(`<g data-port="${nr}"><title>${tipOf(`Port ${nr}`, e)}</title>${rj45(px, py, pw, ph, r === 1, e ? !!e.used : (idx * 7) % 5 !== 3)}`
+        + (e?.used ? `<rect x="${f1(px + pw * .12)}" y="${f1(py + ph * .2)}" width="${f1(pw * .76)}" height="${f1(ph * .8)}" rx=".4" fill="#4f8f78"/>` : '') + '</g>');
     }
   }
   return { svg: o.join(''), w: cols * (pw + .8) + (blocks - 1) * 2.6 };
@@ -130,7 +136,7 @@ function chassis(it, k, x0, x1, hgt, u, acc) {
     const px0 = x + 9, px1 = x + slotW - 6 - (withSfp ? 21 : 0);
     o.push(led(x + 7, y + slotH - 3, '#7fc47f', .55));
     const w0 = portField(0, 0, px1 - px0, UH, cnt).w;
-    o.push(portField(px0 + Math.max(0, (px1 - px0 - w0) / 2), y + slotH / 2, px1 - px0, UH, cnt).svg);
+    o.push(portField(px0 + Math.max(0, (px1 - px0 - w0) / 2), y + slotH / 2, px1 - px0, UH, cnt, pmOf(it), n - left - cnt + 1).svg);
     if (withSfp) for (let i = 0; i < 2; i++) o.push(sfp(x + slotW - 26 + i * 10, y + slotH / 2 - 2.6, 8.6, 5.2));
   }
   return o.join('');
@@ -236,7 +242,7 @@ function frontFace(it, w, hgt, full, EAR) {
     }
     if (k === 'firewall' && !narrow) { xr -= 30; o.push(`<rect x="${f1(xr)}" y="${f1(mid - 5)}" width="26" height="10" rx=".8" fill="url(#rkf-lcd)" stroke="#000" stroke-width=".4"/><text x="${f1(xr + 13)}" y="${f1(mid + 1.8)}" class="rkf-lcd" text-anchor="middle">${esc((it.ip || 'ONLINE').slice(0, 15))}</text>`); }
     const px = x0 + pw + 6;
-    const pf = portField(px, mid, xr - px - 6, hgt, narrow ? Math.min(n, Math.max(2, Math.floor((xr - px - 6) / 7.5) * (hgt >= UH ? 2 : 1))) : n);
+    const pf = portField(px, mid, xr - px - 6, hgt, narrow ? Math.min(n, Math.max(2, Math.floor((xr - px - 6) / 7.5) * (hgt >= UH ? 2 : 1))) : n, pmOf(it));
     o.push(pf.svg);
     if (u >= 2) o.push(`<rect x="${f1(px)}" y="${f1(hgt - 5)}" width="${f1(Math.min(pf.w, xr - px - 6))}" height=".5" fill="#fff" fill-opacity=".06"/>`);
     if (k === 'firewall') o.push(`<rect x="${f1(x0)}" y="${f1(hgt - 1.8)}" width="${f1(pw)}" height=".8" fill="${acc}" fill-opacity=".55"/>`);
@@ -282,8 +288,8 @@ function frontFace(it, w, hgt, full, EAR) {
         // MPO/MTP: breite Kupplung mit Schlitz und Führungsnase
         s = `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".5" fill="${fc}" stroke="#000" stroke-opacity=".45" stroke-width=".3"/><rect x="${f1(x + kw * .12)}" y="${f1(y + kh * .38)}" width="${f1(kw * .76)}" height="${f1(kh * .26)}" rx=".2" fill="#0a0b0c"/><rect x="${f1(x + kw / 2 - .6)}" y="${f1(y + kh * .16)}" width="1.2" height="${f1(kh * .16)}" fill="#0a0b0c"/>`;
       }
-      o.push(s + (pm[idx + 1]?.used ? `<rect x="${f1(x + kw * .1)}" y="${f1(y + kh * .25)}" width="${f1(kw * .8)}" height="${f1(kh * .95)}" rx=".5" fill="${fiber ? '#d8dde3' : '#4f8f78'}" fill-opacity="${fiber ? .8 : 1}"/>` : '')
-        + `<text x="${f1(x + kw / 2)}" y="${f1(y - .6)}" class="rkf-num" text-anchor="middle">${idx + 1}</text>`);
+      o.push(`<g data-port="${idx + 1}"><title>${tipOf(`Port ${idx + 1}`, pm[idx + 1])}</title>` + s + (pm[idx + 1]?.used ? `<rect x="${f1(x + kw * .1)}" y="${f1(y + kh * .25)}" width="${f1(kw * .8)}" height="${f1(kh * .95)}" rx=".5" fill="${fiber ? '#d8dde3' : '#4f8f78'}" fill-opacity="${fiber ? .8 : 1}"/>` : '')
+        + `<text x="${f1(x + kw / 2)}" y="${f1(y - .6)}" class="rkf-num" text-anchor="middle">${idx + 1}</text></g>`);
     }
     if (fiber && (rows === 1 || hgt >= 27 * 1.5)) o.push(`<text x="${f1(x0 + 1)}" y="${f1(hgt - 1.6)}" class="rkf-sub">${esc({ 'sm-upc': 'OS2 UPC', 'sm-apc': 'OS2 APC' }[L.fiber] || (L.fiber || 'om3').toUpperCase())} · ${esc(conn.toUpperCase())}</text>`);
     if (name && (rows === 1 || hgt >= 27 * 1.5)) o.push(`<text x="${f1(x1 - 1)}" y="${f1(hgt - 1.6)}" class="rkf-sub" text-anchor="end">${esc(name)}</text>`);
@@ -347,10 +353,11 @@ function frontFace(it, w, hgt, full, EAR) {
     const step = room / n;
     o.push(`<rect x="${f1(x0)}" y="${f1(mid - 4)}" width="10" height="8" rx="1" fill="#2a1f1f" stroke="#80868d" stroke-width=".4"/><rect x="${f1(x0 + 1.5)}" y="${f1(mid - 2.6)}" width="7" height="5.2" rx=".6" fill="#b65b52" fill-opacity=".8"/>`);
     for (let i = 0; i < n; i++) {
-      const cx = x0 + 18 + step * (i + .5);
-      o.push(`<circle cx="${f1(cx)}" cy="${f1(mid)}" r="${f1(r)}" fill="#141517" stroke="#4a4f56" stroke-width=".45"/><circle cx="${f1(cx)}" cy="${f1(mid)}" r="${f1(r * .72)}" fill="#0a0b0c"/>`
+      const cx = x0 + 18 + step * (i + .5), pe = pmOf(it)[`p${i + 1}`];
+      o.push(`<g data-port="p${i + 1}"><title>${tipOf(`Dose ${i + 1}`, pe)}</title><circle cx="${f1(cx)}" cy="${f1(mid)}" r="${f1(r)}" fill="#141517" stroke="#4a4f56" stroke-width=".45"/><circle cx="${f1(cx)}" cy="${f1(mid)}" r="${f1(r * .72)}" fill="#0a0b0c"/>`
         + `<circle cx="${f1(cx - r * .3)}" cy="${f1(mid)}" r=".75" fill="#000" stroke="#2b2e33" stroke-width=".3"/><circle cx="${f1(cx + r * .3)}" cy="${f1(mid)}" r=".75" fill="#000" stroke="#2b2e33" stroke-width=".3"/>`
-        + `<rect x="${f1(cx - .9)}" y="${f1(mid - r * .72)}" width="1.8" height="1" fill="#9aa1a8"/><rect x="${f1(cx - .9)}" y="${f1(mid + r * .72 - 1)}" width="1.8" height="1" fill="#9aa1a8"/>`);
+        + `<rect x="${f1(cx - .9)}" y="${f1(mid - r * .72)}" width="1.8" height="1" fill="#9aa1a8"/><rect x="${f1(cx - .9)}" y="${f1(mid + r * .72 - 1)}" width="1.8" height="1" fill="#9aa1a8"/>`
+        + (pe?.peer || pe?.used ? `<rect x="${f1(cx - r * .2)}" y="${f1(mid + r * .5)}" width="${f1(r * .4)}" height="${f1(hgt - mid - r * .5)}" fill="#1b1d20"/><circle cx="${f1(cx)}" cy="${f1(mid)}" r="${f1(r * .8)}" fill="#2f3236" stroke="#6fb59a" stroke-width=".8"/><rect x="${f1(cx - r * .42)}" y="${f1(mid - r * .14)}" width="${f1(r * .84)}" height="${f1(r * .28)}" rx="${f1(r * .1)}" fill="#1f2124"/>` : '') + '</g>');
     }
     return o.join('');
   }

@@ -60,7 +60,8 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
   // Einbauten: waagrechte Lage und Breite als Anteil der 19"-Breite (Geräte nebeneinander, auf Fachböden)
   const addCols = (table, cols) => { const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name)); for (const [c, d] of Object.entries(cols)) if (!have.has(c)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${c} ${d}`); };
   addCols('racks', { order_idx: 'INTEGER NOT NULL DEFAULT 0', mount: "TEXT NOT NULL DEFAULT 'floor'", mount_mm: 'INTEGER', color: "TEXT NOT NULL DEFAULT 'dark'", model_key: "TEXT NOT NULL DEFAULT ''",
-    space_top_mm: 'INTEGER NOT NULL DEFAULT 0', space_bot_mm: 'INTEGER NOT NULL DEFAULT 0', entry_top: "TEXT NOT NULL DEFAULT 'none'", entry_bot: "TEXT NOT NULL DEFAULT 'none'", roof: "TEXT NOT NULL DEFAULT 'perf'", floor: "TEXT NOT NULL DEFAULT 'slots'" });
+    space_top_mm: 'INTEGER NOT NULL DEFAULT 0', space_bot_mm: 'INTEGER NOT NULL DEFAULT 0', entry_top: "TEXT NOT NULL DEFAULT 'none'", entry_bot: "TEXT NOT NULL DEFAULT 'none'", roof: "TEXT NOT NULL DEFAULT 'perf'", floor: "TEXT NOT NULL DEFAULT 'slots'",
+    dark_inside: 'INTEGER NOT NULL DEFAULT 0', back_wall: "TEXT NOT NULL DEFAULT 'plain'", rail_color: "TEXT NOT NULL DEFAULT ''", rear_rails: 'INTEGER NOT NULL DEFAULT 1', rail_f_mm: 'INTEGER', rail_gap_mm: 'INTEGER' });
   addCols('rack_items', { up: 'INTEGER NOT NULL DEFAULT 0', color: "TEXT NOT NULL DEFAULT ''", x_frac: 'REAL NOT NULL DEFAULT 0', w_frac: 'REAL NOT NULL DEFAULT 1', show_name: 'INTEGER NOT NULL DEFAULT 1', model_key: "TEXT NOT NULL DEFAULT ''",
     // frei stehend (auf Fachboden/Gerät): Höhe und Abstand zur Unterkante der HE in mm; Belegung der Ports (Patchfeld) als JSON
     h_mm: 'REAL', lift_mm: 'REAL NOT NULL DEFAULT 0', port_map: "TEXT NOT NULL DEFAULT '{}'", layout: "TEXT NOT NULL DEFAULT '{}'" });
@@ -108,6 +109,13 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
       space_top_mm: has('space_top_mm') ? int(b.space_top_mm, 0, 1000, 0) : cur.space_top_mm ?? 0,
       space_bot_mm: has('space_bot_mm') ? int(b.space_bot_mm, 0, 1000, 0) : cur.space_bot_mm ?? 0,
       entry_top: has('entry_top') ? pick(b.entry_top, ['none', 'brush', 'open'], 'none') : cur.entry_top ?? 'none',
+      // Innenraum dunkel (unabhängig von der Farbe), Schienen: Farbe, hintere Schienen, Lage in der Tiefe
+      dark_inside: has('dark_inside') ? (b.dark_inside === true || b.dark_inside === 1 || b.dark_inside === '1' ? 1 : 0) : cur.dark_inside ?? 0,
+      rail_color: has('rail_color') ? pick(b.rail_color, ['', 'metal', 'grey', 'black', 'anthracite'], '') : cur.rail_color ?? '',
+      rear_rails: has('rear_rails') ? (b.rear_rails === false || b.rear_rails === 0 || b.rear_rails === '0' ? 0 : 1) : cur.rear_rails ?? 1,
+      rail_f_mm: has('rail_f_mm') ? int(b.rail_f_mm, 0, 1600, null) : cur.rail_f_mm ?? null,
+      rail_gap_mm: has('rail_gap_mm') ? int(b.rail_gap_mm, 50, 1600, null) : cur.rail_gap_mm ?? null,
+      back_wall: has('back_wall') ? pick(b.back_wall, ['plain', 'perf', 'slots', 'hex'], 'plain') : cur.back_wall ?? 'plain',
       roof: has('roof') ? pick(b.roof, ['perf', 'slots', 'none', 'fan', 'brush'], 'perf') : cur.roof ?? 'perf',
       floor: has('floor') ? pick(b.floor, ['perf', 'slots', 'none', 'fan', 'brush'], 'slots') : cur.floor ?? 'slots',
       entry_bot: has('entry_bot') ? pick(b.entry_bot, ['none', 'brush', 'open'], 'none') : cur.entry_bot ?? 'none',
@@ -121,8 +129,8 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     const f = rackFields({ name: b.name, ...b });
     // neues Rack ans Ende seines Raums
     if (!('order_idx' in b)) f.order_idx = (db.prepare('SELECT MAX(order_idx) AS m FROM racks WHERE IFNULL(location_id, 0) = ? AND room = ?').get(location_id || 0, f.room)?.m ?? -1) + 1;
-    const r = db.prepare(`INSERT INTO racks (name, location_id, tenant_id, room, row_pos, height_u, width_mm, depth_mm, numbering, max_kg, power_w, vendor, model, asset, notes, order_idx, mount, mount_mm, color, model_key, space_top_mm, space_bot_mm, entry_top, entry_bot, roof, floor, updated_at, updated_by)
-      VALUES (@name, @location_id, @tenant_id, @room, @row_pos, @height_u, @width_mm, @depth_mm, @numbering, @max_kg, @power_w, @vendor, @model, @asset, @notes, @order_idx, @mount, @mount_mm, @color, @model_key, @space_top_mm, @space_bot_mm, @entry_top, @entry_bot, @roof, @floor, @at, @by)`)
+    const r = db.prepare(`INSERT INTO racks (name, location_id, tenant_id, room, row_pos, height_u, width_mm, depth_mm, numbering, max_kg, power_w, vendor, model, asset, notes, order_idx, mount, mount_mm, color, model_key, space_top_mm, space_bot_mm, entry_top, entry_bot, roof, floor, back_wall, dark_inside, rail_color, rear_rails, rail_f_mm, rail_gap_mm, updated_at, updated_by)
+      VALUES (@name, @location_id, @tenant_id, @room, @row_pos, @height_u, @width_mm, @depth_mm, @numbering, @max_kg, @power_w, @vendor, @model, @asset, @notes, @order_idx, @mount, @mount_mm, @color, @model_key, @space_top_mm, @space_bot_mm, @entry_top, @entry_bot, @roof, @floor, @back_wall, @dark_inside, @rail_color, @rear_rails, @rail_f_mm, @rail_gap_mm, @at, @by)`)
       .run({ ...f, location_id, tenant_id, at: new Date().toISOString(), by: String(user || '') });
     return pubRack(rackRow(r.lastInsertRowid));
   }
@@ -145,7 +153,7 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     if (out.length) fail(T('Im wegfallenden Bereich {0} sind noch Einbauten: {1}', edge === 'top' ? T('oben') : T('unten'), out.map(o => o.name).join(', ')));
     transaction(db, () => {
       db.prepare(`UPDATE racks SET name=@name, location_id=@location_id, tenant_id=@tenant_id, room=@room, row_pos=@row_pos, height_u=@height_u, width_mm=@width_mm, depth_mm=@depth_mm,
-        numbering=@numbering, max_kg=@max_kg, power_w=@power_w, vendor=@vendor, model=@model, asset=@asset, notes=@notes, order_idx=@order_idx, mount=@mount, mount_mm=@mount_mm, color=@color, model_key=@model_key, space_top_mm=@space_top_mm, space_bot_mm=@space_bot_mm, entry_top=@entry_top, entry_bot=@entry_bot, roof=@roof, floor=@floor, updated_at=@at, updated_by=@by WHERE id=@id`)
+        numbering=@numbering, max_kg=@max_kg, power_w=@power_w, vendor=@vendor, model=@model, asset=@asset, notes=@notes, order_idx=@order_idx, mount=@mount, mount_mm=@mount_mm, color=@color, model_key=@model_key, space_top_mm=@space_top_mm, space_bot_mm=@space_bot_mm, entry_top=@entry_top, entry_bot=@entry_bot, roof=@roof, floor=@floor, back_wall=@back_wall, dark_inside=@dark_inside, rail_color=@rail_color, rear_rails=@rear_rails, rail_f_mm=@rail_f_mm, rail_gap_mm=@rail_gap_mm, updated_at=@at, updated_by=@by WHERE id=@id`)
         .run({ ...f, location_id, tenant_id, at: new Date().toISOString(), by: String(user || ''), id: cur.id });
       if (shift) db.prepare('UPDATE rack_items SET u_pos = u_pos + ? WHERE rack_id = ? AND u_pos IS NOT NULL').run(shift, cur.id);
     });
@@ -166,10 +174,14 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     if (typeof v === 'string') { try { o = JSON.parse(v || '{}'); } catch { o = {}; } }
     const out = {};
     for (const [k, x] of Object.entries(o && typeof o === 'object' ? o : {}).slice(0, 400)) {
-      const n = Number(k);
-      if (!Number.isInteger(n) || n < 1 || n > 512 || !x || typeof x !== 'object') continue;
+      // Schlüssel: 1…512 vorne, r1… hinten, p1… Steckdosen
+      const m = /^([rp]?)(\d{1,3})$/.exec(String(k));
+      if (!m || Number(m[2]) < 1 || Number(m[2]) > 512 || !x || typeof x !== 'object') continue;
       const e = { to: str(x.to, 120), used: !!x.used, note: str(x.note, 200) };
-      if (e.to || e.used || e.note) out[n] = e;
+      // Gegenseite: anderer Einbau und dessen Port (bei Steckdosen: das versorgte Gerät, port 'power')
+      const pid = Number(x.peer?.id), pp = String(x.peer?.port ?? '');
+      if (Number.isInteger(pid) && pid > 0 && /^([rp]?\d{1,3}|power)$/.test(pp)) e.peer = { id: pid, port: pp };
+      if (e.to || e.used || e.note || e.peer) out[`${m[1]}${Number(m[2])}`] = e;
     }
     return JSON.stringify(out);
   }

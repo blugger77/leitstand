@@ -50,6 +50,12 @@ export const CATALOG = {
       { t: 'usb', x: .9, y: .7 },
       { t: 'power', x: .91, y: .905 },
       { t: 'label', x: .82, y: .985, w: .17 }
+    ],
+    rear: [
+      { t: 'fan', x: .08, y: .07, w: .4, h: .5 }, { t: 'fan', x: .52, y: .07, w: .4, h: .5 },
+      { t: 'rj45', x: .3, y: .7, w: .24, h: .11, n: 2, start: 1, labels: ['LAN 1', 'LAN 2'] },
+      { t: 'usb', x: .62, y: .69 }, { t: 'text', x: .7, y: .87, label: 'eSATA' }, { t: 'bezel', x: .66, y: .7, w: .08, h: .05 },
+      { t: 'dc', x: .84, y: .76, label: 'DC IN' }, { t: 'reset', x: .14, y: .76 }, { t: 'screw', x: .05, y: .95 }, { t: 'screw', x: .95, y: .95 }
     ]
   },
   'synology-ds720plus': {
@@ -63,6 +69,11 @@ export const CATALOG = {
       { t: 'usb', x: .865, y: .74 },
       { t: 'power', x: .865, y: .928 },
       { t: 'label', x: .66, y: .985, w: .3 }
+    ],
+    rear: [
+      { t: 'fan', x: .1, y: .07, w: .8, h: .5 },
+      { t: 'rj45', x: .12, y: .7, w: .46, h: .11, n: 2, start: 1, labels: ['LAN 1', 'LAN 2'] },
+      { t: 'usb', x: .7, y: .69 }, { t: 'dc', x: .78, y: .87, label: 'DC IN', labelPos: 'above' }, { t: 'reset', x: .14, y: .88 }
     ]
   },
   'generic-minipc-eth6': {
@@ -152,10 +163,10 @@ export const CATALOG = {
 
 // Gehäusefarben
 const BODY = {
-  silver: { a: '#a9adb2', b: '#8e9298', edge: '#6f747a', text: '#2b2f34', jack: '#34383d', jackIn: '#0c0e10', frame: '#c4c8cc' },
+  silver: { a: '#9a9ea3', b: '#80848a', edge: '#62676d', text: '#22262a', jack: '#34383d', jackIn: '#0c0e10', frame: '#c4c8cc' },
   black: { a: '#2c3138', b: '#1f2328', edge: '#3b424b', text: '#c9ced5', jack: '#121417', jackIn: '#050607', frame: '#4b525a' },
-  white: { a: '#f2f3f1', b: '#dfe1de', edge: '#b9bcbf', text: '#6b7178', jack: '#3a3e43', jackIn: '#0f1113', frame: '#c9ccce' },
-  grey: { a: '#dcddd6', b: '#c8cac3', edge: '#a3a6a0', text: '#3a3f45', jack: '#2b2e31', jackIn: '#0c0e10', frame: '#a9ada8' },
+  white: { a: '#dcdedb', b: '#c6c9c5', edge: '#9ea2a5', text: '#3f454c', jack: '#3a3e43', jackIn: '#0f1113', frame: '#c9ccce' },
+  grey: { a: '#c9cac3', b: '#b4b6af', edge: '#8f928c', text: '#33383e', jack: '#2b2e31', jackIn: '#0c0e10', frame: '#a9ada8' },
   midgrey: { a: '#a7abae', b: '#8f9397', edge: '#6c7074', text: '#2b2f34', jack: '#2b2e31', jackIn: '#0c0e10', frame: '#7d8185' },
   anthracite: { a: '#3b3f44', b: '#2c3034', edge: '#1c1f22', text: '#c9ced5', jack: '#121417', jackIn: '#050607', frame: '#4b5056' },
   alu: { a: '#c9cdd1', b: '#9da2a8', edge: '#6f747a', text: '#2b2f34', jack: '#141517', jackIn: '#050607', frame: '#55595e' }
@@ -213,7 +224,7 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
       const full = it.show_name === 0 ? '' : String(it.name || m.model);
       const max = Math.max(4, Math.floor(((e.w || .1) * bw) / 1.75));
       const name = full.length > max ? `${full.slice(0, max - 1)}…` : full;
-      o.push(`<text x="${f1(X(e.x, e.w || 0))}" y="${f1(Y(e.y) + 1.2)}" class="rkc-lbl" fill="${C.text}"><title>${esc(full)}</title>${esc(name)}</text>`);
+      o.push(`<text x="${f1(X(e.x, e.w || 0))}" y="${f1(Y(e.y) + 1.2)}" class="rkc-lbl" style="fill:${C.text}"><title>${esc(full)}</title>${esc(name)}</text>`);
     }
     if (e.t === 'rj45') {
       // Portblock: heller Rahmen, Buchsen mit dunklem Gehäuse, Öffnung mit Rastnase, Kontakte oben, Nummer mit PoE-Kennung darunter
@@ -225,24 +236,25 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
         const px = x + k * pw + .2 + ((e.gap || []).some(g => k >= g) ? .6 : 0), w0 = pw - .4 - ((e.gap || []).length ? .6 / e.n : 0);
         const ox = px + w0 * .14, oy = y + hh * .16, ow = w0 * .72, oh = hh * .6;
         const nr = e.start + i;
+        const key = view === 'rear' ? `r${nr}` : String(nr);
         const mark = e.poe2 && nr >= e.poe2.from ? e.poe2.mark : e.poe || '';
-        const pe = pm[nr] || null;
+        const pe = pm[key] || null;
         const lbl = e.labels ? e.labels[i] : String(nr);
         const tip = [e.labels ? lbl : `Port ${nr}`, pe?.to, pe?.used ? '● belegt' : '', pe?.note].filter(Boolean).join(' · ');
-        o.push(`<g data-port="${nr}"><title>${esc(tip)}</title>${e.keystone ? `<rect x="${f1(px - .1)}" y="${f1(y - .6)}" width="${f1(w0 + .2)}" height="${f1(hh + 1.2)}" rx=".3" fill="${C.frame}"/>` : ''}<rect x="${f1(px)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".25" fill="${C.jack}" stroke="#000" stroke-opacity=".45" stroke-width=".25"/>`
+        o.push(`<g data-port="${key}"><title>${esc(tip)}</title>${e.keystone ? `<rect x="${f1(px - .1)}" y="${f1(y - .6)}" width="${f1(w0 + .2)}" height="${f1(hh + 1.2)}" rx=".3" fill="${C.frame}"/>` : ''}<rect x="${f1(px)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".25" fill="${C.jack}" stroke="#000" stroke-opacity=".45" stroke-width=".25"/>`
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)} V${f1(oy + oh)} H${f1(ox + ow * .66)} V${f1(oy + oh + hh * .14)} H${f1(ox + ow * .34)} V${f1(oy + oh)} H${f1(ox)} Z" fill="${C.jackIn}"/>`
           + `<rect x="${f1(ox + ow * .12)}" y="${f1(oy + .35)}" width="${f1(ow * .76)}" height=".45" fill="#b89b5e" fill-opacity=".8"/>`
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)}" stroke="#fff" stroke-opacity=".08" stroke-width=".3"/>`
-          + (pe?.used && view === 'front' ? plug(px, y, w0, hh) : '')
+          + (pe?.used ? plug(px, y, w0, hh) : '')
           + (pe?.to && !pe.used ? `<circle cx="${f1(px + w0 - .7)}" cy="${f1(y + .7)}" r=".45" fill="#c9ad72"/>` : '')
-          + `<text x="${f1(px + w0 / 2)}" y="${f1(e.labelPos === 'above' ? y - 1 : y + hh + 2.2)}" class="rkc-num" fill="${C.text}" text-anchor="middle">${esc(lbl)}${mark ? `<tspan class="rkc-poe">ϟ${mark}</tspan>` : ''}</text></g>`);
+          + `<text x="${f1(px + w0 / 2)}" y="${f1(e.labelPos === 'above' ? y - 1 : y + hh + 2.2)}" class="rkc-num" style="fill:${C.text}" text-anchor="middle">${esc(lbl)}${mark ? `<tspan class="rkc-poe">ϟ${mark}</tspan>` : ''}</text></g>`);
       }
     }
     if (e.t === 'light') {
       const x = X(e.x, e.w), y = Y(e.y);
       o.push(`<rect x="${f1(x)}" y="${f1(y)}" width="${f1(e.w * bw)}" height="${f1(Math.max(.8, e.h * bh))}" rx=".4" fill="#15181b"/><rect x="${f1(x + .4)}" y="${f1(y + .2)}" width="${f1(e.w * bw - .8)}" height=".35" fill="#6f93bf" fill-opacity=".35"/>`);
     }
-    if (e.t === 'text') o.push(`<text x="${f1(X(e.x))}" y="${f1(Y(e.y))}" class="rkc-tiny" fill="${C.text}" text-anchor="middle"${e.size ? ` style="font-size:${e.size}px"` : ''}>${esc(e.label)}</text>`);
+    if (e.t === 'text') o.push(`<text x="${f1(X(e.x))}" y="${f1(Y(e.y))}" class="rkc-tiny" style="fill:${C.text}${e.size ? `;font-size:${e.size}px` : ''}" text-anchor="middle">${esc(e.label)}</text>`);
     if (e.t === 'bezel') o.push(`<rect x="${f1(X(e.x, e.w))}" y="${f1(Y(e.y))}" width="${f1(e.w * bw)}" height="${f1(e.h * bh)}" rx="1.4" fill="#000" fill-opacity=".28" stroke="#000" stroke-opacity=".4" stroke-width=".4"/>`);
     if (e.t === 'bays') for (const bx0 of e.xs) {
       // Laufwerkseinschub: Griffplatte mit leichtem Glanz, Schloss unten
@@ -253,7 +265,7 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
     }
     if (e.t === 'leds') e.items.forEach((l, i) => {
       const x = X(e.x), y = Y(e.y + i * e.dy);
-      o.push(`<text x="${f1(x - 1.4)}" y="${f1(y + .6)}" class="rkc-tiny" fill="${C.text}" text-anchor="end">${esc(l)}</text><circle cx="${f1(x)}" cy="${f1(y)}" r=".55" fill="#7fc47f"/><circle cx="${f1(x)}" cy="${f1(y)}" r="1.2" fill="#7fc47f" fill-opacity=".18"/>`);
+      o.push(`<text x="${f1(x - 1.4)}" y="${f1(y + .6)}" class="rkc-tiny" style="fill:${C.text}" text-anchor="end">${esc(l)}</text><circle cx="${f1(x)}" cy="${f1(y)}" r=".55" fill="#7fc47f"/><circle cx="${f1(x)}" cy="${f1(y)}" r="1.2" fill="#7fc47f" fill-opacity=".18"/>`);
     });
     if (e.t === 'usb') { const x = X(e.x), y = Y(e.y); o.push(`<rect x="${f1(x - 1.1)}" y="${f1(y)}" width="2.2" height="4.4" rx=".3" fill="#0b0c0e" stroke="#7d848c" stroke-width=".3"/><rect x="${f1(x - .4)}" y="${f1(y + .6)}" width=".8" height="3.2" fill="#5f88b7"/>`); }
     if (e.t === 'power') { const x = X(e.x), y = Y(e.y); o.push(`<rect x="${f1(x - 2.2)}" y="${f1(y - 2.2)}" width="4.4" height="4.4" rx=".8" fill="#0b0c0e" stroke="#4d545c" stroke-width=".3"/><circle cx="${f1(x)}" cy="${f1(y)}" r="1.25" fill="none" stroke="#5f9fe0" stroke-width=".45"/><circle cx="${f1(x)}" cy="${f1(y)}" r="2.6" fill="#5f9fe0" fill-opacity=".18"/>`); }
@@ -270,10 +282,13 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
       o.push(`<rect x="${f1(x)}" y="${f1(by + .8)}" width="${f1(ww)}" height="${f1(bh - 1.6)}" fill="#141517"/>`);
       for (let i = 0; i < e.n; i++) {
         const cx = x + ww / e.n * (i + .5);
+        const pe = pm[`p${i + 1}`];
+        o.push(`<g data-port="p${i + 1}"><title>${esc([`Dose ${i + 1}`, pe?.to, pe?.note].filter(Boolean).join(' · '))}</title>`);
         // Dose: Kragen, Vertiefung, zwei Buchsen und Schutzkontakte (bei gedrehten Dosen schräg)
         o.push(`<circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r)}" fill="#1d1e21" stroke="#3a3c40" stroke-width=".35"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .7)}" fill="#0a0b0c"/>`
           + `<g transform="rotate(${e.rot || 0} ${f1(cx)} ${f1(y)})"><circle cx="${f1(cx - r * .3)}" cy="${f1(y)}" r=".55" fill="#000" stroke="#2b2e33" stroke-width=".25"/><circle cx="${f1(cx + r * .3)}" cy="${f1(y)}" r=".55" fill="#000" stroke="#2b2e33" stroke-width=".25"/>`
-          + `<rect x="${f1(cx - .7)}" y="${f1(y - r * .7)}" width="1.4" height=".8" fill="#9aa1a8"/><rect x="${f1(cx - .7)}" y="${f1(y + r * .7 - .8)}" width="1.4" height=".8" fill="#9aa1a8"/></g>`);
+          + `<rect x="${f1(cx - .7)}" y="${f1(y - r * .7)}" width="1.4" height=".8" fill="#9aa1a8"/><rect x="${f1(cx - .7)}" y="${f1(y + r * .7 - .8)}" width="1.4" height=".8" fill="#9aa1a8"/></g>`
+          + (pe?.peer || pe?.used ? `<rect x="${f1(cx - r * .2)}" y="${f1(y + r * .5)}" width="${f1(r * .4)}" height="${f1(bh)}" fill="#1b1d20"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .8)}" fill="#2f3236" stroke="#6fb59a" stroke-width=".8"/><circle cx="${f1(cx)}" cy="${f1(y)}" r="${f1(r * .8)}" fill="url(#rkf-sheen)"/><rect x="${f1(cx - r * .42)}" y="${f1(y - r * .14)}" width="${f1(r * .84)}" height="${f1(r * .28)}" rx="${f1(r * .1)}" fill="#1f2124"/>` : '') + '</g>');
       }
     }
     if (e.t === 'cap') o.push(`<rect x="${f1(X(e.x, e.w))}" y="${f1(by)}" width="${f1(e.w * bw)}" height="${f1(bh)}" rx=".8" fill="#141517"/><rect x="${f1(X(e.x, e.w))}" y="${f1(by)}" width="${f1(e.w * bw)}" height="${f1(bh)}" rx=".8" fill="url(#rkf-sheen)"/>`);
@@ -288,23 +303,32 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
       const cw = ww / e.n;
       for (let i = 0; i < e.n; i++) {
         const cx = x + i * cw + .3, w0 = cw - .6;
-        o.push(`<g data-port="${e.start + i}"><title>${esc(`Port ${e.start + i} (SFP)`)}</title><rect x="${f1(cx)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".3" fill="url(#rkf-metal)" stroke="#2a2d31" stroke-width=".35"/><rect x="${f1(cx + .7)}" y="${f1(y + .7)}" width="${f1(w0 - 1.4)}" height="${f1(hh - 1.4)}" fill="#0b0c0e"/>`
+        const sk = view === 'rear' ? `r${e.start + i}` : String(e.start + i), se = pm[sk];
+        o.push(`<g data-port="${sk}"><title>${esc([`Port ${e.start + i} (SFP)`, se?.to, se?.note].filter(Boolean).join(' · '))}</title><rect x="${f1(cx)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".3" fill="url(#rkf-metal)" stroke="#2a2d31" stroke-width=".35"/><rect x="${f1(cx + .7)}" y="${f1(y + .7)}" width="${f1(w0 - 1.4)}" height="${f1(hh - 1.4)}" fill="#0b0c0e"/>`
           + `<rect x="${f1(cx + w0 * .3)}" y="${f1(y + hh - 1.6)}" width="${f1(w0 * .4)}" height=".6" fill="#6b7178"/>`
           + (e.led ? `<rect x="${f1(cx + w0 / 2 - .7)}" y="${f1(y - 2.6)}" width="1.4" height="1.3" fill="#15181b"/>` : '')
-          + `<text x="${f1(cx + w0 / 2)}" y="${f1(y + hh + 2.2)}" class="rkc-num" fill="${C.text}" text-anchor="middle">${e.start + i}</text></g>`);
+          + `<text x="${f1(cx + w0 / 2)}" y="${f1(y + hh + 2.2)}" class="rkc-num" style="fill:${C.text}" text-anchor="middle">${e.start + i}</text></g>`);
       }
     }
     if (e.t === 'bar') {
       const x = X(e.x, e.w), y = Y(e.y), ww = e.w * bw;
-      o.push(`<rect x="${f1(x)}" y="${f1(y - .5)}" width="${f1(ww)}" height="1" rx=".4" fill="${C.edge}" fill-opacity=".7"/><text x="${f1(x + ww / 2)}" y="${f1(y + .35)}" class="rkc-tiny" fill="${C.a}" text-anchor="middle">${esc(e.label || '')}</text>`);
+      o.push(`<rect x="${f1(x)}" y="${f1(y - .5)}" width="${f1(ww)}" height="1" rx=".4" fill="${C.edge}" fill-opacity=".7"/><text x="${f1(x + ww / 2)}" y="${f1(y + .35)}" class="rkc-tiny" style="fill:${C.a}" text-anchor="middle">${esc(e.label || '')}</text>`);
     }
-    if (e.t === 'reset') o.push(`<circle cx="${f1(X(e.x))}" cy="${f1(Y(e.y))}" r=".8" fill="#15181b"/><text x="${f1(X(e.x) + 1.4)}" y="${f1(Y(e.y) + .9)}" class="rkc-tiny" fill="${C.text}">RESET</text>`);
+    if (e.t === 'reset') o.push(`<circle cx="${f1(X(e.x))}" cy="${f1(Y(e.y))}" r=".8" fill="#15181b"/><text x="${f1(X(e.x) + 1.4)}" y="${f1(Y(e.y) + .9)}" class="rkc-tiny" style="fill:${C.text}">RESET</text>`);
     if (e.t === 'dc') {
       const x = X(e.x), y = Y(e.y);
       o.push(`<circle cx="${f1(x)}" cy="${f1(y)}" r="2.6" fill="#0b0c0e" stroke="#555b62" stroke-width=".4"/><circle cx="${f1(x)}" cy="${f1(y)}" r=".8" fill="#9aa1a8"/>`
-        + (e.label ? `<text x="${f1(x)}" y="${f1(e.labelPos === 'above' ? y - 3.4 : y + 5.4)}" class="rkc-tiny" fill="${C.text}" text-anchor="middle">${esc(e.label)}</text>` : ''));
+        + (e.label ? `<text x="${f1(x)}" y="${f1(e.labelPos === 'above' ? y - 3.4 : y + 5.4)}" class="rkc-tiny" style="fill:${C.text}" text-anchor="middle">${esc(e.label)}</text>` : ''));
     }
     if (e.t === 'screw') o.push(screw(X(e.x), Y(e.y), 1.2));
+    if (e.t === 'fan') {
+      // Lüfter: Gitter mit Ringen und Speichen
+      const x = X(e.x, e.w), y = Y(e.y), ww = e.w * bw, hh = e.h * bh, r = Math.min(ww, hh) / 2 - .6, cx = x + ww / 2, cy = y + hh / 2;
+      o.push(`<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r)}" fill="#08090a" stroke="#000" stroke-opacity=".6" stroke-width=".4"/>`
+        + [.92, .7, .48].map(k => `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r * k)}" fill="none" stroke="${C.edge}" stroke-width=".5"/>`).join('')
+        + [0, 45, 90, 135].map(a => `<path d="M${f1(cx - r * .92)},${f1(cy)} H${f1(cx + r * .92)}" stroke="${C.edge}" stroke-width=".45" transform="rotate(${a} ${f1(cx)} ${f1(cy)})"/>`).join('')
+        + `<circle cx="${f1(cx)}" cy="${f1(cy)}" r="${f1(r * .2)}" fill="${C.b}"/>`);
+    }
   }
   return o.join('').replace(/width="-[\d.]+"/g, 'width="0"');
 }
