@@ -16,11 +16,11 @@ export const CATALOG = {
       { t: 'light', x: .529, y: .06, w: .199, h: .035 }, { t: 'light', x: .738, y: .06, w: .198, h: .035 },
       { t: 'screen', x: .0156, y: .229, w: .071, h: .525 },
       { t: 'label', x: .0156, y: .88, w: .075 },
-      { t: 'rj45', x: .111, y: .49, w: .358, h: .30, n: 8, start: 1, poe: '+' },
-      { t: 'rj45', x: .474, y: .49, w: .355, h: .30, n: 8, start: 9, poe: '+', poe2: { from: 13, mark: '++' } },
-      { t: 'text', x: .74, y: .975, label: '2.5G' },
-      { t: 'sfp', x: .841, y: .576, w: .095, h: .23, n: 2, start: 17, led: true },
-      { t: 'text', x: .888, y: .975, label: '10G' },
+      { t: 'rj45', x: .111, y: .4, w: .358, h: .3, n: 8, start: 1, poe: '+' },
+      { t: 'rj45', x: .474, y: .4, w: .355, h: .3, n: 8, start: 9, poe: '+', poe2: { from: 13, mark: '++' } },
+      { t: 'text', x: .74, y: .985, label: '2.5G' },
+      { t: 'sfp', x: .841, y: .47, w: .095, h: .23, n: 2, start: 17, led: true },
+      { t: 'text', x: .888, y: .985, label: '10G' },
       { t: 'reset', x: .956, y: .88 }
     ],
     rear: [
@@ -176,8 +176,13 @@ const screw = (x, y, r = 1.5) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" f
 // Front oder Rückseite eines Katalog-Geräts. w/hgt: ganze Fläche im Rack (bei Montage auf den Schienen inkl. Winkel),
 // ear: Breite der Winkel auf den Schienen; opening: Breite der 19"-Öffnung in px (für den Maßstab)
 export const portMapOf = it => { try { return typeof it.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it.port_map || {}; } catch { return {}; } };
-// eingesteckter Patchkabel-Stecker (belegter Port)
-export const plug = (x, y, w, h) => `<rect x="${f1(x + w * .1)}" y="${f1(y + h * .25)}" width="${f1(w * .8)}" height="${f1(h * .95)}" rx=".5" fill="#4f8f78"/><rect x="${f1(x + w * .22)}" y="${f1(y + h * .32)}" width="${f1(w * .56)}" height="${f1(h * .45)}" rx=".3" fill="#c9ced5" fill-opacity=".55"/>`;
+// gesteckter RJ45-Stecker von vorne: Knickschutz in Kabelfarbe genau in der Portöffnung, Kabel mittig, Lichtkante
+const boot = (x, y, w, h, col = '#4f8f78') => {
+  const r = Math.min(w, h);
+  return `<rect x="${f1(x + .15)}" y="${f1(y + .1)}" width="${f1(w - .3)}" height="${f1(h - .2)}" rx="${f1(r * .12)}" fill="${col}" stroke="#000" stroke-opacity=".45" stroke-width=".25"/>`
+    + `<rect x="${f1(x + .15)}" y="${f1(y + .1)}" width="${f1(w - .3)}" height="${f1((h - .2) * .4)}" rx="${f1(r * .12)}" fill="#fff" fill-opacity=".16"/>`
+    + `<circle cx="${f1(x + w / 2)}" cy="${f1(y + h * .56)}" r="${f1(r * .26)}" fill="#000" fill-opacity=".32"/><circle cx="${f1(x + w / 2)}" cy="${f1(y + h * .56)}" r="${f1(r * .17)}" fill="${col}" stroke="#fff" stroke-opacity=".18" stroke-width=".2"/>`;
+};
 export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = true, opening = 268 } = {}) {
   // Farbe des Einbaus (Patchfeld u. ä.) ersetzt den Gehäusekörper des Katalogs
   const bk = { light: 'grey', grey: 'midgrey', anthracite: 'anthracite', black: 'black' }[it?.color] || (BODY[m.body] ? m.body : 'black');
@@ -245,9 +250,9 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)} V${f1(oy + oh)} H${f1(ox + ow * .66)} V${f1(oy + oh + hh * .14)} H${f1(ox + ow * .34)} V${f1(oy + oh)} H${f1(ox)} Z" fill="${C.jackIn}"/>`
           + `<rect x="${f1(ox + ow * .12)}" y="${f1(oy + .35)}" width="${f1(ow * .76)}" height=".45" fill="#b89b5e" fill-opacity=".8"/>`
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)}" stroke="#fff" stroke-opacity=".08" stroke-width=".3"/>`
-          + (pe?.used ? plug(px, y, w0, hh) : '')
-          + (pe?.to && !pe.used ? `<circle cx="${f1(px + w0 - .7)}" cy="${f1(y + .7)}" r=".45" fill="#c9ad72"/>` : '')
-          + `<text x="${f1(px + w0 / 2)}" y="${f1(e.labelPos === 'above' ? y - 1 : y + hh + 2.2)}" class="rkc-num" style="fill:${C.text}" text-anchor="middle">${esc(lbl)}${mark ? `<tspan class="rkc-poe">ϟ${mark}</tspan>` : ''}</text></g>`);
+          + (pe?.used || pe?.peer ? boot(ox, oy, ow, oh + hh * .14) + `<circle cx="${f1(px + w0 * .82)}" cy="${f1(y + hh * .09)}" r=".38" fill="#8fd18f"/>` : '')
+          + (pe?.to && !pe.used && !pe.peer ? `<circle cx="${f1(px + w0 - .7)}" cy="${f1(y + .7)}" r=".45" fill="#c9ad72"/>` : '')
+          + `<text x="${f1(px + w0 / 2)}" y="${f1(e.labelPos === 'above' ? y - 1.5 : y + hh + 2.9)}" class="rkc-num" style="fill:${C.text}" text-anchor="middle">${esc(lbl)}${mark ? `<tspan class="rkc-poe">ϟ${mark}</tspan>` : ''}</text></g>`);
       }
     }
     if (e.t === 'light') {
@@ -307,7 +312,8 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
         o.push(`<g data-port="${sk}"><title>${esc([`Port ${e.start + i} (SFP)`, se?.to, se?.note].filter(Boolean).join(' · '))}</title><rect x="${f1(cx)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".3" fill="url(#rkf-metal)" stroke="#2a2d31" stroke-width=".35"/><rect x="${f1(cx + .7)}" y="${f1(y + .7)}" width="${f1(w0 - 1.4)}" height="${f1(hh - 1.4)}" fill="#0b0c0e"/>`
           + `<rect x="${f1(cx + w0 * .3)}" y="${f1(y + hh - 1.6)}" width="${f1(w0 * .4)}" height=".6" fill="#6b7178"/>`
           + (e.led ? `<rect x="${f1(cx + w0 / 2 - .7)}" y="${f1(y - 2.6)}" width="1.4" height="1.3" fill="#15181b"/>` : '')
-          + `<text x="${f1(cx + w0 / 2)}" y="${f1(y + hh + 2.2)}" class="rkc-num" style="fill:${C.text}" text-anchor="middle">${e.start + i}</text></g>`);
+          + (se?.used || se?.peer ? `<rect x="${f1(cx + .9)}" y="${f1(y + .9)}" width="${f1(w0 - 1.8)}" height="${f1(hh - 1.8)}" rx=".3" fill="#2f6f9f"/><rect x="${f1(cx + w0 * .35)}" y="${f1(y + hh * .35)}" width="${f1(w0 * .3)}" height="${f1(hh * .3)}" rx=".2" fill="#e7c06a" fill-opacity=".9"/>` : '')
+          + `<text x="${f1(cx + w0 / 2)}" y="${f1(y + hh + 2.6)}" class="rkc-num" style="fill:${C.text}" text-anchor="middle">${e.start + i}</text></g>`);
       }
     }
     if (e.t === 'bar') {

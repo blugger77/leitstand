@@ -5849,5 +5849,8 @@ export default {
   'Strg K': 'Ctrl K',
   'Seitenansicht (vorne links, hinten rechts)': 'Side view (front left, rear right)',
   'Wandrack': 'Wall rack',
-  'Standrack': 'Floor rack'
+  'Standrack': 'Floor rack',
+  'Geräte, die vorne eingebaut sind, auf der Rückseite gedämpft zeigen': 'Show devices mounted at the front dimmed on the rear side',
+  'Schleier hinten: an': 'Rear veil: on',
+  'Schleier hinten: aus': 'Rear veil: off'
 };

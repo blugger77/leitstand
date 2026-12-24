@@ -301,21 +301,59 @@ export function drawRackSide(rack, { theme = 'dark', plain = false, title = true
     `<rect x="0" y="0" width="${dw}" height="${CAP}" rx="2" fill="url(#rk-cap${sx})"/><rect x="0" y="${hAll - CAP}" width="${dw}" height="${CAP}" rx="2" fill="url(#rk-cap${sx})"/>`,
     `<rect x="0" y="0" width="4" height="${hAll}" fill="${P.frame2}"/><rect x="${dw - 4}" y="0" width="4" height="${hAll}" fill="${P.frame2}"/>`);
   for (let U = 1; U < H; U++) o.push(`<path d="M4,${y0 + U * UH} H${dw - 4}" stroke="${P.uline}" stroke-opacity=".04" stroke-width=".5"/>`);
-  // Geräte: Tiefe aus dem Katalog, sonst volle Tiefe = Schienenabstand, halbe = die Hälfte
+  // Türen: vorne Glas, hinten Blech
+  o.push(`<rect x="2" y="${CAP}" width="3" height="${hAll - CAP * 2}" fill="#9fb4c8" fill-opacity=".22" stroke="#9fb4c8" stroke-opacity=".35" stroke-width=".4"/>`,
+    `<rect x="${dw - 5}" y="${CAP}" width="3" height="${hAll - CAP * 2}" fill="${P.frame2}" fill-opacity=".8"/>`);
+  // Schienen (ziehbar): Lochprofil, vorne und – falls vorhanden – hinten
+  const rail = (x, k) => {
+    let holes = '';
+    for (let U = 1; U <= H; U++) for (let q = 0; q < 3; q++) holes += `<rect x="${f1(x - .9)}" y="${f1(y0 + top(U) + UH * (.16 + q * .3))}" width="1.8" height="1.8" fill="${P.hole}"/>`;
+    return `<g data-rail="${k}" class="rk-railgrip"><rect x="${f1(x - 7)}" y="${y0 - 4}" width="14" height="${hIn + 8}" fill="transparent"/><rect x="${f1(x - 2.5)}" y="${y0}" width="5" height="${hIn}" rx=".8" fill="url(#rk-rail${sx})" stroke="#000" stroke-opacity=".45" stroke-width=".4"/>${holes}</g>`;
+  };
+  // Gehäusefarbe im Profil: Katalog-Körper, gewählte Einbau-Farbe oder dunkel nach Art
+  const SIDE = { white: ['#cfd2ce', '#b7bab6', '#33383e'], grey: ['#c3c4bd', '#a9aba4', '#33383e'], silver: ['#9a9ea3', '#7f838a', '#1f2327'], alu: ['#a9aeb3', '#878c92', '#1f2327'], black: ['#30353b', '#22262b', '#e6eaee'],
+    light: ['#cfd0c9', '#b4b6af', '#33383e'], midgrey: ['#a1a5a8', '#8a8e92', '#1f2327'], anthracite: ['#3b3f44', '#2c3034', '#e6eaee'] };
+  const colOf = it => SIDE[{ light: 'light', grey: 'midgrey', anthracite: 'anthracite', black: 'black' }[it.color]] || SIDE[CATALOG[it.model_key]?.body] || (it.kind === 'shelf' ? ['#3a3e43', '#2a2d31', '#e6eaee'] : ['#353a41', '#262a2f', '#e6eaee']);
+  // Geräte: Tiefe aus dem Katalog, sonst volle Tiefe = Schienenabstand, halbe = die Hälfte; gleiche Lage wird zusammengefasst
+  const groups = new Map();
   for (const it of (rack.items || []).filter(x => x.u_pos !== null && x.u_pos !== undefined)) {
     const cat = CATALOG[it.model_key];
     const free = isFree(it);
     const [bmm, tmm] = rangeMM(rack, it);
-    const yb = y0 + hIn - bmm * S, yt = y0 + hIn - tmm * S;
     const dmm = cat?.depth_mm || (it.kind === 'shelf' ? (Number(rack.rear_rails ?? 1) === 1 ? R.g : Math.min(R.g, 350)) : it.depth === 'full' ? R.g : Math.min(R.g * .5, 300));
     const fromRear = it.face === 'rear';
-    const x1 = fromRear ? xR + 4 - dmm * S : xF - (free ? -2 : 4), x2 = x1 + dmm * S + (free ? 0 : 4);
-    const acc = KINDS[it.kind] ? (it.kind === 'shelf' ? '#5a6068' : '#46607a') : '#46607a';
-    o.push(`<g data-item="${it.id}" class="rk-item"><rect x="${f1(Math.max(2, x1))}" y="${f1(yt + .6)}" width="${f1(Math.max(2, Math.min(dw - 2, x2) - Math.max(2, x1)))}" height="${f1(Math.max(1.6, yb - yt - 1.2))}" rx="1.2" fill="${acc}" fill-opacity=".85" stroke="#000" stroke-opacity=".5" stroke-width=".5"/>`
-      + (yb - yt > 9 && it.show_name !== 0 ? `<text x="${f1(Math.max(2, x1) + 4)}" y="${f1(Math.min(yb - 3, yt + 9))}" class="rk-sname">${esc(it.name)}${cat?.depth_mm ? ` · ${cat.depth_mm} mm` : ''}</text>` : '') + '</g>');
+    const x1 = fromRear ? xR - 2.5 - dmm * S : xF + 2.5, x2 = x1 + dmm * S;
+    // fast gleiche Lage (± 6 mm, gleiche Tiefe) wird zusammengefasst, z. B. zwei Geräte nebeneinander auf einem Fachboden
+    const near = [...groups.values()].find(g => (g.it.kind === 'shelf') === (it.kind === 'shelf') && Math.abs(g.bmm - bmm) < 6 && Math.abs(g.tmm - tmm) < 6 && Math.abs(g.x1 - x1) < 3 && Math.abs(g.x2 - x2) < 3);
+    const g = near || { it, list: [], bmm, tmm, x1, x2, free, dmm, cat };
+    g.list.push(it); if (!near) groups.set(groups.size, g);
   }
-  // Schienen (ziehbar): vorne und – falls vorhanden – hinten
-  const rail = (x, k) => `<g data-rail="${k}" class="rk-railgrip"><rect x="${f1(x - 6)}" y="${y0 - 4}" width="12" height="${hIn + 8}" fill="transparent"/><rect x="${f1(x - 2.5)}" y="${y0}" width="5" height="${hIn}" rx="1" fill="url(#rk-rail${sx})" stroke="#000" stroke-opacity=".4" stroke-width=".4"/></g>`;
+  for (const g of groups.values()) {
+    const { it, bmm, tmm, free } = g;
+    const x1 = Math.max(4, g.x1), x2 = Math.min(dw - 5, g.x2), w = Math.max(2, x2 - x1);
+    const yb = y0 + hIn - bmm * S, yt = y0 + hIn - tmm * S, hh = Math.max(1.6, yb - yt);
+    const [c1, c2, tc] = colOf(it);
+    const names = g.list.map(x => x.name);
+    const tip = `${names.join(', ')}${g.cat?.depth_mm ? ` · ${g.cat.depth_mm} mm ${t('tief')}` : ''}`;
+    let body;
+    if (it.kind === 'shelf') {
+      // Fachboden: Blech (oben bzw. bei Winkeln nach oben unten in der HE) mit Winkel an der Schiene
+      const up = isUpShelf(it), py = up ? yb - 2.2 : yt;
+      body = `<rect x="${f1(x1)}" y="${f1(py)}" width="${f1(w)}" height="2.2" fill="${c1}" stroke="#000" stroke-opacity=".5" stroke-width=".3"/>`
+        + `<path d="M${f1(x1)},${f1(up ? py : py + 2.2)} L${f1(x1)},${f1(up ? py - Math.min(hh, UH) * .7 : py + Math.min(hh, UH) * .7)} L${f1(x1 + 14)},${f1(up ? py : py + 2.2)} Z" fill="${c2}"/>`;
+    } else {
+      body = `<rect x="${f1(x1)}" y="${f1(yt + .5)}" width="${f1(w)}" height="${f1(hh - 1)}" rx="1" fill="${c1}" stroke="#000" stroke-opacity=".55" stroke-width=".45"/>`
+        + `<rect x="${f1(x1)}" y="${f1(yt + .5)}" width="${f1(w)}" height="${f1((hh - 1) * .45)}" rx="1" fill="#fff" fill-opacity=".07"/>`
+        + `<path d="M${f1(x1 + .5)},${f1(yb - 1)} H${f1(x2 - .5)}" stroke="#000" stroke-opacity=".35" stroke-width=".5"/>`
+        // Montagewinkel an der vorderen Schiene (nur eingebaute, nicht frei stehende)
+        + (!free && it.face === 'front' ? `<rect x="${f1(xF - 3.2)}" y="${f1(yt + .6)}" width="2.4" height="${f1(hh - 1.2)}" fill="url(#rkf-metal)" stroke="#000" stroke-opacity=".5" stroke-width=".3"/>` : '');
+      // Beschriftung: nur so lang, wie sie in den Balken passt (Rest im Tooltip)
+      const lbl = names.length > 1 ? `${names[0]} (+${names.length - 1})` : names[0];
+      const max = Math.floor((w - 8) / 3.5);
+      if (hh >= 8 && max >= 3 && it.show_name !== 0) body += `<text x="${f1(x1 + 4)}" y="${f1(yt + Math.min(hh / 2 + 2.3, 9.5))}" class="rk-sname" style="fill:${tc}">${esc(lbl.length > max ? `${lbl.slice(0, max - 1)}…` : lbl)}</text>`;
+    }
+    o.push(`<g data-item="${it.id}" class="rk-item"><title>${esc(tip)}</title>${body}</g>`);
+  }
   o.push(rail(xF, 'f'));
   if (Number(rack.rear_rails ?? 1) === 1) o.push(rail(xR, 'r'));
   // Maßkette unten: Front → vordere Schiene → hintere Schiene → Rückseite
@@ -323,7 +361,7 @@ export function drawRackSide(rack, { theme = 'dark', plain = false, title = true
   const dim = (a, b, label, y = yd) => b - a < 1 ? '' : `<path d="M${f1(a)},${y} H${f1(b)} M${f1(a)},${y - 5} V${y + 5} M${f1(b)},${y - 5} V${y + 5}" stroke="${P.muted}" stroke-width=".8"/><text x="${f1((a + b) / 2)}" y="${y - 4}" class="rk-dim" text-anchor="middle">${esc(label)}</text>`;
   const rearOn = Number(rack.rear_rails ?? 1) === 1;
   o.push(dim(0, xF, `${Math.round(R.f)} mm`), rearOn ? dim(xF, xR, `${Math.round(R.g)} mm`) : '', dim(rearOn ? xR : xF, dw, `${Math.round(R.D - R.f - (rearOn ? R.g : 0))} mm`), dim(0, dw, `${t('Tiefe')} ${Math.round(R.D)} mm`, yd + 26));
-  const css = RACK_CSS(P0) + `.rk-sname{font-size:7px;font-weight:600;fill:#e6eaee}.rk-dim{font-size:8px;fill:${P0.text}}.rk-railgrip{cursor:ew-resize}`;
+  const css = RACK_CSS(P0) + `.rk-sname{font-size:6.2px;font-weight:600}.rk-dim{font-size:8px;fill:${P0.text}}.rk-railgrip{cursor:ew-resize}`;
   const meta = [`${H} ${t('HE')}`, `${rack.width_mm} × ${rack.depth_mm} mm`, t('Seitenansicht – Schienen lassen sich ziehen')].join(' · ');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${Ht}" width="${W}" height="${Ht}"><defs>${rackDefs(P0)}</defs><style>${scopeCss(css, 'rksvg')}</style>${plain ? '' : `<rect width="${W}" height="${Ht}" fill="${P0.bg}"/>`}`
     + (title ? `<text x="20" y="28" class="rk-head">${esc(rack.name)}</text><text x="20" y="46" class="rk-meta">${esc(meta)}</text>` : '')
@@ -1610,6 +1648,8 @@ export function createRackUI(ctx) {
         h('span', { class: 'dg-spacer' }),
         h('div', { class: 'dg-zoom', title: t('Mausrad zoomt an der Mausposition · mittlere Maustaste oder Leertaste + Ziehen verschiebt') }, btn('mdi-minus', t('Verkleinern (−)'), () => zp.zoomAt((els.z || 1) / 1.2)), els.zoomLbl, btn('mdi-plus', t('Vergrößern (+)'), () => zp.zoomAt((els.z || 1) * 1.2)), els.fitBtn),
         view === 'rack' ? h('div', { class: 'seg small', title: t('Ansicht (gilt für alle Racks)') }, ...[['both', t('Vorne + hinten')], ['front', t('Nur vorne')], ['side', t('Seite')]].map(([v, l]) => h('button', { class: v === rackView ? 'on' : '', onclick: () => { rackView = v; try { localStorage.setItem(REAR_KEY, v === 'front' ? '0' : v === 'side' ? 'side' : '1'); } catch { /* egal */ } zoom = 'fit'; lastView = ''; paint(); } }, l))) : null,
+        view === 'rack' && rackView === 'both' ? h('button', { class: `btn small-btn rk-veil${opts.dim ? ' on' : ''}`, title: t('Geräte, die vorne eingebaut sind, auf der Rückseite gedämpft zeigen'), onclick: () => { opts.dim = !opts.dim; saveOpts(); paint(); } },
+          icon(opts.dim ? 'mdi-blur' : 'mdi-blur-off', '', 'sm'), ` ${opts.dim ? t('Schleier hinten: an') : t('Schleier hinten: aus')}`) : null,
         view === 'rack' && rackView !== 'side' ? h('button', { class: 'icon-btn', title: t('Darstellung'), onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(); ctx.showMenu?.(r.left, r.bottom + 4, [
           { label: t('Geräte hinten gedämpft zeigen'), icon: opts.dim ? 'mdi-checkbox-marked-outline' : 'mdi-checkbox-blank-outline', run: () => { opts.dim = !opts.dim; saveOpts(); paintCanvas(); } },
           { label: t('Schatten im Rack'), icon: opts.shade ? 'mdi-checkbox-marked-outline' : 'mdi-checkbox-blank-outline', run: () => { opts.shade = !opts.shade; saveOpts(); paintCanvas(); } }]); } }, icon('mdi-tune-variant', '', 'sm')) : null,

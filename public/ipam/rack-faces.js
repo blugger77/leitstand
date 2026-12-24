@@ -68,6 +68,13 @@ const psu = (x, y, w, h) => {
 };
 
 // ---------- Vorderseiten ----------
+// gesteckter RJ45-Stecker von vorne: Knickschutz in Kabelfarbe genau in der Portöffnung, Kabel mittig, Lichtkante
+const boot = (x, y, w, h, col = '#4f8f78') => {
+  const r = Math.min(w, h);
+  return `<rect x="${f1(x + .15)}" y="${f1(y + .1)}" width="${f1(w - .3)}" height="${f1(h - .2)}" rx="${f1(r * .12)}" fill="${col}" stroke="#000" stroke-opacity=".45" stroke-width=".25"/>`
+    + `<rect x="${f1(x + .15)}" y="${f1(y + .1)}" width="${f1(w - .3)}" height="${f1((h - .2) * .4)}" rx="${f1(r * .12)}" fill="#fff" fill-opacity=".16"/>`
+    + `<circle cx="${f1(x + w / 2)}" cy="${f1(y + h * .56)}" r="${f1(r * .26)}" fill="#000" fill-opacity=".32"/><circle cx="${f1(x + w / 2)}" cy="${f1(y + h * .56)}" r="${f1(r * .17)}" fill="${col}" stroke="#fff" stroke-opacity=".18" stroke-width=".2"/>`;
+};
 // Port-Belegung eines Einbaus (für Tooltip und Stecker)
 const pmOf = it => { try { return typeof it?.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it?.port_map || {}; } catch { return {}; } };
 const tipOf = (lbl, e) => esc([lbl, e?.to, e?.used ? '● belegt' : '', e?.note].filter(Boolean).join(' · '));
@@ -92,7 +99,7 @@ function portField(x, y, room, hgt, n, pm = {}, start = 1) {
       const nr = start + idx, e = pm[nr];
       const py = yTop + r * (ph + 1.8);
       o.push(`<g data-port="${nr}"><title>${tipOf(`Port ${nr}`, e)}</title>${rj45(px, py, pw, ph, r === 1, e ? !!e.used : (idx * 7) % 5 !== 3)}`
-        + (e?.used ? `<rect x="${f1(px + pw * .12)}" y="${f1(py + ph * .2)}" width="${f1(pw * .76)}" height="${f1(ph * .8)}" rx=".4" fill="#4f8f78"/>` : '') + '</g>');
+        + (e?.used || e?.peer ? boot(px + pw * .14, py + ph * .16, pw * .72, ph * .7) : '') + '</g>');
     }
   }
   return { svg: o.join(''), w: cols * (pw + .8) + (blocks - 1) * 2.6 };
@@ -288,7 +295,11 @@ function frontFace(it, w, hgt, full, EAR) {
         // MPO/MTP: breite Kupplung mit Schlitz und Führungsnase
         s = `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(kw)}" height="${f1(kh)}" rx=".5" fill="${fc}" stroke="#000" stroke-opacity=".45" stroke-width=".3"/><rect x="${f1(x + kw * .12)}" y="${f1(y + kh * .38)}" width="${f1(kw * .76)}" height="${f1(kh * .26)}" rx=".2" fill="#0a0b0c"/><rect x="${f1(x + kw / 2 - .6)}" y="${f1(y + kh * .16)}" width="1.2" height="${f1(kh * .16)}" fill="#0a0b0c"/>`;
       }
-      o.push(`<g data-port="${idx + 1}"><title>${tipOf(`Port ${idx + 1}`, pm[idx + 1])}</title>` + s + (pm[idx + 1]?.used ? `<rect x="${f1(x + kw * .1)}" y="${f1(y + kh * .25)}" width="${f1(kw * .8)}" height="${f1(kh * .95)}" rx=".5" fill="${fiber ? '#d8dde3' : '#4f8f78'}" fill-opacity="${fiber ? .8 : 1}"/>` : '')
+      const on = pm[idx + 1]?.used || pm[idx + 1]?.peer;
+      const fplug = conn === 'lc' ? [[.12, .32], [.56, .32]] : [[.22, .56]];
+      o.push(`<g data-port="${idx + 1}"><title>${tipOf(`Port ${idx + 1}`, pm[idx + 1])}</title>` + s + (on ? (fiber
+        ? fplug.map(([a, w]) => `<rect x="${f1(x + kw * a)}" y="${f1(y + kh * .22)}" width="${f1(kw * w)}" height="${f1(kh * .56)}" rx=".25" fill="#e9ecef" stroke="#000" stroke-opacity=".35" stroke-width=".2"/><rect x="${f1(x + kw * (a + w * .3))}" y="${f1(y + kh * .38)}" width="${f1(kw * w * .4)}" height="${f1(kh * .24)}" fill="${fc}"/>`).join('')
+        : boot(x + kw * .14, y + kh * .2, kw * .72, kh * .62)) : '')
         + `<text x="${f1(x + kw / 2)}" y="${f1(y - .6)}" class="rkf-num" text-anchor="middle">${idx + 1}</text></g>`);
     }
     if (fiber && (rows === 1 || hgt >= 27 * 1.5)) o.push(`<text x="${f1(x0 + 1)}" y="${f1(hgt - 1.6)}" class="rkf-sub">${esc({ 'sm-upc': 'OS2 UPC', 'sm-apc': 'OS2 APC' }[L.fiber] || (L.fiber || 'om3').toUpperCase())} · ${esc(conn.toUpperCase())}</text>`);
