@@ -94,7 +94,8 @@ function entryAt(kind, cx, y, w, hh) {
     + `<path d="${Array.from({ length: n }, (_, i) => `M${(ex + .7 + i * 1.4).toFixed(1)},${ey} V${(ey + eh / 2 - .3).toFixed(1)} M${(ex + .7 + i * 1.4).toFixed(1)},${(ey + eh).toFixed(1)} V${(ey + eh / 2 + .3).toFixed(1)}`).join(' ')}" stroke="#3d4046" stroke-width=".45"/>`;
 }
 function drawSide(rack, side, P0, sel, drag, { nums = true, dim = true, shade = true } = {}) {
-  const { P, sx } = cabOf(rack, P0);
+  // von hinten: Rückwand abgenommen – man sieht durchs Rack zur Fronttür, also ohne Wand-Muster und dunkel
+  const { P, sx } = cabOf(side === 'rear' ? { ...rack, dark_inside: 1, back_wall: 'plain' } : rack, P0);
   const rails = side === 'front' || Number(rack.rear_rails ?? 1) === 1; // hinten ggf. ohne Schienen
   const H = rack.height_u;
   const top = U => (rack.numbering === 'top' ? (U - 1) * UH : (H - U) * UH); // Oberkante der HE U
@@ -124,7 +125,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true, dim = true, shade = 
   }
   // Innenraum mit Tiefe (Rückwand glatt, gelocht, geschlitzt oder Wabengitter), feine HE-Linien
   o.push(`<rect x="${railL}" y="${y0}" width="${RAIL * 2 + DW}" height="${hIn}" fill="url(#rk-depth${sx})"/>`);
-  const BW = { perf: 'rkf-perf', slots: 'rkf-slots', hex: 'rkf-hex' }[rack.back_wall];
+  const BW = side === 'rear' ? null : { perf: 'rkf-perf', slots: 'rkf-slots', hex: 'rkf-hex' }[rack.back_wall];
   if (BW) o.push(`<rect x="${railL + RAIL}" y="${y0}" width="${DW}" height="${hIn}" fill="url(#${BW})" opacity=".55"/>`);
   for (let U = 1; U < H; U++) o.push(`<path d="M${dx},${y0 + U * UH} H${dx + DW}" stroke="${P.uline}" stroke-opacity=".045" stroke-width=".5"/>`);
   for (let U = 1; U <= H; U++) o.push(`<rect data-slot="${U}" data-face="${side}" x="${dx}" y="${y0 + top(U)}" width="${DW}" height="${UH}" fill="transparent" class="rk-free"/>`);
@@ -179,7 +180,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true, dim = true, shade = 
     const yy = free ? y0 + top(pos) + UH - liftNow * UH / MMU - hh : y0 + (rack.numbering === 'top' ? top(pos) : top(pos + it.u_height - 1));
     const planned = it.status === 'planned' || it.status === 'retired';
     o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${far(it) ? ' far' : ''}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${cat ? catalogFace(cat, it, iwid, hh, { view: mine ? 'front' : 'rear', ear: onRails ? EARW : 9, onRails, opening: DW - 2 }) : deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full, ear: onRails ? EARW : 9 })}`
-      + (mine || it.show_name === 0 ? '' : sticker(cat ? Math.max(3.5, (iwid - Math.min(iwid, (cat.width_mm || 440) * (DW - 2) / 450)) / 2 + 3) : full ? 11 : 3.5, 1.4, it.name))
+      + (mine || it.show_name === 0 || it.kind === 'shelf' ? '' : sticker(cat ? Math.max(3.5, (iwid - Math.min(iwid, (cat.width_mm || 440) * (DW - 2) / 450)) / 2 + 3) : full ? 11 : 3.5, 1.4, it.name))
       + (it.status === 'spare' ? `<rect x="${iwid - 36}" y="1.6" width="24" height="6.4" rx="1.2" fill="#c9ad72" fill-opacity=".9"/><text x="${iwid - 24}" y="6.3" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
       + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="1" fill="none" stroke="${P.sel}" stroke-dasharray="3 2" stroke-width=".8"/>` : '')
       + (isSel(sel, it.id) ? `<rect x="-2" y="-1.5" width="${iwid + 4}" height="${hh + 3}" rx="2" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '')

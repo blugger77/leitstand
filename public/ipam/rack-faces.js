@@ -389,6 +389,11 @@ function rearFace(it, w, hgt, full, EAR) {
   const IC = ITEM_COLORS[it.color];
   const [c1, c2, edge] = IC || BODY[k];
   const gid = `rkr-${k}${IC ? `-${it.color}` : ''}`;
+  // Fachboden von hinten: nur die Blechkante (oben, bei Winkeln nach oben unten in der HE), kein Kasten
+  if (k === 'shelf') {
+    const lip = 11 / 44.45 * hgt / Math.max(1, it.u_height || 1), yl = Number(it.up) === 1 ? hgt - lip : 0;
+    return `<rect x="0" y="${f1(yl)}" width="${f1(w)}" height="${f1(lip)}" fill="${c2}" stroke="#000" stroke-opacity=".5" stroke-width=".35"/><rect x="0" y="${f1(yl)}" width="${f1(w)}" height="${f1(lip * .35)}" fill="#fff" fill-opacity=".06"/>`;
+  }
   const o = [`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>`];
   const e = full ? EAR : 2.5;
   // Rückseite sitzt etwas zurück: ohne Montagewinkel, mit dunklem Rand
