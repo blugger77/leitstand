@@ -5908,5 +5908,19 @@ export default {
   'Zeitplan geändert': 'Schedule changed',
   'Zeitplan entfernt': 'Schedule removed',
   'Import-Profil gespeichert': 'Import profile saved',
-  'Import-Profil gelöscht': 'Import profile deleted'
+  'Import-Profil gelöscht': 'Import profile deleted',
+  'Aktueller Mandant – wechseln rechts oben, verwalten unter „Verwaltung“': 'Current tenant – switch top right, manage under “Administration”',
+  'Mandant wechseln – gilt für das ganze Tool': 'Switch tenant – applies to the whole tool',
+  'Verwaltung – Mandanten, später Benutzer und Rechte': 'Administration – tenants, later users and permissions',
+  'Verwaltung › Mandanten': 'Administration › Tenants',
+  'Globale Einträge …': 'Global entries …',
+  'Im IPAM-Baum zeigen': 'Show in the IPAM tree',
+  'Wechseln': 'Switch',
+  'Mandant anlegen …': 'Create tenant …',
+  'Ein Mandant (z. B. Firma, Privat, Produktion) gilt im ganzen Tool: IPAM, DHCP, DNS, Geräte, Standorte, Racks, Pläne, Monitoring und Abgleich zeigen nur seine Einträge und die globalen. Gewechselt wird rechts oben; die Netzbereiche im IPAM hängen darunter.': 'A tenant (e.g. company, private, production) applies to the whole tool: IPAM, DHCP, DNS, devices, locations, racks, plans, monitoring and sync show only its entries plus the global ones. Switch at the top right; the IPAM network spaces sit below it.',
+  'Globale Einträge': 'Global entries',
+  'Noch keine Mandanten – ohne Mandanten ist alles global.': 'No tenants yet – without tenants everything is global.',
+  'Benutzer und Rechte': 'Users and permissions',
+  'Hier folgt die Benutzerverwaltung (IAM): lokale Benutzer und Gruppen mit Lese-/Schreibrechten je Mandant, Superuser und später die Anbindung an Entra ID.': 'User management (IAM) will follow here: local users and groups with read/write rights per tenant, superuser and later the Entra ID connection.',
+  'Verwaltung': 'Administration'
 };

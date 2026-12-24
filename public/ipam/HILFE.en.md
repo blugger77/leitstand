@@ -13,6 +13,7 @@ The network plan is the IP address management in Leitstand: plan, split and docu
 - **Areas at the top:** IPAM · DHCP · DNS | Infrastructure · Plans | Monitoring – set apart on the right is **Sync** (covers several areas, with the number of open items).
 - **Sub-bar:** shows the views of the active area – IPAM: networks, VLANs, VRFs, ASNs, zones, AD sites, attributes; Infrastructure: locations, racks, devices; Plans: diagrams; Monitoring: probes. Each area remembers the view used last.
 - **Shortcuts:** Alt+1 … Alt+6 switch areas, Alt+7 opens Sync.
+- **Tenant:** the top left shows which tenant you are in (Global or its name, “+ global” / “autark” / “read only”). Switch at the top right – it applies to the whole tool. Tenants are created, edited, deleted and given global entries under **Administration** (top right, Alt+8); user management (IAM) will follow there. In the IPAM tree the network spaces still sit below their tenant.
 - **Quick jump (Ctrl+K):** type a network, device, location, VLAN, rack or view, pick with ↑/↓, Enter jumps there.
 - **Narrow windows:** the sub-bar turns into a drop-down on the area (▾).
 

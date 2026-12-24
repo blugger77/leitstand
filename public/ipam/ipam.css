@@ -827,6 +827,16 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .scope-box { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); cursor: pointer; }
 .scope-box .tenant-pick { border: 0; background-color: transparent; padding: 4px 24px 4px 2px; font-weight: 500; max-width: 200px; }
 .scope-box.tenant { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+/* links oben nur Info; Auswahl rechts oben */
+.scope-box.info { cursor: default; padding: 4px 6px 4px 10px; }
+.scope-name { font-weight: 500; font-size: 13px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.tenant-switch { display: inline-flex; align-items: center; gap: 4px; padding: 0 2px 0 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.tenant-switch .tenant-pick { border: 0; background-color: transparent; padding: 5px 24px 5px 2px; }
+.tenant-switch[hidden] { display: none; }
+.admin-page .admin-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.admin-page .admin-table tr.on td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.admin-page .admin-acts { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.admin-page .chip.tiny { margin-left: 8px; }
 .scope-badge { font-size: 10.5px; padding: 2px 7px; border-radius: 8px; color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
 .scope-box.tenant .scope-badge { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .assign-table td { vertical-align: middle; }

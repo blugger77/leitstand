@@ -13,6 +13,7 @@ Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen u
 - **Bereiche oben:** IPAM · DHCP · DNS | Infrastruktur · Pläne | Monitoring – rechts abgesetzt der **Abgleich** (betrifft mehrere Bereiche, mit Zahl offener Punkte).
 - **Unterleiste:** zeigt die Ansichten des aktiven Bereichs – IPAM: Netze, VLANs, VRFs, ASNs, Zonen, AD-Sites, Attribute; Infrastruktur: Standorte, Racks, Geräte; Pläne: Diagramme; Monitoring: Probes. Jeder Bereich merkt sich die zuletzt benutzte Ansicht.
 - **Tastenkürzel:** Alt+1 … Alt+6 wechseln die Bereiche, Alt+7 öffnet den Abgleich.
+- **Mandant:** Links oben steht, in welchem Mandanten du bist (Global oder Name, „+ global“ / „autark“ / „nur Lesen“). Gewechselt wird rechts oben – das gilt für das ganze Tool. Angelegt, bearbeitet, gelöscht und mit globalen Einträgen versorgt werden Mandanten unter **Verwaltung** (rechts oben, Alt+8); dort folgt später auch die Benutzerverwaltung (IAM). Im IPAM-Baum hängen die Netzbereiche weiter unter ihrem Mandanten.
 - **Schnellsprung (Strg+K):** Netz, Gerät, Standort, VLAN, Rack oder Ansicht eintippen, mit ↑/↓ wählen, Enter springt hin.
 - **Schmale Fenster:** Die Unterleiste wird zum Aufklappmenü am Bereich (▾).
 
