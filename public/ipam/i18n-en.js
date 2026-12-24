@@ -5924,5 +5924,7 @@ export default {
   'Hier folgt die Benutzerverwaltung (IAM): lokale Benutzer und Gruppen mit Lese-/Schreibrechten je Mandant, Superuser und später die Anbindung an Entra ID.': 'User management (IAM) will follow here: local users and groups with read/write rights per tenant, superuser and later the Entra ID connection.',
   'Verwaltung': 'Administration',
   'Zeitachse unter jeder Grafik – Klick: nur oben': 'Time axis under every chart – click: top only',
-  'Zeitachse nur oben – Klick: unter jeder Grafik': 'Time axis at the top only – click: under every chart'
+  'Zeitachse nur oben – Klick: unter jeder Grafik': 'Time axis at the top only – click: under every chart',
+  'Tooltips in allen Grafiken (die anderen kompakt) – Klick: nur in der Grafik unter der Maus': 'Tooltips in all charts (the others compact) – click: only in the chart under the mouse',
+  'Tooltip nur in der Grafik unter der Maus – Klick: in allen Grafiken (die anderen kompakt)': 'Tooltip only in the chart under the mouse – click: in all charts (the others compact)'
 };

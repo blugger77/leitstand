@@ -1020,6 +1020,8 @@ export function createProbesUI(ctx) {
         onclick: () => { gateOn = !gateOn; try { localStorage.setItem(GATE_KEY, gateOn ? '1' : '0'); } catch { /* egal */ } paint(); } }, icon('mdi-arrow-expand-horizontal', '', 'xs')) : null,
       mode === 'series' ? h('button', { class: `chip probe-smooth${axesAll ? ' on' : ''}`, title: axesAll ? t('Zeitachse unter jeder Grafik – Klick: nur oben') : t('Zeitachse nur oben – Klick: unter jeder Grafik'),
         onclick: () => { axesAll = !axesAll; try { localStorage.setItem(AXES_KEY, axesAll ? '1' : '0'); } catch { /* egal */ } paint(); } }, icon('mdi-ruler', '', 'xs')) : null,
+      mode === 'series' ? h('button', { class: `chip probe-smooth${tipsAll ? ' on' : ''}`, title: tipsAll ? t('Tooltips in allen Grafiken (die anderen kompakt) – Klick: nur in der Grafik unter der Maus') : t('Tooltip nur in der Grafik unter der Maus – Klick: in allen Grafiken (die anderen kompakt)'),
+        onclick: () => { tipsAll = !tipsAll; try { localStorage.setItem(TIPS_KEY, tipsAll ? '1' : '0'); } catch { /* egal */ } paint(); } }, icon('mdi-tooltip-text-outline', '', 'xs')) : null,
       mode === 'series' ? rangePicker() : null,
       mode === 'series' && typeof range === 'number' ? h('button', { class: `chip probe-fc-toggle${forecastOn ? ' on' : ''}`, title: t('Trendlinie aus den Werten im Zeitraum, in die Zukunft verlängert'), onclick: () => { forecastOn = !forecastOn; try { localStorage.setItem(FORECAST_KEY, forecastOn ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Prognose')) : null);
   }
@@ -1634,6 +1636,9 @@ export function createProbesUI(ctx) {
   // Zeitachse auch unter den unteren Grafiken (Schichten, Zeit bis zum ersten Byte …) – ein/aus, gemerkt
   const AXES_KEY = 'leitstand.ipam.probes.axes';
   let axesAll = (() => { try { return localStorage.getItem(AXES_KEY) !== '0'; } catch { return true; } })();
+  // Tooltips der anderen Grafiken mitzeigen (kompakt, nur Werte) – Standard: nur in der Grafik unter der Maus
+  const TIPS_KEY = 'leitstand.ipam.probes.tips';
+  let tipsAll = (() => { try { return localStorage.getItem(TIPS_KEY) === '1'; } catch { return false; } })();
   const GATE_KEY = 'leitstand.ipam.probes.gate';
   let gateOn = (() => { try { return localStorage.getItem(GATE_KEY) !== '0'; } catch { return true; } })();
   const cursorCharts = new Set();
@@ -1752,8 +1757,13 @@ export function createProbesUI(ctx) {
       // festgehalten ohne Punkte auf den Linien – das Tor zeigt den Abschnitt (ohne Tor wie bisher mit Punkten)
       if (!cursor.pinned || !gateOn) for (const mk of spec.marks || []) if (Number.isFinite(mk.y)) dotsG.append(S('circle', { cx: x, cy: mk.y, r: 3.5, class: `probe-cursor-dot ${mk.cls || ''}` }));
       // Tooltip nur in der Grafik, über der die Maus steht – die anderen zeigen Linie und Punkte (sonst überlappen die Tooltips)
-      if (cursor.src && cursor.src !== box) { tip.hidden = true; return; }
-      showTip(h, tip, spec, { x, top: tipTop, width: W, xa, xb });
+      // Option: die anderen zeigen einen kompakten Tooltip (nur Werte, nicht höher als die eigene Grafik), der Haupt-Tooltip liegt obenauf
+      const other = cursor.src && cursor.src !== box;
+      if (other && !tipsAll) { tip.hidden = true; return; }
+      tip.classList.toggle('ct-compact', !!other);
+      tip.classList.toggle('ct-main', !other);
+      tip.style.maxHeight = other ? `${Math.max(40, box.clientHeight - 4)}px` : '';
+      showTip(h, tip, spec, { x, top: other ? 2 : tipTop, width: W, xa, xb });
     };
     const chart = { box, show };
     for (const c of cursorCharts) if (c.box === box) cursorCharts.delete(c);

@@ -2889,3 +2889,9 @@ button.rk-crumb.on { background: rgba(255, 255, 255, .06); }
 .rk-pickcard { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .03); }
 .rk-pickcard-b { display: flex; gap: 6px; flex-shrink: 0; }
 @media (max-width: 1000px) { .rk-itemdlg { grid-template-columns: 1fr; } .rk-itemside { position: static; } }
+
+/* Probes: kompakte Tooltips der mitlaufenden Grafiken (Option) – nur Werte, Haupt-Tooltip obenauf */
+.chart-tip.ct-compact { overflow: hidden; padding: 4px 8px; font-size: 11px; min-width: 150px; opacity: .94; z-index: 20; }
+.chart-tip.ct-compact .ct-sub, .chart-tip.ct-compact .ct-foot { display: none; }
+.chart-tip.ct-compact .ct-rows { margin-top: 2px; gap: 0; }
+.chart-tip.ct-main { z-index: 22; }
