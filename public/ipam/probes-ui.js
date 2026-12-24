@@ -1018,6 +1018,8 @@ export function createProbesUI(ctx) {
       })() : null,
       mode === 'series' ? h('button', { class: `chip probe-smooth${gateOn ? ' on' : ''}`, title: gateOn ? t('Festgehaltene Zeitlinie öffnet sich zum Tor über den Abschnitt – Klick: aus') : t('Festgehaltene Zeitlinie ohne Tor – Klick: ein'),
         onclick: () => { gateOn = !gateOn; try { localStorage.setItem(GATE_KEY, gateOn ? '1' : '0'); } catch { /* egal */ } paint(); } }, icon('mdi-arrow-expand-horizontal', '', 'xs')) : null,
+      mode === 'series' ? h('button', { class: `chip probe-smooth${axesAll ? ' on' : ''}`, title: axesAll ? t('Zeitachse unter jeder Grafik – Klick: nur oben') : t('Zeitachse nur oben – Klick: unter jeder Grafik'),
+        onclick: () => { axesAll = !axesAll; try { localStorage.setItem(AXES_KEY, axesAll ? '1' : '0'); } catch { /* egal */ } paint(); } }, icon('mdi-ruler', '', 'xs')) : null,
       mode === 'series' ? rangePicker() : null,
       mode === 'series' && typeof range === 'number' ? h('button', { class: `chip probe-fc-toggle${forecastOn ? ' on' : ''}`, title: t('Trendlinie aus den Werten im Zeitraum, in die Zukunft verlängert'), onclick: () => { forecastOn = !forecastOn; try { localStorage.setItem(FORECAST_KEY, forecastOn ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Prognose')) : null);
   }
@@ -1628,6 +1630,9 @@ export function createProbesUI(ctx) {
   // Diagrammen (mit Werten), Klick hält sie fest, erneuter Klick löst sie.
   const cursor = { t: null, pinned: false };
   // „Tor“ der festgehaltenen Zeitlinie ein/aus (gemerkt)
+  // Zeitachse auch unter den unteren Grafiken (Schichten, Zeit bis zum ersten Byte …) – ein/aus, gemerkt
+  const AXES_KEY = 'leitstand.ipam.probes.axes';
+  let axesAll = (() => { try { return localStorage.getItem(AXES_KEY) !== '0'; } catch { return true; } })();
   const GATE_KEY = 'leitstand.ipam.probes.gate';
   let gateOn = (() => { try { return localStorage.getItem(GATE_KEY) !== '0'; } catch { return true; } })();
   const cursorCharts = new Set();
@@ -2489,9 +2494,11 @@ export function createProbesUI(ctx) {
     const head = h('div', { class: 'probe-layer-sum small' }, rows.map(r => { const v = sum(r.k); return h('span', { class: `probe-layer-chip ${rateCls(v) || ''}` }, h('b', {}, r.label), ` ${pctText(v === null ? null : v * 100)}`); }));
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Schichten')), head), box, tip);
     const RH = 16;
-    const H = rows.length * (RH + 4) + 6;
+    // unten die Zeitachse wie im Verlauf darüber
+    const AX = axesAll ? 18 : 0;
+    const H = rows.length * (RH + 4) + 6 + AX;
     box.style.height = `${H}px`;
-    const pad = { l: 64, r: 14, t: 4, b: 2 };
+    const pad = { l: 64, r: 14, t: 4, b: 2 + AX };
     const [t0, t1] = spanOf(s);
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
@@ -2526,7 +2533,7 @@ export function createProbesUI(ctx) {
         // feine dunkle Linien zwischen den Messabschnitten (nur, wenn genug Platz ist)
         if (ticks.length > 1 && (ticks[ticks.length - 1] - ticks[0]) / ticks.length >= 3) for (const tx of ticks.slice(1)) kids.push(S('line', { x1: tx, x2: tx, y1: y0, y2: y0 + RH, class: 'probe-layer-tick' }));
       });
-      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, H - pad.b, false, s);
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, H - pad.b, axesAll, s); if (axesAll) for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 5, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);
       attachCursor({ box, tip, svg, W, H, pad, iw, t0, t1, onExclude: s._ex, tipTop: 2, describe: tt => {
@@ -2696,8 +2703,9 @@ export function createProbesUI(ctx) {
     const box = h('div', { class: 'dhcp-days-box probe-chart small' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'section-title dash-chart-title' }, title), box, tip);
-    const H = 110;
-    const pad = { l: 64, r: 14, t: 8, b: 6 }; // gleicher linker Rand wie der Verlauf darüber – Zeiten liegen übereinander
+    const H = axesAll ? 128 : 110;
+    box.style.height = `${H}px`;
+    const pad = { l: 64, r: 14, t: 8, b: axesAll ? 24 : 6 }; // gleicher linker Rand wie der Verlauf darüber – Zeiten liegen übereinander; unten die Zeitachse
     const [t0, t1] = spanOf(s);
     const draw = () => {
       const W = Math.max(320, box.clientWidth || 800);
@@ -2716,7 +2724,7 @@ export function createProbesUI(ctx) {
         kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: v ? 'grid' : 'grid base' }), S('text', { x: pad.l - 6, y: y(v) + 4, class: 'lbl', 'text-anchor': 'end' }, fmtV(v)));
         if (v + step <= top + step * 1e-6) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(v + step / 2), y2: y(v + step / 2), class: 'grid h-fine' }));
       }
-      timeGrid(kids, timeTicks(t0, t1, iw, pad.l), pad.t, pad.t + ih, false, s);
+      { const tks = timeTicks(t0, t1, iw, pad.l); timeGrid(kids, tks, pad.t, pad.t + ih, axesAll, s); if (axesAll) for (const tk of tks) kids.push(S('text', { x: tk.x, y: H - 7, class: `lbl${tk.day ? '' : ' hr'}`, 'text-anchor': 'middle' }, tk.label)); }
       // wie die Zeitanteile darüber: bis 7 Stunden schmale Säulen je Messung (gleiche Breite, mittig auf dem Messzeitpunkt),
       // bei längeren Zeiträumen Balken über das ganze Zeitfenster
       const narrow = t1 - t0 <= 7 * 3600000;

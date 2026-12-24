@@ -5922,5 +5922,7 @@ export default {
   'Noch keine Mandanten – ohne Mandanten ist alles global.': 'No tenants yet – without tenants everything is global.',
   'Benutzer und Rechte': 'Users and permissions',
   'Hier folgt die Benutzerverwaltung (IAM): lokale Benutzer und Gruppen mit Lese-/Schreibrechten je Mandant, Superuser und später die Anbindung an Entra ID.': 'User management (IAM) will follow here: local users and groups with read/write rights per tenant, superuser and later the Entra ID connection.',
-  'Verwaltung': 'Administration'
+  'Verwaltung': 'Administration',
+  'Zeitachse unter jeder Grafik – Klick: nur oben': 'Time axis under every chart – click: top only',
+  'Zeitachse nur oben – Klick: unter jeder Grafik': 'Time axis at the top only – click: under every chart'
 };
