@@ -3065,3 +3065,65 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--accent-t
 .mon-btns > .btn { width: auto; }
 .mon-btns-note { flex: 1 1 100%; }
 .probe-dev-head .link-btn { font-size: 12px; }
+
+/* ---------- Monitoring › Geräte: Tabelle ---------- */
+.devmon-table.dm-fixed { table-layout: fixed; width: 100%; }
+.devmon-table.dm-fixed td, .devmon-table.dm-fixed th { overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.devmon-table .dm-c-name { width: 17%; }
+.devmon-table .dm-c-state { width: 21%; }
+.devmon-table .dm-c-loc { width: 10%; }
+.devmon-table .dm-c-ip { width: 8%; }
+.devmon-table .dm-c-fw { width: 8%; }
+.devmon-table .dm-c-up { width: 6.5%; }
+.devmon-table .dm-c-meter { width: 7%; }
+.devmon-table .dm-c-temp { width: 5%; }
+.devmon-table .dm-c-ports { width: 9%; }
+.devmon-table .dm-c-cmdb { width: 9%; }
+.devmon-table .dm-c-seen { width: 5.5%; }
+.devmon-table td.num, .devmon-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.devmon-table .dm-row td { padding-top: 7px; padding-bottom: 7px; }
+/* Zustand als schmaler Streifen links – ruhig, auf einen Blick */
+.devmon-table .dm-row td:first-child { box-shadow: inset 3px 0 0 transparent; }
+.devmon-table .hl-row-ok td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--a-used) 55%, transparent); }
+.devmon-table .hl-row-warn td:first-child { box-shadow: inset 3px 0 0 #c4a35a; }
+.devmon-table .hl-row-crit td:first-child { box-shadow: inset 3px 0 0 #b97a7a; }
+.devmon-table .hl-row-crit { background: rgba(185, 122, 122, .05); }
+.devmon-table .hl-row-unknown td:first-child { box-shadow: inset 3px 0 0 #6f767e; }
+.devmon-table .hl-row-unmonitored td:first-child, .devmon-table .hl-row-maint td:first-child { box-shadow: inset 3px 0 0 var(--line); }
+.devmon-table .hl-row-ignored { opacity: .55; }
+.dm-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dm-kicon { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: 7px; background: rgba(255, 255, 255, .04); border: 1px solid var(--line); flex: none; }
+.dm-name-t { min-width: 0; }
+.dm-name-n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dm-name-t .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dm-state { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.dm-reason { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dm-meter { display: flex; align-items: center; gap: 7px; }
+.dm-meter-bar { flex: 1; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .07); overflow: hidden; min-width: 24px; }
+.dm-meter-bar span { display: block; height: 100%; border-radius: 3px; background: color-mix(in srgb, var(--a-used) 70%, #6f767e); }
+.dm-meter.warn .dm-meter-bar span { background: #c4a35a; }
+.dm-meter.crit .dm-meter-bar span { background: #b97a7a; }
+.dm-meter-v { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+.dm-meter.warn .dm-meter-v { color: #c4a35a; }
+.dm-meter.crit .dm-meter-v { color: #c98c8c; }
+.dm-ports { display: flex; flex-direction: column; gap: 3px; }
+.dm-pgrid { display: flex; flex-wrap: wrap; gap: 2px; max-width: 120px; }
+.dm-pgrid i { width: 6px; height: 6px; border-radius: 1.5px; background: rgba(255, 255, 255, .10); }
+.dm-pgrid i.on { background: color-mix(in srgb, var(--a-used) 75%, transparent); }
+.dm-ports.warn .dm-ptxt { color: #c4a35a; }
+.dm-ptxt { font-size: 12px; font-variant-numeric: tabular-nums; }
+.dm-clients { display: inline-flex; align-items: center; gap: 3px; font-variant-numeric: tabular-nums; }
+.dm-cmdb { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-add { opacity: .8; white-space: nowrap; }
+.dm-add:hover { opacity: 1; }
+.dm-upd { margin-left: 5px; padding: 0 4px; }
+.bad-text { color: #c98c8c; }
+.dm-grp-sum { display: inline-flex; gap: 12px; font-size: 12px; color: var(--muted); }
+.dm-grp-n { display: inline-flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+.devmon-grp-h { display: flex; align-items: center; gap: 8px; }
+/* schmalere Bildschirme (Tablet): weniger wichtige Spalten ausblenden, nichts scrollt */
+@media (max-width: 1500px) { .devmon-table .dm-c-fw, .devmon-table .dm-c-loc { display: none; } .devmon-table .dm-c-state { width: 24%; } }
+@media (max-width: 1200px) { .devmon-table .dm-c-ip, .devmon-table .dm-c-temp, .devmon-table .dm-c-up { display: none; } .devmon-table .dm-c-name { width: 22%; } }
+.devmon-page .ipam-table-wrap { width: 100%; }
+.devmon-table .dm-add { display: inline-flex; align-items: center; gap: 3px; }
+.devmon-table .dm-row:hover td { background: rgba(255, 255, 255, .025); }

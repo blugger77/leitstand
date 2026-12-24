@@ -6459,5 +6459,6 @@ export default {
   'Mindestens einen Test wählen': 'Choose at least one test',
   'Keine Felder ausgewählt': 'No fields selected',
   'Nichts zu ändern': 'Nothing to change',
-  '{0} der Felder sind noch befüllt – nur mit Bereinigung löschen': '{0} of the fields still contain values – delete only with cleanup'
+  '{0} der Felder sind noch befüllt – nur mit Bereinigung löschen': '{0} of the fields still contain values – delete only with cleanup',
+  'Ports / Clients': 'Ports / clients'
 };
