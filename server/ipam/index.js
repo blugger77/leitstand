@@ -103,7 +103,7 @@ const SCHEMA = `
 const COLUMNS = {
   spaces: { split_private: 'INTEGER NOT NULL DEFAULT 0', is_template: 'INTEGER NOT NULL DEFAULT 0', vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER', location_id: 'INTEGER', vrf_id: 'INTEGER', tenant_id: 'INTEGER' },
   tenants: { autark: 'INTEGER NOT NULL DEFAULT 0' },
-  vlan_groups: { tenant_id: 'INTEGER' }, vlans: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER', timezone: "TEXT NOT NULL DEFAULT ''" }, vrfs: { tenant_id: 'INTEGER' },
+  vlan_groups: { tenant_id: 'INTEGER' }, vlans: { tenant_id: 'INTEGER' }, ad_sites: { tenant_id: 'INTEGER' }, locations: { tenant_id: 'INTEGER', timezone: "TEXT NOT NULL DEFAULT ''", dev_match: "TEXT NOT NULL DEFAULT ''" }, vrfs: { tenant_id: 'INTEGER' },
   zones: { tenant_id: 'INTEGER' }, custom_fields: { tenant_id: 'INTEGER', visible: 'INTEGER NOT NULL DEFAULT 1' },
   nets: { tpl_link: 'INTEGER', tpl_src: 'INTEGER', vlan_tpl: "TEXT NOT NULL DEFAULT ''", vlan_group_id: 'INTEGER', asn_id: 'INTEGER', ad_site_id: 'INTEGER',
     location_id: 'INTEGER', loc_mode: "TEXT NOT NULL DEFAULT ''", vrf_id: 'INTEGER', custom: "TEXT NOT NULL DEFAULT '{}'", origin_id: 'INTEGER',
@@ -926,6 +926,9 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.put('/devmon/sources/:id', logged(req => `Monitoring: Quelle geändert`, req => devmon.saveSource(accOf(req), req.params.id, body(req))));
   router.post('/devmon/sources/:id/poll', slow(req => { devmon.needWrite(accOf(req), req.params.id); return devmon.poll(req.params.id); }));
   router.post('/devmon/adopt', read(req => devmon.adopt(accOf(req), body(req))));
+  router.post('/devmon/devices/:id/poll', slow(req => devmon.pollDevice(accOf(req), req.params.id)));
+  // Inventar: „nicht mehr gemeldet“ zur Kenntnis nehmen und behalten (bis die Quelle es wieder meldet)
+  router.post('/devices/:id/keep', read(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); db.prepare('UPDATE devices SET mon_seen = NULL WHERE id = ?').run(Number(req.params.id)); return { ok: true }; }));
   router.put('/devmon/link', logged(req => `Monitoring: Zuordnung geändert`, req => devmon.link(accOf(req), body(req))));
   router.post('/devmon/mutes', logged('Monitoring: stummgeschaltet', req => devmon.addMute(accOf(req), body(req), accOf(req).user)));
   router.delete('/devmon/mutes/:id', logged('Monitoring: Stummschaltung aufgehoben', req => devmon.removeMute(accOf(req), req.params.id)));

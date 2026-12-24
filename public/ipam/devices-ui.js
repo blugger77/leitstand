@@ -8,6 +8,14 @@ const KINDS = () => [
   ['tv', t('TV / Medien')], ['printer', t('Drucker')], ['iot', t('Smart Home / IoT')], ['network', t('Netzwerkgerät')], ['camera', t('Kamera')], ['other', t('Sonstiges')]
 ];
 const KIND_ICON = { phone: 'mdi-cellphone', tablet: 'mdi-tablet', laptop: 'mdi-laptop', pc: 'mdi-desktop-tower-monitor', server: 'mdi-server', vm: 'mdi-cube-outline', tv: 'mdi-television', printer: 'mdi-printer', iot: 'mdi-home-automation', network: 'mdi-router-network', camera: 'mdi-cctv', other: 'mdi-devices' };
+// Art: Infrastruktur (Rack, Monitoring, fester Standort) oder Endgerät (Name/DNS folgt der IP)
+const INFRA = new Set(['network', 'server', 'vm', 'camera', 'printer']);
+const ENDS = new Set(['phone', 'tablet', 'laptop', 'pc', 'tv', 'iot']);
+const LIFE = () => ({ active: t('in Betrieb'), stock: t('Lager'), retired: t('ausgemustert') });
+const MISSING_DAYS = 7;
+const VIEW_KEY = 'leitstand.ipam.inventory';
+// Quelle meldet ein verknüpftes Gerät nicht mehr (Frist) – Entscheidung nötig
+export const isMissing = d => (d.lifecycle || 'active') === 'active' && !!d.mon_seen && Date.now() - Date.parse(d.mon_seen) > MISSING_DAYS * 864e5;
 const FRISTEN = () => [[1, t('1 Stunde')], [6, t('6 Stunden')], [12, t('12 Stunden')], [24, t('24 Stunden')], [48, t('2 Tage')], [168, t('7 Tage')], [720, t('30 Tage')]];
 const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
 const hexOf = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
@@ -22,6 +30,8 @@ export function createDevicesUI(ctx) {
   const model = () => ctx.model();
   let container = null;
   let q = '';
+  const view = (() => { try { return { art: 'all', retired: false, ...JSON.parse(localStorage.getItem(VIEW_KEY) || '{}') }; } catch { return { art: 'all', retired: false }; } })();
+  const saveView = () => { try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch { /* egal */ } };
   let busy = false;
 
   const run = async (fn, okMsg) => {
@@ -64,10 +74,21 @@ export function createDevicesUI(ctx) {
     const vendor = input(d?.vendor ?? '', { placeholder: t('z. B. Ubiquiti') });
     const mdl = input(d?.model ?? '', { placeholder: t('z. B. Pro Max 16 PoE') });
     const serial = input(d?.serial ?? '');
+    const life = selectEl(Object.entries(LIFE()), d?.lifecycle || 'active');
+    // direkte Überwachung (Ping vom Leitstand-Server) – für Geräte, die keine Quelle (UniFi, Proxmox) meldet
+    const mon = d?.monitor || null;
+    const monOn = h('input', { type: 'checkbox', checked: !!mon });
+    const monTarget = input(mon?.target || '', { class: 'mono', placeholder: t('leer = erste Adresse des Geräts') });
+    const monEvery = selectEl([['1', t('jede Minute')], ['2', t('alle 2 Minuten')], ['5', t('alle 5 Minuten')], ['10', t('alle 10 Minuten')], ['30', t('alle 30 Minuten')], ['60', t('stündlich')]], String(mon?.every || 2));
+    const monAl = h('input', { type: 'checkbox', checked: mon ? mon.alarms !== false : true });
+    const monBox = h('div', { class: 'dev-mon', hidden: !mon }, h('div', { class: 'ipam-two' }, field(t('Ziel'), monTarget), field(t('Prüfen'), monEvery)),
+      h('label', { class: 'check-row' }, monAl, h('span', {}, t('Alarm, wenn das Gerät nicht antwortet'))));
+    monOn.addEventListener('change', () => { monBox.hidden = !monOn.checked; });
     const err = h('div', { class: 'kv-error' });
     const save = async () => {
       const body = { name: name.value.trim(), space_id: Number(space.value), kind: kind.value, owner: owner.value, description: desc.value, macs: macs.value, dynamic_dns: dyn.checked,
-        location_id: loc.value ? Number(loc.value) : null, vendor: vendor.value, model: mdl.value, serial: serial.value };
+        location_id: loc.value ? Number(loc.value) : null, vendor: vendor.value, model: mdl.value, serial: serial.value, lifecycle: life.value,
+        monitor: monOn.checked ? { method: 'ping', target: monTarget.value.trim(), every: Number(monEvery.value), alarms: monAl.checked } : null };
       if (preset.address_ids) body.address_ids = preset.address_ids;
       try {
         if (d) await api('PUT', `${API}/devices/${d.id}`, body);
@@ -86,6 +107,9 @@ export function createDevicesUI(ctx) {
         field(t('Beschreibung'), desc),
         h('div', { class: 'ipam-two' }, field(t('Standort'), loc, t('leer: vom Rack, in dem das Gerät eingebaut ist, sonst von der Monitoring-Quelle')), field(t('Seriennummer'), serial)),
         h('div', { class: 'ipam-two' }, field(t('Hersteller'), vendor), field(t('Modell'), mdl)),
+        field(t('Status'), life, t('Lager und ausgemustert: keine Alarme. Ausmustern markiert auch den Rack-Einbau als ausgemustert.')),
+        h('label', { class: 'check-row' }, monOn, h('span', {}, t('Direkt überwachen (Ping)'), h('div', { class: 'muted small' }, t('Für Geräte, die keine Quelle wie UniFi oder Proxmox meldet – z. B. NAS, Drucker, Firewall. Der Leitstand-Server pingt; das Gerät erscheint unter Monitoring › Geräte als Quelle „Direkt“.')))),
+        monBox,
         field(t('MAC-Adressen'), macs, t('eine je Zeile – z. B. eine je WLAN. Handys: „Private WLAN-Adresse“ für die eigenen WLANs auf „Fest“ stellen, sonst wechselt die MAC.')),
         h('label', { class: 'check-row' }, dyn, h('span', {}, t('DNS folgt der aktuellen IP'), h('div', { class: 'muted small' }, t('Ohne feste IP: der DNS-Name zeigt immer auf die Adresse, unter der das Gerät zuletzt gesehen wurde.')))),
         err),
@@ -105,9 +129,27 @@ export function createDevicesUI(ctx) {
     if (!container?.isConnected) return;
     const m = model();
     const focusId = ctx.focus?.();
-    const devices = m.devices.filter(d => ctx.spaceVisible(d.space_id));
+    const all = m.devices.filter(d => ctx.spaceVisible(d.space_id));
+    const artOk = d => view.art === 'all' || (view.art === 'infra' ? INFRA.has(d.kind) : ENDS.has(d.kind));
+    const devices = all.filter(d => artOk(d) && (view.retired || (d.lifecycle || 'active') !== 'retired'));
     const needle = q.trim().toLowerCase();
-    const shown = devices.filter(d => !needle || [d.name, d.owner, d.description, ...d.macs, ...addrsOf(d).map(a => a.address)].join(' ').toLowerCase().includes(needle));
+    const shown = devices.filter(d => !needle || [d.name, d.owner, d.description, d.model, d.serial, ...d.macs, ...addrsOf(d).map(a => a.address)].join(' ').toLowerCase().includes(needle));
+    const missing = all.filter(isMissing);
+    const setLife = (d, lifecycle, msg) => run(() => api('PUT', `${API}/devices/${d.id}`, { lifecycle }), msg);
+    const missBox = missing.length ? h('details', { class: 'dhcp-howto dev-sugs dev-missing', open: true },
+      h('summary', {}, t('Nicht mehr gemeldet ({0}) – bitte entscheiden', missing.length)),
+      h('p', { class: 'muted small' }, t('Diese Geräte sind mit einer Monitoring-Quelle verknüpft, werden aber seit mehr als {0} Tagen nicht mehr gemeldet (z. B. aus UniFi entfernt). Nichts wird automatisch gelöscht.', MISSING_DAYS)),
+      ...missing.map(d => {
+        const w = ctx.canWriteSpace(d.space_id);
+        return h('div', { class: 'dev-sug' }, icon('mdi-help-rhombus-outline', '', 'sm'),
+          h('span', {}, h('strong', {}, d.name), h('span', { class: 'muted small' }, ` · ${t('zuletzt {0} von {1}', ago(d.mon_seen), d.mon_src || '–')}`)), h('span', { class: 'tb-space' }),
+          w ? h('button', { class: 'btn small-btn', onclick: () => setLife(d, 'retired', t('„{0}“ ausgemustert', d.name)) }, t('Ausmustern')) : null,
+          w ? h('button', { class: 'btn small-btn', onclick: () => setLife(d, 'stock', t('„{0}“ ins Lager', d.name)) }, t('Ins Lager')) : null,
+          w ? h('button', { class: 'btn small-btn', onclick: () => run(() => api('POST', `${API}/devices/${d.id}/keep`), t('Wird behalten')) }, t('Behalten')) : null,
+          w ? h('button', { class: 'btn small-btn danger', onclick: () => removeDevice(d) }, t('Löschen …')) : null);
+      })) : null;
+    const artSeg = h('div', { class: 'seg' }, [['infra', t('Infrastruktur')], ['ends', t('Endgeräte')], ['all', t('Alle')]].map(([v, l]) => h('button', { class: view.art === v ? 'on' : '', onclick: () => { view.art = v; saveView(); paint(); } }, l)));
+    const retChip = h('button', { class: `chip${view.retired ? ' on' : ''}`, onclick: () => { view.retired = !view.retired; saveView(); paint(); } }, t('ausgemusterte zeigen'));
     const search = input(q, { type: 'search', class: 'dns-search', placeholder: t('Name, MAC, IP, Besitzer …') });
     let deb = null;
     search.addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => { q = search.value; paint(); search.focus(); }, 250); });
@@ -118,9 +160,9 @@ export function createDevicesUI(ctx) {
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-devices', '', 'sm'), h('span', { class: 'dt-net' }, t('Inventar')), h('span', { class: 'dt-name' }, t('{0} Geräte', devices.length))),
         h('div', { class: 'net-chips' }, canAny ? h('button', { class: 'btn small-btn primary', onclick: () => deviceDialog() }, t('Gerät anlegen …')) : null)),
-      helpBox(h('p', {}, t('Ein Gerät hat einen Namen und eine oder mehrere MACs. Seine Adressen tragen diesen Namen – egal in welchem Netz. Taucht eine MAC des Geräts unter einer neuen IP auf, bekommt die neue Adresse den Namen automatisch, und die alte (dynamische) wird nach der Frist wieder frei. Reservierungen bleiben immer.'))),
-      sugBox, cleanBox,
-      h('div', { class: 'ipam-tabbar dns-filterbar' }, search, h('span', { class: 'tb-space' }), h('span', { class: 'muted small' }, t('{0} von {1}', shown.length, devices.length))),
+      helpBox(h('p', {}, t('Das Inventar ist der Stammsatz je Gerät – Infrastruktur (Switch, Server, VM …) wie Endgeräte (Handy, Laptop …). Rack-Einbau und Monitoring verknüpfen sich mit diesem Eintrag; Monitoring funktioniert aber auch ohne.')), h('p', {}, t('Ein Gerät hat einen Namen und eine oder mehrere MACs. Seine Adressen tragen diesen Namen – egal in welchem Netz. Taucht eine MAC des Geräts unter einer neuen IP auf, bekommt die neue Adresse den Namen automatisch, und die alte (dynamische) wird nach der Frist wieder frei. Reservierungen bleiben immer.'))),
+      missBox, sugBox, cleanBox,
+      h('div', { class: 'ipam-tabbar dns-filterbar' }, search, artSeg, retChip, h('span', { class: 'tb-space' }), h('span', { class: 'muted small' }, t('{0} von {1}', shown.length, all.length))),
       shown.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dev-table' },
         h('thead', {}, h('tr', {}, ...[t('Gerät'), t('MAC-Adressen'), t('Adressen'), t('Zuletzt gesehen'), t('DNS'), ''].map(x => h('th', {}, x)))),
         h('tbody', {}, shown.map(d => {
@@ -128,8 +170,12 @@ export function createDevicesUI(ctx) {
           const last = as.map(seenOf).filter(Boolean).sort().pop() || '';
           const w = ctx.canWriteSpace(d.space_id);
           return h('tr', { class: `row${focusId === d.id ? ' dev-focus' : ''}`, dataset: { dev: d.id } },
-            h('td', {}, h('div', { class: 'dev-name' }, icon(KIND_ICON[d.kind] || 'mdi-devices', '', 'sm'), h('span', {}, d.name)),
-              h('div', { class: 'muted small' }, [KINDS().find(k => k[0] === d.kind)?.[1], d.owner, m.spaces.length > 1 ? m.spaceById.get(d.space_id)?.name : ''].filter(x => x && x !== '–').join(' · '))),
+            h('td', {}, h('div', { class: 'dev-name' }, icon(KIND_ICON[d.kind] || 'mdi-devices', '', 'sm'), h('span', {}, d.name),
+              (d.lifecycle || 'active') !== 'active' ? h('span', { class: `chip tiny${d.lifecycle === 'retired' ? '' : ' warn'}` }, LIFE()[d.lifecycle]) : null,
+              d.monitor ? h('span', { class: 'chip tiny', title: t('Direkt überwacht (Ping {0})', d.monitor.target || t('erste Adresse')) }, icon('mdi-pulse', '', 'xs'), ` ${t('Direkt')}`) : null,
+              d.mon_src && !d.monitor ? h('span', { class: 'chip tiny', title: t('Vom Monitoring gemeldet: {0}', d.mon_src) }, icon('mdi-pulse', '', 'xs'), ` ${d.mon_src}`) : null,
+              isMissing(d) ? h('span', { class: 'chip tiny warn' }, t('nicht mehr gemeldet')) : null),
+              h('div', { class: 'muted small' }, [KINDS().find(k => k[0] === d.kind)?.[1], [d.vendor, d.model].filter(Boolean).join(' '), d.location_id ? m.locations?.get?.(d.location_id)?.name : '', d.owner, m.spaces.length > 1 ? m.spaceById.get(d.space_id)?.name : ''].filter(x => x && x !== '–').join(' · '))),
             h('td', { class: 'mono small' }, d.macs.length ? d.macs.map(mac => h('div', {}, mac, ' ', h('span', { class: 'muted' }, ctx.vendorText(mac)))) : h('span', { class: 'muted' }, t('keine'))),
             h('td', {}, as.length ? as.map(a => h('div', { class: 'dev-addr' },
               h('button', { class: 'link-btn mono', onclick: () => ctx.openAddress(a.id), title: t('Im IPAM zeigen') }, a.address),

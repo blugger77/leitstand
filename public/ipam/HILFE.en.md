@@ -326,6 +326,11 @@ The ASN view helps with backbone planning: which AS lies behind which, who peers
 
 Under **Infrastructure › Inventory** (in ITIL terms a configuration item, CI; the inventory is a simple CMDB). A device (e.g. "Benjamin's iPhone") has a **unique name** in the space, a type, an owner, one or more **MACs** (e.g. one per Wi-Fi) and **location, vendor, model and serial number**. All addresses of the device carry its name as host name and therefore as DNS name – in any network.
 
+- **Infrastructure, end devices, all:** the switch above the list separates by type. Infrastructure is network devices, servers, VMs/containers, cameras and printers; end devices are phones, tablets, laptops, PCs, TVs and smart home. Devices without a type appear under “All”.
+- **Lifecycle (status):** *in operation*, *stock* or *retired* (in ITIL terms the lifecycle of a CI). Stock and retired raise no alarms. Retiring also marks the rack item as retired (port alarms stop), back in operation reverts that. Retired devices are hidden (“show retired”).
+- **No longer reported:** if a device is linked to a monitoring source and the source has not reported it for more than 7 days (e.g. AP removed from UniFi), it appears at the top under “No longer reported – please decide”: **Retire**, **To stock**, **Keep** (until it is reported again) or **Delete**. Nothing is deleted automatically; the count is shown on the “Infrastructure” area. Everything can be undone.
+- **Monitor directly (ping):** for devices no source like UniFi or Proxmox reports (NAS, printer, firewall …). Switch on “Monitor directly” in the device, choose target (empty = first address of the device), interval and alarm. The Leitstand server pings; the device appears under *Monitoring › Devices* with the source **Direct**, with alarm (after two failures in a row), mute and rack state.
+
 The device is the **one master record**: the same entry is chosen in the rack item (the rack then shows where it is mounted) and linked with device monitoring (then there is state and ports). Addresses are not needed – a device may be in the inventory without any IP. If the location on the device is empty, the rack’s applies, otherwise the default of the monitoring source.
 
 - **Create:** "Create device …", from the **suggestions** (addresses with the same name or MAC), or select addresses in IPAM › **To device …**. The addresses' MACs are added to the device.
@@ -622,6 +627,8 @@ View **Monitoring › Probes** (synthetic monitoring). Next to each test name th
 
 Shows **how the devices are doing** – straight from the central systems, without polling every device on its own. Sources are the integrations **UniFi Network** (switches, access points, gateways with ports, PoE, LLDP) and **Proxmox VE** (hosts, VMs, LXC). Complements the **probes**: probes check services from the users’ point of view, the device page the state of the hardware.
 
+**Sources:** UniFi and Proxmox via integrations, plus **Direct** – single devices from the inventory that Leitstand pings itself (“Monitor directly” in the inventory).
+
 **Setup**
 
 1. **Connect the integration** – under *Sync › Integrations* add UniFi or Proxmox (address, account or API token **with read-only rights**, space). The credentials are stored encrypted there and never leave the server.
@@ -631,7 +638,11 @@ Shows **how the devices are doing** – straight from the central systems, witho
 
 **The list** is grouped by **location** (can be switched off) – the basis for later location views. Per device: state, type, IP, firmware (with available update), uptime, CPU, RAM, temperature, ports (connected/total, total PoE), the inventory entry and hints. At the top: devices total, offline, updates, not in inventory (click filters). Clicking a row opens the details: source, vendor/model, serial number, MAC, “connected to” (uplink or Proxmox host), location with its origin, rack and the **port table** – link, speed, PoE, errors, what the rack docs say is connected and the LLDP neighbour. Red: documented but no link; “not documented”: link, but empty in the rack docs.
 
-**Location of a device:** set in the inventory → location of the rack it is mounted in → default of the source. The details say where it comes from.
+**Location of a device:** set in the inventory → location of the rack it is mounted in → **location rules** of the source → **device pattern on the location** → default of the source. The details say where it comes from.
+
+- **Location rules** (*Sources …* › Location rules): field (name, model, IP, tags from Proxmox, type), pattern (regular expression) and target. **Code from match** takes the first group or the whole match and looks for the location with this code or name – e.g. name `GAS-SW-01` with `^([A-Z]+)-` → code `GAS`. **Fixed location** assigns everything that matches to one location (e.g. `^AP` → Bad Hofgastein). The first matching rule wins; below each rule you see which reported devices it matches.
+- **Device pattern on the location** (*Locations* › Edit): a regular expression on the device name right at the location – handy when names already contain the place (e.g. `(hofgastein|ATGASHO)`).
+- Only locations of the matching tenant are offered and accepted (own and global ones, for autark tenants only their own).
 
 **Alarms** (can be switched off per source) – they appear in the **shared alarm list** under *Probes › Alarms* (“Test / device”, “Probe / location”), with acknowledge, bundling and filters as for probes:
 

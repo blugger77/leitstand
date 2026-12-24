@@ -571,12 +571,15 @@ function createView(host, opts) {
     if (mainOther.firstChild !== r || mainOther.childElementCount !== 1) mainOther.replaceChildren(r);
     getUI().then(ui => { if (mode === m && mainOther.firstChild === r) ui.render(r); });
   };
+  // Inventar: verknüpfte Geräte, die die Quelle seit 7 Tagen nicht mehr meldet (gleiche Regel wie im Inventar)
+  const invMissing = () => (model?.devices || []).filter(d => spaceVisible(model.spaceById.get(d.space_id)) && (d.lifecycle || 'active') === 'active' && d.mon_seen && Date.now() - Date.parse(d.mon_seen) > 7 * 864e5).length;
   function paintModes() {
     paintTenantPick();
     const cur = areaOf(mode);
     const narrow = isNarrow;
     const badge = a => a.id === 'dhcp' && model?.dhcpOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DHCP-Server', model.dhcpOpen) }, String(model.dhcpOpen))
-      : a.id === 'dns' && dnsOpenShown() ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DNS-Server', dnsOpenShown()) }, String(dnsOpenShown())) : null;
+      : a.id === 'dns' && dnsOpenShown() ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DNS-Server', dnsOpenShown()) }, String(dnsOpenShown()))
+      : a.id === 'infra' && invMissing() ? h('span', { class: 'mode-badge', title: t('{0} Geräte im Inventar werden nicht mehr gemeldet – bitte entscheiden', invMissing()) }, String(invMissing())) : null;
     let n = 0;
     modeSeg.replaceChildren(...AREAS.map(a => {
       if (a.sep) return h('span', { class: 'seg-sep' });

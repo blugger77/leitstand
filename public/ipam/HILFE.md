@@ -324,6 +324,11 @@ Die ASN-Ansicht hilft bei der Backbone-Planung: welches AS hinter welchem liegt,
 
 Unter **Infrastruktur › Inventar** (im ITIL-Sinn ein Configuration Item, CI; das Inventar entspricht einer einfachen CMDB). Ein Gerät (z. B. „iPhone Benjamin“) hat einen **eindeutigen Namen** im Bereich, eine Art, einen Besitzer, eine oder mehrere **MACs** (z. B. eine je WLAN) sowie **Standort, Hersteller, Modell und Seriennummer**. Alle Adressen des Geräts tragen seinen Namen als Hostname und damit als DNS-Namen – egal in welchem Netz.
 
+- **Infrastruktur, Endgeräte, Alle:** Der Umschalter über der Liste trennt nach Art. Infrastruktur sind Netzwerkgeräte, Server, VMs/Container, Kameras und Drucker; Endgeräte sind Handys, Tablets, Laptops, PCs, TVs und Smart Home. Geräte ohne Art stehen unter „Alle“.
+- **Lebenszyklus (Status):** *in Betrieb*, *Lager* oder *ausgemustert* (im ITIL-Sinn der Lifecycle eines CI). Lager und ausgemustert erzeugen keine Alarme. Ausmustern markiert auch den Rack-Einbau als ausgemustert (Port-Alarme entfallen), wieder in Betrieb nimmt das zurück. Ausgemusterte sind ausgeblendet („ausgemusterte zeigen“).
+- **Nicht mehr gemeldet:** Ist ein Gerät mit einer Monitoring-Quelle verknüpft und meldet die Quelle es länger als 7 Tage nicht mehr (z. B. AP aus UniFi entfernt), erscheint es oben unter „Nicht mehr gemeldet – bitte entscheiden“: **Ausmustern**, **Ins Lager**, **Behalten** (bis es wieder gemeldet wird) oder **Löschen**. Gelöscht wird nie automatisch; die Zahl steht am Bereich „Infrastruktur“. Alles lässt sich rückgängig machen.
+- **Direkt überwachen (Ping):** für Geräte, die keine Quelle wie UniFi oder Proxmox meldet (NAS, Drucker, Firewall …). Im Gerät „Direkt überwachen“ einschalten, Ziel (leer = erste Adresse des Geräts), Intervall und Alarm wählen. Der Leitstand-Server pingt; das Gerät erscheint unter *Monitoring › Geräte* mit der Quelle **Direkt**, mit Alarm (nach zwei Fehlversuchen in Folge), Stummschalten und Rack-Status.
+
 Das Gerät ist der **eine Stammsatz**: Derselbe Eintrag wird im Rack-Einbau gewählt (dann zeigt das Rack, wo es steckt) und mit dem Geräte-Monitoring verknüpft (dann gibt es Zustand und Ports). Adressen sind dafür nicht nötig – ein Gerät darf ganz ohne IP im Inventar stehen. Bleibt der Standort am Gerät leer, gilt der des Racks, sonst der Standard der Monitoring-Quelle.
 
 - **Anlegen:** „Gerät anlegen …“, aus den **Vorschlägen** (Adressen mit gleichem Namen oder gleicher MAC) oder im IPAM Adressen markieren › **Zu Gerät …**. Die MACs der Adressen kommen zum Gerät.
@@ -620,6 +625,8 @@ Ansicht **Monitoring › Probes** (synthetisches Monitoring). Neben jedem Testna
 
 Zeigt, **wie es den Geräten geht** – direkt aus den zentralen Systemen, ohne dass jedes Gerät einzeln abgefragt wird. Quellen sind die Integrationen **UniFi Network** (Switches, Access Points, Gateways mit Ports, PoE, LLDP) und **Proxmox VE** (Hosts, VMs, LXC). Ergänzt die **Probes**: Die Probes prüfen Dienste aus Sicht der Benutzer, die Geräte-Seite den Zustand der Technik.
 
+**Quellen:** UniFi und Proxmox über Integrationen, dazu **Direkt** – einzelne Geräte aus dem Inventar, die der Leitstand selbst anpingt (im Inventar „Direkt überwachen“).
+
 **Einrichten**
 
 1. **Integration anbinden** – unter *Abgleich › Integrationen* UniFi bzw. Proxmox anlegen (Adresse, Konto bzw. API-Token **nur mit Leserechten**, Bereich). Die Zugangsdaten liegen verschlüsselt dort und verlassen nie den Server.
@@ -629,7 +636,11 @@ Zeigt, **wie es den Geräten geht** – direkt aus den zentralen Systemen, ohne 
 
 **Die Liste** ist nach **Standort** gruppiert (abschaltbar) – die Grundlage für spätere Standort-Ansichten. Je Gerät: Zustand, Art, IP, Firmware (mit verfügbarem Update), Laufzeit, CPU, RAM, Temperatur, Ports (verbunden/gesamt, PoE gesamt), der Inventar-Eintrag und Hinweise. Oben: Geräte gesamt, offline, Updates, nicht im Inventar (Klick filtert). Ein Klick auf eine Zeile klappt die Details auf: Quelle, Hersteller/Modell, Seriennummer, MAC, „hängt an“ (Uplink bzw. Proxmox-Host), Standort mit Herkunft, Rack und die **Port-Tabelle** – Link, Geschwindigkeit, PoE, Fehler, was laut Rack-Doku dort hängt und der LLDP-Nachbar. Rot markiert: dokumentiert, aber kein Link; „nicht dokumentiert“: Link, aber in der Rack-Doku leer.
 
-**Standort eines Geräts:** im Inventar eingetragen → Standort des Racks, in dem es steckt → Standard der Quelle. In den Details steht, woher er kommt.
+**Standort eines Geräts:** im Inventar eingetragen → Standort des Racks, in dem es steckt → **Standort-Regeln** der Quelle → **Geräte-Muster am Standort** → Standard der Quelle. In den Details steht, woher er kommt.
+
+- **Standort-Regeln** (*Quellen …* › Standort-Regeln): Feld (Name, Modell, IP, Tags aus Proxmox, Art), Muster (regulärer Ausdruck) und Ziel. **Kürzel aus Treffer** nimmt die erste Klammer bzw. den ganzen Treffer und sucht den Standort mit diesem Kürzel oder Namen – z. B. Name `GAS-SW-01` mit `^([A-Z]+)-` → Kürzel `GAS`. **Fester Standort** ordnet alles, was passt, einem Standort zu (z. B. `^AP` → Bad Hofgastein). Die erste passende Regel gewinnt; unter jeder Regel steht, auf welche gemeldeten Geräte sie passt.
+- **Geräte-Muster am Standort** (*Standorte* › Bearbeiten): ein regulärer Ausdruck auf den Gerätenamen direkt beim Standort – praktisch, wenn die Namen den Ort schon enthalten (z. B. `(hofgastein|ATGASHO)`).
+- Angeboten und angenommen werden nur Standorte des passenden Mandanten (eigene und globale, bei autarken Mandanten nur eigene).
 
 **Alarme** (je Quelle abschaltbar) – sie stehen in der **gemeinsamen Alarmliste** unter *Probes › Alarme* („Test / Gerät“, „Probe / Standort“), mit Quittieren, Bündeln und Filtern wie bei den Probes:
 

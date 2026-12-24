@@ -1159,6 +1159,7 @@ export function createRegistryUI(ctx) {
     const desc = h('textarea', { rows: 2 }, loc?.description || '');
     // Zeitzone (IANA) – leer = Zeitzone des Leitstands; auf Wunsch aus der Adresse ermittelt
     const tz = tzPicker(loc?.timezone, () => addr.value);
+    const devMatch = input(loc?.dev_match || '', { class: 'mono', placeholder: t('z. B. ^GAS- oder (hofgastein|ATGASHO)') });
     const refs = {};
     const fill = () => {
       for (const [key, s] of Object.entries(refs)) {
@@ -1176,12 +1177,13 @@ export function createRegistryUI(ctx) {
     const status = selectEl(Object.entries(REG_STATUS), loc?.status || 'active');
     const values = () => withTenant({
       name: name.value, code: code.value, address: addr.value, contact: contact.value, description: desc.value, status: status.value,
-      vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null, timezone: tz.value()
+      vlan_group_id: group.value || null, asn_id: asn.value || null, ad_site_id: site.value || null, timezone: tz.value(), dev_match: devMatch.value.trim()
     }, tf);
     modal(loc ? t('Standort bearbeiten') : t('Standort anlegen'), h('div', {},
       h('div', { class: 'ipam-two' }, field(t('Name'), name), field(t('Kürzel'), code, t('Erscheint im Baum'))),
       field(t('Adresse'), addr), field(t('Kontakt'), contact),
       field(t('Zeitzone'), tz.el, t('z. B. Europe/Vienna oder America/New_York – Probes an diesem Standort zeigen ihre Verläufe in dieser Ortszeit')),
+      field(t('Geräte-Muster (Monitoring)'), devMatch, t('Regulärer Ausdruck auf den Gerätenamen: Geräte aus dem Monitoring ohne eigenen Standort und ohne Rack, deren Name passt, gehören zu diesem Standort.')),
       tf.el, field(t('Beschreibung'), desc),
       h('div', { class: 'section-title' }, t('Gilt für alle Netze dieses Standorts')),
       h('div', { class: 'ipam-two' }, field(t('VLAN-Gruppe'), group), field('ASN', asn)),

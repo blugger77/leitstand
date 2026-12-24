@@ -21,7 +21,9 @@ export const DEVICE_SCHEMA = `
   );
 `;
 // Standort, Hersteller, Modell und Seriennummer: das Gerät ist der eine Stammsatz für IPAM, Rack-Doku und Monitoring
-export const DEVICE_COLUMNS = { addresses: { device_id: 'INTEGER' }, devices: { location_id: 'INTEGER', vendor: "TEXT NOT NULL DEFAULT ''", model: "TEXT NOT NULL DEFAULT ''", serial: "TEXT NOT NULL DEFAULT ''" } };
+export const DEVICE_COLUMNS = { addresses: { device_id: 'INTEGER' }, devices: { location_id: 'INTEGER', vendor: "TEXT NOT NULL DEFAULT ''", model: "TEXT NOT NULL DEFAULT ''", serial: "TEXT NOT NULL DEFAULT ''", lifecycle: "TEXT NOT NULL DEFAULT 'active'", monitor: "TEXT NOT NULL DEFAULT ''" } };
+// Lebenszyklus (ITIL: Lifecycle eines CI): in Betrieb, Lager, ausgemustert
+export const LIFECYCLES = ['active', 'stock', 'retired'];
 export const DEVICE_KINDS = ['', 'phone', 'tablet', 'laptop', 'pc', 'server', 'vm', 'tv', 'printer', 'iot', 'network', 'camera', 'other'];
 
 const hexOf = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
@@ -36,7 +38,7 @@ export function createDevices({ db, store, journal, logger = console }) {
   const setPref = (k, v) => db.prepare('INSERT INTO sync_prefs (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v').run(k, JSON.stringify(v));
 
   const requireDevice = id => db.prepare('SELECT * FROM devices WHERE id = ?').get(Number(id)) || fail(T('Gerät nicht gefunden'));
-  const publicOf = d => ({ ...d, macs: json(d.macs, []), dynamic_dns: !!d.dynamic_dns });
+  const publicOf = d => ({ ...d, macs: json(d.macs, []), dynamic_dns: !!d.dynamic_dns, lifecycle: d.lifecycle || 'active', monitor: json(d.monitor, null) });
   const list = () => db.prepare('SELECT * FROM devices ORDER BY space_id, name COLLATE NOCASE').all().map(publicOf);
 
   // MACs prüfen und vereinheitlichen (aa:bb:cc:dd:ee:ff), doppelte raus
@@ -72,6 +74,16 @@ export function createDevices({ db, store, journal, logger = console }) {
     }
   }
   // Standort muss zum Mandanten des Bereichs passen: eigener oder globaler (globale nicht bei autarken Mandanten)
+  // Direkte Überwachung: { method: 'ping', target: IP oder Name (leer = erste Adresse des Geräts), every: Minuten, alarms }
+  const monitorIn = v => {
+    if (!v || v.method === '' || v.method === null) return '';
+    if (v.method !== 'ping') fail(T('Unbekannte Methode'));
+    const target = String(v.target || '').trim().slice(0, 253);
+    if (target && !/^[\w.:-]+$/.test(target)) fail(T('Ziel: IP-Adresse oder Name'));
+    const every = Number(v.every) || 2;
+    if (![1, 2, 5, 10, 30, 60].includes(every)) fail(T('Intervall 1 bis 60 Minuten'));
+    return JSON.stringify({ method: 'ping', target, every, alarms: v.alarms !== false });
+  };
   const locOf = (v, spaceId) => {
     if (v === null || v === undefined || v === '') return null;
     const l = db.prepare('SELECT id, tenant_id FROM locations WHERE id = ?').get(Number(v)) || fail(T('Standort nicht gefunden'));
@@ -97,7 +109,9 @@ export function createDevices({ db, store, journal, logger = console }) {
       location_id: 'location_id' in body ? locOf(body.location_id, spaceId) : cur.location_id ?? null,
       vendor: String('vendor' in body ? body.vendor || '' : cur.vendor || '').trim().slice(0, 80),
       model: String('model' in body ? body.model || '' : cur.model || '').trim().slice(0, 80),
-      serial: String('serial' in body ? body.serial || '' : cur.serial || '').trim().slice(0, 80)
+      serial: String('serial' in body ? body.serial || '' : cur.serial || '').trim().slice(0, 80),
+      lifecycle: 'lifecycle' in body ? (LIFECYCLES.includes(body.lifecycle) ? body.lifecycle : fail(T('Unbekannter Status'))) : cur.lifecycle || 'active',
+      monitor: 'monitor' in body ? monitorIn(body.monitor) : cur.monitor || ''
     };
   }
 
@@ -107,8 +121,8 @@ export function createDevices({ db, store, journal, logger = console }) {
   function create(body) {
     const a = attrs(body);
     return journal.run(`Gerät „${a.name}“ angelegt`, () => {
-      const id = Number(db.prepare('INSERT INTO devices (space_id, name, kind, owner, description, macs, dynamic_dns, location_id, vendor, model, serial, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(a.space_id, a.name, a.kind, a.owner, a.description, a.macs, a.dynamic_dns, a.location_id, a.vendor, a.model, a.serial, nowIso()).lastInsertRowid);
+      const id = Number(db.prepare('INSERT INTO devices (space_id, name, kind, owner, description, macs, dynamic_dns, location_id, vendor, model, serial, lifecycle, monitor, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(a.space_id, a.name, a.kind, a.owner, a.description, a.macs, a.dynamic_dns, a.location_id, a.vendor, a.model, a.serial, a.lifecycle, a.monitor, nowIso()).lastInsertRowid);
       const d = requireDevice(id);
       if (Array.isArray(body.address_ids) && body.address_ids.length) link(d, body.address_ids);
       linkByMac(d);
@@ -121,9 +135,14 @@ export function createDevices({ db, store, journal, logger = console }) {
     const cur = requireDevice(id);
     const a = attrs(body, cur);
     return journal.run(`Gerät „${a.name}“ geändert`, () => {
-      db.prepare('UPDATE devices SET space_id = ?, name = ?, kind = ?, owner = ?, description = ?, macs = ?, dynamic_dns = ?, location_id = ?, vendor = ?, model = ?, serial = ?, updated_at = ? WHERE id = ?')
-        .run(a.space_id, a.name, a.kind, a.owner, a.description, a.macs, a.dynamic_dns, a.location_id, a.vendor, a.model, a.serial, nowIso(), cur.id);
+      db.prepare('UPDATE devices SET space_id = ?, name = ?, kind = ?, owner = ?, description = ?, macs = ?, dynamic_dns = ?, location_id = ?, vendor = ?, model = ?, serial = ?, lifecycle = ?, monitor = ?, updated_at = ? WHERE id = ?')
+        .run(a.space_id, a.name, a.kind, a.owner, a.description, a.macs, a.dynamic_dns, a.location_id, a.vendor, a.model, a.serial, a.lifecycle, a.monitor, nowIso(), cur.id);
       const d = requireDevice(cur.id);
+      // ausgemustert: Rack-Einbau mit ausmustern (Port-Alarme entfallen); wieder in Betrieb: Einbau wieder aktiv
+      if (a.lifecycle !== (cur.lifecycle || 'active')) {
+        if (a.lifecycle === 'retired') db.prepare("UPDATE rack_items SET status = 'retired' WHERE device_id = ? AND status != 'retired'").run(cur.id);
+        else if ((cur.lifecycle || 'active') === 'retired') db.prepare("UPDATE rack_items SET status = 'active' WHERE device_id = ? AND status = 'retired'").run(cur.id);
+      }
       const renamed = syncNames(d);
       linkByMac(d);
       store.note('Gerät geändert', `${a.name}${cur.name !== a.name ? ` (vorher ${cur.name}${renamed ? `, ${renamed} Adressen umbenannt` : ''})` : ''}`);

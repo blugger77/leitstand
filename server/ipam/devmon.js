@@ -6,6 +6,7 @@
 // Konfiguration (Quellen, Zuordnungen, Stummschaltungen) läuft über das Journal (Rückgängig, Zeitmaschine, Backup);
 // Messwerte und Alarme nicht – wie bei den Probes.
 import { cleanHost } from '../../public/ipam/dnsname.js';
+import { ping as pingHost } from './checks.js';
 
 const nowIso = () => new Date().toISOString();
 const json = (v, d) => { try { return JSON.parse(v || '') ?? d; } catch { return d; } };
@@ -15,6 +16,10 @@ const TICK = 15 * 1000;
 const KEEP_MISSING_DAYS = 30;
 const ALERT_KEEP_DAYS = 400;
 const FAILS_FOR_ALARM = 3;
+// „Direkt“: einzelne Geräte aus dem Inventar, die der Leitstand selbst anpingt (keine Integration)
+const DIRECT = 0;
+const MISSING_DAYS = 7;
+const RULE_FIELDS = ['name', 'model', 'ip', 'tags', 'kind'];
 
 export const DEVMON_SCHEMA = `
   CREATE TABLE IF NOT EXISTS devmon_sources (
@@ -96,6 +101,10 @@ const GUEST = new Set(['vm', 'lxc']);
 
 export function createDevmon({ db, acl, sync, devices, journal, accounting, fail, T, AccessError, logger = console }) {
   db.exec(DEVMON_SCHEMA);
+  // Standort-Regeln je Quelle; zuletzt gesehen je Inventar-Gerät (für „nicht mehr gemeldet“)
+  const cols = (t) => new Set(db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name));
+  if (!cols('devmon_sources').has('loc_rules')) db.exec("ALTER TABLE devmon_sources ADD COLUMN loc_rules TEXT NOT NULL DEFAULT '[]'");
+  for (const [c, d] of [['mon_seen', 'TEXT'], ['mon_src', "TEXT NOT NULL DEFAULT ''"]]) if (!cols('devices').has(c)) db.exec(`ALTER TABLE devices ADD COLUMN ${c} ${d}`);
   const running = new Set();
 
   const spaceRow = id => db.prepare('SELECT id, tenant_id, is_template FROM spaces WHERE id = ?').get(Number(id));
@@ -120,8 +129,22 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
   // Standard für eine Integration ohne eigene Einstellungen: aus (bis man sie einschaltet)
   const settingsOf = (intg, row = sourceRow(intg.id)) => ({
     enabled: row ? !!row.enabled : false, every_min: row?.every_min ?? 2, location_id: row?.location_id ?? null,
-    alarms: row ? !!row.alarms : true, port_alarms: row ? !!row.port_alarms : true, guest_alarms: row ? !!row.guest_alarms : false
+    alarms: row ? !!row.alarms : true, port_alarms: row ? !!row.port_alarms : true, guest_alarms: row ? !!row.guest_alarms : false,
+    loc_rules: json(row?.loc_rules, [])
   });
+  // Regeln prüfen: Feld, Muster (regulärer Ausdruck), Ziel = Kürzel/Name aus dem Treffer oder fester Standort
+  function rulesIn(list, tid) {
+    if (!Array.isArray(list)) fail(T('Regeln als Liste angeben'));
+    return list.slice(0, 50).map(r => {
+      const field = RULE_FIELDS.includes(r.field) ? r.field : fail(T('Unbekanntes Feld'));
+      const pattern = String(r.pattern || '').trim().slice(0, 200);
+      if (!pattern) fail(T('Muster fehlt'));
+      try { new RegExp(pattern, 'i'); } catch { fail(T('Ungültiges Muster: {0}', pattern)); }
+      const to = r.to === 'fixed' ? 'fixed' : 'code';
+      const location_id = to === 'fixed' ? checkLocTenant(r.location_id, tid) : null;
+      return { field, pattern, to, location_id };
+    });
+  }
   const runOf = iid => db.prepare('SELECT * FROM devmon_runs WHERE integration_id = ?').get(Number(iid)) || null;
   function saveSource(acc, iid, b = {}) {
     const intg = db.prepare('SELECT id, kind, name, space_id FROM integrations WHERE id = ?').get(Number(iid)) || fail(T('Integration nicht gefunden'));
@@ -137,10 +160,11 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       alarms: 'alarms' in b ? (b.alarms ? 1 : 0) : (cur.alarms ? 1 : 0), port_alarms: 'port_alarms' in b ? (b.port_alarms ? 1 : 0) : (cur.port_alarms ? 1 : 0),
       guest_alarms: 'guest_alarms' in b ? (b.guest_alarms ? 1 : 0) : (cur.guest_alarms ? 1 : 0)
     };
-    db.prepare(`INSERT INTO devmon_sources (integration_id, space_id, enabled, every_min, location_id, alarms, port_alarms, guest_alarms, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    const rules = 'loc_rules' in b ? rulesIn(b.loc_rules, tenantOfSpace(intg.space_id)) : cur.loc_rules;
+    db.prepare(`INSERT INTO devmon_sources (integration_id, space_id, enabled, every_min, location_id, alarms, port_alarms, guest_alarms, loc_rules, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (integration_id) DO UPDATE SET space_id = excluded.space_id, enabled = excluded.enabled, every_min = excluded.every_min, location_id = excluded.location_id,
-      alarms = excluded.alarms, port_alarms = excluded.port_alarms, guest_alarms = excluded.guest_alarms, updated_at = excluded.updated_at`)
-      .run(intg.id, intg.space_id, v.enabled, v.every, v.loc, v.alarms, v.port_alarms, v.guest_alarms, nowIso());
+      alarms = excluded.alarms, port_alarms = excluded.port_alarms, guest_alarms = excluded.guest_alarms, loc_rules = excluded.loc_rules, updated_at = excluded.updated_at`)
+      .run(intg.id, intg.space_id, v.enabled, v.every, v.loc, v.alarms, v.port_alarms, v.guest_alarms, JSON.stringify(rules), nowIso());
     // ausgeschaltet: laufende Alarme dieser Quelle beenden
     if (!v.enabled) closeAll(intg.id);
     return settingsOf(intg);
@@ -181,8 +205,57 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     } finally { running.delete(id); }
   }
 
+  // ---------- Direkt: einzelne Geräte aus dem Inventar anpingen (vom Leitstand-Server aus) ----------
+  const KIND_BACK = { network: 'network', server: 'server', vm: 'vm', camera: 'nvr', printer: 'network', iot: 'network', pc: 'server', tv: 'network' };
+  const directRunning = new Set();
+  const directDevices = () => db.prepare("SELECT id, space_id, name, kind, vendor, model, serial, lifecycle, monitor FROM devices WHERE monitor != ''").all()
+    .map(d => ({ ...d, mon: json(d.monitor, null) })).filter(d => d.mon?.method === 'ping');
+  const targetOf = d => d.mon.target || db.prepare('SELECT address FROM addresses WHERE device_id = ? ORDER BY family, skey LIMIT 1').get(d.id)?.address || '';
+  const upState = () => db.prepare(`INSERT INTO devmon_state (integration_id, ext_key, data, online, seen_at, changed_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (integration_id, ext_key) DO UPDATE SET data = excluded.data, seen_at = excluded.seen_at,
+    changed_at = CASE WHEN devmon_state.online IS excluded.online THEN devmon_state.changed_at ELSE excluded.changed_at END, online = excluded.online`);
+  async function pollDirect(d) {
+    if (directRunning.has(d.id)) return { busy: true };
+    directRunning.add(d.id);
+    const key = `dev:${d.id}`;
+    const at = nowIso();
+    try {
+      const target = targetOf(d);
+      const prev = db.prepare('SELECT * FROM devmon_state WHERE integration_id = ? AND ext_key = ?').get(DIRECT, key);
+      const pd = json(prev?.data, {});
+      let ok = false, ms = null;
+      if (target) { const r = await pingHost(target, target.includes(':'), 2); ok = r.ok; ms = r.ms; }
+      const fails = ok ? 0 : (pd.fails || 0) + 1;
+      // erst nach zwei Fehlversuchen in Folge offline – ein verlorenes Paket ist kein Ausfall
+      const online = ok ? true : fails >= 2 || !prev ? false : !!prev.online;
+      const data = { key, mac: '', name: d.name, kind: KIND_BACK[d.kind] || 'network', vendor: d.vendor || '', model: d.model || '', serial: d.serial || '', ip: target, firmware: '', update: '',
+        online, state: online ? 1 : 0, uptime: null, cpu: null, mem: null, temp: null, clients: null, ports: [], lldp: [], parent: '', parent_port: null,
+        ms, fails, method: 'ping', note: target ? '' : 'Kein Ziel: IP am Gerät oder bei der Überwachung eintragen' };
+      upState().run(DIRECT, key, JSON.stringify(data), online ? 1 : 0, at, at);
+      if (d.mon.alarms !== false && (d.lifecycle || 'active') === 'active' && online === false && (fails >= 2 || !target)) raise(DIRECT, d.space_id, key, 'offline', '', 'bad', target ? 'Gerät offline (Ping)' : 'Kein Ziel für den Ping', at);
+      else clear(DIRECT, key, 'offline', '', at);
+      return { ok: true, online };
+    } finally { directRunning.delete(d.id); }
+  }
+  function tickDirect(now) {
+    const list = directDevices();
+    const keep = new Set(list.map(d => `dev:${d.id}`));
+    // nicht mehr überwacht: Zustand weg, laufende Alarme beenden
+    for (const r of db.prepare('SELECT ext_key FROM devmon_state WHERE integration_id = ?').all(DIRECT)) {
+      if (keep.has(r.ext_key)) continue;
+      db.prepare('DELETE FROM devmon_state WHERE integration_id = ? AND ext_key = ?').run(DIRECT, r.ext_key);
+      db.prepare('UPDATE devmon_alerts SET ended_at = ? WHERE integration_id = ? AND ext_key = ? AND ended_at IS NULL').run(nowIso(), DIRECT, r.ext_key);
+    }
+    for (const d of list) {
+      if (d.lifecycle === 'retired') continue;
+      const last = db.prepare('SELECT seen_at FROM devmon_state WHERE integration_id = ? AND ext_key = ?').get(DIRECT, `dev:${d.id}`)?.seen_at;
+      if (!last || now - Date.parse(last) >= (d.mon.every || 2) * 60000 - 2000) pollDirect(d).catch(err => logger.warn?.('Direkt-Überwachung:', err.message));
+    }
+  }
+
   function tick() {
     const now = Date.now();
+    try { tickDirect(now); } catch (err) { logger.warn?.('Direkt-Überwachung:', err.message); }
     for (const intg of integrations()) {
       const s = settingsOf(intg);
       if (!s.enabled || !intg.enabled || running.has(intg.id)) continue;
@@ -223,13 +296,39 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     };
   }
   // Standort: am Gerät eingetragen → Rack des Geräts → Standard der Quelle
-  function locationOf(deviceId, src) {
+  // Standort: am Gerät eingetragen → Rack des Geräts → Regeln der Quelle → Muster am Standort → Standard der Quelle
+  const locsOfTenant = tid => {
+    const autark = tid ? !!db.prepare('SELECT autark FROM tenants WHERE id = ?').get(tid)?.autark : false;
+    return db.prepare('SELECT id, name, code, tenant_id, dev_match FROM locations').all().filter(l => (l.tenant_id ?? null) === (tid ?? null) || ((l.tenant_id ?? null) === null && tid && !autark));
+  };
+  const fieldOf = (d, f) => (f === 'tags' ? String(d.extra?.tags || '') : String(d[f] ?? ''));
+  function ruleLocation(src, d, tid) {
+    if (!d) return null;
+    const locs = locsOfTenant(tid);
+    for (const r of src.loc_rules || []) {
+      let m;
+      try { m = new RegExp(r.pattern, 'i').exec(fieldOf(d, r.field)); } catch { continue; }
+      if (!m) continue;
+      if (r.to === 'fixed') { if (locs.some(l => l.id === r.location_id)) return { id: r.location_id, from: 'rule' }; continue; }
+      const key = String(m[1] ?? m[0]).toLowerCase();
+      const hit = locs.find(l => l.code && l.code.toLowerCase() === key) || locs.find(l => l.name.toLowerCase() === key);
+      if (hit) return { id: hit.id, from: 'rule' };
+    }
+    for (const l of locs) {
+      if (!l.dev_match) continue;
+      try { if (new RegExp(l.dev_match, 'i').test(String(d.name || ''))) return { id: l.id, from: 'pattern' }; } catch { /* ungültig */ }
+    }
+    return null;
+  }
+  function locationOf(deviceId, src, d = null, tid = null) {
     if (deviceId) {
-      const d = db.prepare('SELECT location_id FROM devices WHERE id = ?').get(deviceId);
-      if (d?.location_id) return { id: d.location_id, from: 'device' };
+      const dv = db.prepare('SELECT location_id FROM devices WHERE id = ?').get(deviceId);
+      if (dv?.location_id) return { id: dv.location_id, from: 'device' };
       const rk = db.prepare('SELECT r.location_id FROM rack_items i JOIN racks r ON r.id = i.rack_id WHERE i.device_id = ? AND r.location_id IS NOT NULL LIMIT 1').get(deviceId);
       if (rk?.location_id) return { id: rk.location_id, from: 'rack' };
     }
+    const rl = ruleLocation(src, d, tid);
+    if (rl) return rl;
     return src.location_id ? { id: src.location_id, from: 'source' } : { id: null, from: '' };
   }
   const rackOf = deviceId => (deviceId ? db.prepare('SELECT i.id AS item_id, i.rack_id, i.port_map, i.name AS item_name, r.name AS rack_name FROM rack_items i JOIN racks r ON r.id = i.rack_id WHERE i.device_id = ? ORDER BY i.id').all(deviceId) : []);
@@ -265,10 +364,15 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     const match = matcher(intg.space_id);
     const parentDown = r => { let p = r.d.parent ? byKey.get(r.d.parent) : null; for (let i = 0; p && i < 8; i++) { if (p.online === 0 && p.seen_at === at) return p; p = p.d.parent ? byKey.get(p.d.parent) : null; } return null; };
     const current = new Set();
+    const lifeOf = id => db.prepare('SELECT lifecycle FROM devices WHERE id = ?').get(id)?.lifecycle || 'active';
     for (const r of rows) {
       const fresh = r.seen_at === at;
       const m = match(iid, r.d);
       if (m.how === 'ignored') continue;
+      // Inventar: zuletzt von einer Quelle gemeldet (ohne Journal – reiner Zustand)
+      if (fresh && m.device_id) db.prepare('UPDATE devices SET mon_seen = ?, mon_src = ? WHERE id = ?').run(at, intg.name, m.device_id);
+      // im Lager oder ausgemustert: keine Alarme
+      if (m.device_id && lifeOf(m.device_id) !== 'active') continue;
       const watched = !GUEST.has(r.d.kind) || m.device_id || s.guest_alarms;
       if (!s.alarms || !watched || !fresh) continue;
       if (r.online === 0) {
@@ -312,18 +416,41 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
         const d = json(r.data, {});
         const m = match(intg.id, d);
         const dev = m.device_id ? db.prepare('SELECT id, name, kind, location_id FROM devices WHERE id = ?').get(m.device_id) : null;
-        const loc = locationOf(m.device_id, s);
+        const loc = locationOf(m.device_id, s, d, tenantOfSpace(intg.space_id));
         const racks = rackOf(m.device_id).map(x => ({ rack_id: x.rack_id, item_id: x.item_id, rack: x.rack_name, item: x.item_name, port_map: json(x.port_map, {}) }));
         items.push({
           integration_id: intg.id, source: intg.name, source_kind: intg.kind, ext_key: r.ext_key, ...d,
           online: r.online === null ? null : !!r.online, seen_at: r.seen_at, changed_at: r.changed_at, stale: !!(run?.ok_at && r.seen_at < run.ok_at),
           device_id: m.device_id, match: m.how, device: dev ? { id: dev.id, name: dev.name, kind: dev.kind } : null,
+          lifecycle: dev ? db.prepare('SELECT lifecycle FROM devices WHERE id = ?').get(dev.id)?.lifecycle || 'active' : null,
           location_id: loc.id, location: loc.id ? locs.get(loc.id) || '' : '', loc_from: loc.from, racks,
           alerts: openA.filter(a => a.ext_key === r.ext_key), muted: mutes.find(mu => mu.ext_key === r.ext_key) || null,
           space_id: intg.space_id, tenant_id: tenantOfSpace(intg.space_id)
         });
       }
     }
+    // Direkt überwachte Inventar-Geräte
+    const directRows = db.prepare('SELECT * FROM devmon_state WHERE integration_id = ?').all(DIRECT);
+    let anyDirect = false;
+    for (const r of directRows) {
+      const id = Number(r.ext_key.slice(4));
+      const dev = db.prepare('SELECT id, name, kind, space_id, location_id, lifecycle FROM devices WHERE id = ?').get(id);
+      if (!dev || !canRead(acc, dev.space_id)) continue;
+      anyDirect = true;
+      const d = json(r.data, {});
+      const loc = locationOf(dev.id, { location_id: null, loc_rules: [] });
+      items.push({
+        integration_id: DIRECT, source: 'Direkt', source_kind: 'direct', ext_key: r.ext_key, ...d,
+        online: r.online === null ? null : !!r.online, seen_at: r.seen_at, changed_at: r.changed_at, stale: false,
+        device_id: dev.id, match: 'link', device: { id: dev.id, name: dev.name, kind: dev.kind }, lifecycle: dev.lifecycle || 'active',
+        location_id: loc.id, location: loc.id ? locs.get(loc.id) || '' : '', loc_from: loc.from,
+        racks: rackOf(dev.id).map(x => ({ rack_id: x.rack_id, item_id: x.item_id, rack: x.rack_name, item: x.item_name, port_map: json(x.port_map, {}) })),
+        alerts: db.prepare('SELECT ext_key, kind, port, level, message, muted, ack_at FROM devmon_alerts WHERE integration_id = ? AND ext_key = ? AND ended_at IS NULL').all(DIRECT, r.ext_key),
+        muted: db.prepare('SELECT * FROM devmon_mutes WHERE integration_id = ? AND ext_key = ? AND (until IS NULL OR until > ?)').get(DIRECT, r.ext_key, nowIso()) || null,
+        space_id: dev.space_id, tenant_id: tenantOfSpace(dev.space_id), can_write: canWrite(acc, dev.space_id)
+      });
+    }
+    if (anyDirect) sources.push({ integration_id: DIRECT, kind: 'direct', name: 'Direkt', direct: true, settings: { enabled: true }, run: null, running: false, can_write: false });
     return { sources, items, kinds: DEVICE_KINDS };
   }
 
@@ -341,6 +468,12 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
         for (const p of d.ports || []) ports[String(p.idx)] = { up: !!p.up, speed: p.speed || 0, poe_w: p.poe_w ?? null, duplex: p.duplex, err: p.err || 0, uplink: !!p.uplink, name: p.name || '' };
         out.set(m.device_id, { online: r.online === null ? null : !!r.online, seen_at: r.seen_at, ports, source: intg.name });
       }
+    }
+    for (const r of db.prepare('SELECT * FROM devmon_state WHERE integration_id = ?').all(DIRECT)) {
+      const id = Number(r.ext_key.slice(4));
+      const dev = db.prepare('SELECT space_id FROM devices WHERE id = ?').get(id);
+      if (!dev || out.has(id) || !canRead(acc, dev.space_id)) continue;
+      out.set(id, { online: r.online === null ? null : !!r.online, seen_at: r.seen_at, ports: null, source: 'Direkt' });
     }
     return out;
   }
@@ -384,8 +517,9 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     if (ignored) db.prepare('UPDATE devmon_alerts SET ended_at = ? WHERE integration_id = ? AND ext_key = ? AND ended_at IS NULL').run(nowIso(), intg.id, String(b.ext_key));
     return { ok: true, name: st.d.name };
   }
+  const directIntg = key => { const dev = db.prepare('SELECT space_id FROM devices WHERE id = ?').get(Number(String(key).slice(4))) || fail(T('Gerät nicht gefunden')); return { id: DIRECT, name: 'Direkt', space_id: dev.space_id }; };
   function addMute(acc, b = {}, user = '') {
-    const intg = intgOf(b.integration_id);
+    const intg = Number(b.integration_id) === DIRECT ? directIntg(b.ext_key) : intgOf(b.integration_id);
     needWrite(acc, intg.space_id);
     const key = String(b.ext_key || '');
     let until = b.until ? new Date(b.until) : null;
@@ -413,7 +547,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     const days = Math.min(400, Math.max(1, Number(q.days) || 30));
     const since = new Date(Date.now() - days * 864e5).toISOString();
     const locs = new Map(db.prepare('SELECT id, name FROM locations').all().map(l => [l.id, l.name]));
-    const rows = db.prepare('SELECT a.*, i.name AS source FROM devmon_alerts a JOIN integrations i ON i.id = a.integration_id WHERE (a.ended_at IS NULL OR a.started_at >= ?) ORDER BY a.ended_at IS NOT NULL, a.started_at DESC LIMIT 1000').all(since);
+    const rows = db.prepare('SELECT a.*, COALESCE(i.name, \'Direkt\') AS source FROM devmon_alerts a LEFT JOIN integrations i ON i.id = a.integration_id WHERE (a.ended_at IS NULL OR a.started_at >= ?) ORDER BY a.ended_at IS NOT NULL, a.started_at DESC LIMIT 1000').all(since);
     const out = [];
     const matchers = new Map();
     for (const r of rows) {
@@ -423,8 +557,8 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       if (!matchers.has(r.space_id)) matchers.set(r.space_id, matcher(r.space_id));
       const st = r.ext_key ? db.prepare('SELECT data FROM devmon_state WHERE integration_id = ? AND ext_key = ?').get(r.integration_id, r.ext_key) : null;
       const d = json(st?.data, {});
-      const m = r.ext_key && st ? matchers.get(r.space_id)(intg.id, d) : { device_id: null };
-      const loc = locationOf(m.device_id, s);
+      const m = r.integration_id === DIRECT ? { device_id: Number(String(r.ext_key).slice(4)) || null } : r.ext_key && st ? matchers.get(r.space_id)(intg.id, d) : { device_id: null };
+      const loc = locationOf(m.device_id, s, d, tenantOfSpace(r.space_id));
       out.push({
         id: `d${r.id}`, src: 'dev', integration_id: r.integration_id, ext_key: r.ext_key, device_id: m.device_id || null, tenant_id: tenantOfSpace(r.space_id),
         probe: loc.id ? locs.get(loc.id) || r.source : r.source, probe_id: null, test: r.ext_key ? deviceName(r.integration_id, r.ext_key) : r.source, test_id: null,
@@ -457,17 +591,18 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     return { ok: true, changed: n };
   }
   const unackedCount = acc => db.prepare('SELECT space_id FROM devmon_alerts WHERE ack_at IS NULL AND muted = 0 AND (ended_at IS NULL OR ended_at >= ?)').all(new Date(Date.now() - 7 * 864e5).toISOString()).filter(r => canRead(acc, r.space_id)).length;
-  const mutes = acc => db.prepare('SELECT m.*, i.name AS source FROM devmon_mutes m JOIN integrations i ON i.id = m.integration_id WHERE m.until IS NULL OR m.until > ? ORDER BY m.created_at DESC').all(nowIso())
+  const mutes = acc => db.prepare('SELECT m.*, COALESCE(i.name, \'Direkt\') AS source FROM devmon_mutes m LEFT JOIN integrations i ON i.id = m.integration_id WHERE m.until IS NULL OR m.until > ? ORDER BY m.created_at DESC').all(nowIso())
     .filter(mu => canRead(acc, mu.space_id)).map(mu => ({ ...mu, device: mu.ext_key ? deviceName(mu.integration_id, mu.ext_key) : null }));
 
   // Integration entfernt: Zustand, Läufe, Alarme und Einstellungen mit entfernen
   function cleanup() {
-    const ids = new Set(db.prepare('SELECT id FROM integrations').all().map(r => r.id));
+    const ids = new Set([DIRECT, ...db.prepare('SELECT id FROM integrations').all().map(r => r.id)]);
     for (const tb of ['devmon_state', 'devmon_runs', 'devmon_alerts']) {
       for (const r of db.prepare(`SELECT DISTINCT integration_id FROM ${tb}`).all()) if (!ids.has(r.integration_id)) db.prepare(`DELETE FROM ${tb} WHERE integration_id = ?`).run(r.integration_id);
     }
   }
   setInterval(cleanup, 3600 * 1000).unref?.();
 
-  return { start, poll, overview, liveByDevice, saveSource, adopt, link, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
+  const pollDevice = async (acc, id) => { const d = directDevices().find(x => x.id === Number(id)) || fail(T('Gerät wird nicht direkt überwacht')); needWrite(acc, d.space_id); return pollDirect(d); };
+  return { start, poll, pollDevice, overview, liveByDevice, saveSource, adopt, link, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
 }
