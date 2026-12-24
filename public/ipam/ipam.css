@@ -386,6 +386,27 @@
 
 /* Bereiche Netze / VLANs / ASNs */
 .ipam-modes { flex: none; }
+/* Bereiche (Ebene 1) mit Symbol, Unterleiste (Ebene 2) und Abgleich rechts */
+.ipam-areas button { display: inline-flex; align-items: center; gap: 6px; }
+.ipam-areas .area-dd { font-size: 10px; opacity: .7; margin-left: -2px; }
+.ipam-syncbtn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; font-size: 13px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.ipam-syncbtn:hover { color: var(--text); background: rgba(255, 255, 255, .04); }
+.ipam-syncbtn.on { color: var(--text); background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .16); }
+.ipam-sub { display: flex; align-items: center; gap: 4px; padding: 6px 20px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.ipam-sub[hidden] { display: none; }
+.ipam-sub > button:not(.ipam-jump) { padding: 4px 11px; font-size: 12.5px; border-radius: 7px; border: 0; background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.ipam-sub > button:not(.ipam-jump):hover { color: var(--text); background: rgba(255, 255, 255, .04); }
+.ipam-sub > button.on { color: var(--text); background: rgba(255, 255, 255, .08); }
+.ipam-jump { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; font-size: 12px; border-radius: 7px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.ipam-jump kbd { font: 11px/1 inherit; padding: 2px 5px; border-radius: 4px; border: 1px solid var(--line); opacity: .8; }
+/* Schnellsprung */
+.qj { display: flex; flex-direction: column; gap: 10px; min-width: min(560px, 80vw); }
+.qj-input { font-size: 15px; padding: 10px 12px; width: 100%; box-sizing: border-box; }
+.qj-list { display: flex; flex-direction: column; max-height: 52vh; overflow-y: auto; }
+.qj-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.qj-item.on { background: rgba(255, 255, 255, .08); }
+.qj-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qj-none { padding: 10px; }
 .ipam-modes button { padding: 5px 12px; font-size: 13px; }
 @media (max-width: 1900px) { .ipam-modes button { padding: 5px 9px; font-size: 12.5px; } }
 .ipam-main[hidden] { display: none; }
@@ -783,6 +804,7 @@ td.link-list input.bad { border-color: color-mix(in srgb, var(--down) 60%, trans
 .theme-card .tc-bar span { height: 8px; flex: 1; border-radius: 3px; }
 
 .ipam-overlay.narrow .ipam-modes button { padding: 5px 7px; font-size: 12px; }
+.ipam-overlay.narrow .ipam-syncbtn .area-l { display: none; }
 .ipam-overlay.narrow .ipam-toolbar.tight .ipam-tb { padding: 6px 5px; }
 .ipam-overlay.narrow .ipam-title > span { display: none; }
 .ipam-overlay.narrow .ipam-head { gap: 8px; }
@@ -2747,9 +2769,18 @@ td.tz-cell:hover .tz-edit { opacity: .7; }
 .rk-body { display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 14px; height: calc(100% - 56px); min-height: 0; }
 .rk-canvas { cursor: default; }
 /* Vorschau im Rack-Dialog: Vorderseite und Seite nebeneinander */
-.rk-prev.rk-rprev { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; align-items: start; padding: 10px; }
+.rk-prev.rk-rprev { display: flex; flex-direction: column; gap: 14px; padding: 12px; }
 .rk-prev.rk-rprev > div { min-width: 0; }
-.rk-prev.rk-rprev svg { width: 100%; height: auto; max-height: 560px; display: block; }
+.rk-prev.rk-rprev .rk-rprev-f svg { width: 100%; height: auto; max-height: 64vh; display: block; margin: 0 auto; }
+.rk-prev.rk-rprev .rk-rprev-s svg { width: 100%; height: auto; max-height: 34vh; display: block; margin: 0 auto; }
+.rk-rprev-cap { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+/* Rack-Dialog: Vorschau breiter, bleibt beim Scrollen stehen */
+.rk-itemdlg:has(.rk-rprev) { grid-template-columns: minmax(0, 1fr) minmax(380px, 1fr); }
+.rk-itemdlg .rk-itemside:has(.rk-rprev) { position: sticky; top: 0; align-self: start; }
+/* Rack-Katalog: Vorschau des Schranks in der Karte */
+.rk-cat-grid.rk-rcat-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.rk-cat-prev.rk-rcat-prev { height: 200px; display: flex; align-items: center; justify-content: center; }
+.rk-cat-prev.rk-rcat-prev svg { max-width: 100%; max-height: 100%; width: auto; height: auto; }
 /* Verbinden-Modus: Fadenkreuz, Gegen-Port anklicken */
 .rk-canvas.rk-linking, .rk-canvas.rk-linking [data-item] { cursor: crosshair; }
 .rk-peer { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 10px; border-radius: 8px; background: rgba(224, 178, 90, .08); border: 1px solid rgba(224, 178, 90, .25); }

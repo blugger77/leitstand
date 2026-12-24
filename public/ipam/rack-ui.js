@@ -679,7 +679,7 @@ export function createRackUI(ctx) {
       // bei geänderter Höhe zeigt die Vorschau die Einbauten nur, wenn sie noch passen
       if (rk && r.height_u !== rk.height_u) r.items = [];
       const a = drawRack(r, { theme, title: false, rear: false, plain: true, dim: opts.dim, shade: opts.shade }), b = drawRackSide(r, { theme, title: false, plain: true });
-      prevBox.innerHTML = `<div class="rk-rprev-f">${a.svg}</div><div class="rk-rprev-s">${b.svg}</div>`;
+      prevBox.innerHTML = `<div class="rk-rprev-f">${a.svg}</div><div class="rk-rprev-s"><div class="rk-rprev-cap">${esc(t('Seitenansicht (vorne links, hinten rechts)'))}</div>${b.svg}</div>`;
     }, 60); };
     const body0 = h('div', { class: 'rk-itemdlg' }, formCol, h('div', { class: 'rk-itemside' }, h('div', { class: 'section-title' }, t('Vorschau')), prevBox, h('div', { class: 'muted small' }, t('Vorderseite und Seitenansicht folgen jeder Eingabe.'))));
     formCol.addEventListener('input', paintRackPrev); formCol.addEventListener('change', paintRackPrev);
@@ -703,16 +703,22 @@ export function createRackUI(ctx) {
     const chips = h('div', { class: 'rk-cat-chips' });
     const mountSel = selectEl([['', t('Stand- und Wandracks')], ['floor', t('Standrack (Boden)')], ['wall', t('Wandrack (hängt an der Wand)')]], '');
     const qi = input('', { placeholder: t('Suchen: Modell, Artikelnummer, Maße …') });
-    const list = h('div', { class: 'rk-rcat-list' });
+    const list = h('div', { class: 'rk-cat-grid rk-rcat-grid' });
     const paintL = () => {
       chips.replaceChildren(...[['', t('Alle')], ...vendors.map(v => [v, v])].map(([v, l]) => h('button', { type: 'button', class: `rk-cat-chip${vendor === v ? ' on' : ''}`, onclick: () => { vendor = v; paintL(); } }, l, h('span', { class: 'muted' }, ` ${all.filter(([, m]) => !v || m.vendor === v).length}`))));
       const needle = q.toLowerCase();
       const rows = all.filter(([, m]) => (!vendor || m.vendor === vendor) && (!mountSel.value || m.mount === mountSel.value) && (!needle || `${m.vendor} ${m.series} ${m.model} ${m.sku} ${m.info} ${m.width_mm}x${m.depth_mm}`.toLowerCase().includes(needle)))
         .sort((a, b) => `${a[1].vendor} ${a[1].u} ${a[1].model}`.localeCompare(`${b[1].vendor} ${b[1].u} ${b[1].model}`, undefined, { numeric: true }));
-      list.replaceChildren(...(rows.length ? rows.map(([k, m]) => h('button', { type: 'button', class: 'rk-rcat-row', onclick: () => { md.close(); onPick(k); } },
-        h('span', { class: `rk-rcat-sw ${m.color}` }, h('span', {}, String(m.u))),
-        h('span', { class: 'rk-rcat-txt' }, h('b', {}, `${m.vendor} ${m.model}`), h('span', { class: 'muted small' }, `${m.sku} · ${m.u} ${t('HE')} · ${m.width_mm} × ${m.height_mm} × ${m.depth_mm} mm (${t('B × H × T')}) · ${m.mount === 'wall' ? t('Wand') : t('Boden')}`), h('span', { class: 'muted small' }, t(m.info)))))
-        : [h('div', { class: 'muted' }, t('Nichts gefunden'))]));
+      // Karten mit Vorschau: leerer Schrank im echten Seitenverhältnis (Farbe, Höhe, Breite) wie beim Gerätekatalog
+      list.replaceChildren(...(rows.length ? rows.map(([k, m]) => {
+        const prev = h('div', { class: 'rk-cat-prev rk-rcat-prev' });
+        prev.innerHTML = drawRack({ id: 0, name: m.model, height_u: m.u, numbering: 'bottom', width_mm: m.width_mm, depth_mm: m.depth_mm, color: m.color, mount: m.mount, roof: 'perf', floor: 'slots', items: [] }, { theme, title: false, rear: false, plain: true, shade: true }).svg;
+        return h('button', { type: 'button', class: 'rk-cat-card', onclick: () => { md.close(); onPick(k); } },
+          prev, h('div', { class: 'rk-cat-name' }, `${m.vendor} ${m.model}`),
+          h('div', { class: 'muted small' }, `${m.sku} · ${m.u} ${t('HE')} · ${m.width_mm} × ${m.height_mm} × ${m.depth_mm} mm (${t('B × H × T')})`),
+          h('div', { class: 'muted small' }, t(m.info)),
+          h('span', { class: 'rk-cat-tag' }, m.mount === 'wall' ? t('Wandrack') : t('Standrack')));
+      }) : [h('div', { class: 'muted' }, t('Nichts gefunden'))]));
     };
     qi.addEventListener('input', () => { q = qi.value; paintL(); });
     mountSel.addEventListener('change', paintL);
@@ -1627,6 +1633,8 @@ export function createRackUI(ctx) {
       if (racks === null || first) { await load(); paint(); return; }
       if (!drag && !busy) paint();
     },
-    isBusy: () => busy || !!drag || !!roomDrag
+    isBusy: () => busy || !!drag || !!roomDrag,
+    // aus dem Schnellsprung: Rack öffnen (vor dem ersten Laden genügt der gemerkte Schlüssel)
+    openRack(id) { const r = racks?.find(x => x.id === Number(id)); if (!r) return; cur = r; view = 'rack'; sel = null; remember(); paint(); }
   };
 }

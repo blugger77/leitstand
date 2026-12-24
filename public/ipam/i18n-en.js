@@ -5837,5 +5837,17 @@ export default {
   'Wabengitter': 'honeycomb',
   'Rückwand': 'Back wall',
   'Neues Rack': 'New rack',
-  'Vorderseite und Seitenansicht folgen jeder Eingabe.': 'Front and side view follow every change.'
+  'Vorderseite und Seitenansicht folgen jeder Eingabe.': 'Front and side view follow every change.',
+  'Pläne': 'Plans',
+  'Monitoring': 'Monitoring',
+  'betrifft IPAM, DHCP, DNS, Geräte und Standorte': 'covers IPAM, DHCP, DNS, devices and locations',
+  'Schnellsprung (Strg+K)': 'Quick jump (Ctrl+K)',
+  'Springen …': 'Jump …',
+  'Netz, Gerät, Standort, VLAN, Rack oder Ansicht …': 'Network, device, location, VLAN, rack or view …',
+  'Schnellsprung': 'Quick jump',
+  '↑/↓ wählen, Enter springt, Esc schließt. Alt+1 … Alt+{0} wechseln die Bereiche.': '↑/↓ select, Enter jumps, Esc closes. Alt+1 … Alt+{0} switch areas.',
+  'Strg K': 'Ctrl K',
+  'Seitenansicht (vorne links, hinten rechts)': 'Side view (front left, rear right)',
+  'Wandrack': 'Wall rack',
+  'Standrack': 'Floor rack'
 };

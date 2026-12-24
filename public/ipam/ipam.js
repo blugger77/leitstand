@@ -376,7 +376,28 @@ function createView(host, opts) {
   const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['racks', t('Racks')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
-  const modeSeg = h('div', { class: 'seg ipam-modes' });
+  // Bereiche oben (Ebene 1), darunter die Ansichten des aktiven Bereichs (Ebene 2); Abgleich rechts abgesetzt
+  const AREAS = [
+    { id: 'ipam', label: 'IPAM', icon: 'mdi-sitemap-outline', modes: ['nets', 'vlans', 'vrfs', 'asns', 'zones', 'sites', 'fields'] },
+    { id: 'dhcp', label: 'DHCP', icon: 'mdi-swap-horizontal', modes: ['dhcp'] },
+    { id: 'dns', label: 'DNS', icon: 'mdi-web', modes: ['dns'] },
+    { sep: true },
+    { id: 'infra', label: t('Infrastruktur'), icon: 'mdi-office-building-outline', modes: ['locations', 'racks', 'devices'] },
+    { id: 'plans', label: t('Pläne'), icon: 'mdi-vector-polyline', modes: ['diagrams'] },
+    { sep: true },
+    { id: 'mon', label: t('Monitoring'), icon: 'mdi-pulse', modes: ['probes'] }
+  ];
+  const SUB_LABEL = { nets: t('Netze') };
+  const modeLabel = id => SUB_LABEL[id] || MODES.find(([m]) => m === id)?.[1] || id;
+  const areaOf = m => AREAS.find(a => a.modes?.includes(m)) || null;
+  // zuletzt benutzte Ansicht je Bereich
+  const AREA_KEY = 'leitstand.ipam.area';
+  let lastByArea = (() => { try { return JSON.parse(localStorage.getItem(AREA_KEY) || '{}') || {}; } catch { return {}; } })();
+  const openArea = a => setMode(a.modes.includes(lastByArea[a.id]) ? lastByArea[a.id] : a.modes[0]);
+  const modeSeg = h('div', { class: 'seg ipam-modes ipam-areas' });
+  let isNarrow = false;
+  const syncBtn = h('button', { class: 'ipam-syncbtn' });
+  const subBar = h('div', { class: 'ipam-sub' });
   const tenantPick = h('select', {
     class: 'tenant-pick', title: t('Global zeigt alles. Ein Mandant zeigt nur seine Bereiche und Einträge – plus die globalen (mit „global“ markiert).'),
     onchange: e => {
@@ -465,21 +486,82 @@ function createView(host, opts) {
   };
   function paintModes() {
     paintTenantPick();
-    // Gruppen: Netze | Verwaltung (Standorte … Zonen) | Attribute, Abgleich
-    const GROUP_START = new Set(['locations', 'fields']);
-    modeSeg.replaceChildren(...MODES.flatMap(([id, label]) => [
-      GROUP_START.has(id) ? h('span', { class: 'seg-sep' }) : null,
-      h('button', { class: id === mode ? 'on' : '', onclick: () => setMode(id) }, label,
-        id === 'sync' && syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null,
-        id === 'dhcp' && model?.dhcpOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DHCP-Server', model.dhcpOpen) }, String(model.dhcpOpen)) : null,
-        id === 'dns' && dnsOpenShown() ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DNS-Server', dnsOpenShown()) }, String(dnsOpenShown())) : null)].filter(Boolean)));
+    const cur = areaOf(mode);
+    const narrow = isNarrow;
+    const badge = a => a.id === 'dhcp' && model?.dhcpOpen ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DHCP-Server', model.dhcpOpen) }, String(model.dhcpOpen))
+      : a.id === 'dns' && dnsOpenShown() ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen zwischen Netzplan und DNS-Server', dnsOpenShown()) }, String(dnsOpenShown())) : null;
+    let n = 0;
+    modeSeg.replaceChildren(...AREAS.map(a => {
+      if (a.sep) return h('span', { class: 'seg-sep' });
+      n += 1;
+      const multi = a.modes.length > 1;
+      return h('button', {
+        class: a === cur ? 'on' : '', title: `${a.label}${multi ? ` – ${a.modes.map(modeLabel).join(', ')}` : ''} (Alt+${n})`,
+        onclick: ev => {
+          // schmal: Unteransichten als Aufklappmenü am Bereich
+          if (narrow && multi) { const r = ev.currentTarget.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, a.modes.map(m => ({ label: modeLabel(m), icon: m === mode ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank', run: () => setMode(m) }))); return; }
+          openArea(a);
+        }
+      }, icon(a.icon, '', 'sm'), h('span', { class: 'area-l' }, a.label), narrow && multi ? h('span', { class: 'area-dd' }, '▾') : null, badge(a));
+    }));
+    syncBtn.className = `ipam-syncbtn${mode === 'sync' ? ' on' : ''}`;
+    syncBtn.title = `${t('Abgleich')} – ${t('betrifft IPAM, DHCP, DNS, Geräte und Standorte')} (Alt+${n + 1})`;
+    syncBtn.onclick = () => setMode('sync');
+    syncBtn.replaceChildren(icon('mdi-sync', '', 'sm'), h('span', { class: 'area-l' }, t('Abgleich')), syncOpen ? h('span', { class: 'mode-badge', title: t('Offene Abweichungen') }, String(syncOpen)) : null);
+    // Unterleiste: Ansichten des aktiven Bereichs (nur wenn es mehrere gibt und es breit genug ist)
+    const showSub = cur && cur.modes.length > 1 && !narrow;
+    subBar.hidden = !showSub;
+    if (showSub) subBar.replaceChildren(...cur.modes.map(m => h('button', { class: m === mode ? 'on' : '', onclick: () => setMode(m) }, modeLabel(m))),
+      h('span', { class: 'tb-space' }), h('button', { class: 'ipam-jump', title: t('Schnellsprung (Strg+K)'), onclick: () => quickJump() }, icon('mdi-magnify', '', 'sm'), h('span', {}, t('Springen …')), h('kbd', {}, t('Strg K'))));
     mainNets.hidden = mode !== 'nets';
     mainOther.hidden = mode === 'nets';
   }
   function setMode(next) {
     mode = next;
+    const a = areaOf(next);
+    if (a) { lastByArea[a.id] = next; try { localStorage.setItem(AREA_KEY, JSON.stringify(lastByArea)); } catch { /* egal */ } }
     persist();
     render();
+  }
+  // Schnellsprung (Strg+K): Netze, Geräte, Standorte, VLANs, Racks und Ansichten – Name tippen, Enter
+  let racksCache = null;
+  async function quickJump() {
+    if (document.getElementById('modals')?.children.length) return;
+    const q = h('input', { class: 'qj-input', placeholder: t('Netz, Gerät, Standort, VLAN, Rack oder Ansicht …') });
+    const list = h('div', { class: 'qj-list' });
+    let items = [], act = 0;
+    const base = () => {
+      const out = [];
+      for (const a of AREAS.filter(x => !x.sep)) for (const m of a.modes) out.push({ kind: t('Ansicht'), icon: a.icon, label: `${a.label} › ${modeLabel(m)}`, go: () => setMode(m) });
+      out.push({ kind: t('Ansicht'), icon: 'mdi-sync', label: t('Abgleich'), go: () => setMode('sync') });
+      for (const n of model?.nets?.values() || []) if (nodeVisible(n)) out.push({ kind: t('Netz'), icon: 'mdi-ip-network-outline', label: `${n.network}/${n.prefix}${n.name ? ` · ${n.name}` : ''}`, extra: `${n.description || ''} ${n.vlan_name || ''}`, go: () => goToNet(n) });
+      for (const d of model?.devices || []) out.push({ kind: t('Gerät'), icon: 'mdi-devices', label: d.name, extra: `${d.ip || ''} ${d.mac || ''} ${d.model || ''}`, go: () => openDevice(d.id) });
+      for (const l of model?.locations?.values() || []) out.push({ kind: t('Standort'), icon: 'mdi-map-marker-outline', label: l.code ? `${l.name} (${l.code})` : l.name, go: () => setMode('locations') });
+      for (const v of model?.vlans?.values() || []) out.push({ kind: 'VLAN', icon: 'mdi-lan', label: `${v.vid}${v.name ? ` · ${v.name}` : ''}`, go: () => setMode('vlans') });
+      for (const r of racksCache || []) out.push({ kind: t('Rack'), icon: 'mdi-server', label: r.name, extra: `${r.room || ''}`, go: () => { try { localStorage.setItem('leitstand.ipam.rack', String(r.id)); } catch { /* egal */ } setMode('racks'); getRackUI().then(ui => ui.openRack?.(r.id)); } });
+      return out;
+    };
+    let all = base();
+    if (!racksCache) api('GET', `${API}/racks`).then(r => { racksCache = r.racks || []; all = base(); paint(); }).catch(() => {});
+    const paint = () => {
+      const s = q.value.trim().toLowerCase();
+      const words = s.split(/\s+/).filter(Boolean);
+      items = (words.length ? all.filter(x => { const txt = `${x.label} ${x.extra || ''} ${x.kind}`.toLowerCase(); return words.every(w => txt.includes(w)); }) : all.filter(x => x.kind === t('Ansicht'))).slice(0, 40);
+      act = Math.min(act, Math.max(0, items.length - 1));
+      list.replaceChildren(...(items.length ? items.map((x, i) => h('button', { class: `qj-item${i === act ? ' on' : ''}`, onclick: () => pick(i), onmousemove: () => { if (act !== i) { act = i; paint(); } } },
+        icon(x.icon, '', 'sm'), h('span', { class: 'qj-l' }, x.label), h('span', { class: 'qj-k muted small' }, x.kind))) : [h('div', { class: 'muted small qj-none' }, t('Nichts gefunden'))]));
+      list.querySelector('.qj-item.on')?.scrollIntoView({ block: 'nearest' });
+    };
+    const md = openModal({ title: t('Schnellsprung'), body: h('div', { class: 'qj' }, q, list, h('div', { class: 'muted small' }, t('↑/↓ wählen, Enter springt, Esc schließt. Alt+1 … Alt+{0} wechseln die Bereiche.', AREAS.filter(x => !x.sep).length + 1))) });
+    const pick = i => { const x = items[i]; if (!x) return; md.close(); x.go(); };
+    q.addEventListener('input', () => { act = 0; paint(); });
+    q.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); act = Math.min(items.length - 1, act + 1); paint(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); act = Math.max(0, act - 1); paint(); }
+      if (e.key === 'Enter') { e.preventDefault(); pick(act); }
+    });
+    paint();
+    setTimeout(() => q.focus(), 30);
   }
   // Browser-Vollbild; der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild
   const FS_KEY = 'leitstand.ipam.fullscreen';
@@ -520,6 +602,7 @@ function createView(host, opts) {
         scopeBox,
         modeSeg,
         h('span', { class: 'tb-space' }),
+        syncBtn,
         h('div', { class: 'seg lang-seg', title: t('Sprache') }, LANGS.map(([id, label, name]) => h('button', {
           class: lang() === id ? 'on' : '', title: name,
           onclick: () => {
@@ -532,6 +615,7 @@ function createView(host, opts) {
         }, label))),
         fsBtn,
         h('button', { class: 'icon-btn', title: t('Schließen'), onclick: () => close() }, svgIcon('close'))),
+      subBar,
       h('div', { class: 'ipam-bar' }, toolbar),
       mainNets,
       mainOther));
@@ -982,6 +1066,9 @@ function createView(host, opts) {
     if (toolbar.scrollWidth > toolbar.clientWidth) toolbar.classList.add('tight');
     // Immer noch zu eng: Ansichten und Knöpfe noch schmaler
     if (toolbar.scrollWidth > toolbar.clientWidth) overlay.classList.add('narrow');
+    // schmal: Unterleiste wird zum Aufklappmenü am Bereich
+    const nw = overlay.classList.contains('narrow');
+    if (nw !== isNarrow) { isNarrow = nw; paintModes(); }
   }
   new ResizeObserver(() => fitToolbar()).observe(overlay); // Fensterbreite, nicht die Leiste selbst (sonst Schleife)
 
@@ -5985,6 +6072,13 @@ function createView(host, opts) {
       if (selPop) { closeSelPop(); return; }
       // Esc schließt nur Dialoge, Menüs und Auswahllisten – nie den Netzplan selbst (dafür das X oben rechts)
       return;
+    }
+    // Strg+K: Schnellsprung; Alt+1 … Alt+n: Bereiche, letzte Taste = Abgleich
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); quickJump(); return; }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-9]$/.test(e.code)) {
+      const list = AREAS.filter(x => !x.sep), i = Number(e.code.slice(5)) - 1;
+      if (i < list.length) { e.preventDefault(); openArea(list[i]); return; }
+      if (i === list.length) { e.preventDefault(); setMode('sync'); return; }
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); searchInput.focus(); searchInput.select(); return; }
     const typingText = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) && e.target.type !== 'checkbox';

@@ -2,6 +2,14 @@
 
 Der Netzplan ist das IP-Adressmanagement im Leitstand: Netze planen, aufteilen und dokumentieren, Adressen pflegen, dazu Standorte, VLANs, ASNs, AD-Sites und VRFs – und der Abgleich mit dem, was im Netz wirklich los ist (OPNsense). Er ist nur nach der Anmeldung sichtbar.
 
+## Navigation
+
+- **Bereiche oben:** IPAM · DHCP · DNS | Infrastruktur · Pläne | Monitoring – rechts abgesetzt der **Abgleich** (betrifft mehrere Bereiche, mit Zahl offener Punkte).
+- **Unterleiste:** zeigt die Ansichten des aktiven Bereichs – IPAM: Netze, VLANs, VRFs, ASNs, Zonen, AD-Sites, Attribute; Infrastruktur: Standorte, Racks, Geräte; Pläne: Diagramme; Monitoring: Probes. Jeder Bereich merkt sich die zuletzt benutzte Ansicht.
+- **Tastenkürzel:** Alt+1 … Alt+6 wechseln die Bereiche, Alt+7 öffnet den Abgleich.
+- **Schnellsprung (Strg+K):** Netz, Gerät, Standort, VLAN, Rack oder Ansicht eintippen, mit ↑/↓ wählen, Enter springt hin.
+- **Schmale Fenster:** Die Unterleiste wird zum Aufklappmenü am Bereich (▾).
+
 ## Überblick
 
 Die Kopfzeile hat zwei Zeilen: oben links der **Mandant** (Global oder ein Mandant, mit Marke „alles“, „+ global“ bzw. „autark“) und die **Ansichten** (Netze · Verwaltung · Attribute und Abgleich), rechts Sprache, **Vollbild** (der Netzplan merkt sich die Wahl und öffnet beim nächsten Mal wieder im Vollbild; im Vollbild schließt **Esc** nur Dialoge und Menüs, **Esc lange gedrückt halten** oder der Knopf beendet das Vollbild – in Chrome/Edge über HTTPS bzw. localhost, andere Browser beenden bei Esc sofort das Vollbild) und Schließen (nur über das X – Esc schließt den Netzplan nicht). Darunter die **Aktionen** der aktuellen Ansicht samt Rückgängig, Vorlagen, Zeitmaschine, Hilfe und Daten.

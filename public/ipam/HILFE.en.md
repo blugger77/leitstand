@@ -2,6 +2,14 @@
 
 The network plan is the IP address management in Leitstand: plan, split and document networks, maintain addresses, plus locations, VLANs, ASNs, AD sites and VRFs – and reconcile with what is really going on in the network (OPNsense). It is only visible after signing in.
 
+## Navigation
+
+- **Areas at the top:** IPAM · DHCP · DNS | Infrastructure · Plans | Monitoring – set apart on the right is **Sync** (covers several areas, with the number of open items).
+- **Sub-bar:** shows the views of the active area – IPAM: networks, VLANs, VRFs, ASNs, zones, AD sites, attributes; Infrastructure: locations, racks, devices; Plans: diagrams; Monitoring: probes. Each area remembers the view used last.
+- **Shortcuts:** Alt+1 … Alt+6 switch areas, Alt+7 opens Sync.
+- **Quick jump (Ctrl+K):** type a network, device, location, VLAN, rack or view, pick with ↑/↓, Enter jumps there.
+- **Narrow windows:** the sub-bar turns into a drop-down on the area (▾).
+
 ## Overview
 
 The header has two rows: at the top left the **tenant** (Global or one tenant, marked “everything”, “+ global” or “autonomous”) and the **views** (Networks · management · Attributes and Reconcile), on the right language, **full screen** (the network plan remembers the choice and opens in full screen again next time; in full screen **Esc** only closes dialogs and menus, **holding Esc** or the button leaves full screen – in Chrome/Edge via HTTPS or localhost, other browsers leave full screen on Esc right away) and close (only via the X – Esc does not close the network plan). Below are the **actions** of the current view plus undo, templates, time machine, help and data.
