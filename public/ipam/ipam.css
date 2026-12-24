@@ -1776,6 +1776,7 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-series-kpis { margin: 0; }
 .probe-chart { height: 170px; }
 .probe-chart.small { height: 128px; }
+.probe-chart-note { margin-top: 8px; }
 .probe-line { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .probe-band { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: none; }
 .probe-pt { fill: var(--accent); }

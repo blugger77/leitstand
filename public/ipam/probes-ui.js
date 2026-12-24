@@ -1311,6 +1311,7 @@ export function createProbesUI(ctx) {
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, box, tip);
     const H = (180) + TOP_LBL;
+    box.style.height = `${H}px`; // Rahmen so hoch wie die Grafik (mit Tagesbeschriftung oben)
     const pad = { l: 64, r: 14, t: 10 + TOP_LBL, b: 26 };
     const len = k.period === 'hour' ? 3600000 : k.period === 'day' ? 86400000 : 7 * 86400000;
     const fcp = k.forecast?.points || [];
@@ -1883,6 +1884,7 @@ export function createProbesUI(ctx) {
         : overlay ? h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw util' }), overlay.label) : null) : null;
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, title ? h('div', { class: 'section-title dash-chart-title' }, title) : null, legend, box, tip);
     const H = (170) + TOP_LBL;
+    box.style.height = `${H}px`; // Rahmen so hoch wie die Grafik (mit Tagesbeschriftung oben)
     const pad = { l: 64, r: overlay ? (overlay.mode === 'bps' ? 58 : 46) : 14, t: 10 + TOP_LBL, b: 26 };
     const now = Date.now();
     const [t0, tEnd] = spanOf(s);
@@ -2076,6 +2078,7 @@ export function createProbesUI(ctx) {
     // ohne Einzelwerte (älter als die Aufbewahrung): Min/Ø/Max der Stundenwerte als einfacher Rauch
     const qOf = q => (Array.isArray(q.q) ? q.q : [q.min, null, null, q.avg, null, null, q.max]);
     const H = (200) + TOP_LBL;
+    box.style.height = `${H}px`; // Rahmen so hoch wie die Grafik (mit Tagesbeschriftung oben)
     const pad = { l: 64, r: 14, t: 10 + TOP_LBL, b: 26 };
     const [t0, t1] = spanOf(s);
     const p90 = pts.map(q => qOf(q)[5] ?? qOf(q)[6]).filter(v => v !== null && v !== undefined);
@@ -2339,8 +2342,9 @@ export function createProbesUI(ctx) {
       h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(100) } }), t('viel Verlust')),
       h('span', { class: 'dns-leg' }, h('span', { class: 'sw probe-sw', style: { background: lossColor(null) } }), t('antwortet nicht')));
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Hops je Messung')), legend), box, tip,
-      h('div', { class: 'muted small' }, t('Unten der erste Hop. Höhe = Laufzeit bis zum letzten Hop, jedes Segment = was an diesem Hop dazukommt. Verlust an einem Zwischen-Hop ist oft nur gedrosselte Antwort des Routers – echt ist er, wenn er bis zum Ziel bleibt.')));
+      h('div', { class: 'muted small probe-chart-note' }, t('Unten der erste Hop. Höhe = Laufzeit bis zum letzten Hop, jedes Segment = was an diesem Hop dazukommt. Verlust an einem Zwischen-Hop ist oft nur gedrosselte Antwort des Routers – echt ist er, wenn er bis zum Ziel bleibt.')));
     const H = (220) + TOP_LBL;
+    box.style.height = `${H}px`; // Rahmen so hoch wie die Grafik – sonst ragt die Zeitachse in den Text darunter
     const pad = { l: 64, r: 14, t: 10 + TOP_LBL, b: 26 };
     const [t0, t1] = spanOf(s);
     const gaps = pts.slice(1).map((q, i) => Date.parse(q.t) - Date.parse(pts[i].t)).filter(d => d > 0).sort((a, b) => a - b);
@@ -2575,6 +2579,7 @@ export function createProbesUI(ctx) {
     const toggle = h('button', { class: 'link-btn small', onclick: e => { e.stopPropagation(); phaseMode = false; wrap.replaceWith(layerChart(s, x)); } }, t('als Linien je Schicht'));
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days' }, h('div', { class: 'probe-layer-head' }, h('span', { class: 'section-title dash-chart-title' }, t('Zeitanteile')), legend, h('span', { class: 'tb-space' }), toggle), box, tip);
     const H = (170) + TOP_LBL;
+    box.style.height = `${H}px`; // Rahmen so hoch wie die Grafik (mit Tagesbeschriftung oben)
     const pad = { l: 64, r: 14, t: 10 + TOP_LBL, b: 26 };
     const [t0, t1] = spanOf(s);
     const tho = thOpts(x);
@@ -4114,6 +4119,7 @@ export function createProbesUI(ctx) {
       series.some(x => x.limited) ? h('div', { class: 'muted small' }, t('Interface- und Einzelwerte gibt es nur für die Aufbewahrung der Einzelwerte.')) : null);
     if (!series.length) { put(box, h('div', { class: 'muted' }, t('Noch keine Werte.'))); return wrap; }
     const H = (220) + TOP_LBL;
+    box.style.height = `${H}px`; // Rahmen so hoch wie die Grafik (mit Tagesbeschriftung oben)
     const pad = { l: 70, r: right ? 70 : 14, t: 10 + TOP_LBL, b: 26 };
     const [t0, t1] = spanOf(cd);
     const draw = () => {
