@@ -1316,12 +1316,12 @@ function createView(host, opts) {
   // Diagramme (eigene Datei, erst bei Bedarf geladen)
   let diagramUI = null, diagramBusy = () => false;
   const getDiagramUI = () => diagramUI || (diagramUI = track(import('./diagram-ui.js')).then(m => m.createDiagramUI({
-    h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model
+    h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model, showMenu
   })).then(ui => { diagramBusy = ui.isBusy; return ui; }));
   // Racks (eigene Datei, erst bei Bedarf geladen)
   let rackUI = null, rackBusy = () => false;
   const getRackUI = () => rackUI || (rackUI = track(import('./rack-ui.js')).then(m => m.createRackUI({
-    h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model,
+    h, api, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, visibleTenant, model: () => model, showMenu,
     canWrite: tid => canWriteT(tid ?? null)
   })).then(ui => { rackBusy = ui.isBusy; return ui; }));
   // Probes (eigene Datei, erst bei Bedarf geladen)

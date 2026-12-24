@@ -569,6 +569,7 @@ Network diagrams are built from **building blocks** and can be **edited** freely
 - **Sheet:** A4, A3, A2 or free, orientation automatic, landscape or portrait. The drawing area takes the aspect ratio of the sheet and prints exactly onto it. Below you see how large the smallest text will be on A4, A3 and A2 – below 6 pt choose a larger sheet.
 - **Background video:** **Video** at the top right turns the background video off (then fully black, the video pauses). When on, opacity, dimming and blur from the settings apply.
 - **Zoom:** the mouse wheel zooms at the pointer, Shift+wheel scrolls, middle mouse button or space + drag pans, keys + and − zoom, 0 fits, 1 shows 100 %. Also for racks.
+- **Right-click:** on an element: edit, connect, copy, duplicate, align, delete. On an empty spot (also inside frames): insert a device, text or info box right there, paste from the clipboard.
 - **Multiple links:** several cables between the same devices run in parallel within the symbol width, with staggered bends and labels stacked below each other (e.g. “LAG 1”, “LAG 2”).
 - **Live:** shows a dot at each device with the status of the probe tests targeting its IP or hostname (green, yellow, red; the tooltip names the tests). Refreshes every minute; muted alerts don't count.
 - **Create:** Diagrams → "+" → name and location. The first building block is the **site core** with the variants provider *one/two*, firewall *single/HA pair*, core *single/stack*, out-of-band *on/off*; view *logical (L3)* or *devices (L1/L2)*.
@@ -591,6 +592,7 @@ Under **Racks** you document cabinets and what is inside them – to scale, fron
 - **Partial width and shelves:** with **Width** and **Offset left** (or the quick pick half, third, quarter) devices sit side by side. A **shelf** may be **0U** high: it is then just a tray at the bottom edge of the U and takes no space; the devices on it get their own height and position.
 - **0U on the side:** vertical PDUs and cable managers sit in the left or right side channel.
 - **Moving:** drag devices along the U scale; partial-width devices also horizontally. Occupied places are refused in red.
+- **Right-click:** on a device: edit, duplicate, switch side, toggle depth, one U up or down, set status, remove. On a free U: mount here, insert a blank panel, cable manager or shelf directly. On a rack in the room view: open, edit, delete.
 - **Room view:** a click on the room (in the list or in the path bar) shows all racks of the room side by side in front view, to scale with floor and height scale. Wall racks hang at their mounting height. Click a rack to zoom in, the arrows next to its name go to the neighbouring rack, dragging changes the order.
 - **Figures:** on the right you see used U front and rear, power against the budget and weight against the load limit.
 - **Output:** dark or light, print (always light, A4), SVG and PNG – for one rack or the whole room.

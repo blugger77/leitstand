@@ -984,6 +984,45 @@ export function createDiagramUI(ctx) {
     change(c => { c.items = [...(c.items || []), ...copies, ...lk]; });
     sel = new Set(copies.map(x => x.id)); paintSide(); paintCanvas();
   }
+  // ---- Rechtsklick: Element bearbeiten, verbinden, duplizieren, löschen – oder an dieser Stelle etwas einfügen
+  function contextMenu(ev) {
+    if (!ctx.showMenu || !cur) return;
+    const x = ev.clientX, y = ev.clientY;
+    const idEl = ev.target.closest('[data-id]');
+    const e = idEl ? elById(idEl.dataset.id) : null;
+    const editSide = () => { if (!sideOn) { sideOn = true; try { localStorage.setItem(SIDE_KEY, 'on'); } catch { /* egal */ } paint(); } setTimeout(() => els.side?.querySelector('.dg-props input, .dg-props textarea, .dg-props select')?.focus(), 30); };
+    // Einfügen an der Mausposition (auch in Rahmen und Zonen, die fast die ganze Fläche bedecken)
+    let at = null;
+    try { const p = toGrid(ev); at = { x: snapU(p.x), y: snapU(p.y) }; } catch { /* außerhalb */ }
+    let clip = [];
+    try { clip = JSON.parse(localStorage.getItem(CLIP) || '[]'); } catch { /* egal */ }
+    const insert = [
+      { label: t('Gerät hier einfügen'), icon: 'mdi-plus-box-outline', run: () => addItem({ type: 'node', sym: 'switch', title: t(SYMBOL_NAMES.switch), name: '', model: '', ip: '', side: 'right', ...(at || {}) }) },
+      { label: t('Text hier einfügen'), icon: 'mdi-format-text', run: () => addItem({ type: 'text', text: t('Text'), size: 'm', ...(at || {}) }) },
+      { label: t('Infokasten hier einfügen'), icon: 'mdi-card-text-outline', run: () => addItem({ type: 'frame', style: 'info', w: 20, h: 9, label: t('Hinweis'), body: t('Text …'), ...(at || {}) }) },
+      { label: t('Einfügen'), icon: 'mdi-content-paste', key: 'Strg+V', on: clip.length > 0, run: pasteClip }];
+    if (e) {
+      if (!sel.has(e.id)) { sel = new Set([e.id]); paintSide(); paintCanvas(); }
+      const many = sel.size > 1;
+      const area = e.type === 'frame' && e.style !== 'info';
+      return ctx.showMenu(x, y, [
+        { label: t('Bearbeiten …'), icon: 'mdi-pencil-outline', run: editSide },
+        e.type === 'node' ? { label: t('Verbinden von hier'), icon: 'mdi-vector-line', key: 'C', run: () => { tool = 'link'; linkFrom = e.id; paintTools(); paintCanvas(); } } : null,
+        { sep: true },
+        { label: t('Kopieren'), icon: 'mdi-content-copy', key: 'Strg+C', run: copySel },
+        { label: t('Duplizieren'), icon: 'mdi-content-duplicate', key: 'Strg+D', on: [...sel].some(isOwn), run: duplicate },
+        many ? { sep: true } : null,
+        many ? { label: t('Mittig untereinander ausrichten'), icon: 'mdi-align-horizontal-center', run: () => align('hcenter') } : null,
+        many ? { label: t('Oben bündig ausrichten'), icon: 'mdi-align-vertical-top', run: () => align('vtop') } : null,
+        ...(area ? [{ sep: true }, ...insert] : []),
+        { sep: true },
+        { label: many ? t('{0} Elemente löschen', sel.size) : t('Löschen'), icon: 'mdi-trash-can-outline', key: 'Entf', danger: true, run: removeSel }].filter(Boolean));
+    }
+    ctx.showMenu(x, y, [...insert,
+      { sep: true },
+      { label: t('Alles auswählen'), icon: 'mdi-select-all', key: 'Strg+A', run: () => { sel = new Set((lastRender?.els || []).map(q => q.id)); paintSide(); paintCanvas(); } },
+      { label: t('Ganzes Blatt einpassen'), icon: 'mdi-fit-to-page-outline', key: '0', run: () => setZoom('fit') }]);
+  }
   // neues Element in der Mitte des sichtbaren Bereichs
   function viewCenter() {
     const box = els.canvas.getBoundingClientRect();
@@ -1380,6 +1419,7 @@ export function createDiagramUI(ctx) {
     els.paper = h('div', { class: 'dg-paper' });
     els.canvas = h('div', { class: `dg-canvas${tool === 'link' ? ' linking' : ''}`, tabindex: '0' }, els.paper);
     els.canvas.addEventListener('pointerdown', onDown);
+    els.canvas.addEventListener('contextmenu', ev => { ev.preventDefault(); contextMenu(ev); });
     zp?.detach();
     zp = attachZoomPan(els.canvas, { svg: () => els.paper.firstElementChild, get: () => els.z || 1, set: z => setZoom(Math.min(ZMAX, Math.max(ZMIN, z))) });
     els.tools = h('div', { class: 'dg-tools' });

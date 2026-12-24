@@ -460,6 +460,62 @@ export function createRackUI(ctx) {
     if (r) { sel = r.id; paint(); }
   }
 
+  // ---- Rechtsklick: Gerät, freie HE, Rack (Raumansicht) oder leere Fläche
+  const putItem = (it, patch, ok) => run(() => api('PUT', `${API}/rack-items/${it.id}`, patch), ok);
+  function contextMenu(ev, can) {
+    if (!ctx.showMenu) return;
+    const x = ev.clientX, y = ev.clientY;
+    const rg = ev.target.closest('[data-rack]');
+    if (view === 'room' && rg) {
+      const r = racks.find(q => q.id === Number(rg.dataset.rack));
+      if (!r) return;
+      const open = () => { cur = r; view = 'rack'; sel = null; remember(); paint(); };
+      return ctx.showMenu(x, y, [
+        { label: t('Rack öffnen'), icon: 'mdi-magnify-plus-outline', run: open },
+        { label: t('Rack bearbeiten …'), icon: 'mdi-pencil-outline', on: can, run: () => { cur = r; rackDialog(r); } },
+        { sep: true },
+        { label: t('Rack löschen …'), icon: 'mdi-trash-can-outline', danger: true, on: can, run: () => { cur = r; removeRack(); } }]);
+    }
+    const g = ev.target.closest('[data-item]');
+    const it = g ? cur.items.find(q => q.id === Number(g.dataset.item)) : null;
+    if (it) {
+      sel = it.id; paintCanvas(); paintSide();
+      const other = it.face === 'front' ? 'rear' : 'front';
+      const st = s => ({ label: t(STATUS[s]), icon: it.status === s ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank', on: can && it.status !== s, run: () => putItem(it, { status: s }) });
+      return ctx.showMenu(x, y, [
+        { label: t('Bearbeiten …'), icon: 'mdi-pencil-outline', key: t('Doppelklick'), on: can, run: () => editDialog(it) },
+        { label: t('Duplizieren'), icon: 'mdi-content-copy', on: can, run: () => duplicate(it) },
+        { sep: true },
+        { label: other === 'rear' ? t('Auf die Rückseite') : t('Auf die Vorderseite'), icon: 'mdi-swap-horizontal', on: can && !it.side, run: () => putItem(it, { face: other }) },
+        { label: it.depth === 'full' ? t('Halbe Tiefe (nur diese Seite)') : t('Volle Tiefe (beide Seiten)'), icon: 'mdi-arrow-collapse-horizontal', on: can && !it.side, run: () => putItem(it, { depth: it.depth === 'full' ? 'half' : 'full' }) },
+        { label: t('Eine HE höher'), icon: 'mdi-arrow-up', on: can && !it.side && it.u_pos + Math.max(1, it.u_height) <= cur.height_u, run: () => putItem(it, { u_pos: it.u_pos + 1 }) },
+        { label: t('Eine HE tiefer'), icon: 'mdi-arrow-down', on: can && !it.side && it.u_pos > 1, run: () => putItem(it, { u_pos: it.u_pos - 1 }) },
+        { sep: true },
+        st('active'), st('planned'), st('spare'), st('retired'),
+        { sep: true },
+        { label: t('Entfernen …'), icon: 'mdi-trash-can-outline', danger: true, on: can, run: () => removeItem(it) }]);
+    }
+    const slot = ev.target.closest('[data-slot]');
+    if (slot) {
+      const u = Number(slot.dataset.slot), face = slot.dataset.face;
+      const quick = (kind, extra = {}) => run(() => api('POST', `${API}/racks/${cur.id}/items`, { kind, name: t(KINDS[kind].label), face, u_pos: u, u_height: KINDS[kind].u, ...extra }));
+      const fits = hgt => freeAt(cur, face, hgt, SHALLOW.has('blank') ? 'half' : 'full')(u);
+      return ctx.showMenu(x, y, [
+        { label: t('Hier einbauen …'), icon: 'mdi-plus', on: can, run: () => addDialog({ face, u }) },
+        { sep: true },
+        { label: t('Blende einsetzen'), icon: 'mdi-minus-box-outline', on: can && fits(1), run: () => quick('blank') },
+        { label: t('Kabelführung einsetzen'), icon: 'mdi-cable-data', on: can && fits(1), run: () => quick('cable') },
+        { label: t('Fachboden hier (0 HE)'), icon: 'mdi-tray', on: can, run: () => quick('shelf', { u_height: 0 }) },
+        { sep: true },
+        { label: t('Rack bearbeiten …'), icon: 'mdi-pencil-outline', on: can, run: () => rackDialog(cur) }]);
+    }
+    ctx.showMenu(x, y, [
+      { label: t('Einbau hinzufügen …'), icon: 'mdi-plus', on: can, run: () => addDialog({}) },
+      { label: t('Rack bearbeiten …'), icon: 'mdi-pencil-outline', on: can, run: () => rackDialog(cur) },
+      { sep: true },
+      { label: view === 'room' ? t('Raumansicht') : t('Zur Raumansicht'), icon: 'mdi-floor-plan', on: view !== 'room', run: () => { view = 'room'; sel = null; paint(); } }]);
+  }
+
   // ---- Export
   const cleanSvg = th => (view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme: th, title: roomTitle(roomKey(cur)) }).svg : drawRack(cur, { theme: th }).svg);
   const fileName = ext => `${(cur.name || 'rack').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'rack'}.${ext}`;
@@ -567,6 +623,7 @@ export function createRackUI(ctx) {
     els.paper = h('div', { class: 'dg-paper' });
     els.canvas = h('div', { class: `dg-canvas rk-canvas${view === 'room' ? ' rk-roomview' : ''}` }, els.paper);
     els.canvas.addEventListener('pointerdown', onDown);
+    els.canvas.addEventListener('contextmenu', ev => { ev.preventDefault(); contextMenu(ev, can); });
     els.canvas.addEventListener('dblclick', ev => { const g = ev.target.closest('[data-item]'); if (g && can) { const it = cur.items.find(x => x.id === Number(g.dataset.item)); if (it) editDialog(it); } });
     els.side = h('div', { class: 'dg-side' });
     els.canvas.tabIndex = 0;
