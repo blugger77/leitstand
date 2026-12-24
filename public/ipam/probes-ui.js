@@ -27,8 +27,8 @@ const pctText = v => (v === null || v === undefined ? '–' : `${fmt(v)} %`);
 const bytesText = b => (!b ? '–' : b >= 2 ** 30 ? `${fmt(b / 2 ** 30)} GB` : b >= 2 ** 20 ? `${fmt(b / 2 ** 20)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const durText = sec => { if (!sec && sec !== 0) return '–'; const m = Math.floor(sec / 60); const d = Math.floor(m / 1440); const hh = Math.floor((m % 1440) / 60); return d ? t('{0} T {1} h', d, hh) : hh ? t('{0} h {1} min', hh, m % 60) : t('{0} min', m % 60); };
 const everyText = sec => (sec < 60 ? `${sec} s` : sec < 3600 ? `${Math.round(sec / 60)} min` : sec % 3600 ? `${fmt(sec / 3600)} h` : `${sec / 3600} h`);
-const KIND = () => ({ ping: t('Ping'), smoke: t('Smoke-Ping'), dns: 'DNS', trace: 'Traceroute', http: 'HTTP', snmp: 'SNMP', p2p: t('Probe zu Probe'), speed: t('Speedtest'), api: 'API', ntp: 'NTP', dhcp: 'DHCP', ldap: 'LDAP', radius: 'RADIUS', smtp: 'SMTP', tcp: t('Port-Check'), ssh: 'SSH' });
-const KIND_ICON = { ping: 'mdi-access-point', smoke: 'mdi-weather-fog', dns: 'mdi-dns', trace: 'mdi-routes', http: 'mdi-web', snmp: 'mdi-router-network', p2p: 'mdi-swap-horizontal', speed: 'mdi-speedometer', api: 'mdi-api',
+const KIND = () => ({ device: t('Gerät'), ping: t('Ping'), smoke: t('Smoke-Ping'), dns: 'DNS', trace: 'Traceroute', http: 'HTTP', snmp: 'SNMP', p2p: t('Probe zu Probe'), speed: t('Speedtest'), api: 'API', ntp: 'NTP', dhcp: 'DHCP', ldap: 'LDAP', radius: 'RADIUS', smtp: 'SMTP', tcp: t('Port-Check'), ssh: 'SSH' });
+const KIND_ICON = { device: 'mdi-devices', ping: 'mdi-access-point', smoke: 'mdi-weather-fog', dns: 'mdi-dns', trace: 'mdi-routes', http: 'mdi-web', snmp: 'mdi-router-network', p2p: 'mdi-swap-horizontal', speed: 'mdi-speedometer', api: 'mdi-api',
   ntp: 'mdi-clock-check-outline', dhcp: 'mdi-ip-network-outline', ldap: 'mdi-account-search-outline', radius: 'mdi-shield-account-outline', smtp: 'mdi-email-fast-outline', tcp: 'mdi-connection', ssh: 'mdi-console-network-outline' };
 const LAYER_KINDS = new Set(['dns', 'http', 'ntp', 'ldap', 'radius', 'smtp', 'tcp', 'ssh']);
 // höchste OSI-Schicht, die ein Test prüft (er prüft die darunter mit)
@@ -4735,6 +4735,7 @@ export function createProbesUI(ctx) {
     return groups.reverse().map(g => ({ ...g, key: `${g.items[0].id}`, start: g.items[0].started_at }));
   }
   function groupHint(items) {
+    if (items.every(a => a.src === 'dev')) return t('{0} Geräte gleichzeitig – Ursache vermutlich beim gemeinsamen Uplink, Strom oder Standort', items.length);
     const probes = [...new Set(items.map(a => a.probe))];
     const tests = [...new Set(items.map(a => a.test))];
     const msgs = items.map(a => a.message || '');
@@ -4744,7 +4745,7 @@ export function createProbesUI(ctx) {
     if (dns) return t('Auf {0} – mehrere Tests betroffen, Namensauflösung schlägt fehl (DNS-Server prüfen)', probes[0]);
     return t('Auf {0} – mehrere Tests gleichzeitig, Ursache vermutlich bei der Probe oder im lokalen Netz', probes[0]);
   }
-  const tgOf = list => [...new Map(list.map(a => [`${a.probe_id}:${a.test_id}`, { probe_id: a.probe_id, test_id: a.test_id }])).values()];
+  const tgOf = list => [...new Map(list.filter(a => a.src !== 'dev').map(a => [`${a.probe_id}:${a.test_id}`, { probe_id: a.probe_id, test_id: a.test_id }])).values()];
   function alertsView() {
     const body = h('div', { class: 'alert-body' }, h('div', { class: 'muted small' }, t('Lade …')));
     const wrap = h('div', { class: 'ipam-detail' },
@@ -4759,30 +4760,32 @@ export function createProbesUI(ctx) {
       helpBox(h('p', {}, t('Ein Alarm entsteht, wenn ein Grenzwert länger als die Alarm-Dauer des Tests verletzt ist, und endet, wenn alles länger als die Entwarn-Dauer wieder in Ordnung ist. Beides legst du im Test oder im Grenzwert-Profil fest.'))),
       body);
     loadInto(body, `${API}/probe-alerts?days=${alertDays}`, list => {
-      const all = list.filter(a => visibleTenant(data.probes.find(p => p.id === a.probe_id)?.tenant_id ?? null));
+      // Geräte-Alarme (Monitoring › Geräte) stehen mit in der Liste: Spalte „Test“ = Gerät, „Probe“ = Standort bzw. Quelle
+      const pKey = a => (a.src === 'dev' ? `dev:${a.probe}` : String(a.probe_id));
+      const all = list.filter(a => visibleTenant(a.src === 'dev' ? a.tenant_id ?? null : data.probes.find(p => p.id === a.probe_id)?.tenant_id ?? null));
       // Filter
       const q = input(alertF.q, { placeholder: t('Test, Probe oder Meldung …'), class: 'alert-q' });
       const opt = (vals, cur, none) => { const s0 = selectEl([['', none], ...vals], cur); return s0; };
-      const pSel = opt([...new Map(all.map(a => [String(a.probe_id), a.probe])).entries()].sort((x, y) => x[1].localeCompare(y[1])), alertF.probe, t('alle Probes'));
+      const pSel = opt([...new Map(all.map(a => [pKey(a), a.probe])).entries()].sort((x, y) => x[1].localeCompare(y[1])), alertF.probe, t('alle Probes'));
       const kSel = opt([...new Set(all.map(a => a.kind))].map(k => [k, KIND()[k] || k]).sort((x, y) => x[1].localeCompare(y[1])), alertF.kind, t('alle Arten'));
       const lSel = opt([['bad', LEVEL().bad], ['warn', LEVEL().warn]], alertF.level, t('alle Stufen'));
       const out = h('div', {});
       const reset = h('button', { class: 'btn small-btn', onclick: () => { Object.assign(alertF, { q: '', probe: '', kind: '', level: '' }); paint(); } }, t('Filter zurücksetzen'));
       const draw = () => {
         const qq = alertF.q.trim().toLowerCase();
-        const rows = all.filter(a => (!alertOnlyActive || !a.ended_at) && (!alertOnlyOpen || !a.ack_at) && (!alertHideMuted || !a.muted) && (!alertF.probe || String(a.probe_id) === alertF.probe) && (!alertF.kind || a.kind === alertF.kind) && (!alertF.level || a.level === alertF.level)
+        const rows = all.filter(a => (!alertOnlyActive || !a.ended_at) && (!alertOnlyOpen || !a.ack_at) && (!alertHideMuted || !a.muted) && (!alertF.probe || pKey(a) === alertF.probe) && (!alertF.kind || a.kind === alertF.kind) && (!alertF.level || a.level === alertF.level)
           && (!qq || `${a.test} ${a.probe} ${a.message}`.toLowerCase().includes(qq)));
         reset.hidden = !(alertF.q || alertF.probe || alertF.kind || alertF.level);
         const active = rows.filter(a => !a.ended_at);
         const fmtAt = v => zf(v, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
         const localTitle = (v, a) => (a.tz && a.tz !== viewTz() ? `${t('vor Ort')} (${a.probe}): ${zf(v, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }, a.tz)} ${zAbbr(v, a.tz)}` : '');
-        const open = a => { section = `p:${a.probe_id}`; openTests.load(); openTests.add(a.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } alarmRange(a); };
+        const open = a => { if (a.src === 'dev') { ctx.openDevmon?.(); return; } section = `p:${a.probe_id}`; openTests.load(); openTests.add(a.test_id); testQuery = ''; try { localStorage.setItem(SECTION_KEY, section); } catch { /* egal */ } alarmRange(a); };
         const dur = a => (a.duration_s < 60 ? t('< 1 min') : durText(a.duration_s));
         const ackCell = a => h('td', { class: 'nowrap small', onclick: e => e.stopPropagation() }, a.ack_at
           ? h('button', { class: 'probe-acked', title: `${t('Quittiert {0} von {1}', zf(a.ack_at, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), a.ack_by || '–')}${a.ack_note ? `\n${a.ack_note}` : ''}${data.canTests ? `\n${t('Klick hebt die Quittierung auf')}` : ''}`, disabled: !data.canTests, onclick: () => unack(a) },
             icon('mdi-check', '', 'sm'), ` ${a.ack_by || t('quittiert')}`, a.ack_note ? h('span', { class: 'muted' }, ' · ✎') : '')
-          : data.canTests ? h('button', { class: 'btn small-btn', onclick: () => ackDialog([a.id], t('{0} auf {1}, {2}', a.test, a.probe, fmtAt(a.started_at)), [{ probe_id: a.probe_id, test_id: a.test_id }]) }, t('Quittieren')) : h('span', { class: 'muted' }, '–'));
-        const row = (a, cls = '') => h('tr', { class: `row ${cls}`, title: t('Verlauf um den Alarm öffnen'), onclick: () => open(a) },
+          : data.canTests ? h('button', { class: 'btn small-btn', onclick: () => ackDialog([a.id], t('{0} auf {1}, {2}', a.test, a.probe, fmtAt(a.started_at)), a.src === 'dev' ? [] : [{ probe_id: a.probe_id, test_id: a.test_id }]) }, t('Quittieren')) : h('span', { class: 'muted' }, '–'));
+        const row = (a, cls = '') => h('tr', { class: `row ${cls}`, title: a.src === 'dev' ? t('Gerät im Geräte-Monitoring öffnen') : t('Verlauf um den Alarm öffnen'), onclick: () => open(a) },
           h('td', { class: 'nowrap' }, h('span', { class: `probe-st-badge ${a.level}` }, LEVEL()[a.level]), a.muted ? h('span', { class: 'probe-muted-ic', title: t('stumm – während einer Stummschaltung entstanden') }, icon('mdi-bell-off-outline', '', 'sm')) : null),
           h('td', {}, h('span', { class: 'probe-tname' }, icon(KIND_ICON[a.kind], '', 'sm'), h('span', {}, a.test))),
           h('td', {}, a.probe),
@@ -4792,7 +4795,7 @@ export function createProbesUI(ctx) {
           h('td', { class: 'num mono small nowrap', title: a.metric === 'loss' ? t('höchster Paketverlust') : a.metric === 'value' ? t('höchster Messwert') : '' }, peakText(a)),
           ackCell(a),
           h('td', { class: 'small muted alert-msg' }, alertMsg(a)));
-        const head = h('thead', {}, h('tr', {}, h('th', {}, t('Stufe')), h('th', {}, t('Test')), h('th', {}, t('Probe')),
+        const head = h('thead', {}, h('tr', {}, h('th', {}, t('Stufe')), h('th', {}, t('Test / Gerät')), h('th', {}, t('Probe / Standort')),
           h('th', {}, `${t('Beginn')} (${zAbbr()})`), h('th', {}, `${t('Ende')} (${zAbbr()})`), h('th', { class: 'num' }, t('Dauer')), h('th', { class: 'num' }, t('Spitze')), h('th', {}, t('Quittiert')), h('th', {}, t('Meldung'))));
         let trs;
         if (alertBundle) {
@@ -5383,6 +5386,7 @@ export function createProbesUI(ctx) {
 
   return {
     render: el => { if (container !== el || !el.childElementCount) el.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Lade …'))); container = el; refresh(); startTimer(); },
-    isBusy: () => section === 'setup'
+    isBusy: () => section === 'setup',
+    showSection: s => setSection(s)
   };
 }

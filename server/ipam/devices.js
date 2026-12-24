@@ -20,8 +20,9 @@ export const DEVICE_SCHEMA = `
     updated_at  TEXT NOT NULL DEFAULT ''
   );
 `;
-export const DEVICE_COLUMNS = { addresses: { device_id: 'INTEGER' } };
-export const DEVICE_KINDS = ['', 'phone', 'tablet', 'laptop', 'pc', 'server', 'tv', 'printer', 'iot', 'network', 'camera', 'other'];
+// Standort, Hersteller, Modell und Seriennummer: das Gerät ist der eine Stammsatz für IPAM, Rack-Doku und Monitoring
+export const DEVICE_COLUMNS = { addresses: { device_id: 'INTEGER' }, devices: { location_id: 'INTEGER', vendor: "TEXT NOT NULL DEFAULT ''", model: "TEXT NOT NULL DEFAULT ''", serial: "TEXT NOT NULL DEFAULT ''" } };
+export const DEVICE_KINDS = ['', 'phone', 'tablet', 'laptop', 'pc', 'server', 'vm', 'tv', 'printer', 'iot', 'network', 'camera', 'other'];
 
 const hexOf = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
 const macText = h => h.match(/../g).join(':');
@@ -70,6 +71,12 @@ export function createDevices({ db, store, journal, logger = console }) {
       if (dup) fail(T('Die MAC {0} gehört schon zum Gerät „{1}“', dup, raw(d.name)));
     }
   }
+  const locOf = v => {
+    if (v === null || v === undefined || v === '') return null;
+    const id = Number(v);
+    if (!db.prepare('SELECT 1 FROM locations WHERE id = ?').get(id)) fail(T('Standort nicht gefunden'));
+    return id;
+  };
   function attrs(body, cur = {}) {
     const spaceId = Number(body.space_id ?? cur.space_id);
     if (!db.prepare('SELECT 1 FROM spaces WHERE id = ? AND is_template = 0').get(spaceId)) fail(T('Bereich nicht gefunden'));
@@ -82,7 +89,11 @@ export function createDevices({ db, store, journal, logger = console }) {
       space_id: spaceId, name, kind, macs: JSON.stringify(macs),
       owner: String('owner' in body ? body.owner || '' : cur.owner || '').trim().slice(0, 100),
       description: String('description' in body ? body.description || '' : cur.description || '').trim().slice(0, 500),
-      dynamic_dns: 'dynamic_dns' in body ? (body.dynamic_dns ? 1 : 0) : cur.dynamic_dns ?? 1
+      dynamic_dns: 'dynamic_dns' in body ? (body.dynamic_dns ? 1 : 0) : cur.dynamic_dns ?? 1,
+      location_id: 'location_id' in body ? locOf(body.location_id) : cur.location_id ?? null,
+      vendor: String('vendor' in body ? body.vendor || '' : cur.vendor || '').trim().slice(0, 80),
+      model: String('model' in body ? body.model || '' : cur.model || '').trim().slice(0, 80),
+      serial: String('serial' in body ? body.serial || '' : cur.serial || '').trim().slice(0, 80)
     };
   }
 
@@ -92,8 +103,8 @@ export function createDevices({ db, store, journal, logger = console }) {
   function create(body) {
     const a = attrs(body);
     return journal.run(`Gerät „${a.name}“ angelegt`, () => {
-      const id = Number(db.prepare('INSERT INTO devices (space_id, name, kind, owner, description, macs, dynamic_dns, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(a.space_id, a.name, a.kind, a.owner, a.description, a.macs, a.dynamic_dns, nowIso()).lastInsertRowid);
+      const id = Number(db.prepare('INSERT INTO devices (space_id, name, kind, owner, description, macs, dynamic_dns, location_id, vendor, model, serial, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(a.space_id, a.name, a.kind, a.owner, a.description, a.macs, a.dynamic_dns, a.location_id, a.vendor, a.model, a.serial, nowIso()).lastInsertRowid);
       const d = requireDevice(id);
       if (Array.isArray(body.address_ids) && body.address_ids.length) link(d, body.address_ids);
       linkByMac(d);
@@ -106,8 +117,8 @@ export function createDevices({ db, store, journal, logger = console }) {
     const cur = requireDevice(id);
     const a = attrs(body, cur);
     return journal.run(`Gerät „${a.name}“ geändert`, () => {
-      db.prepare('UPDATE devices SET space_id = ?, name = ?, kind = ?, owner = ?, description = ?, macs = ?, dynamic_dns = ?, updated_at = ? WHERE id = ?')
-        .run(a.space_id, a.name, a.kind, a.owner, a.description, a.macs, a.dynamic_dns, nowIso(), cur.id);
+      db.prepare('UPDATE devices SET space_id = ?, name = ?, kind = ?, owner = ?, description = ?, macs = ?, dynamic_dns = ?, location_id = ?, vendor = ?, model = ?, serial = ?, updated_at = ? WHERE id = ?')
+        .run(a.space_id, a.name, a.kind, a.owner, a.description, a.macs, a.dynamic_dns, a.location_id, a.vendor, a.model, a.serial, nowIso(), cur.id);
       const d = requireDevice(cur.id);
       const renamed = syncNames(d);
       linkByMac(d);

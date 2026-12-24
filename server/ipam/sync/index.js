@@ -13,10 +13,11 @@ import * as opnsense from './opnsense.js';
 import * as unifi from './unifi.js';
 import * as dns from './dns.js';
 import * as ping from './ping.js';
+import * as proxmox from './proxmox.js';
 import { T } from '../i18n.js';
 import { cleanHost } from '../../../public/ipam/dnsname.js';
 
-const PROVIDERS = { opnsense, unifi, dns, ping };
+const PROVIDERS = { opnsense, unifi, dns, ping, proxmox };
 const DAY = 24 * 3600 * 1000;
 const TICK = 10 * 1000; // feiner Takt, damit auch „alle 30 Sekunden“ pünktlich läuft
 
@@ -289,6 +290,10 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
       } catch (err) {
         out[source] = { ok: false, error: err.message };
       }
+    }
+    // Geräte-Monitoring (UniFi, Proxmox): Geräteliste abrufen
+    if (typeof client.devices === 'function') {
+      try { const r = await client.devices(); out['Geräte (Monitoring)'] = { ok: true, count: r.items.length, note: r.note || '' }; } catch (err) { out['Geräte (Monitoring)'] = { ok: false, error: err.message }; }
     }
     return out;
   }
@@ -960,7 +965,7 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     });
   }
 
-  const kinds = () => Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.NAME, description: p.DESCRIPTION, hint: p.HINT || '', fields: p.FIELDS, sources: p.SOURCES, hidden: !!p.HIDDEN, writes: p.WRITES || [] }));
+  const kinds = () => Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.NAME, description: p.DESCRIPTION, hint: p.HINT || '', fields: p.FIELDS, sources: p.SOURCES, hidden: !!p.HIDDEN, writes: p.WRITES || [], devices: typeof p.createClient === 'function' && ['unifi', 'proxmox'].includes(id) }));
 
   // ---------- Zeitpläne (Ping/DNS) ----------
 
@@ -1138,8 +1143,13 @@ export function createSync({ db, store, journal, checks, secrets, http, logger =
     out.devices = [...new Map(out.devices.map(d => [d.mac || `${d.name}|${d.ip}`, d])).values()];
     return out;
   }
+  // Client einer Integration für andere Module (Geräte-Monitoring) – Zugangsdaten bleiben im Server
+  function clientFor(id) {
+    const row = requireIntegration(id);
+    return providerOf(row.kind).createClient(configOf(row), http);
+  }
   return {
-    topology,
+    topology, clientFor,
     kinds, list, create, update, remove, test, fetchNow, findings, applyFindings, pushFindings, recordProbe, ignore, seen, adoptSources,
     schedules, createSchedule, updateSchedule, removeSchedule, runSchedule, start
   };

@@ -88,6 +88,7 @@ export function createAccess(db) {
             break;
           }
           case 'integrations': keys.add(v.space_id ? holderScope(v) : 'g'); break;
+          case 'devmon_sources': case 'devmon_links': case 'devmon_mutes': keys.add(holderScope(v)); break;
           case 'custom_fields': keys.add(`A:${tScope(v.tenant_id)}`); break;
           default: keys.add(tScope(v.tenant_id ?? null));
         }

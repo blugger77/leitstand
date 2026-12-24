@@ -1,0 +1,279 @@
+import { t, locale } from './i18n.js';
+
+// Monitoring › Geräte: Zustand der Geräte aus UniFi Network und Proxmox VE.
+// Zusammenhang: Integration (Abgleich) → Quelle (hier) → gemeldetes Gerät → IPAM-Gerät → Standort → Rack-Einbau → Ports.
+// Alarme landen in der gemeinsamen Alarmliste (Monitoring › Probes › Alarme).
+
+const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+const KIND_ICON = { switch: 'mdi-switch', ap: 'mdi-access-point', gateway: 'mdi-router-network', network: 'mdi-lan', nvr: 'mdi-cctv', phone: 'mdi-phone-voip', server: 'mdi-server', host: 'mdi-server', vm: 'mdi-monitor-dashboard', lxc: 'mdi-cube-outline' };
+const KIND_LABEL = () => ({ switch: t('Switch'), ap: t('Access Point'), gateway: t('Gateway'), network: t('Netzwerkgerät'), nvr: t('Rekorder'), phone: t('Telefon'), server: t('Server'), host: t('Host'), vm: t('VM'), lxc: t('LXC') });
+const FILTER_KEY = 'leitstand.ipam.devmon';
+
+export function createDevmonUI(ctx) {
+  const { h, api, toast, openModal, confirmDialog, icon, API, field, input, selectEl, ago } = ctx;
+  let container = null;
+  let data = null;
+  let timer = null;
+  const open = new Set();
+  const f = (() => { try { return { q: '', state: 'all', src: '', loc: '', group: true, ...JSON.parse(localStorage.getItem(FILTER_KEY) || '{}') }; } catch { return { q: '', state: 'all', src: '', loc: '', group: true }; } })();
+  const saveF = () => { try { localStorage.setItem(FILTER_KEY, JSON.stringify({ state: f.state, src: f.src, loc: f.loc, group: f.group })); } catch { /* egal */ } };
+  const keyOf = d => `${d.integration_id}|${d.ext_key}`;
+  const helpBox = (...kids) => h('div', { class: 'dns-help' }, icon('mdi-information-outline', '', 'sm'), h('div', {}, ...kids));
+  const nf = (v, d = 0) => Number(v).toLocaleString(locale(), { maximumFractionDigits: d });
+  const dur = s => { if (s === null || s === undefined) return '–'; const d = Math.floor(s / 86400); const hh = Math.floor((s % 86400) / 3600); const m = Math.floor((s % 3600) / 60); return d ? t('{0} T {1} h', d, hh) : hh ? t('{0} h {1} min', hh, m) : t('{0} min', m); };
+  const speed = m => (!m ? '–' : m >= 1000 ? `${nf(m / 1000, 1)} Gbit/s` : `${m} Mbit/s`);
+  const run = async (fn, okMsg) => {
+    try { const r = await fn(); if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg); await load(); return r; } catch (err) { toast(err.message, 'error'); return null; }
+  };
+
+  async function load() {
+    try { data = await api('GET', `${API}/devmon`); } catch (err) { if (container) put(container, h('div', { class: 'kv-error' }, err.message)); return; }
+    paint();
+  }
+  const stateOf = d => (d.online === null ? 'unknown' : d.stale ? 'stale' : d.online ? 'ok' : 'down');
+  const dot = d => { const s = stateOf(d); return h('span', { class: `ping-dot ${s === 'ok' ? 'ok' : s === 'down' ? 'down' : 'unk'}`, title: { ok: t('online'), down: d.kind === 'vm' || d.kind === 'lxc' ? t('gestoppt') : t('offline'), stale: t('nicht mehr gemeldet seit {0}', ago(d.seen_at)), unknown: t('unbekannt') }[s] }); };
+  const locName = id => ctx.model().locations?.get?.(id)?.name || '';
+  const LOC_FROM = () => ({ device: t('am Gerät eingetragen'), rack: t('vom Rack'), source: t('Standard der Quelle') });
+
+  // ---------- Quellen ----------
+  function sourcesDialog() {
+    const locs = [...(ctx.model().locations?.values?.() || [])].sort((a, b) => a.name.localeCompare(b.name));
+    const locOpts = [['', t('– kein Standard –')], ...locs.map(l => [String(l.id), l.code ? `${l.name} (${l.code})` : l.name])];
+    const rows = data.sources.map(s => {
+      const en = h('input', { type: 'checkbox', checked: s.settings.enabled, disabled: !s.can_write });
+      const every = selectEl([[1, t('jede Minute')], [2, t('alle 2 Minuten')], [5, t('alle 5 Minuten')], [10, t('alle 10 Minuten')], [30, t('alle 30 Minuten')], [60, t('stündlich')]].map(([v, l]) => [String(v), l]), String(s.settings.every_min));
+      const loc = selectEl(locOpts, String(s.settings.location_id ?? ''));
+      const al = h('input', { type: 'checkbox', checked: s.settings.alarms });
+      const pal = h('input', { type: 'checkbox', checked: s.settings.port_alarms });
+      const gal = h('input', { type: 'checkbox', checked: s.settings.guest_alarms });
+      for (const el of [every, loc, al, pal, gal]) el.disabled = !s.can_write;
+      const r = s.run;
+      const status = !r ? h('span', { class: 'muted small' }, t('noch nicht abgefragt'))
+        : r.ok ? h('span', { class: 'small' }, h('span', { class: 'ping-dot ok' }), ` ${t('{0} Geräte · {1}', r.count, ago(r.last_at))}`)
+          : h('span', { class: 'small warn-text', title: r.error }, h('span', { class: 'ping-dot down' }), ` ${t(r.error)}${r.fails > 1 ? ` (${r.fails}×)` : ''}`);
+      return { s, en, every, loc, al, pal, gal, el: h('div', { class: 'devmon-src' },
+        h('div', { class: 'devmon-src-h' }, h('label', { class: 'check-line' }, en, h('strong', {}, ` ${s.name}`)), h('span', { class: 'chip tiny' }, s.kind === 'unifi' ? 'UniFi Network' : 'Proxmox VE'),
+          s.integration_enabled ? null : h('span', { class: 'chip tiny warn' }, t('Integration ist aus')), h('span', { class: 'tb-space' }), status,
+          s.can_write ? h('button', { class: 'btn small-btn', onclick: async e => { e.currentTarget.disabled = true; await run(() => api('POST', `${API}/devmon/sources/${s.integration_id}/poll`), x => (x.ok ? t('{0} Geräte abgefragt', x.count) : t(x.error || 'Fehler'))); m.close(); sourcesDialog(); } }, icon('mdi-refresh', '', 'sm'), ` ${t('Jetzt abfragen')}`) : null),
+        h('div', { class: 'ipam-two' }, field(t('Abfragen'), every), field(t('Standard-Standort'), loc, t('für Geräte ohne eigenen Standort und ohne Rack'))),
+        h('div', { class: 'devmon-src-opts' },
+          h('label', { class: 'check-line' }, al, ` ${t('Alarme: Gerät offline, Quelle nicht erreichbar')}`),
+          h('label', { class: 'check-line' }, pal, ` ${t('Alarme: dokumentierter Port ohne Link (Rack-Doku)')}`),
+          s.kind === 'proxmox' ? h('label', { class: 'check-line' }, gal, ` ${t('Alarme auch für nicht übernommene VMs/LXC')}`) : null)) };
+    });
+    const m = openModal({ title: t('Quellen des Geräte-Monitorings'), wide: true, body: h('div', {},
+      helpBox(h('p', {}, t('Eine Quelle ist eine Integration aus dem Abgleich (UniFi Network oder Proxmox VE). Adresse und Zugangsdaten stehen dort – verschlüsselt, sie verlassen nie den Server. Hier legst du fest, ob und wie oft sie für das Monitoring abgefragt wird, welcher Standort gilt und welche Alarme entstehen.')),
+        h('p', {}, h('button', { class: 'linklike', onclick: () => { m.close(); ctx.openSync(); } }, t('Neue Integration im Abgleich anbinden …')))),
+      rows.length ? h('div', { class: 'devmon-srcs' }, rows.map(r => r.el)) : h('div', { class: 'ipam-empty muted' }, t('Noch keine UniFi- oder Proxmox-Integration angebunden.'))) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(m, t('Speichern'), async () => {
+      for (const r of rows.filter(x => x.s.can_write)) {
+        await api('PUT', `${API}/devmon/sources/${r.s.integration_id}`, { enabled: r.en.checked, every_min: Number(r.every.value), location_id: r.loc.value ? Number(r.loc.value) : null, alarms: r.al.checked, port_alarms: r.pal.checked, guest_alarms: r.gal.checked });
+      }
+      m.close();
+      toast(t('Quellen gespeichert'));
+      for (const r of rows) if (r.en.checked && !r.s.settings.enabled) api('POST', `${API}/devmon/sources/${r.s.integration_id}/poll`).then(load).catch(() => {});
+      load();
+    })));
+  }
+
+  // ---------- Zuordnen / Übernehmen ----------
+  function adoptDialog(d) {
+    const name = input(d.name || '');
+    const locs = [...(ctx.model().locations?.values?.() || [])].sort((a, b) => a.name.localeCompare(b.name));
+    const src = data.sources.find(s => s.integration_id === d.integration_id);
+    const loc = selectEl([['', t('– aus Rack bzw. Quelle –')], ...locs.map(l => [String(l.id), l.name])], String(src?.settings.location_id ?? ''));
+    const m = openModal({ title: t('Als Gerät übernehmen'), body: h('div', { class: 'dns-form' },
+      h('p', {}, t('Legt im Bereich der Integration ein IPAM-Gerät an – mit Name, MAC, Hersteller, Modell und Seriennummer – und ordnet es fest zu. Adressen mit dieser MAC gehören dann zum Gerät. Rückgängig möglich.')),
+      field(t('Name'), name), field(t('Standort'), loc)) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(m, t('Übernehmen'), async () => {
+      await run(() => api('POST', `${API}/devmon/adopt`, { integration_id: d.integration_id, ext_key: d.ext_key, name: name.value.trim(), location_id: loc.value ? Number(loc.value) : null }), t('Gerät übernommen'));
+      m.close(); ctx.reload?.();
+    })));
+  }
+  function linkDialog(d) {
+    const devs = [...(ctx.model().devices || [])].filter(x => x.space_id === data.sources.find(s => s.integration_id === d.integration_id)?.space_id).sort((a, b) => a.name.localeCompare(b.name));
+    const sel = selectEl([['', t('– automatisch (MAC, IP, Name) –')], ...devs.map(x => [String(x.id), x.name])], d.match === 'link' ? String(d.device_id) : '');
+    const m = openModal({ title: t('Zuordnen: {0}', d.name), body: h('div', { class: 'dns-form' },
+      h('p', {}, t('Ohne feste Zuordnung sucht das Monitoring das IPAM-Gerät selbst: zuerst über die MAC, dann über die IP, dann über den Namen – immer im Bereich der Integration.')),
+      field(t('IPAM-Gerät'), sel)) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(m, t('Speichern'), async () => {
+      await run(() => api('PUT', `${API}/devmon/link`, { integration_id: d.integration_id, ext_key: d.ext_key, device_id: sel.value ? Number(sel.value) : null }), t('Zuordnung gespeichert'));
+      m.close();
+    })));
+  }
+  async function ignore(d, on = true) {
+    if (on && !(await confirmDialog({ title: t('Ignorieren'), message: t('„{0}“ ignorieren? Es wird weiter angezeigt (ausgegraut), erzeugt aber keine Alarme und wird keinem Gerät zugeordnet. Rückgängig möglich.', d.name) }))) return;
+    run(() => api('PUT', `${API}/devmon/link`, { integration_id: d.integration_id, ext_key: d.ext_key, ignored: on }), on ? t('Wird ignoriert') : t('Wird wieder überwacht'));
+  }
+  function muteDialog(d) {
+    const until = selectEl([['1', t('1 Stunde')], ['8', t('8 Stunden')], ['24', t('1 Tag')], ['168', t('7 Tage')], ['0', t('bis ich es aufhebe')]], '24');
+    const note = input('', { placeholder: t('z. B. Wartung, Gerät wird getauscht') });
+    const m = openModal({ title: t('Stummschalten: {0}', d.name), body: h('div', { class: 'dns-form' }, field(t('Dauer'), until), field(t('Notiz (optional)'), note),
+      h('p', { class: 'muted small' }, t('Stumm heißt: Alarme werden weiter aufgezeichnet, zählen aber nicht als offen.'))) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(m, t('Stummschalten'), async () => {
+      const hrs = Number(until.value);
+      await run(() => api('POST', `${API}/devmon/mutes`, { integration_id: d.integration_id, ext_key: d.ext_key, until: hrs ? new Date(Date.now() + hrs * 3600e3).toISOString() : null, until_ok: !hrs, note: note.value.trim() }), t('Stummgeschaltet'));
+      m.close();
+    })));
+  }
+  async function unmute(d) {
+    if (!(await confirmDialog({ title: t('Stummschaltung aufheben'), message: t('Stummschaltung für „{0}“ aufheben?', d.name) }))) return;
+    run(() => api('DELETE', `${API}/devmon/mutes/${d.muted.id}`), t('Stummschaltung aufgehoben'));
+  }
+
+  // ---------- Detail ----------
+  function detail(d) {
+    const src = data.sources.find(s => s.integration_id === d.integration_id);
+    const can = !!src?.can_write;
+    const kv = (k, v) => (v === null || v === undefined || v === '' ? null : h('div', { class: 'dm-kv' }, h('div', { class: 'dm-k' }, k), h('div', { class: 'dm-v' }, v)));
+    // Rack-Doku je Port (erster Einbau des Geräts)
+    const rk = d.racks?.[0] || null;
+    const doc = k => rk?.port_map?.[String(k)] || null;
+    const lldp = k => (d.lldp || []).find(l => l.local === k);
+    const ports = (d.ports || []).length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table devmon-ports' },
+      h('thead', {}, h('tr', {}, h('th', {}, t('Port')), h('th', {}, t('Name')), h('th', {}, t('Link')), h('th', {}, t('Geschwindigkeit')), h('th', { class: 'num' }, t('PoE')), h('th', { class: 'num' }, t('Fehler')), h('th', {}, t('Doku (Rack)')), h('th', {}, t('LLDP-Nachbar')))),
+      h('tbody', {}, d.ports.map(p => {
+        const e = doc(p.idx);
+        const documented = !!(e && (e.used || e.peer || String(e.to || '').trim()));
+        const ln = lldp(p.idx);
+        const warn = documented && !p.up;
+        const undoc = p.up && !documented && rk;
+        return h('tr', { class: warn ? 'warn-row' : '' },
+          h('td', { class: 'mono' }, String(p.idx)), h('td', { class: 'small' }, p.name || ''),
+          h('td', {}, h('span', { class: `ping-dot ${p.up ? 'ok' : 'unk'}` }), ` ${p.up ? t('verbunden') : t('kein Link')}`, p.uplink ? h('span', { class: 'chip tiny' }, t('Uplink')) : null),
+          h('td', { class: 'small' }, p.up ? `${speed(p.speed)}${p.duplex === false ? ` · ${t('Halbduplex')}` : ''}` : '–'),
+          h('td', { class: 'num small' }, p.poe ? (p.poe_w ? `${nf(p.poe_w, 1)} W` : t('an')) : '–'),
+          h('td', { class: `num small${p.err ? ' warn-text' : ''}` }, p.err ? nf(p.err) : '–'),
+          h('td', { class: 'small' }, e ? (String(e.to || '').trim() || (e.peer ? t('verbunden') : t('belegt'))) : undoc ? h('span', { class: 'warn-text', title: t('Link, aber in der Rack-Doku nicht als belegt eingetragen') }, t('nicht dokumentiert')) : '–'),
+          h('td', { class: 'small' }, ln ? `${ln.name || ln.mac}${ln.port ? ` · ${ln.port}` : ''}` : ''));
+      })))) : null;
+    const parent = d.parent ? data.items.find(x => x.integration_id === d.integration_id && x.ext_key === d.parent) : null;
+    return h('div', { class: 'devmon-detail' },
+      h('div', { class: 'devmon-kv' },
+        kv(t('Quelle'), `${d.source} · ${d.ext_key}`), kv(t('Hersteller / Modell'), [d.vendor, d.model].filter(Boolean).join(' · ')), kv(t('Seriennummer'), d.serial),
+        kv(t('IP'), d.ip ? h('span', { class: 'mono' }, d.ip) : ''), kv(t('MAC'), d.mac ? h('span', { class: 'mono' }, d.mac) : ''),
+        kv(t('Firmware'), d.firmware ? h('span', {}, d.firmware, d.update ? h('span', { class: 'chip tiny warn' }, t('Update auf {0}', d.update)) : null) : ''),
+        kv(t('Läuft seit'), d.online ? dur(d.uptime) : ''), kv(t('Zustand seit'), d.changed_at ? ago(d.changed_at) : ''), kv(t('Zuletzt gemeldet'), ago(d.seen_at)),
+        kv(t('Hängt an'), parent ? `${parent.name}${d.parent_port ? ` · Port ${d.parent_port}` : ''}` : ''),
+        kv(t('Standort'), d.location ? `${d.location} (${LOC_FROM()[d.loc_from] || ''})` : t('ohne Standort')),
+        kv(t('IPAM-Gerät'), d.device ? h('button', { class: 'linklike', onclick: () => ctx.openDevice(d.device.id) }, d.device.name) : d.match === 'ignored' ? t('ignoriert') : t('nicht zugeordnet')),
+        kv(t('Rack'), rk ? h('button', { class: 'linklike', onclick: () => ctx.openRack(rk.rack_id) }, `${rk.rack} · ${rk.item}`) : d.device ? t('nicht im Rack – im Rack-Einbau das Gerät wählen') : '')),
+      h('div', { class: 'devmon-btns' },
+        can && !d.device && d.match !== 'ignored' ? h('button', { class: 'btn small-btn primary', onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'sm'), ` ${t('Als Gerät übernehmen …')}`) : null,
+        can && d.match !== 'ignored' ? h('button', { class: 'btn small-btn', onclick: () => linkDialog(d) }, icon('mdi-link-variant', '', 'sm'), ` ${t('Zuordnen …')}`) : null,
+        can ? (d.muted ? h('button', { class: 'btn small-btn', onclick: () => unmute(d) }, icon('mdi-bell-outline', '', 'sm'), ` ${t('Stummschaltung aufheben')}`) : h('button', { class: 'btn small-btn', onclick: () => muteDialog(d) }, icon('mdi-bell-off-outline', '', 'sm'), ` ${t('Stummschalten …')}`)) : null,
+        can ? h('button', { class: 'btn small-btn', onclick: () => ignore(d, d.match !== 'ignored') }, icon(d.match === 'ignored' ? 'mdi-eye-outline' : 'mdi-eye-off-outline', '', 'sm'), ` ${d.match === 'ignored' ? t('Wieder überwachen') : t('Ignorieren …')}`) : null),
+      ports,
+      d.lldp?.length && !ports ? h('div', { class: 'small muted' }, t('LLDP: {0}', d.lldp.map(l => l.name || l.mac).join(', '))) : null);
+  }
+
+  // ---------- Ansicht ----------
+  function paint() {
+    if (!container || !data) return;
+    const items = data.items;
+    const srcs = data.sources;
+    const anyOn = srcs.some(s => s.settings.enabled);
+    const qq = f.q.trim().toLowerCase();
+    const rows = items.filter(d => (!f.src || String(d.integration_id) === f.src) && (!f.loc || String(d.location_id ?? '') === f.loc)
+      && (f.state === 'all' || (f.state === 'problem' ? (stateOf(d) !== 'ok' || d.alerts.length || d.update) && d.match !== 'ignored' : f.state === 'unassigned' ? !d.device && d.match !== 'ignored' : f.state === 'update' ? !!d.update : true))
+      && (!qq || `${d.name} ${d.model} ${d.ip} ${d.mac} ${d.location} ${d.device?.name || ''} ${d.source}`.toLowerCase().includes(qq)));
+    const kpi = (label, value, sub, onclick, cls = '') => h(onclick ? 'button' : 'div', { class: `dhcp-kpi${cls ? ` ${cls}` : ''}`, onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
+    const live = items.filter(d => d.match !== 'ignored');
+    const down = live.filter(d => stateOf(d) === 'down');
+    const setState = s => { f.state = f.state === s ? 'all' : s; saveF(); paint(); };
+    const alertsOpen = live.reduce((n, d) => n + d.alerts.filter(a => !a.ack_at && !a.muted).length, 0);
+    const head = h('div', { class: 'ipam-dhead' },
+      h('div', { class: 'ipam-dtitle' }, icon('mdi-devices', '', 'sm'), h('span', { class: 'dt-net' }, t('Geräte')), h('span', { class: 'dt-name' }, t('Zustand aus UniFi Network und Proxmox VE'))),
+      h('div', { class: 'net-chips' },
+        h('button', { class: 'btn small-btn', onclick: () => ctx.openAlerts() }, icon('mdi-bell-alert-outline', '', 'sm'), ` ${t('Alarme')}`, alertsOpen ? h('span', { class: 'mode-badge' }, String(alertsOpen)) : null),
+        h('button', { class: 'btn small-btn', onclick: sourcesDialog }, icon('mdi-database-cog-outline', '', 'sm'), ` ${t('Quellen …')}`)));
+    if (!anyOn) {
+      put(container, h('div', { class: 'ipam-detail full devmon-page' }, head,
+        helpBox(h('p', {}, h('strong', {}, t('So kommt das Geräte-Monitoring in Gang:'))),
+          h('ol', {}, h('li', {}, t('Im Abgleich › Integrationen UniFi Network bzw. Proxmox VE anbinden (Adresse, Konto bzw. API-Token nur mit Leserechten).')),
+            h('li', {}, t('Hier unter „Quellen …“ die Integration einschalten und einen Standard-Standort wählen.')),
+            h('li', {}, t('Gemeldete Geräte als IPAM-Gerät übernehmen oder zuordnen. Im Rack-Einbau das Gerät wählen – dann zeigt das Rack den echten Port-Status.')))),
+        h('div', { class: 'dg-btnrow' }, h('button', { class: 'btn primary', onclick: sourcesDialog }, t('Quellen einrichten …')), h('button', { class: 'btn', onclick: () => ctx.openSync() }, t('Zum Abgleich')))));
+      return;
+    }
+    const q = input(f.q, { placeholder: t('Name, Modell, IP, MAC, Standort …'), class: 'alert-q' });
+    let qt = null;
+    q.addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { f.q = q.value; paintList(); }, 200); });
+    const srcSel = selectEl([['', t('alle Quellen')], ...srcs.filter(s => s.settings.enabled).map(s => [String(s.integration_id), s.name])], f.src);
+    srcSel.addEventListener('change', () => { f.src = srcSel.value; saveF(); paint(); });
+    const locIds = [...new Set(items.map(d => d.location_id ?? ''))];
+    const locSel = selectEl([['', t('alle Standorte')], ...locIds.filter(Boolean).map(id => [String(id), locName(id) || `#${id}`]).sort((a, b) => a[1].localeCompare(b[1]))], f.loc);
+    locSel.addEventListener('change', () => { f.loc = locSel.value; saveF(); paint(); });
+    const errs = srcs.filter(s => s.settings.enabled && s.run && !s.run.ok);
+    const listBox = h('div', {});
+    function paintList() {
+      const qq2 = f.q.trim().toLowerCase();
+      const list = rows.filter(d => !qq2 || `${d.name} ${d.model} ${d.ip} ${d.mac} ${d.location} ${d.device?.name || ''} ${d.source}`.toLowerCase().includes(qq2));
+      const thead = h('thead', {}, h('tr', {}, h('th', {}), h('th', {}, t('Gerät')), h('th', {}, t('Art')), f.group ? null : h('th', {}, t('Standort')), h('th', {}, t('IP')), h('th', {}, t('Firmware')),
+        h('th', { class: 'num' }, t('Läuft seit')), h('th', { class: 'num' }, t('CPU')), h('th', { class: 'num' }, t('RAM')), h('th', { class: 'num' }, t('Temp.')), h('th', { class: 'num' }, t('Ports')), h('th', {}, t('IPAM-Gerät')), h('th', {}, t('Hinweise'))));
+      const row = d => {
+        const k = keyOf(d);
+        const isOpen = open.has(k);
+        const up = (d.ports || []).filter(p => p.up).length;
+        const poe = (d.ports || []).reduce((a, p) => a + (Number(p.poe_w) || 0), 0);
+        const hints = [
+          ...d.alerts.map(a => h('span', { class: `chip tiny ${a.level === 'bad' ? 'bad' : 'warn'}`, title: t(a.message) }, a.kind === 'port' ? t('Port {0}', a.port) : t(a.message))),
+          d.muted ? h('span', { class: 'chip tiny', title: d.muted.note || '' }, icon('mdi-bell-off-outline', '', 'xs'), ` ${t('stumm')}`) : null,
+          d.update ? h('span', { class: 'chip tiny warn', title: t('Update auf {0}', d.update) }, t('Update')) : null,
+          d.stale ? h('span', { class: 'chip tiny' }, t('nicht mehr gemeldet')) : null];
+        return [h('tr', { class: `row${d.match === 'ignored' ? ' muted-row' : ''}${isOpen ? ' open' : ''}`, onclick: () => { if (isOpen) open.delete(k); else open.add(k); paintList(); } },
+          h('td', {}, dot(d)),
+          h('td', {}, h('div', { class: 'probe-tname' }, h('span', { class: 'probe-caret' }, isOpen ? '▾' : '▸'), icon(KIND_ICON[d.kind] || 'mdi-lan', '', 'sm'), h('span', {}, d.name)), d.model ? h('div', { class: 'muted small' }, d.model) : null),
+          h('td', { class: 'small' }, KIND_LABEL()[d.kind] || d.kind),
+          f.group ? null : h('td', { class: 'small', title: LOC_FROM()[d.loc_from] || '' }, d.location || h('span', { class: 'muted' }, '–')),
+          h('td', { class: 'mono small' }, d.ip || ''),
+          h('td', { class: 'small' }, d.firmware || ''),
+          h('td', { class: 'num small nowrap' }, d.online ? dur(d.uptime) : '–'),
+          h('td', { class: 'num small' }, d.cpu === null || d.cpu === undefined ? '–' : `${nf(d.cpu)} %`),
+          h('td', { class: 'num small' }, d.mem === null || d.mem === undefined ? '–' : `${nf(d.mem)} %`),
+          h('td', { class: `num small${d.temp >= 75 ? ' warn-text' : ''}` }, d.temp === null || d.temp === undefined ? '–' : `${nf(d.temp)} °C`),
+          h('td', { class: 'num small nowrap', title: poe ? t('PoE gesamt {0} W', nf(poe, 1)) : '' }, (d.ports || []).length ? `${up}/${d.ports.length}${poe ? ` · ${nf(poe, 0)} W` : ''}` : d.clients ? t('{0} Clients', d.clients) : '–'),
+          h('td', { class: 'small', onclick: e => e.stopPropagation() }, d.device ? h('button', { class: 'linklike', title: t('zugeordnet über {0}', { link: t('feste Zuordnung'), mac: 'MAC', ip: 'IP', name: t('Name') }[d.match] || d.match), onclick: () => ctx.openDevice(d.device.id) }, d.device.name)
+            : d.match === 'ignored' ? h('span', { class: 'muted' }, t('ignoriert'))
+              : srcs.find(s => s.integration_id === d.integration_id)?.can_write ? h('button', { class: 'btn small-btn', onclick: () => adoptDialog(d) }, t('Übernehmen …')) : h('span', { class: 'muted' }, '–')),
+          h('td', {}, h('div', { class: 'devmon-hints' }, ...hints.filter(Boolean)))),
+        isOpen ? h('tr', { class: 'devmon-drow' }, h('td', { colspan: f.group ? 12 : 13 }, detail(d))) : null];
+      };
+      // nach Standort gruppiert – Grundlage für spätere Standort-Ansichten
+      let body;
+      if (f.group) {
+        const groups = new Map();
+        for (const d of list) { const g = d.location_id ?? 0; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(d); }
+        body = [...groups].sort((a, b) => (locName(a[0]) || '~').localeCompare(locName(b[0]) || '~')).flatMap(([g, ds]) => {
+          const dn = ds.filter(d => stateOf(d) === 'down' && d.match !== 'ignored').length;
+          return [h('tr', { class: 'devmon-grp' }, h('td', { colspan: 12 }, h('div', { class: 'devmon-grp-h' }, icon('mdi-map-marker-outline', '', 'sm'), h('span', {}, g ? locName(g) || `#${g}` : t('ohne Standort')),
+            h('span', { class: 'muted small' }, t('{0} Geräte', ds.length)), dn ? h('span', { class: 'chip tiny bad' }, t('{0} offline', dn)) : null))),
+          ...ds.sort((a, b) => a.name.localeCompare(b.name)).flatMap(row)];
+        });
+      } else body = list.sort((a, b) => a.name.localeCompare(b.name)).flatMap(row);
+      put(listBox, list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table devmon-table' }, thead, h('tbody', {}, body.filter(Boolean))))
+        : h('div', { class: 'ipam-empty muted' }, items.length ? t('Kein Gerät passt zum Filter.') : t('Die Quellen haben noch keine Geräte gemeldet.')));
+    }
+    put(container, h('div', { class: 'ipam-detail full devmon-page' }, head,
+      errs.map(s => h('div', { class: 'kv-error' }, t('{0}: {1}', s.name, t(s.run.error)))),
+      h('div', { class: 'dhcp-kpis' },
+        kpi(t('Geräte'), String(live.length), t('{0} Quellen', srcs.filter(s => s.settings.enabled).length), () => setState('all')),
+        kpi(t('Offline'), String(down.length), down.length ? down.slice(0, 3).map(d => d.name).join(', ') : t('alles erreichbar'), () => setState('problem'), down.length ? 'warn' : ''),
+        kpi(t('Updates'), String(live.filter(d => d.update).length), t('Firmware verfügbar'), () => setState('update'), live.some(d => d.update) ? 'pend' : ''),
+        kpi(t('Nicht zugeordnet'), String(live.filter(d => !d.device).length), t('ohne IPAM-Gerät'), () => setState('unassigned'))),
+      h('div', { class: 'alert-filter' }, q, srcSel, locSel,
+        h('div', { class: 'seg' }, [['all', t('alle')], ['problem', t('Probleme')], ['unassigned', t('nicht zugeordnet')], ['update', t('Updates')]].map(([v, l]) => h('button', { class: f.state === v ? 'on' : '', onclick: () => { f.state = v; saveF(); paint(); } }, l))),
+        h('button', { class: `chip${f.group ? ' on' : ''}`, onclick: () => { f.group = !f.group; saveF(); paintList(); } }, t('nach Standort'))),
+      listBox));
+    paintList();
+  }
+
+  function startTimer() {
+    clearInterval(timer);
+    timer = setInterval(() => { if (container?.isConnected) load(); else clearInterval(timer); }, 30000);
+  }
+  return {
+    render: el => { if (container !== el || !el.childElementCount) el.replaceChildren(h('div', { class: 'ipam-empty muted' }, t('Lade …'))); container = el; load(); startTimer(); },
+    reload: load
+  };
+}

@@ -78,13 +78,24 @@ const boot = (x, y, w, h, col = '#4f8f78') => {
 // Port-Belegung eines Einbaus (für Tooltip und Stecker)
 const pmOf = it => { try { return typeof it?.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it?.port_map || {}; } catch { return {}; } };
 // Port gilt als gesteckt, wenn er als belegt markiert, verbunden oder beschriftet ist (Beschriftung = dort ist etwas gepatcht)
-const patched = e => !!(e && (e.used || e.peer || String(e.to || '').trim()));
+const patched = e => !!(e && (e.used || e.peer || String(e.to || '').trim() || (e.undoc && e.live)));
 // Farbschema der Stecker: nur „belegt“ blau, belegt mit Ziel/Beschriftung (oder verbunden) grün,
 // Gegenstelle erreichbar (live) grün und leicht blinkend
-const PORT_COL = { used: '#4d79a4', label: '#4f8f78', live: '#4f9a6e' };
-const portState = e => { if (!e) return ''; const lab = !!(e.peer || String(e.to || '').trim()); if (!(e.used || lab)) return ''; return e.live ? 'live' : lab ? 'label' : 'used'; };
-const liveWrap = (st, svg) => (st === 'live' ? `<g class="rk-live">${svg}</g>` : svg);
-const tipOf = (lbl, e) => esc([lbl, e?.to, patched(e) ? '● belegt' : '', e?.note].filter(Boolean).join(' · '));
+const PORT_COL = { used: '#4d79a4', label: '#4f8f78', live: '#4f9a6e', down: '#a8706a', undoc: '#b8924f' };
+// undoc: Link laut Monitoring, aber nicht dokumentiert · down: dokumentiert, laut Monitoring kein Link
+const portState = e => {
+  if (!e) return '';
+  if (e.undoc) return e.live ? 'undoc' : '';
+  const lab = !!(e.peer || String(e.to || '').trim());
+  if (!(e.used || lab)) return '';
+  if (e.live) return 'live';
+  if (e.link && !e.link.up) return 'down';
+  return lab ? 'label' : 'used';
+};
+const liveWrap = (st, svg) => (st === 'live' || st === 'undoc' ? `<g class="rk-live">${svg}</g>` : svg);
+// Link-Angaben aus dem Monitoring für den Tooltip
+const linkText = e => (!e?.link ? '' : e.link.up ? [e.link.speed ? (e.link.speed >= 1000 ? `${e.link.speed / 1000} Gbit/s` : `${e.link.speed} Mbit/s`) : 'Link', e.link.poe_w ? `PoE ${e.link.poe_w} W` : '', e.undoc ? 'nicht dokumentiert' : ''].filter(Boolean).join(' · ') : 'kein Link');
+const tipOf = (lbl, e) => esc([lbl, e?.to, patched(e) && !e?.undoc ? '● belegt' : '', linkText(e), e?.note].filter(Boolean).join(' · '));
 function portField(x, y, room, hgt, n, pm = {}, start = 1) {
   // Ports in Blöcken zu 6 Spalten; ab 12 Ports zwei Reihen (obere Reihe nach oben, untere nach unten offen)
   const rows = n >= 12 && hgt >= UH ? 2 : 1;

@@ -15,19 +15,29 @@ const SIDE = 16; // Kanal für 0-HE-Geräte
 const NUM = 26; // Spalte für HE-Nummern
 
 // Port gilt als gesteckt: belegt markiert, verbunden oder beschriftet
-// Live-Status für die Zeichnung: ein belegter Port ist „live“, wenn das Gerät am anderen Ende erreichbar ist
-// (Ping im IPAM über Gerät/IP) – oder der Port selbst ein live-Flag trägt (später z. B. vom Controller).
+// Live-Status für die Zeichnung. Quelle 1: Geräte-Monitoring (live_ports je Einbau mit verknüpftem Gerät, z. B. UniFi-Switch):
+// echter Link je Port – auch für das Patchfeld-Ende, dessen Gegenseite ein solcher Switch-Port ist.
+// Quelle 2 (ohne Port-Daten): Gegenstelle im IPAM-Ping erreichbar. Link ohne Doku wird als „nicht dokumentiert“ markiert.
 function withLive(list) {
   const byId = new Map(list.map(o => [o.id, o]));
+  const linkOf = (it, k) => (it?.live_ports && /^\d+$/.test(String(k)) ? it.live_ports[String(k)] || null : null);
   return list.map(it => {
     const pm = portMapOf(it);
     let hit = false;
-    const out = {};
+    const out = { ...pm };
     for (const [k, e] of Object.entries(pm)) {
-      const peer = e?.peer && e.peer.port !== 'power' ? byId.get(e.peer.id) : null;
-      const live = !!(e && (e.live || peer?.online === true));
-      out[k] = live ? { ...e, live: true } : e;
-      if (live) hit = true;
+      if (!e) continue;
+      const peer = e.peer && e.peer.port !== 'power' ? byId.get(e.peer.id) : null;
+      const own = linkOf(it, k);
+      const far = peer ? linkOf(peer, e.peer.port) : null;
+      const link = own || far;
+      const live = link ? !!(own?.up || far?.up) : !!(e.live || (peer && !peer.live_ports && peer.online === true));
+      if (live || link) { out[k] = { ...e, live, link: link || null }; hit = true; }
+    }
+    for (const [k, l] of Object.entries(it.live_ports || {})) {
+      if (out[k] || !l.up) continue;
+      out[k] = { live: true, undoc: true, link: l };
+      hit = true;
     }
     return hit ? { ...it, port_map: out } : it;
   });
@@ -1176,8 +1186,12 @@ export function createRackUI(ctx) {
     const peerBox = !power && e.peer ? h('div', { class: 'rk-peer' }, icon('mdi-link-variant', '', 'sm'), h('span', {}, t('Verbunden mit {0}', peerText(e))),
       can ? h('button', { type: 'button', class: 'btn small-btn', onclick: async () => { m.close(); await disconnect(it, nr); } }, icon('mdi-link-variant-off', '', 'sm'), ` ${t('Verbindung lösen')}`) : null) : null;
     const linkBtn = can ? h('button', { type: 'button', class: 'btn small-btn', onclick: () => { m.close(); startLink(it, nr); } }, icon('mdi-cursor-default-click-outline', '', 'sm'), ` ${power ? t('Gerät im Rack anklicken …') : t('Mit anderem Port verbinden …')}`) : null;
+    // Zustand aus dem Geräte-Monitoring (Link, Speed, PoE) – nur Anzeige
+    const lv = withLive(cur.items).find(o => o.id === it.id)?.port_map?.[nr]?.link || null;
+    const liveBox = lv ? h('div', { class: `rk-peer${lv.up ? '' : ' warn'}` }, icon(lv.up ? 'mdi-lan-connect' : 'mdi-lan-disconnect', '', 'sm'),
+      h('span', {}, lv.up ? t('Link {0}{1}', lv.speed >= 1000 ? `${lv.speed / 1000} Gbit/s` : `${lv.speed} Mbit/s`, lv.poe_w ? ` · PoE ${lv.poe_w} W` : '') : t('Kein Link'), h('span', { class: 'muted small' }, ` · ${t('Geräte-Monitoring')}`))) : null;
     const m = openModal({ title: `${it.name} · ${portLabel(nr)}`, body: h('div', {},
-      peerBox,
+      peerBox, liveBox,
       power ? field(t('Angeschlossenes Gerät'), devSel, t('oder im Rack anklicken')) : null,
       field(power ? t('Beschriftung') : t('Ziel (Raum, Dose, Gerät)'), to), h('label', { class: 'check' }, used, h('span', {}, power ? t('belegt (Stecker steckt)') : t('belegt (Kabel gesteckt)'))), field(t('Notiz'), note),
       linkBtn ? h('div', { class: 'dg-btnrow' }, linkBtn) : null,

@@ -185,6 +185,36 @@ export function createClient(cfg, { request }) {
       return { devices, nets };
     },
 
+    // Geräte-Monitoring: UniFi-Geräte mit Zustand, Ports (Link, Speed, PoE), LLDP-Nachbarn und Uplink.
+    // Liefert einheitliche Datensätze (wie Proxmox): key = MAC.
+    async devices() {
+      const rows = await get('/stat/device');
+      const TYPE = { usw: 'switch', uap: 'ap', ugw: 'gateway', udm: 'gateway', uxg: 'gateway', ucg: 'gateway', uck: 'server', uph: 'phone', unvr: 'nvr', uas: 'server' };
+      const num = v => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+      const items = rows.map(d => {
+        const up = d.uplink || {};
+        const ss = d['system-stats'] || {};
+        const temps = (d.temperatures || []).map(x => num(x.value)).filter(v => v !== null);
+        const temp = num(d.general_temperature) ?? (temps.length ? Math.max(...temps) : null);
+        const ports = (d.port_table || []).map(pt => ({
+          idx: Number(pt.port_idx) || 0, name: String(pt.name || '').slice(0, 40), up: !!pt.up, speed: Number(pt.speed) || 0, duplex: pt.full_duplex === undefined ? null : !!pt.full_duplex,
+          poe: !!pt.poe_enable, poe_w: num(pt.poe_power), uplink: !!pt.is_uplink, media: String(pt.media || '').slice(0, 20), sfp: !!pt.sfp_found,
+          rx: num(pt.rx_bytes), tx: num(pt.tx_bytes), err: (Number(pt.rx_errors) || 0) + (Number(pt.tx_errors) || 0)
+        })).filter(pt => pt.idx > 0).slice(0, 128);
+        const mac = macOf(d.mac);
+        return {
+          key: mac, mac, name: clean(d.name || d.hostname || d.model || d.mac), kind: TYPE[String(d.type || '').toLowerCase()] || 'network',
+          vendor: 'Ubiquiti', model: String(d.model_name || d.model || '').slice(0, 60), serial: String(d.serial || '').slice(0, 60),
+          ip: String(d.ip || ''), firmware: String(d.version || '').slice(0, 40), update: d.upgradable ? String(d.upgrade_to_firmware || '?').slice(0, 40) : '',
+          online: Number(d.state) === 1, state: Number(d.state) || 0, uptime: num(d.uptime), cpu: num(ss.cpu), mem: num(ss.mem), temp,
+          clients: num(d.num_sta), ports,
+          lldp: (d.lldp_table || []).slice(0, 64).map(l => ({ mac: macOf(l.chassis_id), port: String(l.port_id || '').slice(0, 40), local: Number(l.local_port_idx) || null, name: String(l.chassis_name || l.system_name || '').slice(0, 80) })),
+          parent: macOf(up.uplink_mac) || '', parent_port: Number(up.uplink_remote_port) || null
+        };
+      }).filter(d => d.key);
+      return { items, note: `${items.length} Geräte` };
+    },
+
     // Client in UniFi setzen: Name (Alias) und/oder feste IP. Ohne Client-Datensatz wird er über die MAC angelegt.
     // createName: Name nur für einen neu angelegten Client (beim Setzen einer festen IP)
     async setClient({ mac, uid = '', name, fixed_ip, network_id, createName }) {

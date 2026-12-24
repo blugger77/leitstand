@@ -97,9 +97,18 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     return fresh.some(a => Number(a.ping_ok) === 1);
   }
 
+  // Live-Zustand aus dem Geräte-Monitoring (je IPAM-Gerät): erreichbar und Ports – wird nach dem Start gesetzt
+  let liveOf = () => new Map();
+  const setLive = fn => { liveOf = fn; };
   function list(acc) {
+    let live = new Map();
+    try { live = liveOf(acc); } catch { /* Monitoring nicht verfügbar */ }
     return db.prepare('SELECT * FROM racks ORDER BY order_idx, name COLLATE NOCASE, id').all().filter(r => acl.canRead(acc, r.tenant_id ?? null))
-      .map(r => ({ ...r, items: itemsOf(r.id).map(it => ({ ...it, online: onlineOf(acc, it) })) }));
+      .map(r => ({ ...r, items: itemsOf(r.id).map(it => {
+        const lv = it.device_id ? live.get(it.device_id) : null;
+        // Monitoring vor Ping: dort ist der Zustand frisch und je Port bekannt
+        return { ...it, online: lv && lv.online !== null ? lv.online : onlineOf(acc, it), live_ports: lv?.ports || null, live_src: lv ? lv.source : null, live_at: lv?.seen_at || null };
+      }) }));
   }
   function rackFields(b, cur = {}) {
     const has = k => k in b;
@@ -364,5 +373,5 @@ export function createRacks({ db, acl, fail, T, AccessError }) {
     });
     return { ok: true, moved: mine.length };
   }
-  return { list, create, update, remove, addItem, updateItem, removeItem, reorder, clone, shiftItems };
+  return { setLive, list, create, update, remove, addItem, updateItem, removeItem, reorder, clone, shiftItems };
 }

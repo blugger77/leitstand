@@ -176,12 +176,23 @@ const screw = (x, y, r = 1.5) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${r}" f
 // Front oder Rückseite eines Katalog-Geräts. w/hgt: ganze Fläche im Rack (bei Montage auf den Schienen inkl. Winkel),
 // ear: Breite der Winkel auf den Schienen; opening: Breite der 19"-Öffnung in px (für den Maßstab)
 // Port gilt als gesteckt, wenn er als belegt markiert, verbunden oder beschriftet ist (Beschriftung = dort ist etwas gepatcht)
-const patched = e => !!(e && (e.used || e.peer || String(e.to || '').trim()));
+const patched = e => !!(e && (e.used || e.peer || String(e.to || '').trim() || (e.undoc && e.live)));
 // Farbschema der Stecker: nur „belegt“ blau, belegt mit Ziel/Beschriftung (oder verbunden) grün,
 // Gegenstelle erreichbar (live) grün und leicht blinkend
-const PORT_COL = { used: '#4d79a4', label: '#4f8f78', live: '#4f9a6e' };
-const portState = e => { if (!e) return ''; const lab = !!(e.peer || String(e.to || '').trim()); if (!(e.used || lab)) return ''; return e.live ? 'live' : lab ? 'label' : 'used'; };
-const liveWrap = (st, svg) => (st === 'live' ? `<g class="rk-live">${svg}</g>` : svg);
+const PORT_COL = { used: '#4d79a4', label: '#4f8f78', live: '#4f9a6e', down: '#a8706a', undoc: '#b8924f' };
+// undoc: Link laut Monitoring, aber nicht dokumentiert · down: dokumentiert, laut Monitoring kein Link
+const portState = e => {
+  if (!e) return '';
+  if (e.undoc) return e.live ? 'undoc' : '';
+  const lab = !!(e.peer || String(e.to || '').trim());
+  if (!(e.used || lab)) return '';
+  if (e.live) return 'live';
+  if (e.link && !e.link.up) return 'down';
+  return lab ? 'label' : 'used';
+};
+const liveWrap = (st, svg) => (st === 'live' || st === 'undoc' ? `<g class="rk-live">${svg}</g>` : svg);
+// Link-Angaben aus dem Monitoring für den Tooltip
+const linkText = e => (!e?.link ? '' : e.link.up ? [e.link.speed ? (e.link.speed >= 1000 ? `${e.link.speed / 1000} Gbit/s` : `${e.link.speed} Mbit/s`) : 'Link', e.link.poe_w ? `PoE ${e.link.poe_w} W` : '', e.undoc ? 'nicht dokumentiert' : ''].filter(Boolean).join(' · ') : 'kein Link');
 export const portMapOf = it => { try { return typeof it.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it.port_map || {}; } catch { return {}; } };
 // gesteckter RJ45-Stecker von vorne: Knickschutz in Kabelfarbe genau in der Portöffnung, Kabel mittig, Lichtkante
 const boot = (x, y, w, h, col = '#4f8f78') => {
@@ -252,7 +263,7 @@ export function catalogFace(m, it, w, hgt, { view = 'front', ear = 9, onRails = 
         const mark = e.poe2 && nr >= e.poe2.from ? e.poe2.mark : e.poe || '';
         const pe = pm[key] || null;
         const lbl = e.labels ? e.labels[i] : String(nr);
-        const tip = [e.labels ? lbl : `Port ${nr}`, pe?.to, patched(pe) ? '● belegt' : '', pe?.note].filter(Boolean).join(' · ');
+        const tip = [e.labels ? lbl : `Port ${nr}`, pe?.to, patched(pe) && !pe?.undoc ? '● belegt' : '', linkText(pe), pe?.note].filter(Boolean).join(' · ');
         o.push(`<g data-port="${key}"><title>${esc(tip)}</title>${e.keystone ? `<rect x="${f1(px - .1)}" y="${f1(y - .6)}" width="${f1(w0 + .2)}" height="${f1(hh + 1.2)}" rx=".3" fill="${C.frame}"/>` : ''}<rect x="${f1(px)}" y="${f1(y)}" width="${f1(w0)}" height="${f1(hh)}" rx=".25" fill="${C.jack}" stroke="#000" stroke-opacity=".45" stroke-width=".25"/>`
           + `<path d="M${f1(ox)},${f1(oy)} H${f1(ox + ow)} V${f1(oy + oh)} H${f1(ox + ow * .66)} V${f1(oy + oh + hh * .14)} H${f1(ox + ow * .34)} V${f1(oy + oh)} H${f1(ox)} Z" fill="${C.jackIn}"/>`
           + `<rect x="${f1(ox + ow * .12)}" y="${f1(oy + .35)}" width="${f1(ow * .76)}" height=".45" fill="#b89b5e" fill-opacity=".8"/>`

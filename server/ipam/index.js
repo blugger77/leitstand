@@ -18,6 +18,7 @@ import { createProbes } from './probes/index.js';
 import { createGeo } from './geo.js';
 import { createDiagrams } from './diagrams.js';
 import { createRacks } from './racks.js';
+import { createDevmon, DEVMON_CONFIG_TABLES } from './devmon.js';
 import { translate, langOf, T } from './i18n.js';
 import { createAccess, AccessError, FULL_ACCESS } from './access.js';
 import { parseCidr, parseAddr } from '../../public/ipcore.js';
@@ -205,10 +206,15 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const racks = createRacks({ db, acl, fail: store.internal.fail, T, AccessError });
   const geo = createGeo({ fail: store.internal.fail, T, logger, isUserError: e => store.isUserError(e) });
   const probes = createProbes({ db, logger, accounting, acl, AccessError, fail: store.internal.fail, isUserError: e => store.isUserError(e), secrets });
+  // Geräte-Monitoring: nutzt die Integrationen des Abgleichs (Zugangsdaten), die IPAM-Geräte und die Rack-Doku
+  const devmon = createDevmon({ db, acl, sync, devices, journal, accounting, fail: store.internal.fail, T, AccessError, logger });
+  racks.setLive(acc => devmon.liveByDevice(acc));
+  devmon.start();
   journal.setScoper(id => { const sc = acl.scopesOfBatch(id); accounting?.addScopes(sc); return sc; });
   // Rack-Doku, Pläne, Monitoring, Abgleich, Import-Profile in Rückgängig/Wiederholen und Zeitmaschine (Tabellen gibt es ab hier)
   journal.addTables(['racks', 'rack_items', 'diagrams', 'dns_zones', 'schedules', 'sync_ignores', 'import_profiles',
     'probe_areas', 'probe_groups', 'probe_tests', 'probe_packages', 'probe_package_tests', 'probe_profiles', 'probe_thresholds', 'probe_mutes', 'probe_boards', 'probe_charts', 'probe_baselines']);
+  journal.addTables(DEVMON_CONFIG_TABLES);
   journal.addTables(['probes', 'probe_settings', 'integrations'], { snapshot: false });
   const router = express.Router();
 
@@ -866,7 +872,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const acc = accOf(req);
     const admin = probes.allowed(acc, 'admin', null) || Object.values(acc.tenants || {}).includes('admin');
     const canTests = admin || probes.allowed(acc, 'tests', null) || Object.values(acc.tenants || {}).some(v => v === 'tests' || v === 'rw' || v === 'admin');
-    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), boards: probes.boards(acc), areas: probes.areas(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, dataFrom: probes.dataFrom(), tz: probes.leitstandTz(), alertsUnacked: probes.unackedCount(acc), mutes: probes.mutes(acc), canAdmin: admin, canTests, publicUrl: admin ? probes.settings().public_url : '', probeImage: admin ? PROBE_IMAGE : '' };
+    return { probes: probes.list(acc), tests: probes.tests(acc), groups: probes.groups(acc), thresholdProfiles: probes.thProfiles(acc), charts: probes.charts(acc), boards: probes.boards(acc), areas: probes.areas(acc), packages: probes.packages(acc), agentLatest: probes.agentInfo().version, dataFrom: probes.dataFrom(), tz: probes.leitstandTz(), alertsUnacked: probes.unackedCount(acc) + devmon.unackedCount(acc), mutes: probes.mutes(acc), devMutes: devmon.mutes(acc), canAdmin: admin, canTests, publicUrl: admin ? probes.settings().public_url : '', probeImage: admin ? PROBE_IMAGE : '' };
   }));
   router.get('/probes/guide', (req, res) => {
     const f = path.join(path.dirname(new URL(import.meta.url).pathname), '../../deploy/probe', req.query.lang === 'en' ? 'GUIDE.en.md' : 'ANLEITUNG.md');
@@ -901,8 +907,28 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/probe-mutes', read(req => ({ mutes: probes.mutes(accOf(req)) })));
   router.post('/probe-mutes', logged('Stummschaltung angelegt', req => probes.addMute(accOf(req), body(req), accOf(req).user)));
   router.delete('/probe-mutes/:id', logged('Stummschaltung entfernt', req => probes.removeMute(accOf(req), req.params.id)));
-  router.post('/probe-alerts/ack', read(req => probes.ackAlerts(accOf(req), body(req), accOf(req).user)));
-  router.get('/probe-alerts', read(req => probes.alerts(accOf(req), req.query).map(a => ({ ...a, message: translate(a.message || '', langOf(req)) }))));
+  // Gemeinsame Alarmliste: Probes (synthetisch) und Geräte (Monitoring › Geräte); Geräte-Alarme haben ids „d…“
+  router.post('/probe-alerts/ack', read(req => {
+    const b = body(req);
+    const ids = Array.isArray(b.ids) ? b.ids : [];
+    const dev = ids.filter(x => /^d\d+$/.test(String(x)));
+    const prb = ids.filter(x => !/^d\d+$/.test(String(x)));
+    let changed = 0;
+    if (prb.length) changed += probes.ackAlerts(accOf(req), { ...b, ids: prb }, accOf(req).user).changed;
+    if (dev.length) changed += devmon.ack(accOf(req), { ...b, ids: dev }, accOf(req).user).changed;
+    return { ok: true, changed };
+  }));
+  router.get('/probe-alerts', read(req => [...probes.alerts(accOf(req), req.query), ...devmon.alerts(accOf(req), req.query)]
+    .sort((x, y) => (!x.ended_at === !y.ended_at ? (y.started_at > x.started_at ? 1 : -1) : x.ended_at ? 1 : -1))
+    .map(a => ({ ...a, message: translate(a.message || '', langOf(req)) }))));
+  // ---------- Geräte-Monitoring ----------
+  router.get('/devmon', read(req => devmon.overview(accOf(req))));
+  router.put('/devmon/sources/:id', logged(req => `Monitoring: Quelle geändert`, req => devmon.saveSource(accOf(req), req.params.id, body(req))));
+  router.post('/devmon/sources/:id/poll', slow(req => { devmon.needWrite(accOf(req), req.params.id); return devmon.poll(req.params.id); }));
+  router.post('/devmon/adopt', read(req => devmon.adopt(accOf(req), body(req))));
+  router.put('/devmon/link', logged(req => `Monitoring: Zuordnung geändert`, req => devmon.link(accOf(req), body(req))));
+  router.post('/devmon/mutes', logged('Monitoring: stummgeschaltet', req => devmon.addMute(accOf(req), body(req), accOf(req).user)));
+  router.delete('/devmon/mutes/:id', logged('Monitoring: Stummschaltung aufgehoben', req => devmon.removeMute(accOf(req), req.params.id)));
   router.get('/probe-charts', read(req => probes.charts(accOf(req))));
   router.post('/probe-charts', logged('Diagramm angelegt', req => probes.saveChart(accOf(req), null, body(req))));
   router.post('/probe-charts/preview', read(req => probes.chartData(accOf(req), null, body(req).hours, body(req))));

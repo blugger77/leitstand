@@ -2901,3 +2901,27 @@ button.rk-crumb.on { background: rgba(255, 255, 255, .06); }
 @keyframes rk-live { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
 @media (prefers-reduced-motion: reduce) { .rk-live { animation: none; } }
 @media print { .rk-live { animation: none; } }
+
+/* Monitoring › Geräte */
+.devmon-table td { vertical-align: middle; }
+.devmon-table .devmon-grp td { background: var(--panel-2, rgba(255,255,255,.03)); font-weight: 600; padding-top: 9px; padding-bottom: 7px; border-top: 1px solid var(--line); }
+.devmon-table .devmon-grp .chip { margin-left: 8px; }
+.devmon-table tr.muted-row td { opacity: .5; }
+.devmon-table tr.devmon-drow > td { padding: 0; background: rgba(0,0,0,.12); }
+.devmon-detail { padding: 12px 16px 16px 22px; display: grid; gap: 12px; border-left: 3px solid var(--accent, #6f8fb0); }
+.devmon-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 18px; }
+.devmon-kv .dm-kv { display: grid; gap: 2px; align-content: start; min-width: 0; }
+.devmon-kv .dm-k { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.devmon-kv .dm-v { font-size: 13px; min-width: 0; overflow-wrap: anywhere; line-height: 1.45; }
+.devmon-kv .dm-v .chip { margin-left: 6px; }
+.devmon-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.devmon-grp-h { display: flex; align-items: center; gap: 8px; }
+.devmon-ports tr.warn-row td { background: rgba(201, 173, 114, .08); }
+.devmon-hints { display: flex; gap: 4px; flex-wrap: wrap; }
+.chip.tiny.bad { border-color: rgba(200, 110, 110, .5); color: #e2a3a3; }
+.devmon-srcs { display: grid; gap: 12px; margin-top: 10px; }
+.devmon-src { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; }
+.devmon-src-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.devmon-src-opts { display: grid; gap: 4px; }
+.ping-dot.unk { background: #7c838b; }
+button.linklike { background: none; border: 0; padding: 0; color: var(--accent-text, #9cb7d6); cursor: pointer; font: inherit; text-decoration: underline; text-decoration-color: rgba(156,183,214,.35); text-underline-offset: 2px; }

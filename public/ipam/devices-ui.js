@@ -4,10 +4,10 @@ import { t, locale } from './i18n.js';
 // Seine Adressen tragen den Namen des Geräts; wandert es auf eine neue IP, wird die alte nach der Frist wieder frei.
 
 const KINDS = () => [
-  ['', t('–')], ['phone', t('Handy')], ['tablet', t('Tablet')], ['laptop', t('Laptop')], ['pc', t('PC')], ['server', t('Server')],
+  ['', t('–')], ['phone', t('Handy')], ['tablet', t('Tablet')], ['laptop', t('Laptop')], ['pc', t('PC')], ['server', t('Server')], ['vm', t('VM / Container')],
   ['tv', t('TV / Medien')], ['printer', t('Drucker')], ['iot', t('Smart Home / IoT')], ['network', t('Netzwerkgerät')], ['camera', t('Kamera')], ['other', t('Sonstiges')]
 ];
-const KIND_ICON = { phone: 'mdi-cellphone', tablet: 'mdi-tablet', laptop: 'mdi-laptop', pc: 'mdi-desktop-tower-monitor', server: 'mdi-server', tv: 'mdi-television', printer: 'mdi-printer', iot: 'mdi-home-automation', network: 'mdi-router-network', camera: 'mdi-cctv', other: 'mdi-devices' };
+const KIND_ICON = { phone: 'mdi-cellphone', tablet: 'mdi-tablet', laptop: 'mdi-laptop', pc: 'mdi-desktop-tower-monitor', server: 'mdi-server', vm: 'mdi-cube-outline', tv: 'mdi-television', printer: 'mdi-printer', iot: 'mdi-home-automation', network: 'mdi-router-network', camera: 'mdi-cctv', other: 'mdi-devices' };
 const FRISTEN = () => [[1, t('1 Stunde')], [6, t('6 Stunden')], [12, t('12 Stunden')], [24, t('24 Stunden')], [48, t('2 Tage')], [168, t('7 Tage')], [720, t('30 Tage')]];
 const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
 const hexOf = v => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
@@ -45,9 +45,16 @@ export function createDevicesUI(ctx) {
     const desc = input(d?.description ?? '');
     const macs = h('textarea', { rows: 3, class: 'mono', placeholder: 'aa:bb:cc:dd:ee:ff' }, (d?.macs ?? preset.macs ?? []).join('\n'));
     const dyn = h('input', { type: 'checkbox', checked: d ? d.dynamic_dns : true });
+    // Standort, Hersteller, Modell, Seriennummer: gleicher Stammsatz für Rack-Doku und Monitoring
+    const locs = [...(model().locations?.values?.() || [])].sort((a, b) => a.name.localeCompare(b.name));
+    const loc = selectEl([['', t('– aus Rack bzw. Quelle –')], ...locs.map(l => [String(l.id), l.code ? `${l.name} (${l.code})` : l.name])], String(d?.location_id ?? preset.location_id ?? ''));
+    const vendor = input(d?.vendor ?? '', { placeholder: t('z. B. Ubiquiti') });
+    const mdl = input(d?.model ?? '', { placeholder: t('z. B. Pro Max 16 PoE') });
+    const serial = input(d?.serial ?? '');
     const err = h('div', { class: 'kv-error' });
     const save = async () => {
-      const body = { name: name.value.trim(), space_id: Number(space.value), kind: kind.value, owner: owner.value, description: desc.value, macs: macs.value, dynamic_dns: dyn.checked };
+      const body = { name: name.value.trim(), space_id: Number(space.value), kind: kind.value, owner: owner.value, description: desc.value, macs: macs.value, dynamic_dns: dyn.checked,
+        location_id: loc.value ? Number(loc.value) : null, vendor: vendor.value, model: mdl.value, serial: serial.value };
       if (preset.address_ids) body.address_ids = preset.address_ids;
       try {
         if (d) await api('PUT', `${API}/devices/${d.id}`, body);
@@ -64,6 +71,8 @@ export function createDevicesUI(ctx) {
         h('div', { class: 'ipam-two' }, field(t('Name'), name, t('wird der Hostname (und DNS-Name) aller Adressen des Geräts – eindeutig im Bereich')), sps.length > 1 ? field(t('Bereich'), space) : h('div', {})),
         h('div', { class: 'ipam-two' }, field(t('Art'), kind), field(t('Besitzer'), owner)),
         field(t('Beschreibung'), desc),
+        h('div', { class: 'ipam-two' }, field(t('Standort'), loc, t('leer: vom Rack, in dem das Gerät eingebaut ist, sonst von der Monitoring-Quelle')), field(t('Seriennummer'), serial)),
+        h('div', { class: 'ipam-two' }, field(t('Hersteller'), vendor), field(t('Modell'), mdl)),
         field(t('MAC-Adressen'), macs, t('eine je Zeile – z. B. eine je WLAN. Handys: „Private WLAN-Adresse“ für die eigenen WLANs auf „Fest“ stellen, sonst wechselt die MAC.')),
         h('label', { class: 'check-row' }, dyn, h('span', {}, t('DNS folgt der aktuellen IP'), h('div', { class: 'muted small' }, t('Ohne feste IP: der DNS-Name zeigt immer auf die Adresse, unter der das Gerät zuletzt gesehen wurde.')))),
         err),

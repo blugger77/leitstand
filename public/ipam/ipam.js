@@ -373,7 +373,7 @@ function createView(host, opts) {
   const toolbar = h('div', { class: 'ipam-toolbar' });
   const detail = h('div', { class: 'ipam-detail' });
   // Ansichten des Netzplans: Netze (Baum) und die Verwaltungen
-  const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['racks', t('Racks')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
+  const MODES = [['nets', 'IPAM'], ['devices', t('Geräte')], ['dhcp', 'DHCP'], ['dns', 'DNS'], ['devmon', t('Geräte-Monitoring')], ['probes', t('Probes')], ['diagrams', t('Diagramme')], ['racks', t('Racks')], ['locations', t('Standorte')], ['vlans', t('VLANs')], ['asns', t('ASNs')], ['sites', t('AD-Sites')], ['vrfs', t('VRFs')],
     ['zones', t('Zonen')], ['fields', t('Attribute')], ['sync', t('Abgleich')], ['admin', t('Verwaltung')]];
   let mode = MODES.some(([id]) => id === saved.mode) ? saved.mode : 'nets';
   // Bereiche oben (Ebene 1), darunter die Ansichten des aktiven Bereichs (Ebene 2); Abgleich rechts abgesetzt
@@ -385,9 +385,9 @@ function createView(host, opts) {
     { id: 'infra', label: t('Infrastruktur'), icon: 'mdi-office-building-outline', modes: ['locations', 'racks', 'devices'] },
     { id: 'plans', label: t('Pläne'), icon: 'mdi-vector-polyline', modes: ['diagrams'] },
     { sep: true },
-    { id: 'mon', label: t('Monitoring'), icon: 'mdi-pulse', modes: ['probes'] }
+    { id: 'mon', label: t('Monitoring'), icon: 'mdi-pulse', modes: ['devmon', 'probes'] }
   ];
-  const SUB_LABEL = { nets: t('Netze') };
+  const SUB_LABEL = { nets: t('Netze'), devmon: t('Geräte'), probes: t('Probes (synthetisch)') };
   const modeLabel = id => SUB_LABEL[id] || MODES.find(([m]) => m === id)?.[1] || id;
   const areaOf = m => AREAS.find(a => a.modes?.includes(m)) || null;
   // zuletzt benutzte Ansicht je Bereich
@@ -1365,7 +1365,7 @@ function createView(host, opts) {
   let histTimer = 0;
   const apiJ = (...a) => api(...a).then(r => { if (String(a[0]).toUpperCase() !== 'GET') { clearTimeout(histTimer); histTimer = setTimeout(() => refreshHistory(), 250); } return r; });
   // nach Rückgängig/Wiederholen/Zeitmaschine: Bereiche mit eigenem Datenstand neu laden
-  const reloadSubs = () => { rackUI?.then(u => u.reload?.()); diagramUI?.then(u => u.reload?.()); };
+  const reloadSubs = () => { rackUI?.then(u => u.reload?.()); diagramUI?.then(u => u.reload?.()); devmonUI?.then(u => u.reload?.()); };
   const getSyncUI = () => syncUI || (syncUI = track(import('./sync-ui.js')).then(m => m.createSyncUI({
     h, api: apiJ, toast, openModal, confirmDialog, icon, svgIcon, API, act, reload, footer, field, input, selectEl, menuAt, showMenu, goToNet,
     model: () => model, fromLabel, when, ago, setOpen: n => { syncOpen = n; paintModes(); },
@@ -1431,10 +1431,19 @@ function createView(host, opts) {
     canWrite: tid => canWriteT(tid ?? null)
   })).then(ui => { rackBusy = ui.isBusy; return ui; }));
   // Probes (eigene Datei, erst bei Bedarf geladen)
+  // Geräte-Monitoring (Monitoring › Geräte)
+  let devmonUI = null;
+  const openAlerts = () => { try { localStorage.setItem('leitstand.ipam.probes', 'alerts'); } catch { /* egal */ } probesUI?.then(u => u.showSection?.('alerts')); setMode('probes'); };
+  const openRackById = id => { try { localStorage.setItem('leitstand.ipam.rack', String(id)); } catch { /* egal */ } setMode('racks'); getRackUI().then(ui => ui.openRack?.(id)); };
+  const getDevmonUI = () => devmonUI || (devmonUI = track(import('./devmon-ui.js')).then(m => m.createDevmonUI({
+    h, api: apiJ, toast, openModal, confirmDialog, icon, API, footer, field, input, selectEl, when, ago, reload,
+    model: () => model, openDevice: id => openDevice(id), openRack: openRackById, openAlerts, openSync: () => setMode('sync')
+  })));
   let probesUI = null;
   const getProbesUI = () => probesUI || (probesUI = track(import('./probes-ui.js')).then(m => m.createProbesUI({
     h, api: apiJ, toast, openModal, confirmDialog, icon, svgIcon, API, footer, field, input, selectEl, when, ago,
-    model: () => model, visibleTenant, tenantOptions, tenantNameOf, viewTenant: () => tenantView || '', busy: () => busyNow()
+    model: () => model, visibleTenant, tenantOptions, tenantNameOf, viewTenant: () => tenantView || '', busy: () => busyNow(),
+    openDevmon: () => setMode('devmon')
   })).then(ui => { probesBusy = ui.isBusy; return ui; }));
   const netOfAddr = a => { const chain = chainFor(a.space.roots[a.family], a.v); return chain[chain.length - 1] || null; };
   // DNS-Domain: Adresse → innerstes Netz mit Domain → Bereich ('-' = kein DNS)
@@ -4467,6 +4476,7 @@ function createView(host, opts) {
       else if (mode === 'dhcp') modeRoot('dhcp', getDhcpUI);
       else if (mode === 'dns') modeRoot('dns', getDnsUI);
       else if (mode === 'probes') modeRoot('probes', getProbesUI);
+      else if (mode === 'devmon') modeRoot('devmon', getDevmonUI);
       else if (mode === 'diagrams') modeRoot('diagrams', getDiagramUI);
       else if (mode === 'racks') modeRoot('racks', getRackUI);
       else if (mode === 'devices') modeRoot('devices', getDevicesUI);
