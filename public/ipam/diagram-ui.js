@@ -1038,6 +1038,19 @@ export function createDiagramUI(ctx) {
       toast(t('Aus den Geräten aktualisiert: {0} neu, {1} geändert, {2} nicht mehr gefunden', res.added, res.updated, res.gone));
     } catch (e) { toast(e.message || String(e), 'error'); status = ''; paintStatus(); }
   }
+  // Komplett neu: eigene Elemente, Verschiebungen und geänderte Texte verwerfen (rückgängig machbar)
+  async function rebuildFromDevices() {
+    const own = (cfgOf(cur).items || []).filter(it => !it.auto).length;
+    if (!await confirmDialog({ message: own ? t('Plan komplett neu aus den Geräten aufbauen? {0} selbst gezeichnete Elemente und alle Verschiebungen fallen weg. Rückgängig geht mit Strg+Z.', own) : t('Plan komplett neu aus den Geräten aufbauen? Alle Verschiebungen und geänderten Texte fallen weg. Rückgängig geht mit Strg+Z.') })) return;
+    try {
+      status = t('Lese Geräte …'); paintStatus();
+      const topo = await fetchTopology();
+      const { items, axis } = buildFromTopology(topo);
+      sel = new Set();
+      change(c => { c.items = items; c.axis = axis; c.synced_at = new Date().toISOString(); c.sources = topo.sources.map(x => `${x.name} (${x.kind})`); });
+      toast(t('Neu aus den Geräten aufgebaut'));
+    } catch (e) { toast(e.message || String(e), 'error'); status = ''; paintStatus(); }
+  }
   // ---- Werkzeugleiste über der Zeichenfläche
   function symPicker(onPick, curSym = null) {
     return h('div', { class: 'dg-sympick' }, ...SYMBOL_GROUPS.map(([g, keys]) => h('div', { class: 'dg-symgrp' }, h('div', { class: 'dg-symgrp-t' }, t(g)),
@@ -1184,7 +1197,9 @@ export function createDiagramUI(ctx) {
       cfg.module === 'none'
         ? h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Aus den Geräten')),
           h('div', { class: 'muted small' }, cfg.synced_at ? t('Zuletzt gelesen {0} · {1}', new Date(cfg.synced_at).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }), (cfg.sources || []).join(', ')) : t('Frei gezeichnet – noch nicht aus Geräten gelesen')),
-          h('button', { class: 'btn small-btn', onclick: refreshFromDevices, title: t('Geräte aus OPNsense und UniFi neu lesen: Namen, Modelle, Adressen, Uplinks – deine Lage und von Hand geänderte Texte bleiben') }, icon('mdi-refresh', '', 'sm'), ` ${t('Aus den Geräten aktualisieren')}`))
+          h('button', { class: 'btn small-btn', onclick: refreshFromDevices, title: t('Geräte aus OPNsense und UniFi neu lesen: Namen, Modelle, Adressen, Uplinks – deine Lage und von Hand geänderte Texte bleiben') }, icon('mdi-refresh', '', 'sm'), ` ${t('Aus den Geräten aktualisieren')}`),
+          cfg.synced_at ? h('button', { class: 'btn small-btn', onclick: rebuildFromDevices, title: t('Beide Ansichten komplett neu zeichnen – eigene Elemente und Verschiebungen fallen weg') }, icon('mdi-restore', '', 'sm'), ` ${t('Neu aus den Geräten aufbauen …')}`) : null,
+          h('div', { class: 'muted small' }, t('Aktualisieren behält deine Anordnung und alles, was du selbst gezeichnet hast. Neu aufbauen verwirft beides.')))
         : h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Baustein: Standort-Kern')),
           variant(t('Provider'), 'isp', [[1, t('einer')], [2, t('zwei')]]),
           variant(t('Firewall'), 'fw', [[1, t('einzeln')], [2, t('HA-Paar')]]),
