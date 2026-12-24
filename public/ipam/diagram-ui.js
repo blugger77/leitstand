@@ -1176,7 +1176,11 @@ export function createDiagramUI(ctx) {
     els.side.replaceChildren(
       selPanel(),
       h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Ansicht')),
-        seg([['l3', t('Logisch (L3)')], ['l2', t('Geräte (L1/L2)')]], cfg.view, v => setCfg({ view: v }))),
+        seg([['l3', t('Logisch (L3)')], ['l2', t('Geräte (L1/L2)')]], cfg.view, v => {
+          setCfg({ view: v });
+          // Plan aus den Geräten, der mit einer älteren Version erstellt wurde: Elemente dieser Ansicht gleich nachlesen
+          if (cfg.synced_at && !(cfgOf(cur).items || []).some(it => it.view === v)) refreshFromDevices();
+        })),
       cfg.module === 'none'
         ? h('div', { class: 'dg-sec' }, h('div', { class: 'section-title' }, t('Aus den Geräten')),
           h('div', { class: 'muted small' }, cfg.synced_at ? t('Zuletzt gelesen {0} · {1}', new Date(cfg.synced_at).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }), (cfg.sources || []).join(', ')) : t('Frei gezeichnet – noch nicht aus Geräten gelesen')),
