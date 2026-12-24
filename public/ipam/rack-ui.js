@@ -42,9 +42,9 @@ const rackDefs = P => `${FACE_DEFS}${cabDefs(P, '')}`;
 // Koordinaten: links oben = (0,0); HE-Raster und Maße bleiben gleich (Ziehen, Klicken, Raumansicht)
 export const FRAME_W = SIDE + RAIL + DW + RAIL + SIDE;
 const CABINET = {
-  light: { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#c9cbc5', inside2: '#dcddd8', chan: '#c3c5bf', rail: '#c2c7cc', rail2: '#9ca2a8', hole: '#3a3f45', uline: '#000000' },
+  light: { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#c9cbc5', inside2: '#dcddd8', chan: '#c3c5bf', rail: '#9ea4aa', rail2: '#6c7278', hole: '#3a3f45', uline: '#000000' },
   // hellgrauer Schrank, Innenraum (Rückwand, Kanäle) dunkel
-  'light-dark': { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#0c0e10', inside2: '#16191d', chan: '#121417', rail: '#c2c7cc', rail2: '#9ca2a8', hole: '#3a3f45', uline: '#ffffff' }
+  'light-dark': { frame: '#d6d7d0', frame2: '#bfc1ba', edge: '#8f928c', inside: '#0c0e10', inside2: '#16191d', chan: '#121417', rail: '#9ea4aa', rail2: '#6c7278', hole: '#3a3f45', uline: '#ffffff' }
 };
 // Freiraum über/unter den Profilschienen in px (Kabeleinführung u. ä.)
 export const spaceOf = r => ({ top: (Number(r.space_top_mm) || 0) * UH / MMU, bot: (Number(r.space_bot_mm) || 0) * UH / MMU });
@@ -107,11 +107,11 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
     o.push(`<text x="${x0 - 5}" y="${y}" class="rk-num" text-anchor="end">${U}</text><text x="${x0 + iw + 5}" y="${y}" class="rk-num" text-anchor="start">${U}</text>`);
   }
   // Einbauten dieser Seite; volle Tiefe der anderen Seite mit ihrer Rückseite
-  const items = rack.items || [];
+  const far = it => it.face !== side && it.depth !== 'full';
+  const items = (rack.items || []).slice().sort((a, b) => far(b) - far(a));
   for (const it of items) {
     if (it.u_pos === null || it.u_pos === undefined) continue;
     const mine = it.face === side;
-    if (!mine && it.depth !== 'full') continue;
     const pos = drag && drag.group ? (drag.group.includes(it.id) ? it.u_pos + drag.du : it.u_pos) : drag && drag.id === it.id ? drag.u : it.u_pos;
     const liftNow = drag && drag.id === it.id && drag.lift !== undefined ? drag.lift : Number(it.lift_mm) || 0;
     const xf = drag && drag.id === it.id ? drag.x : it.x_frac ?? 0;
@@ -127,7 +127,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
     if (it.u_height === 0) {
       // Fachboden ohne HE: Blechboden mit Lochkante und Winkeln an der Unterkante der HE
       const yb = y0 + top(pos) + UH;
-      o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' ghost'}" transform="translate(${ix},${yb - 3.6})">`
+      o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' ghost'}${far(it) ? ' far' : ''}" transform="translate(${ix},${yb - 3.6})">`
         + `<rect x="0" y="0" width="${iwid}" height="3.6" rx=".5" fill="url(#rkf-metal)" stroke="#2a2d31" stroke-width=".35"/><rect x="2" y=".9" width="${Math.max(0, iwid - 4)}" height="1.8" fill="url(#rkf-perf)"/>`
         + `<path d="M.5,0 L-1.5,-5 H1.5 Z M${iwid - .5},0 L${iwid + 1.5},-5 H${iwid - 1.5} Z" fill="${P.rail2}"/>`
         + (isSel(sel, it.id) ? `<rect x="-3" y="-6" width="${iwid + 6}" height="11" rx="3" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '') + '</g>');
@@ -138,7 +138,7 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
     const hh = free ? Number(it.h_mm) * UH / MMU : it.u_height * UH;
     const yy = free ? y0 + top(pos) + UH - liftNow * UH / MMU - hh : y0 + (rack.numbering === 'top' ? top(pos) : top(pos + it.u_height - 1));
     const planned = it.status === 'planned' || it.status === 'retired';
-    o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${cat ? catalogFace(cat, it, iwid, hh, { view: mine ? 'front' : 'rear', ear: onRails ? EARW : 9, onRails, opening: DW - 2 }) : deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full, ear: onRails ? EARW : 9 })}`
+    o.push(`<g data-item="${it.id}" data-face="${side}" class="rk-item${mine ? '' : ' rear'}${far(it) ? ' far' : ''}${planned ? ' planned' : ''}" transform="translate(${ix},${yy})">${cat ? catalogFace(cat, it, iwid, hh, { view: mine ? 'front' : 'rear', ear: onRails ? EARW : 9, onRails, opening: DW - 2 }) : deviceFace(it, iwid, hh, { view: mine ? 'front' : 'rear', full, ear: onRails ? EARW : 9 })}`
       + (mine || it.show_name === 0 ? '' : sticker(cat ? Math.max(3.5, (iwid - Math.min(iwid, (cat.width_mm || 440) * (DW - 2) / 450)) / 2 + 3) : full ? 11 : 3.5, 1.4, it.name))
       + (it.status === 'spare' ? `<rect x="${iwid - 36}" y="1.6" width="24" height="6.4" rx="1.2" fill="#c9ad72" fill-opacity=".9"/><text x="${iwid - 24}" y="6.3" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
       + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="1" fill="none" stroke="${P.sel}" stroke-dasharray="3 2" stroke-width=".8"/>` : '')
@@ -157,24 +157,24 @@ function drawSide(rack, side, P0, sel, drag, { nums = true } = {}) {
   }
   return { svg: o.join(''), width: nums ? NUM * 2 + iw : iw, height: hAll };
 }
-const RACK_CSS = P => `text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:${P.text}}
+const RACK_CSS = P => `.rk-item.far{opacity:.5}text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:${P.text}}
     .rk-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:7.5px;fill:${P.num}}
     .rk-tag{font-size:4.6px;font-weight:700;fill:#1b1b1b}.rk-pdu{font-family:"JetBrains Mono",Consolas,monospace;font-size:4.4px;fill:#9fd09f}
     .rear{opacity:.78}.ghost{opacity:.5}.planned{opacity:.6}${FACE_CSS}${CATALOG_CSS}
     .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}
     .rk-rname{font-size:12px;font-weight:700;fill:${P.title}}`;
 
-export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true } = {}) {
+export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true, rear = true } = {}) {
   const P = THEME[theme] || THEME.dark;
-  const F = drawSide(rack, 'front', P, sel, drag), R = drawSide(rack, 'rear', P, sel, drag);
-  const gap = 60, head = title ? 88 : 30;
+  const F = drawSide(rack, 'front', P, sel, drag), R = rear ? drawSide(rack, 'rear', P, sel, drag) : { svg: '', width: 0 };
+  const gap = rear ? 60 : 0, head = title ? 88 : 30;
   const W = F.width + gap + R.width + 40, H = head + F.height + 40;
   const css = RACK_CSS(P);
   const meta = [rack.room && `${t('Raum')} ${rack.room}`, rack.row_pos && `${t('Position')} ${rack.row_pos}`, `${rack.height_u} ${t('HE')}`, `${rack.width_mm} × ${rack.depth_mm} mm`, rack.vendor && [rack.vendor, rack.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs>${rackDefs(P)}</defs><style>${scopeCss(css, 'rksvg')}</style><rect width="${W}" height="${H}" fill="${P.bg}"/>`
     + (title ? `<text x="20" y="28" class="rk-head">${esc(rack.name)}</text><text x="20" y="46" class="rk-meta">${esc(meta)}</text>` : '')
-    + `<text x="${20 + F.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('VORDERSEITE'))}</text><text x="${20 + F.width + gap + R.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('RÜCKSEITE'))}</text>`
-    + `<g transform="translate(20,${head})">${F.svg}</g><g transform="translate(${20 + F.width + gap},${head})">${R.svg}</g></svg>`;
+    + `<text x="${20 + F.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('VORDERSEITE'))}</text>${rear ? `<text x="${20 + F.width + gap + R.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('RÜCKSEITE'))}</text>` : ''}`
+    + `<g transform="translate(20,${head})">${F.svg}</g>${rear ? `<g transform="translate(${20 + F.width + gap},${head})">${R.svg}</g>` : ''}</svg>`;
   return { svg, width: W, height: H, head, sideW: F.width, gap };
 }
 
@@ -291,6 +291,9 @@ export function createRackUI(ctx) {
   const roomKey = r => `${r.location_id || 0}|${r.room || ''}`;
   const roomRacks = key => racks.filter(r => roomKey(r) === key).sort((a, b) => (a.order_idx ?? 0) - (b.order_idx ?? 0) || a.name.localeCompare(b.name));
   const roomTitle = key => { const [l, rm] = key.split('|'); return [locName(Number(l)) || t('ohne Standort'), rm || t('ohne Raum')].join(' › '); };
+  // Rückseite zeigen (gilt für alle Racks, wird gemerkt)
+  const REAR_KEY = 'leitstand.ipam.rack.rear';
+  let showRear = (() => { try { return localStorage.getItem(REAR_KEY) !== '0'; } catch { return true; } })();
   let theme = (() => { try { return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'; } catch { return 'dark'; } })();
   const els = {};
 
@@ -309,7 +312,7 @@ export function createRackUI(ctx) {
   function paintCanvas() {
     if (!els.paper || !cur) return;
     const r = view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme, title: roomTitle(roomKey(cur)), sel: cur.id, drag: roomDrag && roomDrag.moved ? roomDrag : null })
-      : drawRack(cur, { theme, sel: picked().length > 1 ? multi : sel, drag: drag && drag.moved ? drag : null });
+      : drawRack(cur, { theme, rear: showRear, sel: picked().length > 1 ? multi : sel, drag: drag && drag.moved ? drag : null });
     els.paper.innerHTML = r.svg;
     els.size = r;
     fit();
@@ -1167,7 +1170,7 @@ export function createRackUI(ctx) {
   }
 
   // ---- Export
-  const cleanSvg = th => (view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme: th, title: roomTitle(roomKey(cur)) }).svg : drawRack(cur, { theme: th }).svg);
+  const cleanSvg = th => (view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme: th, title: roomTitle(roomKey(cur)) }).svg : drawRack(cur, { theme: th, rear: showRear }).svg);
   const fileName = ext => `${(cur.name || 'rack').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'rack'}.${ext}`;
   const download = (blob, name) => { const a = h('a', { href: URL.createObjectURL(blob), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
   function exportPng() {
@@ -1325,6 +1328,7 @@ export function createRackUI(ctx) {
         })(),
         h('span', { class: 'dg-spacer' }),
         h('div', { class: 'dg-zoom', title: t('Mausrad zoomt an der Mausposition · mittlere Maustaste oder Leertaste + Ziehen verschiebt') }, btn('mdi-minus', t('Verkleinern (−)'), () => zp.zoomAt((els.z || 1) / 1.2)), els.zoomLbl, btn('mdi-plus', t('Vergrößern (+)'), () => zp.zoomAt((els.z || 1) * 1.2)), els.fitBtn),
+        view === 'rack' ? h('div', { class: 'seg small', title: t('Rückseite anzeigen (gilt für alle Racks)') }, ...[[true, t('Vorne + hinten')], [false, t('Nur vorne')]].map(([v, l]) => h('button', { class: v === showRear ? 'on' : '', onclick: () => { showRear = v; try { localStorage.setItem(REAR_KEY, v ? '1' : '0'); } catch { /* egal */ } zoom = 'fit'; paint(); } }, l))) : null,
         h('div', { class: 'seg small' }, ...[['dark', t('Dunkel')], ['light', t('Hell')]].map(([v, l]) => h('button', { class: v === theme ? 'on' : '', onclick: () => { theme = v; try { localStorage.setItem(THEME_KEY, v); } catch { /* egal */ } paint(); } }, l))),
         h('button', { class: 'btn small-btn', onclick: printIt, title: t('Druckt immer hell auf weißem Papier') }, icon('mdi-printer-outline', '', 'sm'), ` ${t('Drucken')}`),
         h('button', { class: 'btn small-btn', onclick: () => download(new Blob([cleanSvg(theme)], { type: 'image/svg+xml' }), fileName('svg')) }, icon('mdi-download', '', 'sm'), ' SVG'),

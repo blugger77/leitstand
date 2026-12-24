@@ -5778,5 +5778,8 @@ export default {
   'Rackmount-Kit abgebaut': 'Rack-mount kit removed',
   'Rackmount-Kit anbauen': 'Fit rack-mount kit',
   'Rackmount-Kit abbauen (frei liegend)': 'Remove rack-mount kit (free-standing)',
-  'hellgrau (RAL 7035), Innenraum dunkel': 'light grey (RAL 7035), dark interior'
+  'hellgrau (RAL 7035), Innenraum dunkel': 'light grey (RAL 7035), dark interior',
+  'Rückseite anzeigen (gilt für alle Racks)': 'Show rear side (applies to all racks)',
+  'Vorne + hinten': 'Front + rear',
+  'Nur vorne': 'Front only'
 };
