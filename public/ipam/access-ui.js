@@ -55,13 +55,6 @@ export function createAccessUI(ctx) {
   // Rolle eines Knotens: Bereich = eigener Eintrag, sonst geerbt
   function nodeRole(ef, node) {
     if (ef.superuser) return { role: 'admin', via: t('Superuser'), cls: 'su' };
-    if (node.scope === 'app') {
-      const b = ef.best('app');
-      if (b) return { ...b, cls: '' };
-      // wer im Netzplan ein Recht hat, sieht die Startseite automatisch als Betrachter
-      const any = data.grants.some(g => g.scope !== 'app' && g.role !== 'none' && ((kindOf === 'u' && g.principal_kind === 'user' && g.principal_id === idOf) || (g.principal_kind === 'group' && ef.gids.includes(g.principal_id))));
-      return any ? { role: 'viewer', via: t('automatisch, weil Rechte im Netzplan'), cls: 'inh' } : null;
-    }
     if (node.scope === 'ipam') { const b = ef.best('ipam'); return b ? { ...b, cls: '' } : viaTenants(ef) ? { role: 'ro', via: t('über einen nicht autarken Mandanten'), cls: 'inh' } : null; }
     if (node.scope === 'tenant') { const b = ef.best('tenant', node.id); return b ? { ...b, cls: '' } : null; }
     const own = ef.best('space', node.id);
@@ -103,8 +96,7 @@ export function createAccessUI(ctx) {
 
   // ---------- Baum ----------
   function treeNodes() {
-    const nodes = [{ key: 'app', scope: 'app', label: t('Leitstand (Startseite)'), icon: 'mdi-view-dashboard-outline', depth: 0 },
-      { key: 'ipam', scope: 'ipam', label: t('Netzplan global'), icon: 'mdi-earth', depth: 0 }];
+    const nodes = [{ key: 'ipam', scope: 'ipam', label: t('Netzplan global'), icon: 'mdi-earth', depth: 0 }];
     const gl = data.spaces.filter(sp => !sp.tenant_id);
     if (open.has('ipam')) for (const sp of gl) nodes.push({ key: `s${sp.id}`, scope: 'space', id: sp.id, tenant_id: null, label: sp.name, icon: 'mdi-folder-outline', depth: 1 });
     for (const tn of data.tenants) {
@@ -124,7 +116,7 @@ export function createAccessUI(ctx) {
     const chip = (node, g, inh = false) => h('button', { class: `iam-chip${inh ? ' inh' : ''}${g.role === 'none' ? ' none' : ''}`, disabled: inh || !can(node), title: inh ? t('geerbt – am übergeordneten Eintrag ändern') : t('Ändern oder entfernen'), onclick: () => grantDialog(node, g) },
       icon(g.principal_kind === 'group' ? 'mdi-account-group-outline' : 'mdi-account-outline', '', 'xs'), h('span', {}, pName(g)), h('span', { class: 'iam-chip-r' }, roleText(g.scope, g.role)));
     const rows = treeNodes().map(node => {
-      const own = node.scope === 'app' ? grantsAt('app') : node.scope === 'ipam' ? grantsAt('ipam') : grantsAt(node.scope, node.id);
+      const own = node.scope === 'ipam' ? grantsAt('ipam') : grantsAt(node.scope, node.id);
       // geerbte Einträge (nur Bereiche): vom Mandanten bzw. von global – ohne die, die hier überschrieben sind
       const inh = node.scope === 'space' ? (node.tenant_id ? grantsAt('tenant', node.tenant_id) : grantsAt('ipam')).filter(g => !own.some(o => o.principal_kind === g.principal_kind && o.principal_id === g.principal_id)) : [];
       const toggle = node.kids ? h('button', { class: 'iam-tog', onclick: () => { if (open.has(node.key)) open.delete(node.key); else open.add(node.key); paint(); } }, open.has(node.key) ? '▾' : '▸') : h('span', { class: 'iam-tog' });

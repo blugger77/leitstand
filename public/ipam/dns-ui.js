@@ -755,8 +755,9 @@ export function createDnsUI(ctx) {
           h('div', { class: 'dns-types-leg small' }, Object.keys(RTT_LABEL).filter(k => rttAll[k]).map(k => h('span', { class: 'dns-leg' }, h('span', { class: 'sw', style: { background: RTT_COL[k] } }), `${RTT_LABEL[k]} `, h('span', { class: 'muted' }, pctFmt(pct(rttAll[k], rttSum)))))),
           h('span', { class: 'muted small dns-types-help' }, t('Wie schnell die Server im Internet antworten, an die BIND weiterleitet (ohne Antworten aus dem Cache).'))) : null
       ];
-      // --- Sicherheit ---
-      const q = dsh.queries;
+      // --- Sicherheit (Abfrage-Auswertung kommt getrennt nach, damit der Rest sofort steht) ---
+      const secBox = h('div', {});
+      const security = (q, loading = false) => {
       const valFail = sumK('valFail');
       const nx = pct(sumK('nxdomain'), req);
       const susp = q?.suspicious || [];
@@ -764,10 +765,10 @@ export function createDnsUI(ctx) {
       const sec = [
         h('div', { class: 'dash-sec' }, t('Sicherheit')),
         h('div', { class: 'dhcp-kpis' },
-          q ? tile(t('Geblockt'), pctFmt(pct(q.totals.blocked, q.totals.queries)), q.config.blocking ? t('{0} Anfragen vom Filter gesperrt', numText(q.totals.blocked)) : t('Filter ist aus'), () => { setQTab('blocked'); setSection('queries'); }, q.totals.blocked ? '' : '') : tile(t('Geblockt'), '–', t('nur für Administratoren')),
+          q ? tile(t('Geblockt'), pctFmt(pct(q.totals.blocked, q.totals.queries)), q.config.blocking ? t('{0} Anfragen vom Filter gesperrt', numText(q.totals.blocked)) : t('Filter ist aus'), () => { setQTab('blocked'); setSection('queries'); }, q.totals.blocked ? '' : '') : tile(t('Geblockt'), '–', loading ? t('wird geladen …') : t('nur für Administratoren')),
           tile(t('Name unbekannt'), pctFmt(nx), t('NXDOMAIN – Tippfehler, Werbeblocker oder Schadsoftware'), null, nx > 30 ? ' warn' : ''),
           tile(t('DNSSEC-Fehler'), numText(valFail), valFail ? t('Antworten mit ungültiger Signatur verworfen') : t('keine ungültigen Signaturen'), null, valFail ? ' warn' : ''),
-          q ? tile(t('Auffällige Clients'), String(susp.length), susp.length ? t('siehe Liste unten') : t('nichts Auffälliges'), null, susp.length ? ' warn' : '') : tile(t('Auffällige Clients'), '–', t('nur für Administratoren'))),
+          q ? tile(t('Auffällige Clients'), String(susp.length), susp.length ? t('siehe Liste unten') : t('nichts Auffälliges'), null, susp.length ? ' warn' : '') : tile(t('Auffällige Clients'), '–', loading ? t('wird geladen …') : t('nur für Administratoren'))),
         q && !q.config.query_log ? h('div', { class: 'dhcp-msg warn' }, t('Das Abfrage-Protokoll ist aus – Geblockt und auffällige Clients brauchen es.'), ' ', h('button', { class: 'link-btn', onclick: () => setSection('filter') }, t('Filter öffnen'))) : null,
         susp.length ? h('div', { class: 'dns-rank dash-susp' },
           h('div', { class: 'dns-rank-head' }, icon('mdi-alert-outline', '', 'sm'), h('span', { class: 'dns-rank-title' }, t('Auffällige Clients')), h('span', { class: 'muted small' }, t('einfache Regeln – Klick zeigt seine Abfragen'))),
@@ -777,7 +778,17 @@ export function createDnsUI(ctx) {
             h('span', { class: 'muted small mono' }, t('{0} Anfragen', numText(x.queries))),
             h('span', { class: 'dns-rank-act', onclick: e => e.stopPropagation() }, hideBtn(x.client, x.host || x.client)))))) : null
       ];
-      put(body, h('div', { class: 'dash-sec' }, t('Server')), ...pairs, ...perf, ...sec);
+      put(secBox, ...sec);
+      };
+      put(body, h('div', { class: 'dash-sec' }, t('Server')), ...pairs, ...perf, secBox);
+      const admin = canWrite() && infra();
+      security(null, admin);
+      if (admin) {
+        secBox.classList.add('pending');
+        api('GET', `${API}/dns/dashboard/queries?${dashRange.query()}${hideQs}`)
+          .then(q => { if (wrap.isConnected) security(q); }).catch(() => { if (wrap.isConnected) security(null); })
+          .finally(() => secBox.classList.remove('pending'));
+      }
     }).catch(err => put(body, h('div', { class: 'kv-error' }, err.message)));
     return wrap;
   }

@@ -404,9 +404,9 @@ function createView(host, opts) {
     { id: 'dns', label: 'DNS', icon: 'mdi-web', modes: ['dns'] },
     { sep: true },
     { id: 'infra', label: t('Infrastruktur'), icon: 'mdi-office-building-outline', modes: ['locations', 'racks', 'devices'] },
-    { id: 'plans', label: t('Pläne'), icon: 'mdi-vector-polyline', modes: ['diagrams'] },
+    { id: 'mon', label: t('Monitoring'), icon: 'mdi-pulse', modes: ['devmon', 'probes'] },
     { sep: true },
-    { id: 'mon', label: t('Monitoring'), icon: 'mdi-pulse', modes: ['devmon', 'probes'] }
+    { id: 'plans', label: t('Pläne'), icon: 'mdi-vector-polyline', modes: ['diagrams'] }
   ];
   const SUB_LABEL = { nets: t('Netze'), devmon: t('Geräte'), probes: t('Probes (synthetisch)') };
   const modeLabel = id => SUB_LABEL[id] || MODES.find(([m]) => m === id)?.[1] || id;

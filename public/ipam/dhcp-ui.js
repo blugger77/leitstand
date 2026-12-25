@@ -333,56 +333,6 @@ export function createDhcpUI(ctx) {
         : h('div', { class: 'muted small' }, hl?.missing?.length ? t('Systemwerte: in OPNsense dem API-Benutzer die Rechte „Diagnostics“ (System, Aktivität) geben.') : t('Noch keine Werte – sie kommen alle 5 Minuten.')));
   }
 
-  // Gesamtbelegung aller Pools je Stunde: Balken mit Zeitachse
-  function usageChart(usage, fromMs, toMs) {
-    const box = h('div', { class: 'dhcp-days-box' });
-    const tip = h('div', { class: 'dhcp-tip', hidden: true });
-    const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days dash-usage' }, h('div', { class: 'section-title dash-chart-title' }, t('Belegung aller Pools – höchster Wert je Stunde')), box, tip);
-    const H = 150;
-    const pad = { l: 46, r: 14, t: 8, b: 26 };
-    const HOUR = 3600000;
-    const end = Math.floor(Math.min(Date.now(), toMs) / HOUR) * HOUR;
-    const hours = Math.max(1, Math.round((end - Math.floor(fromMs / HOUR) * HOUR) / HOUR) + 1);
-    const start = end - (hours - 1) * HOUR;
-    const byHour = new Map(usage.map(u => [Date.parse(u.t), u]));
-    const draw = () => {
-      const W = Math.max(320, box.clientWidth || 800);
-      const iw = W - pad.l - pad.r;
-      const ih = H - pad.t - pad.b;
-      const bw = iw / hours;
-      const vals = Array.from({ length: hours }, (_, i) => { const u = byHour.get(start + i * HOUR); return u && u.size ? { at: start + i * HOUR, pct: (u.used / u.size) * 100, ...u } : null; });
-      const top = Math.max(10, Math.ceil(Math.max(0, ...vals.filter(Boolean).map(v => v.pct)) / 10) * 10 + 10);
-      const y = v => pad.t + ih - (Math.min(top, v) / top) * ih;
-      const kids = [];
-      for (let g = 0; g <= top; g += top <= 40 ? 10 : 20) kids.push(S('line', { x1: pad.l, x2: W - pad.r, y1: y(g), y2: y(g), class: 'grid' }), S('text', { x: pad.l - 6, y: y(g) + 4, class: 'lbl', 'text-anchor': 'end' }, `${g} %`));
-      const every = hours <= 24 ? 3 : hours <= 72 ? 12 : 24;
-      vals.forEach((v, i) => {
-        const at = start + i * HOUR;
-        const zh = zp(at).h;
-        if (zh % every === 0) {
-          const x = pad.l + i * bw;
-          kids.push(S('line', { x1: x, x2: x, y1: pad.t + ih, y2: pad.t + ih + 4, class: 'tick' }),
-            S('text', { x, y: H - 8, class: `lbl${zh === 0 ? '' : ' hr'}`, 'text-anchor': 'middle' }, zh === 0 ? zf(at, { day: '2-digit', month: '2-digit' }) : String(zh).padStart(2, '0')));
-        }
-        if (!v) return;
-        kids.push(S('rect', { x: (pad.l + i * bw + 0.5).toFixed(1), width: Math.max(1, bw - 1).toFixed(1), y: y(v.pct).toFixed(1), height: Math.max(1, pad.t + ih - y(v.pct)).toFixed(1), class: 'b ok', 'data-i': i }));
-      });
-      const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
-      svg.addEventListener('mousemove', e => {
-        const i = Math.floor((localX(e, svg) - pad.l) / bw);
-        const v = vals[i];
-        if (!v) { tip.hidden = true; return; }
-        showTip(h, tip, { title: `${zf(v.at, { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${zAbbr(v.at)}`,
-          rows: [{ sw: 'dh-used', label: t('belegt'), value: pctText(Math.round(v.pct * 10) / 10), note: t('{0} von {1}', v.used, v.size) }] }, { x: localX(e, svg), top: 24, width: W });
-      });
-      svg.addEventListener('mouseleave', () => { tip.hidden = true; });
-      box.replaceChildren(svg);
-    };
-    requestAnimationFrame(draw);
-    new ResizeObserver(() => { if (box.isConnected) draw(); }).observe(box);
-    return wrap;
-  }
-
   function dashboardView() {
     const all = scopes();
     const ranges = dashRange.el();
@@ -430,8 +380,7 @@ export function createDhcpUI(ctx) {
         servers().length ? h('div', { class: 'dash-sec' }, t('Server')) : null,
         servers().length ? h('div', { class: 'dash-srvs' }, servers().map(sv => serverTile(sv, byId.get(sv.id)))) : null,
         h('div', { class: 'dash-sec' }, t('Auslastung')),
-        d.usage.length ? usageChart(d.usage, Date.parse(d.from), Date.parse(d.to)) : h('div', { class: 'muted small' }, t('Noch keine Leases gesehen.')),
-        topBox,
+        topBox || h('div', { class: 'muted small' }, t('Noch keine Leases gesehen.')),
         h('div', { class: 'dash-sec' }, t('Leases und Geräte')),
         h('div', { class: 'dhcp-kpis' },
           kpi(t('Aktive Leases'), String(hy.leases), t('in den letzten {0}', d.hours === 24 ? '24 h' : d.hours === 72 ? t('3 Tagen') : t('7 Tagen'))),

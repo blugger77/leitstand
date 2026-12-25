@@ -356,7 +356,7 @@ export function createDevmonUI(ctx) {
     const items = data.items;
     const srcs = data.sources;
     const anyOn = srcs.some(s => s.settings.enabled);
-    const rows = items.filter(d => (!f.src || String(d.integration_id) === f.src) && (!f.loc || String(d.location_id ?? '') === f.loc)
+    const rows = items.filter(d => (!f.src || String(d.integration_id) === f.src) && (!f.loc || (f.loc === 'none' ? !d.location_id : String(d.location_id ?? '') === f.loc))
       && (f.state === 'all' || (f.state === 'problem' ? isProblem(d) : ['crit', 'warn', 'unknown', 'unmonitored'].includes(f.state) ? hsOf(d) === f.state : f.state === 'unassigned' ? !d.device && d.match !== 'ignored' : f.state === 'update' ? !!d.update : true)));
     const kpi = (label, value, sub, onclick, cls = '') => h(onclick ? 'button' : 'div', { class: `dhcp-kpi${cls ? ` ${cls}` : ''}`, onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
     const live = items.filter(d => d.match !== 'ignored');
@@ -382,7 +382,9 @@ export function createDevmonUI(ctx) {
     const srcSel = selectEl([['', t('alle Quellen')], ...srcs.filter(s => s.settings.enabled).map(s => [String(s.integration_id), s.name])], f.src);
     srcSel.addEventListener('change', () => { f.src = srcSel.value; saveF(); paint(); });
     const locIds = [...new Set(items.map(d => d.location_id ?? ''))];
-    const locSel = selectEl([['', t('alle Standorte')], ...locIds.filter(Boolean).map(id => [String(id), locName(id) || `#${id}`]).sort((a, b) => a[1].localeCompare(b[1]))], f.loc);
+    // „ohne Standort“: Geräte, denen weder CMDB, Rack, Regel noch Quelle einen Standort geben
+    const noLoc = items.filter(d => !d.location_id && d.match !== 'ignored').length;
+    const locSel = selectEl([['', t('alle Standorte')], ...(noLoc || f.loc === 'none' ? [['none', t('ohne Standort ({0})', noLoc)]] : []), ...locIds.filter(Boolean).map(id => [String(id), locName(id) || `#${id}`]).sort((a, b) => a[1].localeCompare(b[1]))], f.loc);
     locSel.addEventListener('change', () => { f.loc = locSel.value; saveF(); paint(); });
     const errs = srcs.filter(s => s.settings.enabled && s.run && !s.run.ok);
     const listBox = h('div', {});

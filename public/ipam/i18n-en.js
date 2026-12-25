@@ -6670,5 +6670,9 @@ export default {
   'Von – bis': 'From – to',
   'Werte gibt es für die letzten {0}.': 'Values exist for the last {0}.',
   'früher gibt es keine Werte': 'no earlier values',
-  'Als Kopie bearbeiten': 'Edit as a copy'
+  'Als Kopie bearbeiten': 'Edit as a copy',
+  'wird geladen …': 'loading …',
+  'Im Diagramm mit der Maus ziehen verschiebt den Zeitraum, mit gedrückter Umschalttaste einen Bereich aufziehen zoomt hinein.': 'Dragging in the chart moves the time range; holding Shift while dragging a range zooms in.',
+  'Zeitraum zu lang': 'Time range too long',
+  'ohne Standort ({0})': 'without location ({0})'
 };

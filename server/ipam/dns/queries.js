@@ -35,6 +35,9 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     CREATE INDEX IF NOT EXISTS q_at ON queries (at);
     CREATE INDEX IF NOT EXISTS q_client ON queries (client, at);
     CREATE INDEX IF NOT EXISTS q_name ON queries (name, at);
+    -- Dashboard: Zählen je Client und geblockte Namen ohne die Tabelle selbst zu lesen (abdeckende Indizes)
+    CREATE INDEX IF NOT EXISTS q_dash ON queries (at, client, blocked, name);
+    CREATE INDEX IF NOT EXISTS q_blk ON queries (blocked, at, name);
   `);
   // dieselbe Zeile nie doppelt (z. B. wenn ein Server das Log nach einem Neustart noch einmal liefert)
   try {
@@ -388,10 +391,12 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
   }
   // Auffällige Clients (einfache Regeln, je Zeitraum): sehr viele Anfragen, sehr viele verschiedene Namen
   // (typisch für Schadsoftware, die zufällige Namen probiert) oder viele geblockte Anfragen
-  function suspicious(q = {}) {
+  function suspicious(q = {}, pre = null) {
     const { sql, args, hours } = where(q);
-    const f = hours / 24;
-    const rows = qdb.prepare(`SELECT client AS k, COUNT(*) AS n, COUNT(DISTINCT name) AS d, SUM(blocked) AS b FROM queries ${sql} GROUP BY client`).all(...args);
+    // Schwellen je Tag: Länge des betrachteten Zeitraums (von–bis bzw. die letzten Stunden)
+    const span = q.from && q.to ? Math.max(1, (Date.parse(q.to) - Date.parse(q.from)) / 3600000) : hours;
+    const f = span / 24;
+    const rows = pre || qdb.prepare(`SELECT client AS k, COUNT(*) AS n, COUNT(DISTINCT name) AS d, SUM(blocked) AS b FROM queries ${sql} GROUP BY client`).all(...args);
     if (!rows.length) return [];
     const median = l => { const v = [...l].sort((x, y) => x - y); return v[Math.floor(v.length / 2)] || 0; };
     const mn = median(rows.map(r => r.n));
@@ -406,6 +411,24 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
       if (why.length) out.push({ client: r.k, host: names.get(r.k) || '', queries: r.n, names: r.d, blocked: r.b || 0, why });
     }
     return out.sort((a, b) => b.why.length - a.why.length || b.queries - a.queries).slice(0, 20);
+  }
+
+  // Für das Dashboard: Summen, geblockte Top-Namen und auffällige Clients in zwei Durchläufen über die Indizes,
+  // eine Minute zwischengespeichert (das Dashboard fragt regelmäßig neu)
+  const dashCache = new Map();
+  function dashSummary(q = {}) {
+    const min = v => (v ? Math.round(Date.parse(v) / 60000) : '');
+    const key = JSON.stringify([min(q.from), min(q.to), q.xclients || '']);
+    const hit = dashCache.get(key);
+    if (hit && Date.now() - hit.at < 60000) return hit.v;
+    const { sql, args } = where(q);
+    const rows = qdb.prepare(`SELECT client AS k, COUNT(*) AS n, COUNT(DISTINCT name) AS d, SUM(blocked) AS b FROM queries INDEXED BY q_dash ${sql} GROUP BY client`).all(...args);
+    const totals = { queries: rows.reduce((a, r) => a + r.n, 0), blocked: rows.reduce((a, r) => a + (r.b || 0), 0), clients: rows.length };
+    const blockedDomains = qdb.prepare(`SELECT name AS k, COUNT(*) AS n, COUNT(*) AS b FROM queries INDEXED BY q_blk ${sql} AND blocked = 1 GROUP BY name ORDER BY n DESC LIMIT 5`).all(...args);
+    const v = { totals, blockedDomains, suspicious: suspicious(q, rows) };
+    dashCache.set(key, { at: Date.now(), v });
+    if (dashCache.size > 20) dashCache.delete(dashCache.keys().next().value);
+    return v;
   }
 
   function list(q = {}) {
@@ -457,5 +480,5 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     };
   }
 
-  return { config, putConfig, suspicious, status, pause, updateLists, why, whyMany, quick, collect, list, stats, exceptions, addExceptions, setExceptionNote, removeExceptions, clientProfile, ipInfo, presets: BLOCKLIST_PRESETS };
+  return { config, putConfig, suspicious, dashSummary, status, pause, updateLists, why, whyMany, quick, collect, list, stats, exceptions, addExceptions, setExceptionNote, removeExceptions, clientProfile, ipInfo, presets: BLOCKLIST_PRESETS };
 }

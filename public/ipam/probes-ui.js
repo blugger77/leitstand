@@ -1036,7 +1036,7 @@ export function createProbesUI(ctx) {
       fixed.some(o => o.key.startsWith('m')) ? [h('div', { class: 'probe-tr-sec' }, t('Monat')), h('div', { class: 'probe-tr-grid months' }, fixed.filter(o => o.key.startsWith('m')).map(fixedBtn))] : null,
       fixed.some(o => o.key.startsWith('y')) ? [h('div', { class: 'probe-tr-sec' }, t('Jahr')), h('div', { class: 'probe-tr-grid' }, fixed.filter(o => o.key.startsWith('y')).map(fixedBtn))] : null,
       h('div', { class: 'muted small probe-tr-foot' }, [df !== null ? t('Messwerte gibt es ab {0}.', zf(df, { dateStyle: 'short', timeStyle: 'short' })) : t('Noch keine Messwerte.'),
-        t('Im Diagramm einen Bereich mit der Maus aufziehen zoomt hinein.')].join(' '))].flat().filter(Boolean));
+        t('Im Diagramm mit der Maus ziehen verschiebt den Zeitraum, mit gedrückter Umschalttaste einen Bereich aufziehen zoomt hinein.')].join(' '))].flat().filter(Boolean));
     document.body.append(pop);
     const r = anchor.getBoundingClientRect();
     const pr = pop.getBoundingClientRect();
@@ -1866,10 +1866,30 @@ export function createProbesUI(ctx) {
     svg.append(sel);
     let drag = null;
     let dragged = false;
-    svg.addEventListener('mousedown', e => { if (e.button !== 0) return; e.preventDefault(); drag = { t: timeAt(e), x: e.clientX }; dragged = false; });
+    // Ziehen verschiebt den Zeitraum (Hand, wie im DHCP-Verlauf), mit Umschalt wird ein Bereich zum Hineinzoomen aufgezogen
+    svg.classList.add('probe-pan');
+    const pxToMs = px => { const r = svg.getBoundingClientRect(); return ((px * (W / r.width)) / iw) * (t1 - t0); };
+    // beim Verschieben gleitet die Grafik mit, die Beschriftung der Werte-Achse (links) bleibt stehen
+    const slide = dx => {
+      const r = svg.getBoundingClientRect();
+      const tx = dx * (W / r.width);
+      for (const el of svg.children) {
+        if (el === sel) continue;
+        if (el.tagName === 'text' && Number(el.getAttribute('x')) <= pad.l + 2) continue;
+        if (dx) el.setAttribute('transform', `translate(${tx.toFixed(1)} 0)`); else el.removeAttribute('transform');
+      }
+    };
+    svg.addEventListener('mousedown', e => { if (e.button !== 0) return; e.preventDefault(); drag = { t: timeAt(e), x: e.clientX, select: e.shiftKey }; dragged = false; });
     svg.addEventListener('mousemove', e => {
       if (drag && (e.buttons & 1) && Math.abs(e.clientX - drag.x) > 5) {
         dragged = true;
+        if (!drag.select) {
+          // nicht über „jetzt“ hinaus in die Zukunft
+          const room = (xs(Date.now()) - xs(t1)) * (svg.getBoundingClientRect().width / W);
+          drag.dx = Math.max(Math.min(0, room), e.clientX - drag.x);
+          svg.classList.add('panning'); tip.hidden = true; broadcast(null); slide(drag.dx);
+          return;
+        }
         const a = Math.min(drag.t, timeAt(e)); const b = Math.max(drag.t, timeAt(e));
         sel.setAttribute('x', xs(a)); sel.setAttribute('width', Math.max(1, xs(b) - xs(a))); sel.setAttribute('visibility', 'visible');
         return;
@@ -1878,8 +1898,16 @@ export function createProbesUI(ctx) {
     });
     const endDrag = e => {
       if (!drag) return;
-      const d = drag; drag = null; sel.setAttribute('visibility', 'hidden');
-      if (!dragged || !e) return;
+      const d = drag; drag = null; sel.setAttribute('visibility', 'hidden'); svg.classList.remove('panning');
+      if (!dragged || !e) { slide(0); return; }
+      if (!d.select) {
+        const dt = pxToMs(d.dx || 0);
+        if (Math.abs(dt) < 60000) { slide(0); return; }
+        const b = Math.min(Date.now(), t1 - dt);
+        cursor.pinned = false; broadcast(null);
+        setRange({ key: 'custom', from: new Date(b - (t1 - t0)).toISOString(), to: new Date(b).toISOString() });
+        return;
+      }
       const a = Math.min(d.t, timeAt(e)); const b = Math.min(Date.now(), Math.max(d.t, timeAt(e)));
       if (b - a >= 60000) { cursor.pinned = false; broadcast(null); setRange({ key: 'custom', from: new Date(a).toISOString(), to: new Date(b).toISOString() }); }
     };

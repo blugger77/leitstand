@@ -462,8 +462,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     // Mandanten-Ansicht: nur die Bereiche, die gerade angezeigt werden
     const only = req.query.spaces ? new Set(String(req.query.spaces).split(',').map(Number)) : null;
     const spaceOk = sid => (!only || only.has(Number(sid))) && acl.readScope(acc, acl.scopeOfSpace(sid));
-    const spaceOfNet = id => db.prepare('SELECT space_id FROM nets WHERE id = ?').get(id)?.space_id;
-    const d = dhcp.dashboard(req.query.from ? { from: req.query.from, to: req.query.to } : req.query.hours, x => spaceOk(spaceOfNet(x.net_id)) && acl.readScope(acc, acl.scopeOfNet(x.net_id)), spaceOk);
+    const d = dhcp.dashboard(req.query.from ? { from: req.query.from, to: req.query.to } : req.query.hours, spaceOk);
     d.servers = d.servers.filter(s => spaceOk(s.space_id));
     return d;
   }));
@@ -576,15 +575,18 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.get('/dns/dashboard', read(req => {
     dnsAny(req, false);
     const acc = accOf(req);
-    const d = dns.dashboard(req.query.from ? { from: req.query.from, to: req.query.to } : Number(req.query.hours) || 24, r => acl.readScope(acc, tKey(r.tenant_id ?? null)));
-    let admin = false;
-    try { dnsAdmin(req); admin = true; } catch { admin = false; }
-    if (admin) {
-      const q = { hours: Math.max(1, Math.round(d.hours)), xclients: req.query.xclients || '' };
-      const st = dns.queries.stats({ ...q, top: 5 });
-      d.queries = { totals: st.totals, blockedDomains: st.blockedDomains.slice(0, 5), suspicious: dns.queries.suspicious(q), config: { query_log: dns.queries.config().query_log, blocking: dns.queries.config().blocking.enabled } };
-    }
-    return d;
+    return dns.dashboard(req.query.from ? { from: req.query.from, to: req.query.to } : Number(req.query.hours) || 24, r => acl.readScope(acc, tKey(r.tenant_id ?? null)));
+  }));
+  // Abfrage-Auswertung fürs Dashboard (Geblockt, auffällige Clients) – eigener Aufruf, damit der Rest sofort erscheint
+  router.get('/dns/dashboard/queries', read(req => {
+    dnsAdmin(req);
+    const hours = Math.min(24 * 8, Math.max(1, Number(req.query.hours) || 24));
+    const to = req.query.to && !Number.isNaN(Date.parse(req.query.to)) ? new Date(req.query.to) : new Date();
+    const from = req.query.from && !Number.isNaN(Date.parse(req.query.from)) ? new Date(req.query.from) : new Date(to - hours * 3600000);
+    if (to - from > 8 * 86400000) throw Object.assign(new Error('Zeitraum zu lang'), { status: 400 });
+    const q = { hours: Math.max(1, Math.ceil((Date.now() - from) / 3600000) + 1), from: from.toISOString(), to: to.toISOString(), xclients: req.query.xclients || '' };
+    const cfg = dns.queries.config();
+    return { ...dns.queries.dashSummary(q), config: { query_log: cfg.query_log, blocking: cfg.blocking.enabled } };
   }));
   router.get('/dns/filter', slow(req => { dnsAdmin(req); return dns.queries.status(); }));
   router.put('/dns/filter', slow(req => { dnsWrite(req); return dns.queries.putConfig(body(req)); }));

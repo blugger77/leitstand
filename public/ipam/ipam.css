@@ -1710,7 +1710,6 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 
 /* DHCP-Dashboard */
 .dhcp-side-sub { padding: 6px 12px 2px 52px; font-size: 11px; font-style: italic; }
-.dash-usage .dhcp-days-box { height: 150px; }
 .dash-chart-title { display: block; margin: 0 0 6px; }
 .dash-top { margin-top: 12px; }
 .dash-top-row { display: grid; grid-template-columns: minmax(0, 280px) minmax(120px, 1fr) 70px 110px 96px; gap: 12px; align-items: center; height: 34px; padding: 0 8px; border-radius: 7px; cursor: pointer; }
@@ -2549,6 +2548,8 @@ tr.q-would td:first-child { box-shadow: inset 3px 0 0 #d9c08f; }
 .probe-tr-row > * { min-width: 0; }
 .probe-tr-foot { margin-top: 6px; }
 /* Bereich aufziehen zum Hineinzoomen */
+svg.probe-pan { cursor: grab; }
+svg.probe-pan.panning { cursor: grabbing; }
 .probe-zoom-sel { fill: color-mix(in srgb, var(--accent) 22%, transparent); stroke: color-mix(in srgb, var(--accent) 70%, transparent); stroke-width: 1; pointer-events: none; }
 .dhcp-days-svg { user-select: none; }
 /* Min bis Max je Abschnitt hinter der Linie */
