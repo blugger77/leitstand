@@ -3196,6 +3196,8 @@ input.colf-q { width: 280px; max-width: 100%; }
 
 /* Alarm-Liste beim Darüberfahren über den Status (Probes) */
 .probe-hovercard { min-width: 280px; max-width: 420px; }
+.devmon-explain { pointer-events: none; padding: 10px 12px; }
+.devmon-explain p { margin: 6px 0 0; }
 .probe-pop-head { padding: 4px 10px 6px; font-weight: 600; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
 .probe-al-list { display: grid; gap: 2px; max-height: 320px; overflow-y: auto; }
 .probe-al-item { display: grid; gap: 2px; }

@@ -336,6 +336,7 @@ Under **Infrastructure › CMDB** (configuration management database; every entr
 - **Health dot:** a dot in front of the name shows the health from monitoring (green OK, yellow warning, red critical, dashed unknown, empty circle not monitored). It always appears for infrastructure devices, for end devices only when they are monitored.
 - **Lifecycle (status):** *in operation*, *stock* or *retired* (in ITIL terms the lifecycle of a CI). Stock and retired raise no alerts – the probes' device tests keep running silently too. When **retiring**, Leitstand asks what happens to the linked tests: **keep** (keep measuring, without alerts), **pause** or **delete**; this is a single undo step. Retiring also marks the rack item as retired (port alerts stop), back in operation reverses that. Retired devices are hidden (“show retired”).
 - **No longer reported:** if a device is linked to a monitoring source and the source has not reported it for more than 7 days (e.g. AP removed from UniFi), it appears at the top under “No longer reported – please decide”: **Retire**, **To stock**, **Keep** (until it is reported again) or **Delete**. Nothing is deleted automatically; the number shows on the “Infrastructure” area. Everything can be undone.
+- **Edit several devices together:** tick devices on the left → **Edit …** in the bar – location, kind, status, owner, description, vendor, model and “DNS follows the IP” for all at once (e.g. assign four devices taken over from Home Assistant to the Home location). Fields with different values are marked red and list the values with their count; left unchanged, each device keeps its value. Every change has **Reset**, saving is one undo step.
 - **Many devices at once:** tick devices on the left → **Set up monitoring …** in the bar → one device profile for all (e.g. “Reachability only” for Shellys). The address comes from the CMDB per device, the probe from the device's location (or a chosen one).
 - **Monitoring** (in the *Edit* dialog): shows the probes' **device tests** that belong to this device, with their state. **Set up monitoring …** creates them from a **device profile** (see *Monitoring › Devices*), **Link existing test …** attaches an existing test (tests on an address of the device come first, marked ★), **Unlink** turns it back into a standalone service test.
 
@@ -644,6 +645,8 @@ View **Monitoring › Probes** (synthetic monitoring). Next to each test name th
 - **Permissions:** probes, tests and groups belong to a tenant or are global. Read: whoever sees the tenant; maintain tests: write permission; set up, disable and delete probes and settings: administration (admin) of the tenant or global.
 
 ## Monitoring › Devices
+
+**Device actions** (also explained on hover): **Add to CMDB** creates a new CMDB entry from the source data and links it. **Link with CMDB** attaches the device to an existing entry (no new one). **Mute** for a while: alarms are recorded but do not count as open. **Ignore** permanently: greyed out, no alarms, no link – “Monitor again” lifts it.
 
 The **one list for the health** of all devices. It shows every **infrastructure device in the CMDB** – also without a source (then “not monitored” with **Set up monitoring …**) – and everything the sources report, even if it is not (yet) in the CMDB (“not in the CMDB”).
 

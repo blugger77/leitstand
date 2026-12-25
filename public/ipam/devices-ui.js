@@ -145,6 +145,90 @@ export function createDevicesUI(ctx) {
     setTimeout(() => name.focus(), 50);
   }
 
+  // Mehrere Geräte gemeinsam bearbeiten – wie bei den Tests: unterschiedliche Werte rot („mehrere Werte“),
+  // jede Änderung lässt sich je Feld zurücksetzen; gespeichert wird in einem Rückgängig-Schritt
+  function bulkEditDialog(list) {
+    const MULTI = '\u0000multi';
+    const tids = [...new Set(list.map(d => model().spaces.find(sp => sp.id === d.space_id)?.tenant_id ?? null))];
+    // nur Standorte, die zu allen gewählten Geräten passen
+    const locIds = tids.map(tid => new Set(locsFor(model(), tid).map(l => l.id)));
+    const locs = locsFor(model(), tids[0]).filter(l => locIds.every(set => set.has(l.id)));
+    const F = [
+      { k: 'location_id', label: t('Standort'), type: 'enum', opts: [['', t('– aus Rack bzw. Quelle –')], ...locs.map(l => [String(l.id), l.code ? `${l.name} (${l.code})` : l.name])], get: d => (d.location_id ? String(d.location_id) : ''), out: v => (v ? Number(v) : null) },
+      { k: 'kind', label: t('Art'), type: 'enum', opts: KINDS(), get: d => d.kind || '' },
+      { k: 'lifecycle', label: t('Status'), type: 'enum', opts: Object.entries(LIFE()), get: d => d.lifecycle || 'active' },
+      { k: 'owner', label: t('Besitzer'), type: 'text', get: d => d.owner || '' },
+      { k: 'description', label: t('Beschreibung'), type: 'text', get: d => d.description || '' },
+      { k: 'vendor', label: t('Hersteller'), type: 'text', get: d => d.vendor || '' },
+      { k: 'model', label: t('Modell'), type: 'text', get: d => d.model || '' },
+      { k: 'dynamic_dns', label: t('DNS folgt der aktuellen IP'), type: 'enum', opts: [['1', t('ja')], ['0', t('nein')]], get: d => (d.dynamic_dns ? '1' : '0'), out: v => v === '1' }
+    ];
+    const edits = new Map();
+    const txt = (f, v) => (f.type === 'enum' ? (f.opts.find(([o]) => o === v)?.[1] ?? v) || '–' : v || '–');
+    const countEl = h('span', { class: 'small' });
+    const saveBtn = h('button', { class: 'btn primary', onclick: () => save() }, t('Übernehmen …'));
+    const paintCount = () => { countEl.textContent = edits.size ? t('{0} Felder geändert – gilt für alle {1} Geräte', edits.size, list.length) : t('Noch nichts geändert'); saveBtn.disabled = !edits.size; };
+    const row = f => {
+      const vals = list.map(f.get);
+      const first = vals[0];
+      const multi = vals.some(v => v !== first);
+      // aktueller Wert nicht in der Auswahl (z. B. Standort eines anderen Mandanten): als eigener Eintrag zeigen
+      const opts = f.type === 'enum' && !multi && !f.opts.some(([o]) => o === first) ? [...f.opts, [first, model().locations?.get?.(Number(first))?.name || first]] : f.opts;
+      const ctl = f.type === 'enum' ? selectEl([...(multi ? [[MULTI, t('mehrere Werte')]] : []), ...opts], multi ? MULTI : first)
+        : input(multi ? '' : first, { placeholder: multi ? t('mehrere Werte') : '' });
+      const revert = h('button', { class: 'btn small-btn probe-bulk-revert', title: multi ? t('zurücksetzen – jedes Gerät behält seinen eigenen Wert') : t('zurücksetzen auf den bisherigen Wert'), onclick: () => { edits.delete(f.k); paintRow(); paintCount(); } }, icon('mdi-undo-variant', '', 'xs'), ` ${t('Zurücksetzen')}`);
+      const info = h('div', { class: 'probe-bulk-info small' });
+      const tr = h('div', { class: 'probe-bulk-row' }, h('label', { class: 'probe-bulk-label' }, f.label), h('div', {}, h('div', { class: 'probe-bulk-line' }, ctl, revert), info));
+      ctl.addEventListener(f.type === 'enum' ? 'change' : 'input', () => {
+        if (ctl.value === MULTI || (!multi && ctl.value === first && f.type === 'enum')) edits.delete(f.k); else edits.set(f.k, ctl.value);
+        paintRow(); paintCount();
+      });
+      const paintRow = () => {
+        const ed = edits.has(f.k);
+        tr.classList.toggle('multi', multi && !ed);
+        tr.classList.toggle('edited', ed);
+        revert.hidden = !ed;
+        if (!ed) ctl.value = multi ? (f.type === 'enum' ? MULTI : '') : first;
+        const groups = new Map();
+        list.forEach((d, i) => (groups.get(vals[i]) || groups.set(vals[i], []).get(vals[i])).push(d.name));
+        put(info, multi ? [h('span', { class: ed ? 'muted' : 'probe-bulk-multi' }, ed ? t('vorher mehrere Werte: ') : t('mehrere Werte: ')),
+          ...[...groups.entries()].map(([v, names], i) => h('span', { class: 'probe-bulk-val', title: names.join(', ') }, i ? ' · ' : '', txt(f, v), h('span', { class: 'muted' }, ` (${names.length})`)))]
+          : ed ? h('span', { class: 'muted' }, t('vorher: {0}', txt(f, first))) : null);
+      };
+      paintRow();
+      return tr;
+    };
+    const nMulti = F.filter(f => list.some(d => f.get(d) !== f.get(list[0]))).length;
+    const err = h('div', { class: 'kv-error' });
+    const m = openModal({
+      title: t('{0} Geräte gemeinsam bearbeiten', list.length),
+      wide: true,
+      body: h('div', { class: 'dns-form probe-bulk' },
+        h('div', { class: 'muted small' }, nMulti ? t('{0} Felder haben unterschiedliche Werte (rot) – unverändert lassen, dann behält jedes Gerät seinen Wert.', nMulti) : t('Alle Felder sind gleich.')),
+        h('div', { class: 'probe-bulk-names small' }, list.map(d => h('span', { class: 'chip tiny' }, d.name))),
+        ...F.map(row),
+        tids.length > 1 ? h('div', { class: 'muted small' }, t('Die Geräte gehören zu verschiedenen Mandanten – angeboten werden nur Standorte, die zu allen passen.')) : null,
+        h('div', { class: 'muted small probe-bulk-foot' }, t('Nicht gemeinsam bearbeitbar: Name, Bereich, MAC-Adressen und Seriennummer. Beim Ausmustern laufen die Geräte-Tests weiter (einzeln lassen sie sich pausieren oder löschen).')),
+        err),
+      footer: [countEl, h('span', { class: 'tb-space' }), h('button', { class: 'btn', onclick: () => m.close() }, t('Abbrechen')), saveBtn]
+    });
+    paintCount();
+    async function save() {
+      const ch = [...edits.entries()];
+      const byK = Object.fromEntries(F.map(f => [f.k, f]));
+      const ok = await confirmDialog({ title: t('Geräte gemeinsam ändern'), confirmText: t('Übernehmen'), danger: false, message: t('{0} Felder bei {1} Geräten ändern: {2}? (Rückgängig möglich)', ch.length, list.length, ch.map(([k, v]) => `${byK[k].label} → ${txt(byK[k], v)}`).join(', ')) });
+      if (!ok) return;
+      try {
+        await api('POST', `${API}/devices/bulk`, { ids: list.map(d => d.id), changes: Object.fromEntries(ch.map(([k, v]) => [k, byK[k].out ? byK[k].out(v) : v])) });
+        m.close();
+        toast(t('{0} Geräte geändert', list.length));
+        picked.clear();
+        await ctx.reload();
+        paint();
+      } catch (e) { put(err, e.message); }
+    }
+  }
+
   async function removeDevice(d) {
     const n = (await testsOf(d.id)).length;
     const msg = t('Gerät „{0}“ löschen? Die Adressen bleiben mit ihrem Namen bestehen, gehören dann aber zu keinem Gerät mehr. (Rückgängig möglich)', d.name);
@@ -198,8 +282,9 @@ export function createDevicesUI(ctx) {
       h('div', { class: 'ipam-tabbar dns-filterbar' }, search, artSeg, retChip, h('span', { class: 'tb-space' }), h('span', { class: 'muted small' }, t('{0} von {1}', shown.length, all.length))),
       picked.size ? h('div', { class: 'bulk-bar' },
         h('span', { class: 'bulk-count' }, t('{0} ausgewählt', picked.size)),
-        h('span', { class: 'muted small bulk-hint' }, t('Überwachung für alle markierten Geräte mit einem Geräteprofil einrichten – die Adresse kommt jeweils aus der CMDB.')),
+        h('span', { class: 'muted small bulk-hint' }, t('Gemeinsam bearbeiten (z. B. Standort, Art, Status) oder die Überwachung für alle markierten Geräte mit einem Geräteprofil einrichten.')),
         h('span', { class: 'tb-space' }),
+        h('button', { class: 'btn small-btn', onclick: () => bulkEditDialog([...picked].map(id => devices.find(x => x.id === id)).filter(Boolean)) }, icon('mdi-pencil-outline', '', 'sm'), ` ${t('Bearbeiten …')}`),
         h('button', { class: 'btn small-btn primary', onclick: () => bulkSetupDialog(ctx, [...picked].map(id => devices.find(x => x.id === id)).filter(Boolean), () => { picked.clear(); loadHealth(); paint(); }) }, t('Überwachung einrichten …')),
         h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { picked.clear(); paint(); } }, icon('mdi-close', '', 'sm'))) : null,
       shown.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table dev-table' },

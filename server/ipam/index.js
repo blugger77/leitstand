@@ -813,6 +813,18 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // Geräte (je Bereich; Rechte wie die Adressen des Bereichs)
   const devScope = req => { const b = body(req); return acl.scopeOfSpace(b.space_id ?? devices.requireDevice(req.params.id).space_id); };
   router.post('/devices', route(req => { need(req, devScope(req)); return devices.create(body(req)); }));
+  // mehrere Geräte gemeinsam ändern: nur die übergebenen Felder, alles in einem Rückgängig-Schritt
+  const BULK_DEV = ['kind', 'owner', 'description', 'location_id', 'vendor', 'model', 'lifecycle', 'dynamic_dns'];
+  router.post('/devices/bulk', logged(req => `Geräte gemeinsam geändert: ${(body(req).ids || []).length}`, req => {
+    const b = body(req);
+    const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(Number))].slice(0, 2000) : [];
+    if (!ids.length) throw Object.assign(new Error('Keine Geräte ausgewählt'), { status: 400 });
+    const changes = Object.fromEntries(Object.entries(b.changes || {}).filter(([k]) => BULK_DEV.includes(k)));
+    if (!Object.keys(changes).length) throw Object.assign(new Error('Nichts zu ändern'), { status: 400 });
+    for (const id of ids) need(req, acl.scopeOfSpace(devices.requireDevice(id).space_id));
+    for (const id of ids) devices.update(id, changes);
+    return { updated: ids.length };
+  }));
   router.put('/devices/:id', route(req => {
     need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id));
     if (body(req).space_id) need(req, devScope(req));

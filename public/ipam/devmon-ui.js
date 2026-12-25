@@ -225,6 +225,37 @@ export function createDevmonUI(ctx) {
       m.close();
     })));
   }
+  // Erklärung beim Darüberfahren (gleiche Karte wie die Alarm-Übersicht der Probes)
+  function explain(btn, title, lines) {
+    let card = null; let timer = null;
+    const shut = () => { clearTimeout(timer); card?.remove(); card = null; };
+    btn.addEventListener('mouseenter', () => {
+      clearTimeout(timer);
+      if (card) return;
+      timer = setTimeout(() => {
+        document.querySelectorAll('.devmon-explain').forEach(x => x.remove());
+        card = h('div', { class: 'probe-pop probe-hovercard devmon-explain glass' }, h('div', { class: 'strong' }, title), ...lines.map(l => h('p', { class: 'small' }, l)));
+        document.body.append(card);
+        const r = btn.getBoundingClientRect(); const c = card.getBoundingClientRect();
+        card.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 8 - c.width))}px`;
+        card.style.top = `${r.bottom + c.height + 12 > window.innerHeight ? Math.max(8, r.top - c.height - 6) : r.bottom + 6}px`;
+      }, 350);
+    });
+    btn.addEventListener('mouseleave', shut);
+    btn.addEventListener('click', shut);
+    return btn;
+  }
+  const HELP = () => ({
+    adopt: [t('In die CMDB übernehmen'), [t('Legt für dieses Gerät einen neuen CMDB-Eintrag an – mit Name, MAC, Hersteller, Modell und Standort aus der Quelle – und verknüpft ihn gleich.'),
+      t('Für Geräte, die es in der CMDB noch nicht gibt.')]],
+    link: [t('Mit CMDB verknüpfen'), [t('Hängt das gemeldete Gerät an einen CMDB-Eintrag, den es schon gibt (z. B. von Hand angelegt oder aus dem IPAM) – es entsteht kein neuer Eintrag.'),
+      t('Ohne feste Verknüpfung sucht das Monitoring selbst über MAC, IP und Name; hier legst du es fest oder korrigierst eine falsche Zuordnung.')]],
+    mute: [t('Stummschalten'), [t('Für eine Zeit (z. B. Wartung): Das Gerät wird weiter abgefragt und Alarme werden aufgezeichnet, zählen aber nicht als offen und melden nichts.'),
+      t('Läuft von selbst ab oder wird von Hand aufgehoben.')]],
+    ignore: [t('Ignorieren'), [t('Dauerhaft ausblenden: Das Gerät bleibt ausgegraut in der Liste, erzeugt keine Alarme und wird nicht mit der CMDB verknüpft.'),
+      t('Für Geräte, die dich nicht interessieren (z. B. Gäste-Handys, Testgeräte). „Wieder überwachen“ macht es rückgängig.')]]
+  });
+
   async function ignore(d, on = true) {
     if (on && !(await confirmDialog({ title: t('Ignorieren'), message: t('„{0}“ ignorieren? Es wird weiter angezeigt (ausgegraut), erzeugt aber keine Alarme und wird nicht mit der CMDB verknüpft. Rückgängig möglich.', d.name) }))) return;
     run(() => api('PUT', `${API}/devmon/link`, { integration_id: d.integration_id, ext_key: d.ext_key, ignored: on }), on ? t('Wird ignoriert') : t('Wird wieder überwacht'));
@@ -341,10 +372,10 @@ export function createDevmonUI(ctx) {
         kv(t('Paket-Updates'), d.extra?.updates === undefined || d.extra?.updates === null ? '' : d.extra.updates ? t('{0} verfügbar', d.extra.updates) : t('aktuell'))),
       pveBlock(d),
       h('div', { class: 'devmon-btns' },
-        can && !d.device && d.match !== 'ignored' ? h('button', { class: 'btn small-btn primary', onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'sm'), ` ${t('In die CMDB übernehmen …')}`) : null,
-        can && d.match !== 'ignored' ? h('button', { class: 'btn small-btn', onclick: () => linkDialog(d) }, icon('mdi-link-variant', '', 'sm'), ` ${t('Mit CMDB verknüpfen …')}`) : null,
-        can ? (d.muted ? h('button', { class: 'btn small-btn', onclick: () => unmute(d) }, icon('mdi-bell-outline', '', 'sm'), ` ${t('Stummschaltung aufheben')}`) : h('button', { class: 'btn small-btn', onclick: () => muteDialog(d) }, icon('mdi-bell-off-outline', '', 'sm'), ` ${t('Stummschalten …')}`)) : null,
-        can ? h('button', { class: 'btn small-btn', onclick: () => ignore(d, d.match !== 'ignored') }, icon(d.match === 'ignored' ? 'mdi-eye-outline' : 'mdi-eye-off-outline', '', 'sm'), ` ${d.match === 'ignored' ? t('Wieder überwachen') : t('Ignorieren …')}`) : null),
+        can && !d.device && d.match !== 'ignored' ? explain(h('button', { class: 'btn small-btn primary', onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'sm'), ` ${t('In die CMDB übernehmen …')}`), ...HELP().adopt) : null,
+        can && d.match !== 'ignored' ? explain(h('button', { class: 'btn small-btn', onclick: () => linkDialog(d) }, icon('mdi-link-variant', '', 'sm'), ` ${t('Mit CMDB verknüpfen …')}`), ...HELP().link) : null,
+        can ? (d.muted ? h('button', { class: 'btn small-btn', onclick: () => unmute(d) }, icon('mdi-bell-outline', '', 'sm'), ` ${t('Stummschaltung aufheben')}`) : explain(h('button', { class: 'btn small-btn', onclick: () => muteDialog(d) }, icon('mdi-bell-off-outline', '', 'sm'), ` ${t('Stummschalten …')}`), ...HELP().mute)) : null,
+        can ? explain(h('button', { class: 'btn small-btn', onclick: () => ignore(d, d.match !== 'ignored') }, icon(d.match === 'ignored' ? 'mdi-eye-outline' : 'mdi-eye-off-outline', '', 'sm'), ` ${d.match === 'ignored' ? t('Wieder überwachen') : t('Ignorieren …')}`), ...(d.match === 'ignored' ? [t('Wieder überwachen'), [t('Hebt „Ignorieren“ auf: Das Gerät erzeugt wieder Alarme und wird wieder mit der CMDB verknüpft.')]] : HELP().ignore)) : null),
       d.device ? h('div', { class: 'devmon-mon' }, h('div', { class: 'small strong' }, t('Geräte-Tests (Probes)')), monitorSection(ctx, d.device.id, load)) : null,
       ports,
       d.lldp?.length && !ports ? h('div', { class: 'small muted' }, t('LLDP: {0}', d.lldp.map(l => l.name || l.mac).join(', '))) : null);
@@ -467,7 +498,7 @@ export function createDevmonUI(ctx) {
           h('td', { class: 'small dm-c-cmdb', onclick: e => e.stopPropagation() },
             d.device ? h('button', { class: 'linklike dm-cmdb', title: d.match === 'cmdb' ? t('Gerät in der CMDB') : t('verknüpft über {0}', { link: t('feste Verknüpfung'), mac: 'MAC', ip: 'IP', name: t('Name') }[d.match] || d.match), onclick: () => ctx.openDevice(d.device.id) }, icon('mdi-database-outline', '', 'xs'), ` ${d.device.name}`)
               : d.match === 'ignored' ? h('span', { class: 'muted' }, t('ignoriert'))
-                : can ? h('button', { class: 'link-btn small dm-add', title: t('In die CMDB übernehmen …'), onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'xs'), ` ${t('CMDB')}`) : h('span', { class: 'muted' }, '–'),
+                : can ? explain(h('button', { class: 'link-btn small dm-add', onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'xs'), ` ${t('CMDB')}`), ...HELP().adopt) : h('span', { class: 'muted' }, '–'),
             d.source_kind === 'cmdb' && st === 'unmonitored' && can ? h('div', {}, h('button', { class: 'link-btn small dm-add', title: t('Überwachung einrichten …'), onclick: () => openSetup(d) }, icon('mdi-radar', '', 'xs'), ` ${t('Überwachen …')}`)) : null),
           h('td', { class: `num small nowrap dm-c-seen${old ? ' warn-text' : ' muted'}`, title: d.run_ok_at ? t('Stand der Abfrage: {0}', new Date(d.run_ok_at).toLocaleString(locale())) : '' }, d.run_ok_at ? ago(d.run_ok_at) : d.probes?.length ? t('Probe') : '–')),
         isOpen ? h('tr', { class: 'devmon-drow probe-detail-row' }, h('td', { colspan: cols }, detail(d),
