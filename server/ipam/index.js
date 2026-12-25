@@ -400,7 +400,16 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
       schedules: sync.schedules().filter(sc => scheduleScopes(sc.target).every(k => (k === 'su' ? acc.superuser : acl.readScope(acc, k))))
     };
   }));
-  router.post('/sync/integrations', logged('Integration angelegt', req => { need(req, `A:${acl.scopeOfSpace(body(req).space_id)}`); return sync.create(body(req)); }));
+  router.post('/sync/integrations', logged('Integration angelegt', req => {
+    need(req, `A:${acl.scopeOfSpace(body(req).space_id)}`);
+    const r = sync.create(body(req));
+    // liefert die Integration Geräte (UniFi, Proxmox, Home Assistant): Geräte-Monitoring gleich einschalten und einmal abrufen
+    const id = r?.id ?? r?.integration?.id;
+    if (id && ['unifi', 'proxmox', 'homeassistant'].includes(body(req).kind)) {
+      try { devmon.saveSource(accOf(req), id, { enabled: true }); setTimeout(() => devmon.poll(id).catch(() => {}), 500); } catch { /* Monitoring optional */ }
+    }
+    return r;
+  }));
   router.post('/sync/test', slow(req => {
     const acc = accOf(req);
     if (!acc.superuser && acc.global !== 'rw' && !Object.values(acc.tenants).includes('admin')) throw new AccessError(T('Nur für Admins'));
@@ -454,7 +463,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const only = req.query.spaces ? new Set(String(req.query.spaces).split(',').map(Number)) : null;
     const spaceOk = sid => (!only || only.has(Number(sid))) && acl.readScope(acc, acl.scopeOfSpace(sid));
     const spaceOfNet = id => db.prepare('SELECT space_id FROM nets WHERE id = ?').get(id)?.space_id;
-    const d = dhcp.dashboard(req.query.hours, x => spaceOk(spaceOfNet(x.net_id)) && acl.readScope(acc, acl.scopeOfNet(x.net_id)), spaceOk);
+    const d = dhcp.dashboard(req.query.from ? { from: req.query.from, to: req.query.to } : req.query.hours, x => spaceOk(spaceOfNet(x.net_id)) && acl.readScope(acc, acl.scopeOfNet(x.net_id)), spaceOk);
     d.servers = d.servers.filter(s => spaceOk(s.space_id));
     return d;
   }));
@@ -540,7 +549,12 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // Abfrage-Log und Filter: wer was abfragt, betrifft alle Mandanten – nur für Administratoren der Infrastruktur (global schreiben)
   const dnsAdmin = req => dnsInfra(req, true);
   const inJournal = (req, label) => fn => journal.withContext(ctxOf(req), () => journal.run(label, fn));
-  router.get('/dns', read(req => { dnsAny(req, false); return dns.dump(dnsView(req)); }));
+  router.get('/dns', read(req => {
+    dnsAny(req, false);
+    // Infrastruktur-Rechte für die Oberfläche (Dashboard, Filter, Abfrage-Log, Proxy, Einrichtung): global oder alle DNS-Server gehören dem Mandanten
+    const can = write => { try { dnsInfra(req, write); return true; } catch { return false; } };
+    return { ...dns.dump(dnsView(req)), perm: { infra: can(false), write: can(true) } };
+  }));
   router.post('/dns/test', slow(async req => { if (body(req).id) srvWrite(req, body(req).id); else need(req, tKey(newSrvTenant(req))); const r = await dns.test(body(req), body(req).id ? dns.serverOf(body(req).id) : null); delete r.token; return r; }));
   router.get('/dns/servers/:id/check', slow(req => { srvRead(req, req.params.id); return dns.checkConf(req.params.id); }));
   router.post('/dns/servers', slow(req => { const tid = newSrvTenant(req); need(req, tKey(tid)); return dns.create({ ...body(req), tenant_id: tid }); }));
@@ -561,13 +575,12 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // (geblockt, auffällige Clients) nur für Administratoren, weil sie Abfragen aller Mandanten zeigt
   router.get('/dns/dashboard', read(req => {
     dnsAny(req, false);
-    const hours = Number(req.query.hours) || 24;
     const acc = accOf(req);
-    const d = dns.dashboard(hours, r => acl.readScope(acc, tKey(r.tenant_id ?? null)));
+    const d = dns.dashboard(req.query.from ? { from: req.query.from, to: req.query.to } : Number(req.query.hours) || 24, r => acl.readScope(acc, tKey(r.tenant_id ?? null)));
     let admin = false;
     try { dnsAdmin(req); admin = true; } catch { admin = false; }
     if (admin) {
-      const q = { hours, xclients: req.query.xclients || '' };
+      const q = { hours: Math.max(1, Math.round(d.hours)), xclients: req.query.xclients || '' };
       const st = dns.queries.stats({ ...q, top: 5 });
       d.queries = { totals: st.totals, blockedDomains: st.blockedDomains.slice(0, 5), suspicious: dns.queries.suspicious(q), config: { query_log: dns.queries.config().query_log, blocking: dns.queries.config().blocking.enabled } };
     }
@@ -602,7 +615,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   router.post('/dns/servers/:id/pull', slow(req => { srvWrite(req, req.params.id); return dns.pull(req.params.id, body(req).keys, inJournal(req, null)); }));
   router.get('/dns/zones/guess-tenant', read(req => { dnsRead(req); return { tenant_id: dns.guessTenant(String(req.query.name || '')) }; }));
   router.post('/dns/servers/:id/zones', slow(req => { srvWrite(req, req.params.id); return Array.isArray(body(req).names) ? dns.createZones(req.params.id, body(req).names) : dns.createZone(req.params.id, body(req)); }));
-  router.get('/dns/servers/:id/stats', read(req => { srvRead(req, req.params.id); return dns.stats(req.params.id, req.query.hours); }));
+  router.get('/dns/servers/:id/stats', read(req => { srvRead(req, req.params.id); return dns.stats(req.params.id, req.query.from ? { from: req.query.from, to: req.query.to } : req.query.hours); }));
   router.get('/dns/servers/:id/backups', read(req => { srvRead(req, req.params.id); return dns.backups(req.params.id); }));
   router.post('/dns/servers/:id/backups', slow(req => { srvWrite(req, req.params.id); return dns.backupNow(req.params.id); }));
   router.get('/dns/servers/:id/backups/:file', (req, res) => {

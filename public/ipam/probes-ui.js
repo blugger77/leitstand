@@ -857,10 +857,10 @@ export function createProbesUI(ctx) {
             h('span', { class: 'probe-osi-count small' }, bad ? h('span', { class: 'warn-text' }, t('{0} Fehler', bad)) : null, warn ? h('span', { class: 'muted' }, t('{0} Warnungen', warn)) : null, h('span', { class: 'muted' }, t('{0} Tests', items.length))));
         };
         const R2 = el => { el.rowSpan = 2; return el; };
-        const thead = (filter = false) => h('thead', {}, h('tr', {}, R2(th('level', '', 'pick')), R2(th('name', t('Test'))), R2(th('kind', t('Art'))), R2(th('target', t('Ziel'))), R2(th('interval', t('Abstand'))), R2(th('value', t('Letzter Wert'), 'num')), R2(th('details', t('Details'))),
+        const thead = (filter = '') => h('thead', {}, h('tr', {}, R2(th('level', '', 'pick')), R2(th('name', t('Test'))), R2(th('kind', t('Art'))), R2(th('target', t('Ziel'))), R2(th('interval', t('Abstand'))), R2(th('value', t('Letzter Wert'), 'num')), R2(th('details', t('Details'))),
             h('th', { colspan: 4, class: 'probe-thg' }, t('Grenzwerte')),
             R2(th('level', h('span', { class: 'probe-th-help' }, t('Status'), h('button', { class: 'icon-btn probe-help-q', title: t('Was bedeuten die Zustände?'), onclick: e => { e.stopPropagation(); statusHelp(); } }, icon('mdi-help-circle-outline', '', 'xs'))))), R2(h('th', {}, t('Letzte 24 h'))), R2(th('at', t('Zuletzt'), 'num'))),
-          h('tr', { class: 'probe-thsub' }, h('th', { class: 'num probe-thg-first' }, lvDot('warn'), ` ${t('Warnung')}`), h('th', { class: 'num' }, lvDot('bad'), ` ${t('Fehler')}`), h('th', { class: 'num' }, lvDot('warn'), ` ${t('Verlust')}`), h('th', { class: 'num probe-thg-last' }, lvDot('bad'), ` ${t('Verlust')}`)), filter ? cf.row() : null);
+          h('tr', { class: 'probe-thsub' }, h('th', { class: 'num probe-thg-first' }, lvDot('warn'), ` ${t('Warnung')}`), h('th', { class: 'num' }, lvDot('bad'), ` ${t('Fehler')}`), h('th', { class: 'num' }, lvDot('warn'), ` ${t('Verlust')}`), h('th', { class: 'num probe-thg-last' }, lvDot('bad'), ` ${t('Verlust')}`)), filter ? cf.row({ tag: filter }) : null);
         // wirksame Grenzwerte dieser Probe (eigene oder aus dem Grenzwert-Profil)
         const thCells = x => {
           const eth = x.th_eff || {};
@@ -874,9 +874,9 @@ export function createProbesUI(ctx) {
         };
         // feste Spaltenbreiten: die Tabellen der Schichten stehen genau untereinander
         const cols = () => h('colgroup', {}, ['c-lv', 'c-name', 'c-kind', 'c-tgt', 'c-iv', 'c-val', 'c-det', 'c-thv', 'c-thv', 'c-thv', 'c-thv', 'c-st', 'c-spark', 'c-at'].map(c => h('col', { class: c })));
-        // Filterzeile nur in der obersten Tabelle; ohne Treffer bleibt sie mit einer leeren Tabelle stehen
-        let first = true;
-        const table = items => { const f = first; first = false; return h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests probe-fixed', 'data-cols': 'probe' }, cols(), thead(f),
+        // Filterzeile in jeder Tabelle (gemeinsame Suche); ohne Treffer bleibt eine leere Tabelle mit Filterzeile stehen
+        let blockNo = 0;
+        const table = items => { const f = `b${blockNo++}`; return h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-tests probe-fixed', 'data-cols': 'probe' }, cols(), thead(f),
           h('tbody', {}, items.length ? rowsOf(items) : h('tr', {}, h('td', { colspan: 14, class: 'ipam-empty muted' }, t('Kein Test passt zur Suche.')))))); };
         // je Schicht ein eigener Block mit Abstand – oben L7, unten L3
         // „eine Liste“: ebenfalls nach Schicht geordnet (L7 oben … L3 unten), innerhalb der Schicht nach der gewählten Spalte
@@ -3094,11 +3094,11 @@ export function createProbesUI(ctx) {
       count.textContent = rows.length === list.length ? t('{0} Tests', list.length) : t('{0} von {1} Tests', rows.length, list.length);
       // fester Spaltenaufbau: alle Schicht-Tabellen stehen genau untereinander
       const colsT = () => h('colgroup', {}, ['c-pick', 'c-name', 'c-kind', 'c-target', 'c-iv', 'c-runs', 'c-thv', 'c-thv', 'c-thv', 'c-thv', ...(anyExtra ? ['c-thx'] : []), 'c-origin', 'c-on', 'c-act'].map(c => h('col', { class: c })));
-      // Filterzeile nur in der obersten Tabelle (bzw. im Kopf über den Geräten)
-      let first = true;
-      const tableOf = (rows, { headOnly = false } = {}) => { const f = first; first = false; return h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-tl-fixed', 'data-cols': 'tests' }, colsT(),
+      // Filterzeile in jeder Tabelle (gemeinsame Suche), bei Geräten im Kopf über den Blöcken
+      let blockNo = 0;
+      const tableOf = (rows, { headOnly = false, noFilter = false } = {}) => { const f = noFilter ? '' : `b${blockNo++}`; return h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table probe-test-list probe-tl-fixed', 'data-cols': 'tests' }, colsT(),
         h('thead', {}, h('tr', {}, h('th', { class: 'pick', rowspan: 2 }, h('input', { type: 'checkbox', title: t('alle angezeigten auswählen'), checked: rows.length > 0 && rows.every(x => testPick.has(x.id)), onchange: e => { for (const x of rows) { if (e.target.checked) testPick.add(x.id); else testPick.delete(x.id); } renderTable(); paintBar(); } })), th('name', t('Test'), '', { rowspan: 2 }), th('kind', t('Art'), '', { rowspan: 2 }), th('target', t('Ziel'), '', { rowspan: 2 }), th('interval', t('Abstand'), '', { rowspan: 2 }), th('runs', t('Läuft auf'), '', { rowspan: 2 }), h('th', { colspan: anyExtra ? 5 : 4, class: 'probe-thg' }, t('Grenzwerte')), th('origin', t('Herkunft'), '', { rowspan: 2 }), th('enabled', t('Eingeschaltet'), '', { rowspan: 2 }), h('th', { class: 'num', rowspan: 2 })),
-          h('tr', { class: 'probe-thsub' }, th('thw', h('span', {}, lvDot('warn'), ` ${t('Warnung')}`), 'num probe-thg-first'), th('thc', h('span', {}, lvDot('bad'), ` ${t('Fehler')}`), 'num'), th('thlw', h('span', {}, lvDot('warn'), ` ${t('Verlust')}`), 'num'), th('thlc', h('span', {}, lvDot('bad'), ` ${t('Verlust')}`), `num${anyExtra ? '' : ' probe-thg-last'}`), anyExtra ? th('thx', t('Profil'), 'probe-thg-last') : null), f ? cf.row({ lead: 1 }) : null),
+          h('tr', { class: 'probe-thsub' }, th('thw', h('span', {}, lvDot('warn'), ` ${t('Warnung')}`), 'num probe-thg-first'), th('thc', h('span', {}, lvDot('bad'), ` ${t('Fehler')}`), 'num'), th('thlw', h('span', {}, lvDot('warn'), ` ${t('Verlust')}`), 'num'), th('thlc', h('span', {}, lvDot('bad'), ` ${t('Verlust')}`), `num${anyExtra ? '' : ' probe-thg-last'}`), anyExtra ? th('thx', t('Profil'), 'probe-thg-last') : null), f ? cf.row({ lead: 1, tag: f }) : null),
         h('tbody', {}, headOnly ? null : !rows.length ? h('tr', {}, h('td', { colspan: anyExtra ? 15 : 14, class: 'ipam-empty muted' }, t('Kein Test passt zum Filter.'))) : rows.map(x => h('tr', { class: `row${x.enabled ? '' : ' probe-off'}`, title: t('Bearbeiten'), onclick: () => testDialog(x) },
           h('td', { class: 'pick' }, cb(x)),
           h('td', {}, h('span', { class: 'probe-tl-name' }, x.name), tenantChip(x.tenant_id), testFilter.scope === 'dev' ? null : devChip(x)),
@@ -3129,7 +3129,7 @@ export function createProbesUI(ctx) {
             items.some(x => !x.enabled) ? h('span', { class: 'muted small' }, t('{0} aus', items.filter(x => !x.enabled).length)) : null,
             h('span', { class: 'muted small' }, t('{0} Tests', items.length)),
             h('span', { class: 'link-btn small', onclick: e => { e.stopPropagation(); ctx.openDevmon?.(); } }, t('Monitoring › Geräte'))),
-          isOpen ? tableOf(items) : null);
+          isOpen ? tableOf(items, { noFilter: true }) : null);
         })) : h('div', { class: 'ipam-empty muted' }, list.some(x => x.device_id) ? t('Kein Test passt zum Filter.') : t('Noch keine Geräte-Tests. In der CMDB beim Gerät „Überwachung einrichten …“ wählen oder hier im Test „Gehört zu Gerät“ setzen.')));
         fitLater(holder, 'tests', 'c-name');
         loadDevHealth(renderTable);
@@ -3190,6 +3190,7 @@ export function createProbesUI(ctx) {
     if (cmpEmpty(v)) return '–';
     if (typeof v === 'boolean') return v ? t('ja') : t('nein');
     if (key === 'interval') return everyText(v);
+    if (key === 'p.profile_id') return profName(Number(v));
     if (key === 'store') return v === 'hourly' ? t('nur Stundenwerte') : t('Einzelwerte');
     if (key === 'th.breach_s' || key === 'th.clear_s') return t('{0} min', fmt(v / 60, 1));
     if (key === 'p.peer_id') return data.probes.find(q => q.id === Number(v))?.name || String(v);
@@ -3290,6 +3291,12 @@ export function createProbesUI(ctx) {
     const flats = new Map(list.map(x => [x.id, bulkFlat(x)]));
     const kinds = [...new Set(list.map(x => x.kind))];
     const mixed = kinds.length > 1;
+    // Messprofil als Auswahl (Name statt Nummer): passende Art, mitgeliefert oder vom Mandanten der Tests
+    if (!mixed && ['snmp', 'api'].includes(kinds[0])) {
+      const tids = new Set(list.map(x => x.tenant_id ?? null));
+      EN['p.profile_id'] = kit.profilesNow().filter(q => q.kind === kinds[0] && (q.builtin || !q.tenant_id || tids.has(q.tenant_id)))
+        .map(q => [String(q.id), q.tenant_id ? `${q.name} · ${tenantNameOf(q.tenant_id)}` : q.builtin ? `${q.name} · ${t('mitgeliefert')}` : q.name]);
+    }
     // Schlüssel je Art aus allen Tests dieser Art (auch nicht gewählten) – so fehlen keine optionalen Einstellungen
     const perKind = kinds.map(k => new Set(['interval', 'store', 'enabled', 'description', 'origin', 'th.bl.on', ...BULK_TH(k), ...tests().filter(x => x.kind === k).flatMap(x => Object.keys(bulkFlat(x)))]));
     let keys = [...perKind[0]].filter(k => perKind.every(ks => ks.has(k)) && !CMP_OWN.has(k) && !CMP_SKIP.test(k));
@@ -3313,6 +3320,7 @@ export function createProbesUI(ctx) {
       if (ty === 'bool') return s === 'true';
       if (s === '') return undefined;
       if (ty === 'num') { const n = Number(String(s).replace(',', '.')); return (k === 'th.breach_s' || k === 'th.clear_s') ? Math.round(n * 60) : n; }
+      if (k === 'p.profile_id') return Number(s);
       return s;
     };
     const valText = (k, v) => (k === 'origin' ? (v === 'clear' ? t('entfernen') : v || '–') : cmpText(k, v));

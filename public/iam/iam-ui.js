@@ -56,10 +56,13 @@ export function openAccountMenu(ctx) {
     const n = Object.keys(me.tenants || {}).length;
     if (n) roles.push(`Netzplan: ${n} Mandant${n === 1 ? '' : 'en'}`);
   }
-  const item = (icon, label, onclick, hint) => h('button', { class: 'account-item', onclick: () => { modal.close(); onclick(); } },
-    svgIcon(icon), h('span', {}, label), hint ? h('span', { class: 'account-hint' }, hint) : null);
+  // Kacheln in Gruppen: Sicherheit · Zugänge · Verwaltung – mit kurzer Erklärung
+  const item = (icon, label, onclick, hint, desc = '') => h('button', { class: 'account-item', onclick: () => { modal.close(); onclick(); } },
+    svgIcon(icon), h('span', { class: 'account-item-t' }, h('span', {}, label), desc ? h('span', { class: 'account-desc' }, desc) : null), hint ? h('span', { class: 'account-hint' }, hint) : null);
+  const sec = label => h('div', { class: 'account-sec' }, label);
   const modal = openModal({
     title: 'Konto',
+    wide: true,
     body: h('div', { class: 'account-menu' },
       h('div', { class: 'account-head' },
         h('div', { class: 'account-avatar' }, (me.displayName || me.username).slice(0, 1).toUpperCase()),
@@ -67,11 +70,15 @@ export function openAccountMenu(ctx) {
           h('div', { class: 'account-name' }, me.displayName || me.username),
           h('div', { class: 'account-sub' }, [me.username, me.source === 'entra' ? 'Microsoft Entra ID' : me.builtin ? 'eingebaut (Notfallzugang)' : 'lokal'].join(' · ')),
           h('div', { class: 'account-sub' }, roles.join(' · ') || 'keine Rechte'))),
-      local && !me.builtin ? item('lock', 'Passwort ändern', () => changePassword(ctx)) : null,
-      local ? item('shield', 'Zwei-Faktor-Anmeldung', () => twoFactor(ctx), me.totp ? 'an' : 'aus') : null,
-      item('key', 'API-Schlüssel', () => myKeys(ctx)),
-      item('grid', 'Angemeldete Geräte', () => mySessions(ctx)),
-      me.canManage ? item('users', 'Benutzer & Rechte', () => openIamAdmin(ctx)) : null,
+      local ? sec('Sicherheit') : null,
+      local && !me.builtin ? item('lock', 'Passwort ändern', () => changePassword(ctx), '', 'andere Geräte werden danach abgemeldet') : null,
+      local ? item('shield', 'Zwei-Faktor-Anmeldung', () => twoFactor(ctx), me.totp ? 'an' : 'aus', 'Code aus einer Authenticator-App zusätzlich zum Passwort') : null,
+      sec('Zugänge'),
+      item('key', 'API-Schlüssel', () => myKeys(ctx), '', 'für Skripte und Anbindungen – nie mehr Rechte als du selbst'),
+      item('grid', 'Angemeldete Geräte', () => mySessions(ctx), '', 'wo du gerade angemeldet bist – einzeln abmelden'),
+      me.canManage ? sec('Verwaltung') : null,
+      me.canManage ? item('users', 'Benutzer & Rechte', () => openIamAdmin(ctx), '', ctx.scope === 'ipam' ? 'Benutzer, Gruppen und Rechte im Netzplan' : 'Benutzer, Gruppen, Rechte im Leitstand, Entra ID, Protokoll') : null,
+      h('div', { class: 'account-sep' }),
       item('logout', 'Abmelden', () => ctx.logout()))
   });
 }
@@ -276,8 +283,11 @@ export async function openIamAdmin(ctx, start = 'rights') {
   // Matrix: Gruppen und Benutzer × Leitstand / Netzplan global / Mandanten
   function rightsPage() {
     const cols = [];
-    if (data.full) cols.push({ label: 'Leitstand', scope: 'app', id: null, roles: APP_ROLES }, { label: 'Netzplan global', scope: 'ipam', id: null, roles: GLOBAL_ROLES });
-    for (const t of data.tenants) cols.push({ label: t.name, sub: t.autark ? 'autark' : 'Mandant', scope: 'tenant', id: t.id, roles: TENANT_ROLES });
+    // Im Leitstand nur die Rechte des Leitstands, im Netzplan nur die des Netzplans (global und Mandanten)
+    const inIpam = ctx.scope === 'ipam';
+    if (data.full && !inIpam) cols.push({ label: 'Leitstand', scope: 'app', id: null, roles: APP_ROLES });
+    if (data.full && inIpam) cols.push({ label: 'Netzplan global', scope: 'ipam', id: null, roles: GLOBAL_ROLES });
+    if (inIpam) for (const t of data.tenants) cols.push({ label: t.name, sub: t.autark ? 'autark' : 'Mandant', scope: 'tenant', id: t.id, roles: TENANT_ROLES });
     const row = (kind, p, label, sub) => h('tr', { class: p.disabled ? 'off' : '' },
       h('th', { class: 'iam-who' }, h('span', {}, label), sub ? h('span', { class: 'iam-sub' }, sub) : null),
       cols.map(c => {
@@ -295,7 +305,10 @@ export async function openIamAdmin(ctx, start = 'rights') {
         h('tbody', {},
           groups.length ? h('tr', { class: 'iam-section' }, h('td', { colspan: cols.length + 1 }, 'Gruppen')) : null, groups,
           users.length ? h('tr', { class: 'iam-section' }, h('td', { colspan: cols.length + 1 }, 'Benutzer')) : null, users))),
-      cols.length ? null : h('div', { class: 'help' }, 'Keine Mandanten, die du verwalten darfst.')
+      cols.length ? null : h('div', { class: 'help' }, 'Keine Mandanten, die du verwalten darfst.'),
+      // Netzplan-Rechte (global, Mandanten, Bereiche) gehören in den Netzplan
+      !inIpam ? h('div', { class: 'iam-actions' }, h('span', { class: 'help' }, 'Rechte im Netzplan (global, je Mandant und je Bereich) vergibst du im Netzplan unter Verwaltung › IAM.'),
+        ctx.openNetplan ? h('button', { class: 'btn', onclick: () => { modal.close(); ctx.openNetplan(); } }, 'Netzplan öffnen') : null) : null
     ];
   }
 
@@ -589,7 +602,7 @@ export async function openIamAdmin(ctx, start = 'rights') {
   }
 
   const modal = openModal({
-    title: 'Benutzer & Rechte',
+    title: ctx.scope === 'ipam' ? 'Benutzer & Rechte · Netzplan' : 'Benutzer & Rechte · Leitstand',
     wide: true,
     body: h('div', { class: 'settings-layout iam-layout' }, nav, pane),
     footer: [h('button', { class: 'btn', onclick: () => { modal.close(); ctx.reload?.(); } }, 'Schließen')]

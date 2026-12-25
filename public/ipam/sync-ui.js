@@ -428,13 +428,21 @@ export function createSyncUI(ctx) {
     if (!section || (section.startsWith('i:') && !data.integrations.some(i => `i:${i.id}` === section))) section = data.integrations[0] ? `i:${data.integrations[0].id}` : 'integrations';
     const item = (id, label, sub, iconName) => h('div', {
       class: `ipam-row k-space${section === id ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(id)
-    }, h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), sub !== null ? h('span', { class: 'ipam-sub' }, String(sub)) : null);
-    const side = h('div', { class: 'ipam-side' },
+    }, h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label),
+      sub !== null ? h('span', { class: sub === 0 ? 'ipam-sub zero' : badge ? 'mode-badge' : 'ipam-sub' }, String(sub)) : null);
+    let badge = false;
+    const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
+    // Gliederung: Einrichtung (Integrationen, Zeitpläne) oben, darunter die Abweichungen je Integration (offene als Marke)
+    const findItems = data.integrations.map(i => { badge = !!i.open; const el = item(`i:${i.id}`, i.name, i.open || null, 'mdi-compare-horizontal'); badge = false; return el; });
+    const side = h('div', { class: 'ipam-side side-nav' },
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, t('Abgleich'))),
       h('div', { class: 'ipam-tree' },
-        ...data.integrations.map(i => item(`i:${i.id}`, i.name, i.open || null, 'mdi-compare-horizontal')),
+        group(t('Einrichtung')),
         item('integrations', t('Integrationen'), data.integrations.length, 'mdi-connection'),
-        item('schedules', t('Zeitpläne'), data.schedules.length, 'mdi-timer-outline')),
+        item('schedules', t('Zeitpläne'), data.schedules.length, 'mdi-timer-outline'),
+        group(t('Abweichungen')),
+        ...findItems,
+        data.integrations.length ? null : h('div', { class: 'muted small reg-hint' }, t('noch keine Integration'))),
       h('div', { class: 'muted small reg-hint' }, t('Daten werden vom Leitstand-Server abgefragt, nicht vom Browser.')));
     let main;
     if (section === 'integrations') main = integrationsView();

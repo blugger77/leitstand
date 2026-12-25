@@ -499,6 +499,9 @@ export function createDevmonUI(ctx) {
     }
     put(container, h('div', { class: 'ipam-detail full devmon-page' }, head,
       errs.map(s => h('div', { class: 'kv-error' }, t('{0}: {1}', s.name, t(s.run.error)))),
+      // angebundene Integrationen, deren Geräte-Monitoring noch aus ist – sonst sieht man ihre Geräte nirgends
+      srcs.filter(s => !s.settings.enabled && s.integration_enabled).map(s => h('div', { class: 'dhcp-msg' }, t('„{0}“ ist angebunden, liefert hier aber noch keine Geräte – das Geräte-Monitoring dieser Quelle ist aus.', s.name), ' ',
+        s.can_write ? h('button', { class: 'btn small-btn', onclick: async e => { e.currentTarget.disabled = true; await run(async () => { await api('PUT', `${API}/devmon/sources/${s.integration_id}`, { enabled: true }); await api('POST', `${API}/devmon/sources/${s.integration_id}/poll`).catch(() => {}); }, t('Eingeschaltet')); } }, t('Einschalten')) : null)),
       h('div', { class: 'dhcp-kpis' },
         kpi(t('Geräte'), String(live.length), t('{0} Quellen', srcs.filter(s => s.settings.enabled).length), () => setState('all')),
         kpi(t('Kritisch'), String(byH('crit').length), byH('crit').length ? byH('crit').slice(0, 3).map(d => d.name).join(', ') : t('nichts kritisch'), () => setState('crit'), byH('crit').length ? 'warn' : ''),

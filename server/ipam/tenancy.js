@@ -206,7 +206,19 @@ export function createTenancy(db, { fail }) {
     const locT = id => (id ? db.prepare('SELECT tenant_id FROM locations WHERE id = ?').get(id)?.tenant_id ?? null : null);
     for (const table of OWNED.filter(has)) {
       for (const r of db.prepare(`SELECT * FROM ${table} WHERE tenant_id IS NULL`).all()) {
+        // mitgelieferte Messprofile sind für alle da – nicht zuordnen
+        if (table === 'probe_profiles' && r.builtin) continue;
         let suggest = null;
+        // Profile: verwendet von Tests – deren Mandanten
+        const usedBy = table === 'probe_profiles' ? db.prepare("SELECT tenant_id FROM probe_tests WHERE json_extract(params, '$.profile_id') = ?").all(r.id)
+          : table === 'probe_thresholds' ? db.prepare("SELECT tenant_id FROM probe_tests WHERE json_extract(thresholds, '$.profile_id') = ?").all(r.id)
+            : table === 'probe_device_profiles' ? db.prepare("SELECT tenant_id FROM probe_tests WHERE json_extract(origin, '$.type') = 'tpl' AND json_extract(origin, '$.name') = ?").all(r.name)
+              : table === 'probe_areas' ? db.prepare('SELECT tenant_id FROM probes WHERE lower(area) = lower(?)').all(r.name) : null;
+        if (usedBy) {
+          const ts = [...new Set(usedBy.map(u => u.tenant_id ?? null))];
+          out.push({ table, id: r.id, label: r.name, uses: usedBy.length, tenants: ts, suggest: ts.length === 1 ? ts[0] : null });
+          continue;
+        }
         if ('location_id' in r) suggest = locT(r.location_id);
         if (table === 'probe_tests' && r.device_id) suggest = db.prepare('SELECT s.tenant_id FROM devices d JOIN spaces s ON s.id = d.space_id WHERE d.id = ?').get(r.device_id)?.tenant_id ?? null;
         if (table === 'dns_servers') {
@@ -214,7 +226,7 @@ export function createTenancy(db, { fail }) {
           const ts = [...new Set(sp.map(sid => db.prepare('SELECT tenant_id FROM spaces WHERE id = ?').get(Number(sid))?.tenant_id ?? null))];
           suggest = ts.length === 1 ? ts[0] : null;
         }
-        out.push({ table, id: r.id, label: r.name, uses: 0, tenants: [], suggest });
+        out.push({ table, id: r.id, label: r.name, uses: null, tenants: [], suggest });
       }
     }
     return out;

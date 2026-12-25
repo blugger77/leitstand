@@ -489,12 +489,17 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
   }
 
   // Server (Zustand, Systemwerte mit Verlauf), Auslastung über alle Pools, Hygiene der Leases
-  function dashboard(hours = 24, visibleScope = () => true, visibleSpace = () => true) {
-    const h = Math.min(Math.max(Number(hours) || 24, 1), 24 * 7);
-    const since = new Date(Date.now() - h * 3600000).toISOString();
-    const bucketMs = h <= 24 ? 15 * 60000 : h <= 72 ? 3600000 : 6 * 3600000;
+  // span: Stunden bis jetzt (Zahl) oder { from, to } (ISO) – Zeitraum der Auswertung
+  function dashboard(span = 24, visibleScope = () => true, visibleSpace = () => true) {
+    const now = Date.now();
+    const toMs = typeof span === 'object' && span?.to ? Math.min(now, Date.parse(span.to)) : now;
+    const fromMs = typeof span === 'object' && span?.from ? Math.max(Date.parse(span.from), now - 8 * 86400000) : toMs - Math.min(Math.max(Number(span) || 24, 1), 24 * 7) * 3600000;
+    const h = Math.max(0.25, (toMs - fromMs) / 3600000);
+    const since = new Date(fromMs).toISOString();
+    const until = new Date(toMs).toISOString();
+    const bucketMs = h <= 6 ? 5 * 60000 : h <= 24 ? 15 * 60000 : h <= 72 ? 3600000 : 6 * 3600000;
     const srv = servers().map(sv => {
-      const rows = db.prepare('SELECT at, data FROM dhcp_health WHERE server_id = ? AND at >= ? ORDER BY at').all(sv.id, since).map(r => ({ at: r.at, ...json(r.data, {}) }));
+      const rows = db.prepare('SELECT at, data FROM dhcp_health WHERE server_id = ? AND at >= ? AND at <= ? ORDER BY at').all(sv.id, since, until).map(r => ({ at: r.at, ...json(r.data, {}) }));
       const b = new Map();
       for (const r of rows) {
         const t = Math.floor(Date.parse(r.at) / bucketMs) * bucketMs;
@@ -510,21 +515,21 @@ export function createDhcp({ db, store, journal, secrets, http, logger = console
     const sc = list().filter(visibleScope);
     // Gesamtbelegung je Stunde (Summe der Stundenhöchstwerte aller Pools)
     const ids = sc.map(x => x.id);
-    const usage = ids.length ? db.prepare(`SELECT hour, SUM(max_used) AS used, SUM(size) AS size FROM dhcp_usage WHERE scope_id IN (${ids.map(() => '?').join(',')}) AND hour >= ? GROUP BY hour ORDER BY hour`).all(...ids, since.slice(0, 13)) : [];
+    const usage = ids.length ? db.prepare(`SELECT hour, SUM(max_used) AS used, SUM(size) AS size FROM dhcp_usage WHERE scope_id IN (${ids.map(() => '?').join(',')}) AND hour >= ? AND hour <= ? GROUP BY hour ORDER BY hour`).all(...ids, since.slice(0, 13), until.slice(0, 13)) : [];
     // Hygiene: Leases der letzten Zeit (aus den Integrationen) gegen den Plan
     const leases = db.prepare(`SELECT o.address, o.mac, o.hostname, o.first_seen, o.last_seen, i.space_id FROM observations o JOIN integrations i ON i.id = o.integration_id
-      WHERE o.source = 'leases' AND o.family = 4 AND o.last_seen >= ?`).all(since).filter(l => visibleSpace(l.space_id));
+      WHERE o.source = 'leases' AND o.family = 4 AND o.last_seen >= ? AND o.first_seen <= ?`).all(since, until).filter(l => visibleSpace(l.space_id));
     const known = new Set(db.prepare("SELECT space_id, lower(mac) AS mac FROM addresses WHERE mac != ''").all().map(r => `${r.space_id}|${r.mac}`));
     for (const d of db.prepare('SELECT space_id, macs FROM devices').all()) for (const m of json(d.macs, [])) known.add(`${d.space_id}|${String(m).toLowerCase()}`);
     const local = m => { const x = parseInt(String(m || '').slice(1, 2), 16); return Number.isFinite(x) && (x & 2) === 2; };
     const fresh = leases.filter(l => l.mac && !known.has(`${l.space_id}|${String(l.mac).toLowerCase()}`));
-    const newOnes = fresh.filter(l => l.first_seen >= since).sort((a, b) => b.first_seen.localeCompare(a.first_seen));
+    const newOnes = fresh.filter(l => l.first_seen >= since && l.first_seen <= until).sort((a, b) => b.first_seen.localeCompare(a.first_seen));
     const staleRes = db.prepare('SELECT a.address, a.hostname, a.space_id FROM addresses a WHERE a.dhcp_res = 1').all().filter(a => visibleSpace(a.space_id));
     const seenAt = new Map(db.prepare("SELECT address, MAX(last_seen) AS at FROM observations WHERE family = 4 GROUP BY address").all().map(r => [r.address, r.at]));
     const cut30 = new Date(Date.now() - 30 * 86400000).toISOString();
     const unusedRes = staleRes.filter(a => !seenAt.get(a.address) || seenAt.get(a.address) < cut30);
     return {
-      hours: h, bucketMs, servers: srv,
+      hours: h, from: since, to: until, bucketMs, servers: srv,
       usage: usage.map(u => ({ t: `${u.hour}:00:00Z`, used: u.used, size: u.size })),
       hygiene: {
         leases: leases.length, unknown: fresh.length, random: leases.filter(l => local(l.mac)).length,

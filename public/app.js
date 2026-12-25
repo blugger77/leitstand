@@ -36,6 +36,8 @@ const store = {
 };
 
 const REOPEN_KEY = 'leitstand.reopen'; // Netzplan nach automatischem Neuladen wieder öffnen
+const NETPLAN_HASH = '#netzplan'; // Link-Tab bzw. Adresse, die direkt den Netzplan öffnet
+const isNetplanLink = v => v === '/#netzplan' || v === NETPLAN_HASH;
 
 // ---------- Laden ----------
 
@@ -59,9 +61,13 @@ async function loadBoard() {
     document.title = state.settings.title || 'Leitstand';
     render();
     // nach einem automatischen Neuladen (neue Version) den Netzplan wieder öffnen – er merkt sich Ansicht und Auswahl selbst
-    if (sessionStorage.getItem(REOPEN_KEY) === 'ipam') {
+    // ebenso über die Adresse …/#netzplan (Link-Tab „Netzplan“, Lesezeichen)
+    const viaHash = location.hash === NETPLAN_HASH;
+    if (sessionStorage.getItem(REOPEN_KEY) === 'ipam' || viaHash) {
       sessionStorage.removeItem(REOPEN_KEY);
+      if (viaHash) history.replaceState(null, '', location.pathname + location.search);
       if (state.loggedIn && state.me?.ipam) openNetPlan();
+      else if (viaHash && !state.loggedIn) showLogin(true, () => openTool('ipam'));
     }
   } catch (err) {
     if (err.status === 401) return showLogin(true);
@@ -555,9 +561,9 @@ function renderTabs() {
       class: `tab${tab.id === state.tabId ? ' active' : ''}${tab.link ? ' tab-link' : ''} hover-${tab.hover || state.settings.tabHoverFx || 'color'}`,
       style: { '--tab-color': accentColor(tab.accent) || accentColor(state.settings.accent) || ACCENTS.slate.color },
       dataset: { id: tab.id },
-      title: tab.link ? `${tab.link}${tab.linkTarget === 'same' ? '' : ' (neues Fenster)'}` : null,
+      title: isNetplanLink(tab.link) ? 'Netzplan öffnen' : tab.link ? `${tab.link}${tab.linkTarget === 'same' ? '' : ' (neues Fenster)'}` : null,
       onclick: () => (tab.link ? openTabLink(tab) : selectTab(tab.id))
-    }, tab.name, tab.link ? h('span', { class: 'tab-ext' }, '↗') : null,
+    }, tab.name, tab.link && !isNetplanLink(tab.link) ? h('span', { class: 'tab-ext' }, '↗') : null,
     state.edit ? h('span', { class: 'tab-edit', title: 'Tab bearbeiten', onclick: e => { e.stopPropagation(); openTabForm(tab); } }, svgIcon('pencil')) : null)));
   nav.append(list);
   if (state.edit) {
@@ -571,6 +577,8 @@ function renderTabs() {
 
 // Link-Tab: Adresse öffnen statt Kacheln zu zeigen
 function openTabLink(tab) {
+  // Netzplan-Tab: öffnet den Netzplan hier im Leitstand
+  if (isNetplanLink(tab.link)) return openTool('ipam');
   if (tab.linkTarget === 'same') location.href = tab.link;
   else window.open(tab.link, '_blank', 'noopener');
 }
@@ -1288,7 +1296,7 @@ async function openAccount() {
 }
 
 // Schnittstelle für die Benutzerverwaltung (public/iam/), gleiche Fenster und Bestätigungen wie überall
-const iamCtx = () => ({ h, api, toast, openModal, confirmDialog, svgIcon, copyText, me: state.me, logout, reload: loadBoard });
+const iamCtx = () => ({ h, api, toast, openModal, confirmDialog, svgIcon, copyText, me: state.me, logout, reload: loadBoard, scope: 'app', openNetplan: () => openTool('ipam') });
 
 function renderEditBar() {
   const bar = document.getElementById('editbar');
@@ -1466,6 +1474,8 @@ function openTabForm(tab) {
   const hoverSel = selectInput([['', `Wie global (${globalHover})`], ...HOVER_FX], tab?.hover || '');
   const link = textInput(tab?.link || '', { placeholder: 'leer = normaler Tab mit Kacheln' });
   const linkTarget = selectInput([['new', 'Neues Fenster'], ['same', 'Gleiches Fenster']], tab?.linkTarget || 'new');
+  // Schnellwahl: Tab öffnet direkt den Netzplan
+  const netBtn = h('button', { type: 'button', class: 'btn small', title: 'Der Tab öffnet den Netzplan direkt', onclick: () => { link.value = '/#netzplan'; if (!name.value.trim()) name.value = 'Netzplan'; } }, 'Netzplan');
   let saved = false;
   const save = async () => {
     try {
@@ -1492,7 +1502,7 @@ function openTabForm(tab) {
       renderBackground({ fx: 'fade', duration: 500 });
     },
     body: [field('Name', name),
-      field('Link (optional)', h('div', { class: 'tab-link-row' }, link, linkTarget), 'Mit Link öffnet der Tab beim Anklicken direkt diese Adresse, statt Kacheln zu zeigen – z. B. https://… oder /ipam/ für einen Pfad im Leitstand.'),
+      field('Link (optional)', h('div', { class: 'tab-link-row' }, link, linkTarget, netBtn), 'Mit Link öffnet der Tab beim Anklicken direkt diese Adresse, statt Kacheln zu zeigen – z. B. https://… oder /ipam/ für einen Pfad im Leitstand. „Netzplan“ macht daraus einen Tab, der den Netzplan direkt öffnet.'),
       field('Spalten (auf breiten Bildschirmen)', cols),
       field('Farbe dieses Tabs', colorRow, '„G“ = Akzentfarbe aus dem Design, „+“ = eigene Farbe.'),
       field('Farbton', h('div', { class: 'tint-row' }, tintRange, tintVal, tintGlobal.el), 'Färbt Karten und Hintergrund leicht in der Tab-Farbe ein.'),

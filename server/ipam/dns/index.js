@@ -1733,14 +1733,19 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   // ---------- Dashboard ----------
   // Je Server: Systemwerte (CPU, Speicher, Netz, Platte) als Verlauf, Abfrage-Leistung (Cache, Antwortzeiten,
   // Fehler), Sicherheit (DNSSEC, Name unbekannt); Raten aus aufeinanderfolgenden Zählerständen
-  function dashboard(hours = 24, canSee = () => true) {
-    const h = Math.min(Math.max(Number(hours) || 24, 1), STATS_KEEP_DAYS * 24);
-    const since = new Date(Date.now() - h * 3600000 - STATS_EVERY).toISOString();
-    const bucketMs = h <= 24 ? 15 * 60000 : h <= 72 ? 3600000 : 6 * 3600000;
+  // span: Stunden bis jetzt (Zahl) oder { from, to } (ISO)
+  function dashboard(span = 24, canSee = () => true) {
+    const now = Date.now();
+    const toMs = typeof span === 'object' && span?.to ? Math.min(now, Date.parse(span.to)) : now;
+    const fromMs = typeof span === 'object' && span?.from ? Math.max(Date.parse(span.from), now - STATS_KEEP_DAYS * 86400000) : toMs - Math.min(Math.max(Number(span) || 24, 1), STATS_KEEP_DAYS * 24) * 3600000;
+    const h = Math.max(0.25, (toMs - fromMs) / 3600000);
+    const since = new Date(fromMs - STATS_EVERY).toISOString();
+    const until = new Date(toMs).toISOString();
+    const bucketMs = h <= 6 ? 5 * 60000 : h <= 24 ? 15 * 60000 : h <= 72 ? 3600000 : 6 * 3600000;
     const RTT_KEYS = ['10', '100', '500', '800', '1600', '1600+'];
     const out = [];
     for (const row of db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, id").all().filter(canSee)) {
-      const samples = db.prepare('SELECT at, data FROM dns_stats WHERE server_id = ? AND at >= ? ORDER BY at').all(row.id, since).map(x => ({ at: x.at, ...json(x.data, {}) }));
+      const samples = db.prepare('SELECT at, data FROM dns_stats WHERE server_id = ? AND at >= ? AND at <= ? ORDER BY at').all(row.id, since, until).map(x => ({ at: x.at, ...json(x.data, {}) }));
       const sum = { requests: 0, success: 0, nxdomain: 0, servfail: 0, refused: 0, recursion: 0, tcp: 0, udp: 0, hits: 0, misses: 0, valOk: 0, valFail: 0 };
       const rtt = Object.fromEntries(RTT_KEYS.map(k => [k, 0]));
       const buckets = new Map();
@@ -1806,16 +1811,19 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
         totals: sum, rtt, probe: { auth: pStat('auth'), ext: pStat('ext') }, series, samples: samples.length
       });
     }
-    return { hours: h, bucketMs, servers: out };
+    return { hours: h, from: new Date(fromMs).toISOString(), to: until, bucketMs, servers: out };
   }
 
   // Raten aus Zählerständen: je Zeitabschnitt Anfragen, NXDOMAIN …; Neustart (Zähler kleiner) = ab 0
-  function stats(serverId, hours = 24) {
+  function stats(serverId, span = 24) {
     const row = rowOf(serverId);
-    const h = Math.min(Math.max(Number(hours) || 24, 1), STATS_KEEP_DAYS * 24);
-    const since = new Date(Date.now() - h * 3600000 - STATS_EVERY).toISOString();
-    const samples = db.prepare('SELECT at, data FROM dns_stats WHERE server_id = ? AND at >= ? ORDER BY at').all(row.id, since).map(s => ({ at: s.at, ...json(s.data, {}) }));
-    const bucketMs = h <= 24 ? 3600000 / 4 : h <= 72 ? 3600000 : 6 * 3600000;
+    const now = Date.now();
+    const toMs = typeof span === 'object' && span?.to ? Math.min(now, Date.parse(span.to)) : now;
+    const fromMs = typeof span === 'object' && span?.from ? Math.max(Date.parse(span.from), now - STATS_KEEP_DAYS * 86400000) : toMs - Math.min(Math.max(Number(span) || 24, 1), STATS_KEEP_DAYS * 24) * 3600000;
+    const h = Math.max(0.25, (toMs - fromMs) / 3600000);
+    const since = new Date(fromMs - STATS_EVERY).toISOString();
+    const samples = db.prepare('SELECT at, data FROM dns_stats WHERE server_id = ? AND at >= ? AND at <= ? ORDER BY at').all(row.id, since, new Date(toMs).toISOString()).map(s => ({ at: s.at, ...json(s.data, {}) }));
+    const bucketMs = h <= 6 ? 5 * 60000 : h <= 24 ? 3600000 / 4 : h <= 72 ? 3600000 : 6 * 3600000;
     const keys = ['requests', 'success', 'nxdomain', 'servfail', 'refused', 'recursion'];
     const buckets = new Map();
     const totals = Object.fromEntries(keys.map(k => [k, 0]));
@@ -1834,7 +1842,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     }
     const last = samples[samples.length - 1];
     return {
-      hours: h, bucketMs, since: samples[0]?.at || null, samples: samples.length,
+      hours: h, to: new Date(toMs).toISOString(), bucketMs, since: samples[0]?.at || null, samples: samples.length,
       series: [...buckets].sort((x, y) => x[0] - y[0]).map(([t, v]) => ({ t: new Date(t).toISOString(), ...v })),
       totals, qtypes, zones: zoneQ, boot: last?.boot || null, counters: last ? Object.fromEntries(keys.map(k => [k, last[k] || 0])) : null
     };

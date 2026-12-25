@@ -72,7 +72,7 @@ Die Ansichten:
 | **Monitoring › Probes** | Synthetische Tests von Standorten aus: Ping, DNS, HTTP, DHCP, Speedtest … mit Verläufen und Alarmen |
 | **Abgleich** | Integrationen (OPNsense, UniFi, Proxmox, DNS, Ping), Abweichungen zwischen Plan und Wirklichkeit, Zeitpläne |
 | **Verwaltung › IAM** | Mandanten, Benutzer, Gruppen und Rechte (Baum mit Vererbung), Ansicht als Benutzer oder Rolle |
-| **Verwaltung › Daten** | Import, Export, Datenpflege, Zeitmaschine, Protokoll, Einstellungen |
+| **Verwaltung** | IAM · Import / Export · Datenpflege · Attribute · Sichern und Verlauf (Zeitmaschine, Protokoll) · Einstellungen – je ein eigener Reiter |
 | **Verwaltung › Attribute** | Eigene Felder für Netze und Adressen, mit Verwendung und Bereinigung |
 
 Die Daten sind so gegliedert:
@@ -94,7 +94,7 @@ Fast alles geht auf drei Wegen: über die **Knopfleiste oben**, per **Rechtsklic
 4. **Beschriften** – in der Tabelle rechts einfach auf Name, VLAN oder Standort klicken und tippen.
 5. **Adressen eintragen** – ein kleines Netz markieren, „Adressen hinzufügen“.
 
-Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Verwaltung › Daten › Import (CSV/Excel/XML)** herein.
+Tipp: Vorhandene Pläne aus Excel oder EasyIP kommen über **Verwaltung › Import / Export › Import (CSV/Excel/XML)** herein.
 
 ## Mandanten und Bereiche
 
@@ -603,6 +603,11 @@ Ansicht **Monitoring › Probes** (synthetisches Monitoring). Neben jedem Testna
 - **Schichten:** Bei DNS, HTTP, NTP, LDAP, RADIUS und SMTP misst die Probe zusätzlich das lokale Gateway und das Ziel per Ping (L3) und den TCP-Verbindungsaufbau (L4). Ein Streifen zeigt je Schicht, wann sie erreichbar war; darunter die Zeitanteile gestapelt (z. B. DNS, TCP, TLS, erstes Byte, Übertragung) oder als Linien je Schicht. Bei einem Fehler steht dabei, an welcher Schicht es hängt.
 - **Nach OSI-Schicht:** Vorlagen und die Tests einer Probe stehen wie im OSI-Modell untereinander – oben L7 (Anwendung), darunter L4 (Port-Check TCP/UDP), unten L3 (Ping, Traceroute, Probe zu Probe). Ein Test steht in der höchsten Schicht, die er prüft. Im Verlauf eines Tests oben die Zeitanteile (gestapelt, abgestufte Farben), darunter die Schichten von L7 oben bis Gateway unten. Die Icons liefert der Leitstand jetzt selbst aus (kein CDN mehr nötig).
 - **Vergleichen mit Auslastung:** Im Verlauf eines Tests die Auslastung eines SNMP-Interfaces dahinter einblenden – zeigt, ob schlechte Werte mit einer vollen Leitung zusammenfallen. Das Dashboard zeigt unter **Leitungen** je Gerät das am stärksten ausgelastete Interface.
+- **Zeitraum (DNS- und DHCP-Dashboard, DNS-Server-Statistik):** wie bei den Probes – ◀/▶ eine Fensterbreite zurück/vor, Auswahl „die letzten …“, eigene Dauer (90m, 4h, 3d), fester Zeitraum (heute, gestern, diese/letzte Woche), Von–bis, herauszoomen, voriger Zeitraum und „Live“. Werte gibt es für 8 Tage.
+- **Menüs von DNS, DHCP und Abgleich** sind gleich gegliedert wie bei den Probes (Überblick, Zonen bzw. Scopes, Werkzeuge, Server, Verwaltung; im Abgleich oben Einrichtung mit Integrationen und Zeitplänen, darunter die Abweichungen).
+- **DNS im Mandanten:** Dashboard, Werkzeug, Abfrage-Log, Filter, Proxy und Einrichtung erscheinen, wenn alle DNS-Server dem Mandanten gehören (Server › Mandant bzw. Globale Einträge zuordnen) – sonst nur mit globalen Rechten.
+- **Integrationen mit Geräten** (UniFi, Proxmox, Home Assistant): Beim Anlegen wird das Geräte-Monitoring gleich eingeschaltet. Ist es bei einer Quelle aus, zeigt Monitoring › Geräte einen Hinweis mit „Einschalten“.
+- **Mehrere Tests gemeinsam bearbeiten:** das Messprofil ist eine Auswahl mit Namen statt einer Nummer.
 - **Seitenleiste:** gegliedert in Überblick (Dashboard, Alarme), Probes, Messungen (Tests, Testpakete, Standortgruppen), Auswertung (Dashboards, Diagramme), Profile (Geräte-, Mess- und Grenzwert-Profile) und Verwaltung; die Anzahl steht rechtsbündig, auch 0.
 - **Gliederung der Tests:** „nach Schicht“ (L7 … L3), **„Internet / intern“** oder „eine Liste“ – bei einer Probe und unter Tests. Die Sicht erkennt der Leitstand am Ziel: öffentliche Adressen und Namen = Internet; private Adressen, Platzhalter wie {gateway}, Namen ohne Punkt, interne Endungen (.lan, .local, .home …) und Zonen des Plans = intern; Speedtest = Internet, SNMP, DHCP und Geräte-Tests = intern. Im Test unter **Sicht** lässt sie sich fest einstellen.
 - **Alarme im Status:** „Alarm 09:57–09:58 +2“ heißt: drei noch nicht quittierte Alarme in den letzten 24 Stunden. Beim Darüberfahren öffnet sich eine Liste mit allen (Stufe, Zeit, Dauer, Meldung); ein Klick auf einen Eintrag zeigt den Verlauf genau um diesen Alarm. Ein offener Alarm zeigt dort Beginn, Meldung und wer ihn übernommen hat.

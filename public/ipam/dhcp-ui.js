@@ -2,6 +2,7 @@ import { t, locale } from './i18n.js';
 import { ensureBarFade } from './barfade.js';
 import { showTip } from './chart-tip.js';
 import { zf, zAbbr, zp, zMidnight, toLocal, fromLocal } from './tz.js';
+import { createTimeRange } from './timerange.js';
 // Raster auf der Wandzeit der Anzeige (volle Stunden, Mitternacht – mit Sommerzeit)
 const gridAt = (a, b, stp) => { const out = []; for (let l = Math.ceil(toLocal(a) / stp) * stp; ; l += stp) { const r = fromLocal(l); if (r > b) break; if (r >= a) out.push(r); } return out; };
 
@@ -284,7 +285,8 @@ export function createDhcpUI(ctx) {
   // ---------- Dashboard ----------
   // Startseite: Plan und Abgleich, Zustand der DHCP-Server (Kea, CPU, Speicher, Platte), Auslastung aller Pools,
   // Leases und Geräte (unbekannte, zufällige MAC, ungenutzte Reservierungen)
-  let dashHours = 24;
+  // Zeitraum des Dashboards wie bei den Probes (zurück, vor, eigener Zeitraum) – Werte gibt es 8 Tage
+  const dashRange = createTimeRange({ h, icon, key: 'dhcp-dash', maxHours: 192, def: 24, onChange: () => paint() });
   let dashCache = null;
   const pctFmt = v => (v === null || v === undefined ? '–' : `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 ? 1 : 0 })} %`);
   const bytesText = b => (b >= 2 ** 30 ? `${(b / 2 ** 30).toLocaleString(locale(), { maximumFractionDigits: 1 })} GB` : `${Math.round((b || 0) / 2 ** 20).toLocaleString(locale())} MB`);
@@ -332,14 +334,15 @@ export function createDhcpUI(ctx) {
   }
 
   // Gesamtbelegung aller Pools je Stunde: Balken mit Zeitachse
-  function usageChart(usage, hours) {
+  function usageChart(usage, fromMs, toMs) {
     const box = h('div', { class: 'dhcp-days-box' });
     const tip = h('div', { class: 'dhcp-tip', hidden: true });
     const wrap = h('div', { class: 'dhcp-chart-wrap dhcp-days dash-usage' }, h('div', { class: 'section-title dash-chart-title' }, t('Belegung aller Pools – höchster Wert je Stunde')), box, tip);
     const H = 150;
     const pad = { l: 46, r: 14, t: 8, b: 26 };
     const HOUR = 3600000;
-    const end = Math.floor(Date.now() / HOUR) * HOUR;
+    const end = Math.floor(Math.min(Date.now(), toMs) / HOUR) * HOUR;
+    const hours = Math.max(1, Math.round((end - Math.floor(fromMs / HOUR) * HOUR) / HOUR) + 1);
     const start = end - (hours - 1) * HOUR;
     const byHour = new Map(usage.map(u => [Date.parse(u.t), u]));
     const draw = () => {
@@ -382,7 +385,7 @@ export function createDhcpUI(ctx) {
 
   function dashboardView() {
     const all = scopes();
-    const ranges = h('div', { class: 'seg' }, [[24, '24 h'], [72, t('3 Tage')], [168, t('7 Tage')]].map(([v, l]) => h('button', { class: dashHours === v ? 'on' : '', onclick: () => { dashHours = v; paint(); } }, l)));
+    const ranges = dashRange.el();
     const wrap = h('div', { class: 'ipam-detail dns-dash' },
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-view-dashboard-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('DHCP-Dashboard'))),
@@ -417,7 +420,7 @@ export function createDhcpUI(ctx) {
     const body = h('div', {}, h('div', { class: 'muted dns-loading' }, t('Lade …')));
     wrap.append(body);
     const spaces = [...new Set([...model().nets.values()].map(n => n.space.id))].filter(id => ctx.spaceVisible(id));
-    const url = `${API}/dhcp/dashboard?hours=${dashHours}&spaces=${spaces.join(',')}`;
+    const url = `${API}/dhcp/dashboard?${dashRange.query()}&spaces=${spaces.join(',')}`;
     // Letzte Antwort sofort zeigen (kein „Lade …“-Flackern beim automatischen Aktualisieren), dann frisch holen
     const fill = d => {
       const byId = new Map(d.servers.map(x => [x.id, x]));
@@ -427,7 +430,7 @@ export function createDhcpUI(ctx) {
         servers().length ? h('div', { class: 'dash-sec' }, t('Server')) : null,
         servers().length ? h('div', { class: 'dash-srvs' }, servers().map(sv => serverTile(sv, byId.get(sv.id)))) : null,
         h('div', { class: 'dash-sec' }, t('Auslastung')),
-        d.usage.length ? usageChart(d.usage, d.hours) : h('div', { class: 'muted small' }, t('Noch keine Leases gesehen.')),
+        d.usage.length ? usageChart(d.usage, Date.parse(d.from), Date.parse(d.to)) : h('div', { class: 'muted small' }, t('Noch keine Leases gesehen.')),
         topBox,
         h('div', { class: 'dash-sec' }, t('Leases und Geräte')),
         h('div', { class: 'dhcp-kpis' },
@@ -1338,7 +1341,7 @@ export function createDhcpUI(ctx) {
     if (section.startsWith('srv:') && !servers().some(sv => `srv:${sv.id}` === section)) section = 'dash';
     const item = (id, label, sub, iconName, title = '') => h('div', {
       class: `ipam-row k-space${section === id ? ' sel' : ''}`, style: { '--d': 0 }, title, onclick: () => setSection(id)
-    }, h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), sub !== null && sub !== undefined ? h('span', { class: 'ipam-sub' }, String(sub)) : null);
+    }, h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), sub !== null && sub !== undefined ? h('span', { class: `ipam-sub${sub ? '' : ' zero'}` }, String(sub)) : null);
     // Offene Abweichungen je Server (vom letzten Vergleich): Punkt mit Anzahl
     const openOf = sv => sv.open ?? all.filter(s => s.server_id === sv.id && s.sync !== 'ok').length;
     const srvItem = sv => {
@@ -1350,9 +1353,11 @@ export function createDhcpUI(ctx) {
         sv.checkError ? h('span', { class: 'mode-badge err', title: t(sv.checkError) }, '!') : n ? h('span', { class: 'mode-badge' }, String(n)) : null);
     };
     const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
-    const side = h('div', { class: 'ipam-side' },
+    // Gliederung wie bei Probes und DNS: Überblick · Scopes · Server · Verwaltung
+    const side = h('div', { class: 'ipam-side side-nav' },
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, 'DHCP')),
       h('div', { class: 'ipam-tree' },
+        group(t('Überblick')),
         item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline'),
         group(t('Scopes')),
         item('overview', t('Alle Scopes'), all.length, 'mdi-ip-network-outline'),
@@ -1364,8 +1369,9 @@ export function createDhcpUI(ctx) {
           onclick: () => setSection(`s:${sc.id}`)
         }, h('span', { class: 'caret none' }), h('span', { class: 'mono ipam-label' }, sc.network), h('span', { class: 'dhcp-side-name' }, sc.name || sc.net_name || ''),
           h('span', { class: 'ipam-sub mono' }, sc.current ? pctText(sc.current.pct) : '–'))]).filter(Boolean),
-        group(t('Verwaltung')),
+        servers().length ? group(t('Server')) : null,
         ...servers().map(srvItem),
+        group(t('Verwaltung')),
         item('import', t('Aus OPNsense (ISC) übernehmen'), null, 'mdi-file-import-outline')),
       h('div', { class: 'muted small reg-hint' }, servers().some(sv => sv.auto) ? t('Server mit „sofort übertragen“ bekommen Änderungen automatisch, die anderen nur mit Vorschau.') : servers().length ? t('Übertragen wird nie automatisch – immer mit Vorschau.') : t('DHCP-Server: in der OPNsense-Integration (Abgleich) „DHCP mit Kea verwalten“ einschalten.')));
     let main;

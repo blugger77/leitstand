@@ -6654,5 +6654,20 @@ export default {
   'Profile': 'Profiles',
   'Profile kopiert': 'Profiles copied',
   'Erreichbarkeit, Aufbewahrung und Schlüssel gelten für alle Mandanten – zum Ändern oben auf „Global“ wechseln. Probes für diesen Mandanten legst du rechts oben an.': 'Reachability, retention and keys apply to all tenants – switch to “Global” at the top to change them. Create probes for this tenant at the top right.',
-  'Erreichbarkeit, Aufbewahrung und Schlüssel gelten für alle Mandanten und brauchen globale Admin-Rechte.': 'Reachability, retention and keys apply to all tenants and need global admin permissions.'
+  'Erreichbarkeit, Aufbewahrung und Schlüssel gelten für alle Mandanten und brauchen globale Admin-Rechte.': 'Reachability, retention and keys apply to all tenants and need global admin permissions.',
+  '„{0}“ ist angebunden, liefert hier aber noch keine Geräte – das Geräte-Monitoring dieser Quelle ist aus.': '“{0}” is connected but does not deliver devices here yet – device monitoring is off for this source.',
+  '{0} Tagen': '{0} days',
+  'Werkzeuge und Filter': 'Tools and filter',
+  'Import / Export': 'Import / export',
+  'Daten herein und hinaus – CSV, Excel, XML': 'Data in and out – CSV, Excel, XML',
+  'aufräumen und zuordnen': 'clean up and assign',
+  'Zeitmaschine und Protokoll': 'Time machine and log',
+  'Darstellung und Anbindungen': 'Appearance and connections',
+  'noch keine Integration': 'no integration yet',
+  'Diese Woche': 'This week',
+  'Letzte Woche': 'Last week',
+  'Fester Zeitraum': 'Fixed period',
+  'Von – bis': 'From – to',
+  'Werte gibt es für die letzten {0}.': 'Values exist for the last {0}.',
+  'früher gibt es keine Werte': 'no earlier values'
 };

@@ -3187,11 +3187,11 @@ input.colf-q { width: 280px; max-width: 100%; }
 .ipam-detail .ipam-table-wrap.colf-wrap { width: auto; min-width: 0; }
 
 /* Probes-Seitenleiste: Bezeichnung füllt die Zeile, Zahlen und Marken stehen rechtsbündig untereinander */
-.probe-side .ipam-tree .ipam-row .ipam-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.probe-side .ipam-tree .ipam-row .ipam-sub { min-width: 26px; text-align: right; margin-left: 6px; }
-.probe-side .ipam-tree .ipam-row .ipam-sub.zero { opacity: .45; }
-.probe-side .dhcp-side-group { margin-top: 10px; }
-.probe-side .dhcp-side-group:first-child { margin-top: 0; }
+.probe-side .ipam-tree .ipam-row .ipam-label, .side-nav .ipam-tree .ipam-row.k-space .ipam-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.probe-side .ipam-tree .ipam-row .ipam-sub, .side-nav .ipam-tree .ipam-row .ipam-sub { min-width: 26px; text-align: right; margin-left: 6px; }
+.probe-side .ipam-tree .ipam-row .ipam-sub.zero, .side-nav .ipam-tree .ipam-row .ipam-sub.zero { opacity: .45; }
+.probe-side .dhcp-side-group, .side-nav .dhcp-side-group { margin-top: 10px; }
+.probe-side .dhcp-side-group:first-child, .side-nav .dhcp-side-group:first-child { margin-top: 0; }
 
 /* Alarm-Liste beim Darüberfahren über den Status (Probes) */
 .probe-hovercard { min-width: 280px; max-width: 420px; }

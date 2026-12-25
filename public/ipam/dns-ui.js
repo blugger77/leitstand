@@ -1,4 +1,5 @@
 import { t, locale, lang } from './i18n.js';
+import { createTimeRange } from './timerange.js';
 import { ensureBarFade } from './barfade.js';
 import { RECORD_TYPES, ttlText, parseTtl, checkData } from './dnsname.js';
 import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
@@ -61,12 +62,12 @@ export function createDnsUI(ctx) {
   let zoneFilter = { q: '', type: '', state: '' };
   let checkFilter = 'all';
   let importState = null;
-  let statsHours = 24;
 
   // Rechte: Server/Einrichtung/Filter = Infrastruktur (global); Zonen und ihre Einträge gehören einem Mandanten oder sind global
   const acc = () => model()?.access;
-  const canWrite = () => { const a = acc(); return !a || a.superuser || a.global === 'rw'; };
-  const infra = () => { const a = acc(); return !a || a.superuser || !!a.global; };
+  // vom Server: global – oder der Mandant besitzt alle DNS-Server (z. B. Heimnetz als autarker Mandant)
+  const canWrite = () => { if (data?.perm) return data.perm.write; const a = acc(); return !a || a.superuser || a.global === 'rw'; };
+  const infra = () => { if (data?.perm) return data.perm.infra; const a = acc(); return !a || a.superuser || !!a.global; };
   const canZone = z => {
     const a = acc();
     if (!a || a.superuser) return true;
@@ -616,7 +617,10 @@ export function createDnsUI(ctx) {
 
   // ---------- Dashboard ----------
   // Startseite: Zustand der Serverpaare (mit CPU, Speicher, Netz, Platte), Abfrage-Leistung, Sicherheit
-  let dashHours = 24;
+  // Zeiträume wie bei den Probes (zurück, vor, eigener Zeitraum) – Statistik gibt es 8 Tage
+  const dashRange = createTimeRange({ h, icon, key: 'dns-dash', maxHours: 192, def: 24, onChange: () => paint() });
+  const statsRange = createTimeRange({ h, icon, key: 'dns-stats', maxHours: 192, def: 24, onChange: () => paint() });
+  const spanWord = hh => (hh < 47 ? `${Math.round(hh * 10) / 10} h` : t('{0} Tagen', Math.round(hh / 24 * 10) / 10));
   const bpsText = v => (v >= 1e6 ? `${(v / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })} Mbit/s` : `${Math.round((v || 0) / 1e3).toLocaleString(locale())} kbit/s`);
   const bytesText = b => (b >= 1 << 30 ? `${(b / (1 << 30)).toLocaleString(locale(), { maximumFractionDigits: 1 })} GB` : sizeText(b || 0));
   const pct = (a, b) => (b ? (a / b) * 100 : null);
@@ -676,7 +680,7 @@ export function createDnsUI(ctx) {
 
   function dashboardView() {
     const p = current();
-    const ranges = h('div', { class: 'seg' }, [[24, '24 h'], [72, t('3 Tage')], [168, t('7 Tage')]].map(([v, l]) => h('button', { class: dashHours === v ? 'on' : '', onclick: () => { dashHours = v; paint(); } }, l)));
+    const ranges = dashRange.el();
     const wrap = h('div', { class: 'ipam-detail dns-dash' },
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-view-dashboard-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('DNS-Dashboard'))),
@@ -698,7 +702,7 @@ export function createDnsUI(ctx) {
         kpi(t('Warnungen'), String(iss.warn ?? '–'), t('{0} Hinweise', iss.info ?? 0), () => { checkFilter = 'warn'; setSection('check'); })),
       body);
     const hideQs = qView.hide.length ? `&xclients=${encodeURIComponent(qView.hide.map(x => x.ip).join(','))}` : '';
-    Promise.all([api('GET', `${API}/dns/dashboard?hours=${dashHours}${hideQs}`),
+    Promise.all([api('GET', `${API}/dns/dashboard?${dashRange.query()}${hideQs}`),
       ...primaries().map(pp => api('GET', `${API}/dns/servers/${pp.id}/overview`).catch(() => null))]).then(([dsh, ...ovs]) => {
       if (!wrap.isConnected) return;
       const byId = new Map(dsh.servers.map(x => [x.id, x]));
@@ -738,13 +742,13 @@ export function createDnsUI(ctx) {
       const perf = [
         h('div', { class: 'dash-sec' }, t('Abfrage-Leistung')),
         h('div', { class: 'dhcp-kpis dash-kpis6' },
-          tile(t('Anfragen'), `${Math.round(req / Math.max(1, dashHours * 60)).toLocaleString(locale())} / min`, t('{0} in {1}', numText(req), dashHours === 24 ? '24 h' : dashHours === 72 ? t('3 Tagen') : t('7 Tagen'))),
+          tile(t('Anfragen'), `${Math.round(req / Math.max(1, dsh.hours * 60)).toLocaleString(locale())} / min`, t('{0} in {1}', numText(req), spanWord(dsh.hours))),
           tile(t('Aus dem Cache'), pctFmt(pct(sumK('hits'), sumK('hits') + sumK('misses'))), t('ohne Weiterleitung beantwortet')),
           tile(t('Weiterleitung schnell'), pctFmt(fast), t('Antwort unter 100 ms (BIND-Messung)')),
           tile(t('Antwort eigene Zone'), msFmt(probeAvg('auth')), probeFail('auth') ? t('{0} Testabfragen ohne Antwort', probeFail('auth')) : t('Testabfrage vom Leitstand'), null, probeFail('auth') ? ' warn' : ''),
           tile(t('Antwort Internet'), msFmt(probeAvg('ext')), probeFail('ext') ? t('{0} Testabfragen ohne Antwort', probeFail('ext')) : t('Testabfrage vom Leitstand'), null, probeFail('ext') ? ' warn' : ''),
           tile(t('Serverfehler'), pctFmt(pct(sumK('servfail'), req)), t('SERVFAIL – Antwort nicht möglich'), null, pct(sumK('servfail'), req) > 1 ? ' warn' : '')),
-        qpsSeries.length ? stackChart({ hours: dashHours, bucketMs: dsh.bucketMs, title: 'Anfragen pro Minute je {0}', kinds: all.map((x, i) => [String(x.id), x.name, COLORS[i % COLORS.length]]), series: qpsSeries }) : null,
+        qpsSeries.length ? stackChart({ hours: dsh.hours, to: dsh.to, bucketMs: dsh.bucketMs, title: 'Anfragen pro Minute je {0}', kinds: all.map((x, i) => [String(x.id), x.name, COLORS[i % COLORS.length]]), series: qpsSeries }) : null,
         rttSum ? h('div', { class: 'dns-types' },
           h('span', { class: 'dns-types-title section-title' }, t('Antwortzeit der Weiterleitung')),
           h('div', { class: 'dns-types-bar' }, Object.keys(RTT_LABEL).filter(k => rttAll[k]).map(k => h('span', { style: { width: `${(rttAll[k] / rttSum) * 100}%`, background: RTT_COL[k] }, title: `${RTT_LABEL[k]}: ${numText(rttAll[k])} (${pctFmt(pct(rttAll[k], rttSum))})` }))),
@@ -1472,8 +1476,8 @@ export function createDnsUI(ctx) {
 
   function statsTab(s) {
     const box = h('div', {}, h('div', { class: 'muted dns-loading' }, t('Lade Statistik …')));
-    const ranges = h('div', { class: 'seg' }, [[24, '24 h'], [72, t('3 Tage')], [168, t('7 Tage')]].map(([v, l]) => h('button', { class: statsHours === v ? 'on' : '', onclick: () => { statsHours = v; paint(); } }, l)));
-    api('GET', `${API}/dns/servers/${s.id}/stats?hours=${statsHours}`).then(st => {
+    const ranges = statsRange.el();
+    api('GET', `${API}/dns/servers/${s.id}/stats?${statsRange.query()}`).then(st => {
       const tot = st.totals;
       const kpi = (label, value, sub, cls = '') => h('div', { class: `dhcp-kpi${cls}` }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
       const pct = n => (tot.requests ? `${((n / tot.requests) * 100).toLocaleString(locale(), { maximumFractionDigits: 1 })} %` : '–');
@@ -1504,7 +1508,7 @@ export function createDnsUI(ctx) {
   // (keine verzerrte Schrift), runde Achsenwerte, Raster, Achsenbeschriftung, Legende, Tooltip mit Werten
   function chart(st) {
     return stackChart({
-      hours: st.hours, bucketMs: st.bucketMs, title: 'Anfragen je {0}',
+      hours: st.hours, to: st.to, bucketMs: st.bucketMs, title: 'Anfragen je {0}',
       kinds: [['ok', t('beantwortet')], ['nx', t('Name unbekannt')], ['fail', t('Fehler / abgelehnt')]],
       series: st.series.map(x => { const fail = x.servfail + x.refused; return { t: x.t, total: x.requests, v: { ok: Math.max(0, x.requests - x.nxdomain - fail), nx: x.nxdomain, fail } }; })
     });
@@ -1527,7 +1531,7 @@ export function createDnsUI(ctx) {
     const box = h('div', { class: 'dns-chart-box' });
     const tip = h('div', { class: 'map-tip dns-chart-tip', hidden: true });
     add(wrap, box, tip);
-    const end = Date.now();
+    const end = st.to ? Math.min(Date.now(), Date.parse(st.to)) : Date.now();
     const start = end - st.hours * 3600000;
     const first = Math.floor(start / st.bucketMs);
     const n = Math.floor(end / st.bucketMs) - first + 1;
@@ -2708,7 +2712,7 @@ export function createDnsUI(ctx) {
     const item = (id, label, sub, iconName, badge = null, cls = '') => h('div', {
       class: `ipam-row k-space${section === id ? ' sel' : ''}${cls}`, style: { '--d': 0 }, onclick: () => setSection(id)
     }, h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label),
-      badge, sub !== null && sub !== undefined && !badge ? h('span', { class: 'ipam-sub' }, String(sub)) : null);
+      badge, sub !== null && sub !== undefined && !badge ? h('span', { class: `ipam-sub${sub ? '' : ' zero'}` }, String(sub)) : null);
     const iss = issueTotals(p);
     const zones = zonesOf(p);
     const zItem = z => h('div', { class: `ipam-row k-net${section === `z:${z.id}` ? ' sel' : ''}${z.present ? '' : ' muted'}`, style: { '--d': 1 }, title: z.name, onclick: () => setSection(`z:${z.id}`) },
@@ -2717,7 +2721,6 @@ export function createDnsUI(ctx) {
     const rev = zones.filter(z => z.reverse);
     const primSel = primaries().length > 1 ? selectEl(primaries().map(s => [String(s.id), s.name]), String(p?.id || '')) : null;
     primSel?.addEventListener('change', () => { prim = Number(primSel.value); invalidate(); paint(); });
-    // Seitenleiste: Dashboard · Betrieb · Zonen · Verwaltung (abgesetzt)
     const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
     const srvItem = (s, depth) => h('div', { class: `ipam-row k-space${section === `srv:${s.id}` ? ' sel' : ''}`, style: { '--d': depth }, onclick: () => setSection(`srv:${s.id}`), title: `${roleText(s.role)} · ${s.url}` },
       h('span', { class: 'caret none' }), dot(s), h('span', { class: 'ipam-label' }, s.name), h('span', { class: 'ipam-sub' }, s.role === 'primary' ? 'P' : 'S'),
@@ -2726,25 +2729,28 @@ export function createDnsUI(ctx) {
     const revOpen = (() => { try { return localStorage.getItem('leitstand.ipam.dns.revopen') === '1'; } catch { return false; } })();
     const revToggle = h('div', { class: 'ipam-row k-space dns-rev-toggle', style: { '--d': 1 }, onclick: () => { try { localStorage.setItem('leitstand.ipam.dns.revopen', revOpen ? '0' : '1'); } catch { /* egal */ } paint(); } },
       h('span', { class: `caret${revOpen ? ' open' : ''}` }), h('span', { class: 'ipam-label' }, t('Reverse')), h('span', { class: 'ipam-sub' }, String(rev.length)));
-    const side = h('div', { class: 'ipam-side' },
+    const side = h('div', { class: 'ipam-side side-nav' },
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, 'DNS'), primSel),
+      // Gliederung wie bei den Probes: Überblick · Zonen · Werkzeuge und Filter · Server · Verwaltung
       h('div', { class: 'ipam-tree' },
+        group(t('Überblick')),
         infra() ? item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline') : null,
-        infra() || canWrite() ? group(t('Betrieb')) : null,
-        infra() ? item('tool', t('DNS-Werkzeug'), null, 'mdi-magnify') : null,
-        canWrite() ? item('queries', t('Abfrage-Log'), null, 'mdi-format-list-text') : null,
-        canWrite() ? item('client', t('Client-Profil'), profileClient || null, 'mdi-account-search-outline') : null,
-        !canWrite() ? null : item('filter', t('Filter'), null, 'mdi-shield-outline', data.servers.some(sv => sv.status?.blocking?.paused_until && new Date(sv.status.blocking.paused_until) > new Date()) ? h('span', { class: 'mode-badge muted', title: t('Filter pausiert') }, t('Pause')) : null),
         !infra() ? null : item('check', t('Prüfung'), null, 'mdi-clipboard-check-outline', iss.error ? h('span', { class: 'mode-badge err', title: t('{0} Fehler', iss.error) }, String(iss.error)) : iss.warn ? h('span', { class: 'mode-badge muted', title: t('{0} Warnungen', iss.warn) }, String(iss.warn)) : null),
-        canWrite() ? item('proxy', t('Proxy-Namen'), null, 'mdi-arrow-decision-outline') : null,
         item('sync', t('Abgleich'), null, 'mdi-sync', openShown(p) ? h('span', { class: 'mode-badge', title: t('{0} offene Abweichungen', openShown(p)) }, String(openShown(p))) : null),
         group(t('Zonen')),
         item('zones', t('Alle Zonen'), zones.length, 'mdi-folder-network-outline'),
         ...fwd.map(zItem),
         rev.length ? revToggle : null, ...(revOpen ? rev.map(z => { const el = zItem(z); el.style.setProperty('--d', 2); return el; }) : []),
-        infra() ? group(t('Verwaltung')) : null,
+        infra() || canWrite() ? group(t('Werkzeuge und Filter')) : null,
+        infra() ? item('tool', t('DNS-Werkzeug'), null, 'mdi-magnify') : null,
+        canWrite() ? item('queries', t('Abfrage-Log'), null, 'mdi-format-list-text') : null,
+        canWrite() ? item('client', t('Client-Profil'), profileClient || null, 'mdi-account-search-outline') : null,
+        !canWrite() ? null : item('filter', t('Filter'), null, 'mdi-shield-outline', data.servers.some(sv => sv.status?.blocking?.paused_until && new Date(sv.status.blocking.paused_until) > new Date()) ? h('span', { class: 'mode-badge muted', title: t('Filter pausiert') }, t('Pause')) : null),
+        canWrite() ? item('proxy', t('Proxy-Namen'), null, 'mdi-arrow-decision-outline') : null,
+        infra() && data.servers.length ? group(t('Server')) : null,
         ...(infra() ? primaries().flatMap(pp => [srvItem(pp, 0), ...secondariesOf(pp).map(sc => srvItem(sc, 1))]) : []),
         ...(infra() ? loneSecs.map(sc => srvItem(sc, 0)) : []),
+        group(t('Verwaltung')),
         !infra() ? null : item('setup', t('Einrichtung'), null, 'mdi-format-list-checks', setupDone ? null : h('span', { class: 'mode-badge', title: t('{0} von {1} Schritten erledigt', need.filter(st => st.done).length, need.length) }, `${need.filter(st => st.done).length}/${need.length}`)),
         infra() ? item('resolver', t('Namensauflösung'), null, 'mdi-magnify-scan') : null,
         canWrite() ? item('import', t('Zonendateien übernehmen'), null, 'mdi-file-import-outline') : null,

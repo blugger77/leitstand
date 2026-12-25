@@ -33,6 +33,7 @@ const TIP = () => t('Spalte filtern: Text enthält · =Text genau · !Text enth�
 export function createColFilter(h, key, { onChange, hay = null } = {}) {
   const st = states.get(key) || states.set(key, { q: '', c: {} }).get(key);
   let cols = [];
+  let rowTag = '';
   let size = 0;
   const heavy = () => size >= HEAVY;
   const text = (c, item) => { try { return String(c.get(item) ?? ''); } catch { return ''; } };
@@ -56,14 +57,16 @@ export function createColFilter(h, key, { onChange, hay = null } = {}) {
       return field('q', st.q, placeholder, v => { st.q = v; }, 'dhcp-search colf-q');
     },
     // Filterzeile (<tr>) – lead: Anzahl leerer Zellen davor, die nicht in cols stehen (z. B. eine Auswahlspalte)
-    row({ lead = 0, cls = '' } = {}) {
+    // tag: mehrere Filterzeilen derselben Suche (z. B. je Block eine) – unterscheidet die Felder für Fokus und Cursor
+    row({ lead = 0, cls = '', tag = '' } = {}) {
+      rowTag = tag ? `:${tag}` : '';
       const cells = [];
       for (let i = 0; i < lead; i++) cells.push(h('th', { class: 'pick' }));
       for (const c of cols) {
         if (!c) { cells.push(h('th', {})); continue; }
         const v = st.c[c.key] ?? '';
         if (c.options) {
-          const sel = h('select', { class: `col-filter${v ? ' on' : ''}`, dataset: { colf: `${key}:${c.key}` }, title: t('Spalte filtern') },
+          const sel = h('select', { class: `col-filter${v ? ' on' : ''}`, dataset: { colf: `${key}:${c.key}${rowTag}` }, title: t('Spalte filtern') },
             h('option', { value: '' }, '…'), c.options.map(([ov, ol]) => h('option', { value: ov, selected: String(ov) === String(v) }, ol)));
           sel.addEventListener('change', () => { st.c[c.key] = sel.value; onChange?.(); });
           cells.push(h('th', c.span ? { colspan: c.span } : {}, sel));
@@ -71,6 +74,7 @@ export function createColFilter(h, key, { onChange, hay = null } = {}) {
         }
         cells.push(h('th', c.span ? { colspan: c.span } : {}, field(c.key, v, '…', nv => { st.c[c.key] = nv; }, 'col-filter')));
       }
+      rowTag = '';
       return h('tr', { class: `col-filter-row ${cls}` }, cells);
     },
     // Hinweis neben der Zählung, wenn Enter nötig ist
@@ -78,7 +82,7 @@ export function createColFilter(h, key, { onChange, hay = null } = {}) {
   };
   // Textfeld: live (kurz verzögert) oder – bei langen Listen – mit Enter; Escape leert; Fokus/Cursor überleben das Neuzeichnen
   function field(k, v, placeholder, set, cls) {
-    const id = `${key}:${k}`;
+    const id = `${key}:${k}${k === 'q' ? '' : rowTag}`;
     const had = document.activeElement?.dataset?.colf === id ? document.activeElement : null;
     const caret = had ? had.selectionStart : null;
     const inp = h('input', { type: 'search', size: 1, class: `${cls}${String(v).trim() ? ' on' : ''}`, value: v, spellcheck: false, placeholder: heavy() && k !== 'q' ? '… ↵' : placeholder,
