@@ -5110,8 +5110,9 @@ export function createProbesUI(ctx) {
           { key: 'used', label: t('Im Einsatz'), cls: 'num', w: '90px', get: q => String(q.used || 0), sort: q => q.used || 0 },
           { key: 'act', filter: false, w: '90px' }
         ],
-        row: q => h('tr', { class: 'row', title: t('Bearbeiten'), onclick: () => thresholdDialog(q) },
-          h('td', {}, h('div', {}, q.name, tenantChip(q.tenant_id)), q.description ? h('div', { class: 'muted small' }, q.description) : null),
+        // mitgelieferte öffnen als Kopie (sie selbst bleiben unverändert)
+        row: q => h('tr', { class: 'row', title: q.builtin ? t('Als Kopie bearbeiten') : t('Bearbeiten'), onclick: () => thresholdDialog(q.builtin ? { ...q, id: null, builtin: false, name: t('{0} (Kopie)', q.name), tenant_id: Number(ctx.viewTenant?.()) || null } : q) },
+          h('td', {}, h('div', {}, q.name, tenantChip(q.tenant_id), q.builtin ? h('span', { class: 'chip tiny', title: t('mitgeliefert – zum Anpassen kopieren') }, t('mitgeliefert')) : null), q.description ? h('div', { class: 'muted small' }, q.description) : null),
           h('td', { class: 'num mono' }, v(q.warn)), h('td', { class: 'num mono' }, v(q.crit)),
           h('td', { class: 'small' }, q.dir === 'below' ? t('darunter') : q.dir === 'above' ? t('darüber') : t('üblich')),
           h('td', { class: 'num mono small' }, q.loss_warn !== undefined || q.loss_crit !== undefined ? `${v(q.loss_warn)} / ${v(q.loss_crit)} %` : '–'),

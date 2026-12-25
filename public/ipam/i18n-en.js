@@ -6669,5 +6669,6 @@ export default {
   'Fester Zeitraum': 'Fixed period',
   'Von – bis': 'From – to',
   'Werte gibt es für die letzten {0}.': 'Values exist for the last {0}.',
-  'früher gibt es keine Werte': 'no earlier values'
+  'früher gibt es keine Werte': 'no earlier values',
+  'Als Kopie bearbeiten': 'Edit as a copy'
 };

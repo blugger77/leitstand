@@ -207,7 +207,7 @@ export function createTenancy(db, { fail }) {
     for (const table of OWNED.filter(has)) {
       for (const r of db.prepare(`SELECT * FROM ${table} WHERE tenant_id IS NULL`).all()) {
         // mitgelieferte Messprofile sind für alle da – nicht zuordnen
-        if (table === 'probe_profiles' && r.builtin) continue;
+        if ((table === 'probe_profiles' || table === 'probe_thresholds') && r.builtin) continue;
         let suggest = null;
         // Profile: verwendet von Tests – deren Mandanten
         const usedBy = table === 'probe_profiles' ? db.prepare("SELECT tenant_id FROM probe_tests WHERE json_extract(params, '$.profile_id') = ?").all(r.id)

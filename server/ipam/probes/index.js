@@ -1041,11 +1041,13 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   }
 
   // ---------- Grenzwert-Profile ----------
-  const pubThProfile = r => ({ id: r.id, tenant_id: r.tenant_id, name: r.name, ...json(r.data, {}),
+  const pubThProfile = r => ({ id: r.id, tenant_id: r.tenant_id, name: r.name, builtin: !!r.builtin, ...json(r.data, {}),
     used: db.prepare("SELECT COUNT(*) AS n FROM probe_tests WHERE json_extract(thresholds, '$.profile_id') = ?").get(r.id).n });
-  function thProfiles(acc) { return db.prepare('SELECT * FROM probe_thresholds ORDER BY lower(name)').all().filter(r => allowed(acc, 'view', r.tenant_id)).map(pubThProfile); }
+  // mitgelieferte (Start-)Profile sieht jeder Mandant, auch ein autarker – ändern nur als Kopie
+  function thProfiles(acc) { return db.prepare('SELECT * FROM probe_thresholds ORDER BY builtin IS NULL, lower(name)').all().filter(r => r.builtin || allowed(acc, 'view', r.tenant_id)).map(pubThProfile); }
   function saveThProfile(acc, id, b) {
     const cur = id ? db.prepare('SELECT * FROM probe_thresholds WHERE id = ?').get(Number(id)) || fail(T('Grenzwert-Profil nicht gefunden')) : null;
+    if (cur?.builtin) fail(T('Mitgelieferte Profile lassen sich nicht ändern – bitte kopieren'));
     const tid = 'tenant_id' in b ? (b.tenant_id ? Number(b.tenant_id) : null) : cur?.tenant_id ?? null;
     if (cur) need(acc, 'tests', cur.tenant_id);
     need(acc, 'tests', tid);
@@ -1059,6 +1061,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   }
   function removeThProfile(acc, id) {
     const r = db.prepare('SELECT * FROM probe_thresholds WHERE id = ?').get(Number(id)) || fail(T('Grenzwert-Profil nicht gefunden'));
+    if (r.builtin) fail(T('Mitgelieferte Profile lassen sich nicht löschen'));
     need(acc, 'tests', r.tenant_id);
     const n = pubThProfile(r).used;
     if (n) fail(T('Profil wird noch von {0} Test(s) verwendet', n));
@@ -1066,17 +1069,25 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     note('Grenzwert-Profil gelöscht', r.name, r.tenant_id);
     return { ok: true };
   }
-  // ein paar sinnvolle Profile zum Start (nur wenn noch keine da sind)
-  if (!db.prepare('SELECT 1 FROM probe_thresholds LIMIT 1').get()) {
-    const ins = db.prepare('INSERT INTO probe_thresholds (tenant_id, name, data, updated_at) VALUES (NULL, ?, ?, ?)');
-    for (const [n, d] of [
+  // ein paar sinnvolle Profile zum Start, als „mitgeliefert“ (für alle Mandanten, nur lesbar – anpassen als Kopie)
+  const START_TH = [
       ['LAN streng', { warn: 5, crit: 20, loss_warn: 1, loss_crit: 5, breach_s: 120, clear_s: 300, description: 'Ping im eigenen Netz: 5/20 ms, Verlust 1/5 %; Alarm nach 2 min, Entwarnung nach 5 min' }],
       ['Internet normal', { warn: 50, crit: 150, loss_warn: 2, loss_crit: 10, breach_s: 300, clear_s: 600, description: 'Ziele im Internet: 50/150 ms, Verlust 2/10 %; Alarm nach 5 min, Entwarnung nach 10 min' }],
       ['DNS', { warn: 50, crit: 500, breach_s: 180, clear_s: 300, description: 'Antwortzeit 50/500 ms; Alarm nach 3 min' }],
       ['Webseite', { warn: 1500, crit: 5000, breach_s: 300, clear_s: 600, description: 'Ladezeit 1,5/5 s; Alarm nach 5 min' }],
       ['Leitung Auslastung', { warn: 80, crit: 95, breach_s: 900, clear_s: 900, description: 'SNMP-Auslastung 80/95 %; Alarm erst nach 15 min durchgehend' }],
-      ['Speedtest Glasfaser', { warn: 200, crit: 50, dir: 'below', breach_s: 0, clear_s: 0, description: 'Download unter 200 bzw. 50 Mbit/s' }]
-    ]) ins.run(n, JSON.stringify(d), nowIso());
+      ['Speedtest Glasfaser', { warn: 200, crit: 50, dir: 'below', breach_s: 0, clear_s: 0, description: 'Download unter 200 bzw. 50 Mbit/s' }]];
+  if (!db.prepare('PRAGMA table_info(probe_thresholds)').all().some(c => c.name === 'builtin')) {
+    db.exec('ALTER TABLE probe_thresholds ADD COLUMN builtin TEXT');
+    // ältere Versionen: die Start-Profile ohne Mandant und unverändert gelten als mitgeliefert
+    for (const [n, d] of START_TH) {
+      const r = db.prepare('SELECT id, data FROM probe_thresholds WHERE name = ? AND tenant_id IS NULL').get(n);
+      if (r && JSON.stringify(json(r.data, {})) === JSON.stringify(d)) db.prepare('UPDATE probe_thresholds SET builtin = ? WHERE id = ?').run(n, r.id);
+    }
+  }
+  if (!db.prepare('SELECT 1 FROM probe_thresholds LIMIT 1').get()) {
+    const ins = db.prepare('INSERT INTO probe_thresholds (builtin, tenant_id, name, data, updated_at) VALUES (?, NULL, ?, ?, ?)');
+    for (const [n, d] of START_TH) ins.run(n, n, JSON.stringify(d), nowIso());
   }
   // Gerät der CMDB für einen Test: muss existieren und zum selben Mandanten gehören wie der Test
   const deviceOf = id => db.prepare('SELECT d.id, d.name, d.kind, d.lifecycle, d.location_id, d.space_id, s.tenant_id FROM devices d JOIN spaces s ON s.id = d.space_id WHERE d.id = ?').get(Number(id));
@@ -1565,7 +1576,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
           out.push(name);
         } else if (b.kind === 'threshold') {
           const r = db.prepare('SELECT * FROM probe_thresholds WHERE id = ?').get(Number(ref));
-          if (!r || !allowed(acc, 'view', r.tenant_id ?? null)) fail(T('Grenzwert-Profil nicht gefunden'));
+          if (!r || !(r.builtin || allowed(acc, 'view', r.tenant_id ?? null))) fail(T('Grenzwert-Profil nicht gefunden'));
           const name = free('probe_thresholds', r.name);
           db.prepare('INSERT INTO probe_thresholds (tenant_id, name, data, updated_at) VALUES (?, ?, ?, ?)').run(tid, name, r.data, nowIso());
           out.push(name);
