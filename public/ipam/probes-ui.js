@@ -116,9 +116,47 @@ export function createProbesUI(ctx) {
   const openTests = new OpenSet();
   openTests.load();
   let testSort = { key: 'name', dir: 1 };
-  // Tests auf einer Probe nach OSI-Schicht gruppiert (gemerkt)
+  // Gliederung der Tests (gemerkt): nach OSI-Schicht, nach Sicht (Internet / intern) oder eine Liste
   const OSI_KEY = 'leitstand.ipam.probes.osi';
-  let osiGroups = (() => { try { return localStorage.getItem(OSI_KEY) !== '0'; } catch { return true; } })();
+  let groupMode = (() => { try { const v = localStorage.getItem(OSI_KEY); return v === '0' ? 'list' : v === 'reach' ? 'reach' : 'osi'; } catch { return 'osi'; } })();
+  const setGroupMode = (v, after) => { groupMode = v; try { localStorage.setItem(OSI_KEY, v === 'list' ? '0' : v === 'reach' ? 'reach' : '1'); } catch { /* egal */ } after(); };
+  const groupSeg = after => h('div', { class: 'seg small-seg', title: t('Gliederung: nach OSI-Schicht, nach Sicht (Internet oder eigenes Netz) oder alles in einer Liste') },
+    [['osi', t('nach Schicht')], ['reach', t('Internet / intern')], ['list', t('eine Liste')]].map(([v, l]) => h('button', { class: groupMode === v ? 'on' : '', onclick: () => setGroupMode(v, after) }, l)));
+  // Sicht eines Tests: im Test festgelegt oder aus dem Ziel erkannt – öffentliche Adressen und Namen = Internet,
+  // private Adressen, Platzhalter ({gateway} …), Namen ohne Punkt, interne Endungen und Zonen des Plans = intern
+  const REACH = () => [
+    { key: 'inet', title: t('Internet'), sub: t('Ziele außerhalb des eigenen Netzes – Webseiten, öffentliche Dienste, Speedtest'), kinds: [] },
+    { key: 'int', title: t('Intern'), sub: t('eigene Netze, Geräte und Dienste'), kinds: [] }];
+  const INTERNAL_END = /\.(local|lan|home|internal|intranet|intra|corp|home\.arpa|localdomain|test)$/i;
+  const privateIp = ip => {
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) {
+      const [a, b] = ip.split('.').map(Number);
+      return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254);
+    }
+    return /^(fc|fd|fe8|fe9|fea|feb)/i.test(ip) || ip === '::1';
+  };
+  function reachAuto(x) {
+    const p = x.params || {};
+    if (x.kind === 'speed') return 'inet';
+    if (['snmp', 'dhcp'].includes(x.kind) || x.device_id) return 'int';
+    if (x.kind === 'p2p') return p.via === 'public' ? 'inet' : 'int';
+    const url = ['http', 'api'].includes(x.kind) ? p.url : null;
+    let host = url ? (() => { try { return new URL(String(url).replace(/\{host\}/g, 'x')).hostname; } catch { return ''; } })()
+      : x.kind === 'dns' ? p.name : ['ntp', 'radius'].includes(x.kind) ? p.server : ['tcp', 'ssh', 'smtp', 'ldap'].includes(x.kind) ? p.host : p.target;
+    host = String(host || '').trim().replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+    if (!host || /\{(gateway|dns1|dns2|host)\}/.test(host)) return 'int';
+    if (/^[\d.]+$/.test(host) || host.includes(':')) return privateIp(host) ? 'int' : 'inet';
+    if (!host.includes('.') || INTERNAL_END.test(host)) return 'int';
+    const zones = ctx.model?.()?.dnsZones || [];
+    if (zones.some(z => host === z || host.endsWith(`.${z}`))) return 'int';
+    return 'inet';
+  }
+  const reachOf = x => (x.reach === 'internet' ? 'inet' : x.reach === 'internal' ? 'int' : reachAuto(x));
+  // Blöcke für eine Gliederung: je Gruppe { g, items } – innerhalb nach Schicht (L7 oben … L3 unten)
+  const osiRankOf = kind => { const i = OSI().findIndex(g => g.kinds.includes(kind)); return i < 0 ? 99 : i; };
+  const groupBlocks = list => (groupMode === 'osi' ? OSI().map(g => ({ g, items: list.filter(x => g.kinds.includes(x.kind)) }))
+    : groupMode === 'reach' ? REACH().map(g => ({ g, items: list.filter(x => reachOf(x) === g.key).sort((a, b) => osiRankOf(a.kind) - osiRankOf(b.kind)) }))
+      : null);
   // Reihenfolge wie im OSI-Modell: oben L7, unten L3
   const OSI = () => [
     { key: 'l7w', title: t('L7 – Web und API'), sub: t('Webseiten, Schnittstellen, Speedtest'), kinds: ['http', 'api', 'speed'] },
@@ -767,12 +805,21 @@ export function createProbesUI(ctx) {
           let hint = null;
           const mu = x.mute;
           const muteEl = mu ? h('button', { class: 'probe-mute-chip', title: `${muteText(mu)}${mu.levels === 'warn' ? ` · ${t('nur Warnungen')}` : ''}${mu.note ? `\n${mu.note}` : ''}${data.canTests ? `\n${t('Klick hebt die Stummschaltung auf')}` : ''}`, disabled: !data.canTests, onclick: e => { e.stopPropagation(); unmute(mu, x.name); } }, icon('mdi-bell-off-outline', '', 'sm'), mu.until_ok ? '' : ` ${zf(mu.until, zSameDay(mu.until, Date.now()) ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: '2-digit' })}`) : null;
-          if (as?.alert) hint = [h('span', { class: 'probe-st-al warn-text', title: `${t('Alarm seit {0}', ago(as.alert.started_at))}${as.alert.message ? ` – ${as.alert.message}` : ''}` }, t('Alarm {0}', ago(as.alert.started_at))),
+          const show = a => { openTests.add(x.id); alarmRange(a); };
+          if (as?.alert) hint = [hoverCard(h('button', { class: 'probe-st-al warn-text probe-al-chip', onclick: e => { e.stopPropagation(); show(as.alert); } }, t('Alarm {0}', ago(as.alert.started_at))), close => [
+            h('div', { class: 'probe-pop-head small' }, t('Offener Alarm · {0}', x.name)),
+            alarmItem(as.alert, a => { close(); show(a); }),
+            as.alert.ack_at ? h('div', { class: 'muted small probe-pop-note' }, t('übernommen von {0}', as.alert.ack_by || '–'), as.alert.ack_note ? ` – ${as.alert.ack_note}` : '') : null,
+            h('div', { class: 'muted small probe-pop-note' }, t('Klick zeigt den Verlauf um den Alarm'))].filter(Boolean)),
             as.alert.ack_at ? h('span', { class: 'probe-st-al muted', title: `${t('übernommen von {0}', as.alert.ack_by || '–')}${as.alert.ack_note ? ` – ${as.alert.ack_note}` : ''}` }, icon('mdi-account-check-outline', '', 'sm')) : seen(as.alert.id, t('Quittieren – ich kümmere mich'))];
           else if (x.recent_alert) {
             const ra = x.recent_alert;
             const when = zSameDay(ra.started_at, Date.now()) ? t('Alarm {0}–{1}', zf(ra.started_at, { hour: '2-digit', minute: '2-digit' }), zf(ra.ended_at, { hour: '2-digit', minute: '2-digit' })) : t('Alarm {0}', zf(ra.started_at, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
-            hint = [h('button', { class: `probe-recent-al small ${ra.level}`, title: `${ra.message || ''}\n${t('Klick zeigt den Verlauf um den Alarm')}`, onclick: e => { e.stopPropagation(); openTests.add(x.id); alarmRange(ra); } }, when, ra.count > 1 ? h('span', { class: 'muted' }, ` +${ra.count - 1}`) : null),
+            const list = ra.list?.length ? ra.list : [ra];
+            hint = [hoverCard(h('button', { class: `probe-recent-al small ${ra.level}`, onclick: e => { e.stopPropagation(); show(ra); } }, when, list.length > 1 ? h('span', { class: 'muted' }, ` +${list.length - 1}`) : null), close => [
+              h('div', { class: 'probe-pop-head small' }, list.length > 1 ? t('{0} Alarme · {1}', list.length, x.name) : t('Alarm · {0}', x.name)),
+              h('div', { class: 'probe-al-list' }, list.map(a => alarmItem(a, y => { close(); show(y); }))),
+              h('div', { class: 'muted small probe-pop-note' }, t('Klick zeigt den Verlauf um den Alarm – quittieren mit dem Haken in der Zeile'))]),
               seen(ra.id, t('Quittieren – gesehen'))];
           } else if (as?.pending || (cur !== 'ok' && cur !== 'none' && x.level !== cur)) hint = [h('span', { class: 'probe-st-al muted', title: t('Alarm erst, wenn der Zustand die eingestellte Zeit anhält („Alarm nach“)') }, as?.pending_since ? t('wird geprüft seit {0}', ago(as.pending_since)) : t('wird geprüft'))];
           if (mu) hint = [...(as?.alert ? hint.slice(0, 1) : []), muteEl];
@@ -833,14 +880,14 @@ export function createProbesUI(ctx) {
           h('tbody', {}, items.length ? rowsOf(items) : h('tr', {}, h('td', { colspan: 14, class: 'ipam-empty muted' }, t('Kein Test passt zur Suche.')))))); };
         // je Schicht ein eigener Block mit Abstand – oben L7, unten L3
         // „eine Liste“: ebenfalls nach Schicht geordnet (L7 oben … L3 unten), innerhalb der Schicht nach der gewählten Spalte
-        const osiRank = kind => { const i = OSI().findIndex(g => g.kinds.includes(kind)); return i < 0 ? 99 : i; };
-        const blocks = osiGroups ? OSI().map(g => { const items = list.filter(x => g.kinds.includes(x.kind)); return items.length ? h('div', { class: `probe-osi-block ${g.key}` }, groupHead(g, items), table(items)) : null; }).filter(Boolean)
-          : [table(list.slice().sort((a, b) => osiRank(a.kind) - osiRank(b.kind)))];
+        const gb = groupBlocks(list);
+        const blocks = gb ? gb.filter(b => b.items.length).map(({ g, items }) => h('div', { class: `probe-osi-block ${g.key}` }, groupHead(g, items), table(items)))
+          : [table(list.slice().sort((a, b) => osiRankOf(a.kind) - osiRankOf(b.kind)))];
         put(holder, h('div', { class: 'probe-osi-blocks' }, blocks.length ? blocks : table([])));
         fitLater(holder, 'probe', 'c-det');
         put(tools, cf.search(t('Alle Spalten durchsuchen …')), h('span', { class: 'tb-space' }),
           h('span', { class: 'muted small' }, cf.active() ? t('{0} von {1} Tests', list.length, d.tests.length) : t('{0} Tests', d.tests.length)), resetButton(h, cf, renderTable),
-          h('div', { class: 'seg small-seg' }, [[true, t('nach Schicht')], [false, t('eine Liste')]].map(([v, l]) => h('button', { class: osiGroups === v ? 'on' : '', onclick: () => { osiGroups = v; try { localStorage.setItem(OSI_KEY, v ? '1' : '0'); } catch { /* egal */ } renderTable(); } }, l))),
+          groupSeg(renderTable),
           h('button', { class: 'btn small-btn', onclick: () => { for (const x of list) openTests.add(x.id); renderTable(); } }, t('Alle aufklappen')),
           h('button', { class: 'btn small-btn', disabled: !openTests.size, onclick: () => { openTests.clear(); cursor.t = null; cursor.pinned = false; renderTable(); } }, t('Alle zuklappen')));
       };
@@ -1671,7 +1718,39 @@ export function createProbesUI(ctx) {
     const off = ev => { if (ev.type === 'keydown' && ev.key !== 'Escape') return; if (ev.type === 'mousedown' && m.contains(ev.target)) return; m.remove(); document.removeEventListener('mousedown', off, true); document.removeEventListener('keydown', off, true); };
     setTimeout(() => { document.addEventListener('mousedown', off, true); document.addEventListener('keydown', off, true); }, 0);
   }
-  // Ausblenden aus dem Diagramm: der Abschnitt unter der Maus (bei Einzelwerten genau die Messungen darin)
+  // Karte beim Darüberfahren (gleicher Stil wie die Menüs): bleibt offen, solange die Maus auf dem Auslöser oder der Karte ist
+  function hoverCard(anchor, build) {
+    let card = null; let timer = null; let watch = null;
+    const shut = () => { clearTimeout(timer); clearInterval(watch); card?.remove(); card = null; };
+    const later = () => { clearTimeout(timer); timer = setTimeout(shut, 200); };
+    anchor.addEventListener('mouseenter', () => {
+      clearTimeout(timer);
+      if (card) return;
+      document.querySelectorAll('.probe-pop').forEach(x => x.remove());
+      card = h('div', { class: 'probe-pop probe-hovercard glass' }, build(shut));
+      card.addEventListener('mouseenter', () => clearTimeout(timer));
+      card.addEventListener('mouseleave', later);
+      document.body.append(card);
+      const r = anchor.getBoundingClientRect(); const c = card.getBoundingClientRect();
+      card.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 8 - c.width))}px`;
+      card.style.top = `${r.bottom + c.height + 12 > window.innerHeight ? Math.max(8, r.top - c.height - 4) : r.bottom + 4}px`;
+      // Tabelle neu gezeichnet: Karte mit dem Auslöser schließen
+      watch = setInterval(() => { if (!anchor.isConnected) shut(); }, 400);
+    });
+    anchor.addEventListener('mouseleave', later);
+    return anchor;
+  }
+  // Alarm als Zeile: Stufe, Zeit (von–bis), Dauer, Meldung – Klick zeigt den Verlauf um den Alarm
+  const alarmItem = (a, pick) => {
+    const s0 = Date.parse(a.started_at); const e0 = a.ended_at ? Date.parse(a.ended_at) : Date.now();
+    const same = zSameDay(a.started_at, Date.now());
+    const from = zf(a.started_at, same ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const to = a.ended_at ? zf(a.ended_at, { hour: '2-digit', minute: '2-digit' }) : t('jetzt');
+    return h('button', { class: 'probe-pop-item probe-al-item', onclick: ev => { ev.stopPropagation(); pick(a); } },
+      h('span', { class: 'probe-al-line' }, lvDot(a.level), h('span', { class: 'mono' }, `${from}–${to}`), h('span', { class: 'muted small' }, durText(Math.max(0, (e0 - s0) / 1000)))),
+      a.message ? h('span', { class: 'muted small probe-al-msg' }, a.message) : null);
+  };
+  // Ausblenden aus dem Diagramm: der Abschnitt unter der Maus  // Ausblenden aus dem Diagramm: der Abschnitt unter der Maus (bei Einzelwerten genau die Messungen darin)
   function excluder(p, x, s) {
     if (!p || x.kind === 'snmp' || x.kind === 'api' || !data.canTests) return null;
     return (tt, e) => {
@@ -3056,8 +3135,9 @@ export function createProbesUI(ctx) {
         loadDevHealth(renderTable);
         return;
       }
-      put(holder, rows.length && osiGroups
-        ? h('div', { class: 'probe-osi-blocks' }, OSI().map(g => { const items = rows.filter(x => g.kinds.includes(x.kind)); return items.length ? h('div', { class: `probe-osi-block ${g.key}` }, osiHead(g, items), tableOf(items)) : null; }).filter(Boolean))
+      const gb = rows.length ? groupBlocks(rows) : null;
+      put(holder, gb
+        ? h('div', { class: 'probe-osi-blocks' }, gb.filter(b => b.items.length).map(({ g, items }) => h('div', { class: `probe-osi-block ${g.key}` }, osiHead(g, items), tableOf(items))))
         : tableOf(rows));
       fitLater(holder, 'tests', 'c-name');
     };
@@ -3071,7 +3151,7 @@ export function createProbesUI(ctx) {
         h('div', { class: 'seg small-seg', title: t('Dienst-Tests messen einen Dienst (Internet, DNS, Webseite). Geräte-Tests gehören zu einem Gerät der CMDB und bestimmen seinen Gesundheitszustand.') },
           [['svc', t('Dienste')], ['dev', t('Geräte')], ['all', t('Alle')]].map(([v, l]) => h('button', { class: testFilter.scope === v ? 'on' : '', onclick: () => { testFilter.scope = v; saveTestFilter(); paint(); } }, l))),
         stateSeg,
-        h('div', { class: 'seg small-seg' }, [[true, t('nach Schicht')], [false, t('eine Liste')]].map(([v, l]) => h('button', { class: osiGroups === v ? 'on' : '', onclick: () => { osiGroups = v; try { localStorage.setItem(OSI_KEY, v ? '1' : '0'); } catch { /* egal */ } paint(); } }, l))),
+        groupSeg(paint),
         h('span', { class: 'tb-space' }), count), chips, bar, holder] : h('div', { class: 'ipam-empty muted' }, t('Noch kein Test.')));
   }
 
@@ -3724,6 +3804,8 @@ export function createProbesUI(ctx) {
     const interval = input(String(src?.interval ?? 60), { type: 'number', min: 30, class: 'dns-num' });
     const enabled = h('input', { type: 'checkbox', checked: x ? x.enabled : true });
     const desc = input(src?.description || '', { placeholder: t('optional') });
+    // Sicht für die Gliederung „Internet / intern“: automatisch aus dem Ziel oder fest
+    const reachSel = selectEl([['', t('automatisch (aus dem Ziel)')], ['internet', t('Internet')], ['internal', t('intern')]], src?.reach || '');
     const pv = src?.params || {};
     const thr = src?.thresholds || {};
     // Gehört zu Gerät (CMDB): Geräte-Test zählt zum Gesundheitszustand des Geräts; leer = Dienst-Test
@@ -4155,7 +4237,7 @@ export function createProbesUI(ctx) {
         h('div', { class: 'probe-tgrid' }, h('div', { class: 'span2' }, field(t('Art'), kind)), h('div', { class: 'span2' }, field(t('Name'), name)),
           field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval), h('div', { class: 'span2 probe-tsec-check' }, chk(enabled, t('Eingeschaltet'), t('ausgeschaltet bleibt der Test mit allen Messwerten erhalten, die Probes messen ihn aber nicht')))),
         h('div', { class: 'muted small' }, t('Ping/DNS/HTTP/API/NTP/Port-Check/Probe zu Probe ab 15 s (ab Agent 1.5.9, ältere Agents messen höchstens alle 30 s), LDAP/RADIUS ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)')),
-        field(t('Beschreibung'), desc),
+        h('div', { class: 'ipam-two' }, field(t('Beschreibung'), desc), field(t('Sicht'), reachSel, t('für die Gliederung „Internet / intern“ bei den Probes'))),
         field(t('Gehört zu Gerät'), devSel, t('Geräte-Test: zählt zum Gesundheitszustand des Geräts (Monitoring › Geräte). Ohne Gerät ist es ein Dienst-Test. Nur Geräte desselben Mandanten.')), devSug,
         originBox),
       sec('measure', KIND_ICON[kind.value] || 'mdi-tune', kindTitle, kindBox),
@@ -4191,7 +4273,7 @@ export function createProbesUI(ctx) {
                 : k === 'speed' ? { down_mb: f.dmb.value, up_mb: f.umb.value, down_url: f.durl.value, up_url: f.uurl.value }
                   : { target: f.target.value, max_hops: f.hops.value, count: f.tcount.value };
       return {
-        kind: k, name: name.value, tenant_id: tenant.value || null, copy_from: isNew && src?.copy_from && src.kind === k ? src.copy_from : undefined, interval: Number(interval.value), params, enabled: enabled.checked, description: desc.value,
+        kind: k, name: name.value, tenant_id: tenant.value || null, copy_from: isNew && src?.copy_from && src.kind === k ? src.copy_from : undefined, interval: Number(interval.value), params, enabled: enabled.checked, description: desc.value, reach: reachSel.value,
         device_id: devSel.value ? Number(devSel.value) : null,
         target: tp.get(), packages: (data.packages || []).length ? [...pkgPick.set] : undefined,
         thresholds: { warn: warn.value, crit: crit.value, loss_warn: lossW.value, loss_crit: lossC.value, profile_id: thProf.value || null, dir: dir.value || undefined, lines: thLinesSel.value || undefined,
@@ -4955,6 +5037,50 @@ export function createProbesUI(ctx) {
   }
 
   // ---------- Grenzwert-Profile ----------
+  // Profile getrennt nach „Global“ (mitgeliefert bzw. ohne Mandant – für alle, nur lesbar) und „Eigene“ (Mandant).
+  // Globale lassen sich ankreuzen und in einen Mandanten kopieren; beide Tabellen haben dieselben Spalten und Breiten.
+  // kind: device | measure | threshold · idOf: Schlüssel für das Kopieren · columns/row wie columnTable (ohne Auswahlspalte)
+  const copyPick = new Map(); // key → Set
+  function scopedProfiles({ key, kind, list, columns, row, idOf = q => q.id, title = '' }) {
+    const view = ctx.viewTenant?.() || '';
+    const pick = copyPick.get(key) || copyPick.set(key, new Set()).get(key);
+    const glob = list.filter(q => q.builtin || !q.tenant_id);
+    const own = list.filter(q => !q.builtin && q.tenant_id);
+    for (const id of [...pick]) if (!glob.some(q => String(idOf(q)) === String(id))) pick.delete(id);
+    const bar = h('div', { class: 'probe-pick-bar' });
+    let globTbl = null;
+    const paintBar = () => {
+      if (!pick.size) { put(bar); return; }
+      const tsel = view ? null : selectEl([['', t('Mandant wählen …')], ...tenantOptions().filter(([v]) => v)], '');
+      const go = () => {
+        const tid = view || tsel?.value;
+        if (!tid) return toast(t('Mandant wählen'), 'error');
+        run(() => api('POST', `${API}/probe-profiles-copy`, { kind, ids: [...pick], tenant_id: Number(tid) }), t('{0} kopiert', pick.size), async () => { pick.clear(); if (kind === 'device') await loadDevProfiles(); await load(); paint(); });
+      };
+      put(bar, h('span', { class: 'small' }, t('{0} ausgewählt', pick.size)), tsel,
+        h('button', { class: 'btn small-btn primary', onclick: go }, view ? t('In „{0}“ kopieren', tenantNameOf(Number(view))) : t('Kopieren')),
+        h('button', { class: 'link-btn small', onclick: () => { pick.clear(); paintBar(); globTbl?.paint(); } }, t('Auswahl aufheben')));
+    };
+    const pickCol = selectable => ({ key: 'pick', cls: 'pick', w: '40px', filter: false, sortable: false,
+      label: selectable ? rows => h('input', { type: 'checkbox', title: t('alle angezeigten wählen'), checked: rows.length > 0 && rows.every(q => pick.has(String(idOf(q)))),
+        onchange: e => { for (const q of rows) { if (e.target.checked) pick.add(String(idOf(q))); else pick.delete(String(idOf(q))); } paintBar(); globTbl?.paint(); } }) : '' });
+    const withPick = (q, tr, selectable) => {
+      const td = h('td', { class: 'pick' }, selectable ? h('input', { type: 'checkbox', checked: pick.has(String(idOf(q))), onclick: e => e.stopPropagation(),
+        onchange: e => { if (e.target.checked) pick.add(String(idOf(q))); else pick.delete(String(idOf(q))); paintBar(); } }) : null);
+      tr.prepend(td);
+      return tr;
+    };
+    const canCopy = !!(data.canTests || data.canAdmin);
+    globTbl = glob.length ? columnTable(h, `${key}:g`, { items: glob, columns: [pickCol(canCopy), ...columns], row: q => withPick(q, row(q), canCopy) }) : null;
+    const ownTbl = own.length ? columnTable(h, `${key}:o`, { items: own, columns: [pickCol(false), ...columns], row: q => withPick(q, row(q), false) }) : null;
+    paintBar();
+    return [
+      h('div', { class: 'dash-sec' }, title ? `${title} · ` : '', t('Global'), h('span', { class: 'muted small' }, ` – ${t('mitgeliefert bzw. ohne Mandant, für alle; zum Anpassen ankreuzen und in einen Mandanten kopieren')}`)),
+      globTbl ? [globTbl.el, canCopy ? bar : null] : h('div', { class: 'ipam-empty muted small' }, t('Keine globalen Profile.')),
+      h('div', { class: 'dash-sec' }, title ? `${title} · ` : '', view ? t('Eigene · {0}', tenantNameOf(Number(view))) : t('Mandanten')),
+      ownTbl ? ownTbl.el : h('div', { class: 'ipam-empty muted small' }, view ? t('Noch keine eigenen Profile – oben globale ankreuzen und kopieren oder ein neues anlegen.') : t('Noch keine Profile bei Mandanten.'))
+    ].flat();
+  }
   function thresholdsView() {
     const list = (data.thresholdProfiles || []).filter(q => !q.tenant_id || visibleTenant(q.tenant_id));
     const v = x => (x === undefined || x === null ? '–' : fmt(x, 2));
@@ -4963,8 +5089,8 @@ export function createProbesUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon('mdi-tune-variant', '', 'sm'), h('span', { class: 'dt-net' }, t('Grenzwert-Profile')), h('span', { class: 'dt-name' }, t('Grenzwerte und Alarm-Dauer für viele Tests'))),
         h('div', { class: 'net-chips' }, h('button', { class: 'btn small-btn', onclick: () => thresholdDialog() }, t('Profil anlegen …')))),
       helpBox(h('p', {}, t('Ein Profil legt Warnung und Fehler, die Richtung, den Verlust (Ping), die Alarm-Dauer und die Entwarn-Dauer fest. Im Test wählst du es aus; was im Test selbst eingetragen ist, gilt vorrangig. Änderungen am Profil wirken sofort auf alle Tests damit.'))),
-      list.length ? columnTable(h, 'thresholds', {
-        items: list,
+      list.length ? scopedProfiles({
+        key: 'thresholds', kind: 'threshold', list,
         columns: [
           { key: 'name', label: t('Profil'), w: '30%', get: q => [q.name, q.description, tenantNameOf(q.tenant_id)].filter(Boolean).join(' '), sort: q => q.name.toLowerCase() },
           { key: 'warn', label: t('Warnung'), cls: 'num', get: q => v(q.warn), sort: q => q.warn ?? Infinity },
@@ -4973,8 +5099,8 @@ export function createProbesUI(ctx) {
           { key: 'loss', label: t('Verlust'), cls: 'num', get: q => (q.loss_warn !== undefined || q.loss_crit !== undefined ? `${v(q.loss_warn)} / ${v(q.loss_crit)} %` : '') },
           { key: 'breach', label: t('Alarm nach'), cls: 'num', get: q => (q.breach_s ? durText(q.breach_s) : t('sofort')), sort: q => q.breach_s || 0 },
           { key: 'clear', label: t('Entwarnung nach'), cls: 'num', get: q => (q.clear_s ? durText(q.clear_s) : t('sofort')), sort: q => q.clear_s || 0 },
-          { key: 'used', label: t('Tests'), cls: 'num', get: q => String(q.used || 0), sort: q => q.used || 0 },
-          { key: 'act', filter: false }
+          { key: 'used', label: t('Im Einsatz'), cls: 'num', w: '90px', get: q => String(q.used || 0), sort: q => q.used || 0 },
+          { key: 'act', filter: false, w: '90px' }
         ],
         row: q => h('tr', { class: 'row', title: t('Bearbeiten'), onclick: () => thresholdDialog(q) },
           h('td', {}, h('div', {}, q.name, tenantChip(q.tenant_id)), q.description ? h('div', { class: 'muted small' }, q.description) : null),
@@ -4985,7 +5111,7 @@ export function createProbesUI(ctx) {
           h('td', { class: 'num nowrap' }, q.clear_s ? durText(q.clear_s) : t('sofort')),
           h('td', { class: 'num' }, String(q.used || 0)),
           h('td', { class: 'nowrap' }, h('button', { class: 'link-btn', onclick: e => { e.stopPropagation(); thresholdDialog({ ...q, id: null, name: t('{0} (Kopie)', q.name) }); } }, t('Kopieren'))))
-      }).el : h('div', { class: 'ipam-empty muted' }, t('Noch kein Profil.')));
+      }) : h('div', { class: 'ipam-empty muted' }, t('Noch kein Profil.')));
   }
   function thresholdDialog(q = null) {
     const isNew = !q?.id;
@@ -5029,13 +5155,14 @@ export function createProbesUI(ctx) {
       const list = (devProfiles || []).filter(q => !q.tenant_id || visibleTenant(q.tenant_id));
       const testsText = q => [q.ping ? t('Ping') : null, q.snmp ? `SNMP${q.snmp.name ? ` (${t(q.snmp.name)})` : ` (${t('nur Interfaces')})`}` : null, q.api ? `API (${t(q.api.name)})` : null].filter(Boolean).join(' · ');
       const kindsText = q => (q.kinds.length ? q.kinds.map(k => DEV_KIND_LABEL()[k] || k).join(', ') : t('alle Arten'));
-      put(box, columnTable(h, 'devprofiles', {
-        items: list,
+      put(box, scopedProfiles({
+        key: 'devprofiles', kind: 'device', list, idOf: q => q.key,
         columns: [
           { key: 'name', label: t('Geräteprofil'), w: '32%', get: q => [t(q.name), tenantNameOf(q.tenant_id)].filter(Boolean).join(' '), sort: q => t(q.name).toLowerCase() },
           { key: 'origin', label: t('Herkunft'), w: '13%', get: q => (q.builtin ? 'b' : 'o'), options: [['b', t('mitgeliefert')], ['o', t('eigenes')]] },
           { key: 'kinds', label: t('Passt zu'), w: '22%', get: kindsText },
           { key: 'tests', label: t('Tests'), get: testsText },
+          { key: 'used', label: t('Im Einsatz'), cls: 'num', w: '90px', get: q => String(q.used || 0), sort: q => q.used || 0 },
           { key: 'act', filter: false, w: '90px' }
         ],
         row: q => h('tr', { class: 'row', title: q.builtin ? t('Ansehen') : t('Bearbeiten'), onclick: () => devProfileDialog(q, draw) },
@@ -5043,8 +5170,9 @@ export function createProbesUI(ctx) {
           h('td', { class: 'small' }, q.builtin ? h('span', { class: 'chip tiny', title: t('mitgeliefert – zum Anpassen kopieren') }, t('mitgeliefert')) : h('span', { class: 'muted' }, t('eigenes'))),
           h('td', { class: 'small' }, kindsText(q)),
           h('td', { class: 'small' }, testsText(q)),
+          h('td', { class: 'num', title: t('Tests, die aus diesem Profil angelegt wurden') }, String(q.used || 0)),
           h('td', { class: 'nowrap' }, data.canTests ? h('button', { class: 'link-btn', onclick: e => { e.stopPropagation(); devProfileDialog({ ...q, id: null, builtin: false, key: null, name: t('{0} (Kopie)', t(q.name)) }, draw); } }, t('Kopieren')) : null))
-      }).el);
+      }));
     };
     if (devProfiles) draw(); else loadDevProfiles().then(draw);
     return h('div', { class: 'ipam-detail' },
@@ -5098,14 +5226,14 @@ export function createProbesUI(ctx) {
   function profilesView() {
     const list = kit.profilesNow().filter(q => !q.tenant_id || visibleTenant(q.tenant_id));
     // beide Tabellen mit denselben Spaltenbreiten – sie stehen genau untereinander
-    const tbl = (kind, title) => [h('div', { class: 'dash-sec' }, title), columnTable(h, `mprof:${kind}`, {
-      items: list.filter(q => q.kind === kind),
+    const tbl = (kind, title) => scopedProfiles({
+      key: `mprof:${kind}`, kind: 'measure', title, list: list.filter(q => q.kind === kind),
       columns: [
         { key: 'name', label: t('Profil'), w: '26%', get: q => [q.name, tenantNameOf(q.tenant_id)].filter(Boolean).join(' '), sort: q => q.name.toLowerCase() },
         { key: 'origin', label: t('Herkunft'), w: '12%', get: q => (q.builtin ? 'b' : 'o'), options: [['b', t('mitgeliefert')], ['o', t('eigenes')]] },
         { key: 'what', label: kind === 'api' ? t('Abfrage') : t('Art'), w: '18%', get: q => (kind === 'api' ? [q.path || '/', q.auth && q.auth !== 'none' ? ` · ${q.auth === 'header' ? q.auth_name : q.auth}` : ''].join('') : q.no_interfaces ? t('nur Werte') : t('Interfaces + Werte')) },
         { key: 'values', label: t('Werte'), get: q => q.values.map(v => v.label).join(' · ') },
-        { key: 'used', label: t('Tests'), cls: 'num', w: '70px', get: q => String(q.used || 0), sort: q => q.used || 0 },
+        { key: 'used', label: t('Im Einsatz'), cls: 'num', w: '90px', get: q => String(q.used || 0), sort: q => q.used || 0 },
         { key: 'act', filter: false, w: '90px' }
       ],
       row: q => h('tr', { class: 'row', title: q.builtin ? t('Ansehen') : t('Bearbeiten'), onclick: () => profileDialog(q) },
@@ -5115,7 +5243,7 @@ export function createProbesUI(ctx) {
         h('td', { class: 'small' }, q.values.map(v => v.label).join(' · ')),
         h('td', { class: 'num' }, String(q.used || 0)),
         h('td', { class: 'nowrap' }, h('button', { class: 'link-btn', onclick: e => { e.stopPropagation(); profileDialog({ ...q, id: null, builtin: false, name: t('{0} (Kopie)', q.name) }); } }, t('Kopieren'))))
-    }).el];
+    });
     return h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-file-cog-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Messprofile')), h('span', { class: 'dt-name' }, t('welche Werte eine Geräteart liefert'))),
@@ -5554,12 +5682,14 @@ export function createProbesUI(ctx) {
     setSiteTz(section.startsWith('p:') ? ps.find(p => `p:${p.id}` === section)?.tz || data.tz : null);
     refreshRange();
     const item = (id, label, sub, iconName, extra = null) => h('div', { class: `ipam-row k-space${section === id || (id === 'tests' && section.startsWith('t:')) ? ' sel' : ''}`, style: { '--d': 0 }, onclick: () => setSection(id) },
-      h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), sub !== null && sub !== undefined ? h('span', { class: 'ipam-sub' }, String(sub)) : null, extra);
+      h('span', { class: 'caret none' }), icon(iconName, label, 'sm'), h('span', { class: 'ipam-label' }, label), extra, sub !== null && sub !== undefined ? h('span', { class: `ipam-sub${sub ? '' : ' zero'}` }, String(sub)) : null);
     const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
-    const side = h('div', { class: 'ipam-side' },
+    const side = h('div', { class: 'ipam-side probe-side' },
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, t('Probes')), h('span', { class: 'tb-space' }),
         h('button', { class: `chip tiny probe-short${shortLoc ? ' on' : ''}`, title: shortLoc ? t('Standorte mit vollem Namen zeigen') : t('Standorte nur mit Kurzname zeigen'), onclick: () => { shortLoc = !shortLoc; try { localStorage.setItem(SHORT_KEY, shortLoc ? '1' : ''); } catch { /* egal */ } paint(); } }, t('Kurzname'))),
       h('div', { class: 'ipam-tree' },
+        // Gliederung: Überblick · Probes · Messungen · Auswertung · Profile · Verwaltung – Zahlen rechtsbündig, auch 0
+        group(t('Überblick')),
         item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline'),
         item('alerts', t('Alarme'), null, 'mdi-bell-alert-outline', data.alertsUnacked ? h('span', { class: 'mode-badge probe-ack-badge', title: t('{0} Alarme noch nicht quittiert', data.alertsUnacked) }, String(data.alertsUnacked)) : null),
         group(t('Probes')),
@@ -5567,15 +5697,17 @@ export function createProbesUI(ctx) {
         ps.length ? null : h('div', { class: 'muted small reg-hint' }, t('noch keine')),
         group(t('Messungen')),
         item('tests', t('Tests'), tests().length, 'mdi-clipboard-pulse-outline'),
-        item('packages', t('Testpakete'), (data.packages || []).length || null, 'mdi-package-variant-closed'),
-        item('boards', t('Dashboards'), (data.boards || []).length || null, 'mdi-view-dashboard-variant-outline'),
-        item('charts', t('Diagramme'), (data.charts || []).length || null, 'mdi-chart-multiple'),
+        item('packages', t('Testpakete'), (data.packages || []).length, 'mdi-package-variant-closed'),
         item('groups', t('Standortgruppen'), groups().length, 'mdi-folder-multiple-outline'),
-        item('devprofiles', t('Geräteprofile'), devProfiles?.length || (devProfiles === null && !devProfilesP && loadDevProfiles().then(() => paint()) && null), 'mdi-devices'),
-        item('profiles', t('Messprofile'), kit.profilesNow().length || null, 'mdi-file-cog-outline'),
-        item('thresholds', t('Grenzwert-Profile'), (data.thresholdProfiles || []).length || null, 'mdi-tune-variant'),
+        group(t('Auswertung')),
+        item('boards', t('Dashboards'), (data.boards || []).length, 'mdi-view-dashboard-variant-outline'),
+        item('charts', t('Diagramme'), (data.charts || []).length, 'mdi-chart-multiple'),
+        group(t('Profile')),
+        item('devprofiles', t('Geräteprofile'), devProfiles ? devProfiles.length : (!devProfilesP && loadDevProfiles().then(() => paint()), null), 'mdi-devices'),
+        item('profiles', t('Messprofile'), kit.profilesNow().length, 'mdi-file-cog-outline'),
+        item('thresholds', t('Grenzwert-Profile'), (data.thresholdProfiles || []).length, 'mdi-tune-variant'),
         group(t('Verwaltung')),
-        data.canAdmin ? item('areas', t('Einsatzbereiche'), String((data.areas || []).length), 'mdi-file-tree-outline') : null,
+        data.canAdmin ? item('areas', t('Einsatzbereiche'), (data.areas || []).length, 'mdi-file-tree-outline') : null,
         data.canAdmin ? item('setup', t('Einrichtung'), null, 'mdi-cog-outline') : null,
         item('guide', t('Anleitung'), null, 'mdi-book-open-variant')),
       h('div', { class: 'muted small reg-hint' }, t('Probes melden sich selbst beim Leitstand und puffern ihre Messungen, wenn er nicht erreichbar ist.')));

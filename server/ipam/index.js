@@ -817,6 +817,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   }));
   // Geräteprofile (welche Tests zu einer Geräteart gehören) und „Überwachung einrichten“ an einem CMDB-Gerät
   router.get('/probe-device-profiles', read(req => probes.deviceProfiles(accOf(req))));
+  router.post('/probe-profiles-copy', logged('Profile kopiert', req => probes.copyProfiles(accOf(req), body(req))));
   router.post('/probe-device-profiles', logged('Geräteprofil angelegt', req => probes.saveDeviceProfile(accOf(req), null, body(req))));
   router.put('/probe-device-profiles/:id', logged('Geräteprofil geändert', req => probes.saveDeviceProfile(accOf(req), req.params.id, body(req))));
   router.delete('/probe-device-profiles/:id', logged('Geräteprofil gelöscht', req => probes.removeDeviceProfile(accOf(req), req.params.id)));

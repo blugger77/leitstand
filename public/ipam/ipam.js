@@ -3201,8 +3201,24 @@ function createView(host, opts) {
 
     // Filterleiste (bleibt stehen, damit die Eingabe nicht den Fokus verliert)
     const statuses = GRID[kind].statuses;
+    // Tippen bleibt flüssig: kurz warten, und braucht das Neuzeichnen spürbar lange (große Listen), erst mit Enter filtern
+    let paintMs = 0;
+    const timedRepaint = () => { const t0 = performance.now(); repaint(); paintMs = performance.now() - t0; };
+    const SLOW_MS = 60;
+    const typed = (el, apply) => {
+      let timer = null;
+      el.addEventListener('input', () => {
+        clearTimeout(timer);
+        apply(el.value);
+        view.page = 0;
+        if (paintMs > SLOW_MS && el.value) { el.classList.add('pending'); el.title = t('Text eintippen und mit Enter suchen'); return; }
+        timer = setTimeout(timedRepaint, el.value ? 150 : 0);
+      });
+      el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); el.classList.remove('pending'); timedRepaint(); } });
+      el.addEventListener('change', () => { if (el.classList.contains('pending')) { el.classList.remove('pending'); timedRepaint(); } });
+    };
     const qInput = input(view.q, { class: 'grid-filter', placeholder: t('Alle Spalten durchsuchen …'), type: 'search' });
-    qInput.addEventListener('input', () => { view.q = qInput.value; view.page = 0; repaint(); });
+    typed(qInput, v => { view.q = v; });
     const statusChips = h('div', { class: 'filter-chips' });
     const paintChips = () => statusChips.replaceChildren(...Object.entries(statuses).map(([k, label]) => h('button', {
       class: `chip${view.status.has(k) ? ' on' : ''}`,
@@ -3333,8 +3349,8 @@ function createView(host, opts) {
           placeholder: '…', title: t('Spalte filtern: Text enthält · =Text genau · !Text enthält nicht · - leer · * nicht leer'),
           dataset: { colf: c.col }
         });
-        inp.addEventListener('input', () => { view.colq[c.col] = inp.value; view.page = 0; repaint(); });
-        inp.addEventListener('keydown', e => { if (e.key === 'Escape' && inp.value) { e.stopPropagation(); inp.value = ''; view.colq[c.col] = ''; repaint(); } });
+        typed(inp, v => { view.colq[c.col] = v; });
+        inp.addEventListener('keydown', e => { if (e.key === 'Escape' && inp.value) { e.stopPropagation(); inp.value = ''; view.colq[c.col] = ''; timedRepaint(); } });
         return h('th', {}, inp);
       }));
       body.replaceChildren(...[

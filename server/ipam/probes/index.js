@@ -285,6 +285,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT)`);
   addCols('probe_tests', { package_id: 'INTEGER' });
+  // Sicht des Tests für die Gliederung „Internet / intern“: '' = automatisch aus dem Ziel, sonst internet | internal
+  addCols('probe_tests', { reach: "TEXT NOT NULL DEFAULT ''" });
   // Pakete sind Container mit Verweisen: ein Test kann in mehreren Paketen stecken und läuft dort, wo er selbst
   // zugewiesen ist, und dort, wo eines seiner Pakete zugewiesen ist
   db.exec('CREATE TABLE IF NOT EXISTS probe_package_tests (package_id INTEGER NOT NULL, test_id INTEGER NOT NULL, PRIMARY KEY (package_id, test_id))');
@@ -779,7 +781,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const pubTest = t => ({
     id: t.id, tenant_id: t.tenant_id ?? null, name: t.name, kind: t.kind, params: maskParams(t.kind, json(t.params, {})), interval: t.interval_s,
     target: json(t.target, {}), thresholds: json(t.thresholds, {}), effective: effTh(t), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at, store: t.store || 'all',
-    packages: pkgsOf(t.id), origin: json(t.origin, {}), device_id: t.device_id ?? null
+    packages: pkgsOf(t.id), origin: json(t.origin, {}), device_id: t.device_id ?? null, reach: t.reach || ''
   });
   const tests = acc => db.prepare('SELECT * FROM probe_tests ORDER BY kind, lower(name)').all().filter(t => allowed(acc, 'view', t.tenant_id)).map(pubTest);
   // Platzhalter, die jede Probe selbst füllt: ihr Gateway und ihre DNS-Server (für Testpakete an vielen Standorten)
@@ -1117,14 +1119,15 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     // Herkunft nur beim Anlegen festhalten; Kopie: Name des Originals zum Zeitpunkt der Kopie
     const origin = cur ? null : from ? { type: 'copy', id: from.id, name: from.name }
       : b.origin?.type === 'tpl' && b.origin.name ? { type: 'tpl', name: String(b.origin.name).slice(0, 100) } : {};
+    const reach = 'reach' in b ? (['internet', 'internal'].includes(b.reach) ? b.reach : '') : cur?.reach || '';
     if (cur) {
-      db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ?, device_id = ? WHERE id = ?')
-        .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, deviceId, cur.id);
+      db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ?, device_id = ?, reach = ? WHERE id = ?')
+        .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, deviceId, reach, cur.id);
       // Herkunft (Vorlage/Kopie) ist nur ein Hinweis – auf Wunsch entfernen
       if (b.origin === null) db.prepare("UPDATE probe_tests SET origin = '{}' WHERE id = ?").run(cur.id);
     } else {
-      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, origin, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, JSON.stringify(origin), deviceId).lastInsertRowid);
+      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, origin, device_id, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, JSON.stringify(origin), deviceId, reach).lastInsertRowid);
     }
     if (pkgIds) {
       const tId = cur ? cur.id : id;
@@ -1533,7 +1536,61 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   };
   function deviceProfiles(acc) {
     const own = db.prepare('SELECT * FROM probe_device_profiles ORDER BY name').all().filter(r => !acc || allowed(acc, 'view', r.tenant_id ?? null)).map(r => pubDevProfile({ ...json(r.data, {}), name: r.name }, r));
-    return [...BUILTIN_DEVICE_PROFILES.map(x => pubDevProfile(x)), ...own];
+    // im Einsatz: Tests, die aus dem Profil angelegt wurden (Herkunft „Vorlage“ mit seinem Namen) – nur sichtbare zählen
+    const used = new Map();
+    if (acc) for (const r of db.prepare("SELECT tenant_id, json_extract(origin, '$.name') AS n FROM probe_tests WHERE json_extract(origin, '$.type') = 'tpl'").all()) {
+      if (r.n && allowed(acc, 'view', r.tenant_id ?? null)) used.set(r.n, (used.get(r.n) || 0) + 1);
+    }
+    return [...BUILTIN_DEVICE_PROFILES.map(x => pubDevProfile(x)), ...own].map(x => ({ ...x, used: used.get(x.name) || 0 }));
+  }
+  // Profile in einen Mandanten kopieren (mitgelieferte oder globale als eigene Ausgangsbasis): kind = device | measure | threshold
+  function copyProfiles(acc, b) {
+    const tid = b.tenant_id ? Number(b.tenant_id) : acc.view || null;
+    need(acc, 'tests', tid);
+    const refs = (Array.isArray(b.ids) ? b.ids : []).slice(0, 200);
+    if (!refs.length) fail(T('Nichts ausgewählt'));
+    const free = (table, name) => {
+      let n = name; let i = 2;
+      while (db.prepare(`SELECT 1 FROM ${table} WHERE lower(name) = lower(?) AND tenant_id IS ?`).get(n, tid)) n = `${name} (${i++})`;
+      return n;
+    };
+    const out = [];
+    inTx(() => {
+      for (const ref of refs) {
+        if (b.kind === 'measure') {
+          const r = db.prepare('SELECT * FROM probe_profiles WHERE id = ?').get(Number(ref));
+          if (!r || !(r.builtin || allowed(acc, 'view', r.tenant_id ?? null))) fail(T('Profil nicht gefunden'));
+          const name = free('probe_profiles', r.name);
+          db.prepare('INSERT INTO probe_profiles (builtin, tenant_id, kind, name, data, updated_at) VALUES (NULL, ?, ?, ?, ?, ?)').run(tid, r.kind, name, r.data, nowIso());
+          out.push(name);
+        } else if (b.kind === 'threshold') {
+          const r = db.prepare('SELECT * FROM probe_thresholds WHERE id = ?').get(Number(ref));
+          if (!r || !allowed(acc, 'view', r.tenant_id ?? null)) fail(T('Grenzwert-Profil nicht gefunden'));
+          const name = free('probe_thresholds', r.name);
+          db.prepare('INSERT INTO probe_thresholds (tenant_id, name, data, updated_at) VALUES (?, ?, ?, ?)').run(tid, name, r.data, nowIso());
+          out.push(name);
+        } else if (b.kind === 'device') {
+          const bi = BUILTIN_DEVICE_PROFILES.find(x => x.key === ref);
+          let name; let data;
+          if (bi) {
+            name = bi.name;
+            const sn = bi.snmp === null ? null : bi.snmp === '' ? '' : mprofOf(bi.snmp, 'snmp')?.id ?? '';
+            const ap = bi.api ? mprofOf(bi.api.profile, 'api') : null;
+            data = { kinds: bi.kinds, ping: bi.ping, snmp: sn, api: bi.api && ap ? { ...bi.api, profile: ap.id } : null };
+          } else {
+            const r = db.prepare('SELECT * FROM probe_device_profiles WHERE id = ?').get(Number(String(ref).replace(/^own:/, '')));
+            if (!r || !allowed(acc, 'view', r.tenant_id ?? null)) fail(T('Geräteprofil nicht gefunden'));
+            name = r.name; data = json(r.data, {});
+          }
+          name = free('probe_device_profiles', name);
+          db.prepare('INSERT INTO probe_device_profiles (tenant_id, name, data, updated_at) VALUES (?, ?, ?, ?)').run(tid, name, JSON.stringify(data), nowIso());
+          out.push(name);
+        } else fail(T('Unbekannte Art „{0}“', raw(String(b.kind))));
+      }
+    });
+    note('Profile kopiert', out.join(', '), tid);
+    dirty = true;
+    return { copied: out.length, names: out };
   }
   const devProfileByKey = (acc, key) => deviceProfiles(acc).find(x => x.key === key) || null;
   function saveDeviceProfile(acc, id, b = {}) {
@@ -2469,8 +2526,12 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
           ? Math.max(...ld.interfaces.filter(e => typeof e.util === 'number').map(e => e.util)) : l?.value;
         // zuletzt beendeter Alarm der letzten 24 h – damit ein kurzer Alarm in der Zeile sichtbar bleibt
         const ra = as?.alert ? null : db.prepare('SELECT id, level, started_at, ended_at, message FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? AND ack_at IS NULL AND muted = 0 ORDER BY ended_at DESC LIMIT 1').get(p.id, t.id, new Date(Date.now() - ACK_MAX_MS).toISOString()) || null;
-        const raN = ra ? db.prepare('SELECT COUNT(*) AS n FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? AND ack_at IS NULL AND muted = 0').get(p.id, t.id, new Date(Date.now() - ACK_MAX_MS).toISOString()).n : 0;
-        if (ra) ra.count = raN;
+        // alle offenen (nicht quittierten) Alarme dieses Zeitraums – für die Liste beim Darüberfahren
+        if (ra) {
+          ra.list = db.prepare('SELECT id, level, started_at, ended_at, message FROM probe_alerts WHERE probe_id = ? AND test_id = ? AND ended_at IS NOT NULL AND ended_at >= ? AND ack_at IS NULL AND muted = 0 ORDER BY started_at DESC LIMIT 30')
+            .all(p.id, t.id, new Date(Date.now() - ACK_MAX_MS).toISOString());
+          ra.count = ra.list.length;
+        }
         return { ...pubTest(t), recent_alert: ra, mute: pubMute(muteFor(p.id, t.id)), reason, th_eff: { warn: eth.warn, crit: eth.crit, loss_warn: eth.loss_warn, loss_crit: eth.loss_crit, dir: eth.dir }, baseline: l?.ok ? evalBaseline(t, p.id, l.value, Date.parse(l.at)) : null, last: l ? { at: l.at, ok: !!l.ok, value: lastValue, a1: l.a1, a2: l.a2, data: ld } : null, level: as && raw !== 'none' ? as.level : raw, raw_level: raw, alert: as, spark: byTest.get(t.id) || [],
           value_cfg: cfgs.map(c => ({ label: c.label, unit: c.unit, kind: c.kind, warn: c.warn, crit: c.crit, dir: c.dir, ok: c.ok })), value_levels: l ? valueLevels(t, data) : [] };
       })
@@ -3333,7 +3394,7 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
   setTimeout(() => { try { if (!db.prepare('SELECT 1 FROM probe_daily LIMIT 1').get()) rollupDaily(0); } catch (err) { logger.warn?.('Probes Tageswerte:', err.message); } }, 5000).unref?.();
 
   return {
-    ackAlerts, unackedCount, mutes, addMute, removeMute, deviceProfiles, saveDeviceProfile, removeDeviceProfile, setupDevice, setupDevices, probeChoices, deviceSummary, deviceHosts, hostCandidates, deviceHealth, deviceTests, deviceOptions,
+    ackAlerts, unackedCount, mutes, addMute, removeMute, deviceProfiles, copyProfiles, saveDeviceProfile, removeDeviceProfile, setupDevice, setupDevices, probeChoices, deviceSummary, deviceHosts, hostCandidates, deviceHealth, deviceTests, deviceOptions,
     settings, putSettings, list, dataFrom, leitstandTz, probeTz, create, update, remove, areas, saveArea, removeArea, orderAreas, bulkProbes, reEnroll, requestUpdate, requestPosition, groups, saveGroup, removeGroup,
     tests, saveTest, removeTest, probeDetail, baselineInfo, setBaseline, removeBaseline, packages, savePackage, removePackage, detachTest, series, ifVolumes, resetStats, asnOf, outliers, setExcluded, dashboard, agentRouter, installRouter, allowed, agentInfo,
     profiles, saveProfile, removeProfile, createJob, job, runJobWait, charts, saveChart, removeChart, chartData, boards, saveBoard, removeBoard, boardData, testResults, thProfiles, saveThProfile, removeThProfile, alerts, kpi,
