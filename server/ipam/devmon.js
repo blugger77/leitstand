@@ -104,6 +104,8 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
   const cols = (t) => new Set(db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name));
   if (!cols('devmon_sources').has('loc_rules')) db.exec("ALTER TABLE devmon_sources ADD COLUMN loc_rules TEXT NOT NULL DEFAULT '[]'");
   // Home Assistant: Zuordnungen je Geräteart (eingeschaltete mitgelieferte, eigene)
+  // „ruht zwischendurch“: offline ist bis zu so vielen Stunden normal (z. B. Rauchmelder, Sensoren mit Akku)
+  if (!cols('devmon_links').has('sleep_h')) db.exec('ALTER TABLE devmon_links ADD COLUMN sleep_h INTEGER NOT NULL DEFAULT 0');
   if (!cols('devmon_sources').has('ha_maps')) db.exec("ALTER TABLE devmon_sources ADD COLUMN ha_maps TEXT NOT NULL DEFAULT ''");
   for (const [c, d] of [['mon_seen', 'TEXT'], ['mon_src', "TEXT NOT NULL DEFAULT ''"]]) if (!cols('devices').has(c)) db.exec(`ALTER TABLE devices ADD COLUMN ${c} ${d}`);
   const running = new Set();
@@ -226,6 +228,9 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
 
   // ---------- Zuordnung gemeldet → IPAM-Gerät ----------
   // Reihenfolge: feste Zuordnung (auch „ignorieren“) → MAC → IP → Name. Gesucht wird im Bereich der Integration.
+  const sleepOf = (iid, key) => db.prepare('SELECT sleep_h FROM devmon_links WHERE integration_id = ? AND ext_key = ?').get(Number(iid), String(key))?.sleep_h || 0;
+  // ruht das Gerät gerade noch im erlaubten Rahmen? (offline seit changed_at)
+  const resting = (r, h) => h > 0 && r.online === 0 && Date.now() - Date.parse(r.changed_at || r.seen_at) < h * 3600e3;
   function matcher(spaceId) {
     const devs = db.prepare('SELECT id, name, macs, location_id FROM devices WHERE space_id = ?').all(spaceId);
     const byMac = new Map();
@@ -332,6 +337,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       const watched = !GUEST.has(r.d.kind) || m.device_id || s.guest_alarms;
       if (!s.alarms || !watched || !fresh) continue;
       if (r.online === 0) {
+        if (resting(r, sleepOf(iid, r.ext_key))) continue;
         const pd = parentDown(r);
         if (!pd) { raise(iid, intg.space_id, r.ext_key, 'offline', '', 'bad', GUEST.has(r.d.kind) ? 'Gestoppt' : 'Gerät offline', at); current.add(`${r.ext_key}|offline|`); }
         continue;
@@ -378,7 +384,11 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       const tooOld = it.run_ok_at && Date.now() - Date.parse(it.run_ok_at) > it.fresh_ms;
       if (!it.run_ok_at || tooOld) put('reach', 'unknown', R('Daten veraltet – {0} zuletzt erfolgreich {1}', it.source, it.run_ok_at || '–'));
       else if (it.stale) put('reach', 'unknown', R('von {0} nicht mehr gemeldet', it.source));
-      else if (it.online === false) put('reach', 'crit', R(d.kind === 'vm' || d.kind === 'lxc' ? 'gestoppt ({0})' : 'offline ({0})', it.source));
+      else if (it.online === false && it.sleep_h) {
+        const since = it.changed_at || it.seen_at;
+        if (Date.now() - Date.parse(since) < it.sleep_h * 3600e3) put('reach', 'ok', R('ruht – zuletzt aktiv {0}, normal bis {1} h ({2})', since, it.sleep_h, it.source));
+        else put('reach', 'crit', R('zuletzt aktiv {0} – länger als {1} h ({2})', since, it.sleep_h, it.source));
+      } else if (it.online === false) put('reach', 'crit', R(d.kind === 'vm' || d.kind === 'lxc' ? 'gestoppt ({0})' : 'offline ({0})', it.source));
       else put('reach', 'ok', R('online ({0})', it.source));
       if (it.online && !tooOld && !it.stale) {
         const lim = (k, v, w, c, label, unit) => { if (v === null || v === undefined) return; if (v >= c) put('res', 'crit', R(`${label} {0} ${unit}`, Math.round(v))); else if (v >= w) put('res', 'warn', R(`${label} {0} ${unit}`, Math.round(v))); else put('res', 'ok', R('Ressourcen in Ordnung')); };
@@ -447,7 +457,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
           device_id: m.device_id, match: m.how, device: dev ? { id: dev.id, name: dev.name, kind: dev.kind } : null,
           lifecycle: dev ? db.prepare('SELECT lifecycle FROM devices WHERE id = ?').get(dev.id)?.lifecycle || 'active' : null,
           location_id: loc.id, location: loc.id ? locs.get(loc.id) || '' : '', loc_from: loc.from, racks,
-          alerts: openA.filter(a => a.ext_key === r.ext_key), muted: mutes.find(mu => mu.ext_key === r.ext_key) || null,
+          alerts: openA.filter(a => a.ext_key === r.ext_key), muted: mutes.find(mu => mu.ext_key === r.ext_key) || null, sleep_h: sleepOf(intg.id, r.ext_key),
           space_id: intg.space_id, tenant_id: tenantOfSpace(intg.space_id)
         });
       }
@@ -584,7 +594,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     const devId = b.device_id ? Number(b.device_id) : null;
     if (devId && !db.prepare('SELECT 1 FROM devices WHERE id = ? AND space_id = ?').get(devId, intg.space_id)) fail(T('Gerät nicht im Bereich der Integration'));
     const ignored = b.ignored ? 1 : 0;
-    if (!devId && !ignored) db.prepare('DELETE FROM devmon_links WHERE integration_id = ? AND ext_key = ?').run(intg.id, String(b.ext_key));
+    if (!devId && !ignored && !sleepOf(intg.id, b.ext_key)) db.prepare('DELETE FROM devmon_links WHERE integration_id = ? AND ext_key = ?').run(intg.id, String(b.ext_key));
     else db.prepare(`INSERT INTO devmon_links (integration_id, ext_key, device_id, space_id, ignored, created_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (integration_id, ext_key) DO UPDATE SET device_id = excluded.device_id, ignored = excluded.ignored`).run(intg.id, String(b.ext_key), devId, intg.space_id, ignored, nowIso());
     if (ignored) db.prepare('UPDATE devmon_alerts SET ended_at = ? WHERE integration_id = ? AND ext_key = ? AND ended_at IS NULL').run(nowIso(), intg.id, String(b.ext_key));
@@ -607,6 +617,43 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
     needWrite(acc, mu.space_id);
     db.prepare('DELETE FROM devmon_mutes WHERE id = ?').run(mu.id);
     return { ok: true };
+  }
+
+  // Mehrere gemeldete Geräte auf einmal: stummschalten, ignorieren, wieder überwachen oder – wenn die Quelle sie
+  // nicht mehr meldet – gleich entfernen (sonst nach KEEP_MISSING_DAYS von selbst)
+  function bulk(acc, b = {}, user = '') {
+    const list = Array.isArray(b.items) ? b.items.slice(0, 2000) : [];
+    if (!list.length) fail(T('Keine Geräte ausgewählt'));
+    let n = 0;
+    for (const x of list) {
+      const intg = intgOf(x.integration_id);
+      needWrite(acc, intg.space_id);
+      const key = String(x.ext_key || '');
+      if (!key) continue;
+      if (b.action === 'mute') addMute(acc, { integration_id: intg.id, ext_key: key, until: b.until, until_ok: b.until_ok, note: b.note }, user);
+      else if (b.action === 'ignore' || b.action === 'unignore') {
+        // feste Zuordnung zu einem CMDB-Gerät bleibt beim Wieder-Überwachen erhalten
+        const cur = db.prepare('SELECT device_id FROM devmon_links WHERE integration_id = ? AND ext_key = ?').get(intg.id, key);
+        link(acc, { integration_id: intg.id, ext_key: key, device_id: b.action === 'unignore' ? cur?.device_id ?? null : null, ignored: b.action === 'ignore' });
+      } else if (b.action === 'sleep') {
+        const hrs = Math.max(0, Math.min(24 * 30, Math.round(Number(b.hours) || 0)));
+        const ln = db.prepare('SELECT device_id, ignored FROM devmon_links WHERE integration_id = ? AND ext_key = ?').get(intg.id, key);
+        if (!hrs && ln && !ln.device_id && !ln.ignored) db.prepare('DELETE FROM devmon_links WHERE integration_id = ? AND ext_key = ?').run(intg.id, key);
+        else if (ln) db.prepare('UPDATE devmon_links SET sleep_h = ? WHERE integration_id = ? AND ext_key = ?').run(hrs, intg.id, key);
+        else if (hrs) db.prepare('INSERT INTO devmon_links (integration_id, ext_key, device_id, space_id, ignored, sleep_h, created_at) VALUES (?, ?, NULL, ?, 0, ?, ?)').run(intg.id, key, intg.space_id, hrs, nowIso());
+        // läuft gerade ein Offline-Alarm und das Gerät ruht im erlaubten Rahmen: beenden
+        const st = db.prepare('SELECT * FROM devmon_state WHERE integration_id = ? AND ext_key = ?').get(intg.id, key);
+        if (st && resting(st, hrs)) db.prepare("UPDATE devmon_alerts SET ended_at = ? WHERE integration_id = ? AND ext_key = ? AND kind = 'offline' AND ended_at IS NULL").run(nowIso(), intg.id, key);
+      } else if (b.action === 'forget') {
+        const st = db.prepare('SELECT seen_at FROM devmon_state WHERE integration_id = ? AND ext_key = ?').get(intg.id, key);
+        const run = db.prepare('SELECT ok_at FROM devmon_runs WHERE integration_id = ?').get(intg.id);
+        if (!st || !run?.ok_at || st.seen_at >= run.ok_at) continue; // nur, was die Quelle nicht mehr meldet
+        db.prepare('DELETE FROM devmon_state WHERE integration_id = ? AND ext_key = ?').run(intg.id, key);
+        db.prepare('UPDATE devmon_alerts SET ended_at = ? WHERE integration_id = ? AND ext_key = ? AND ended_at IS NULL').run(nowIso(), intg.id, key);
+      } else fail(T('Unbekannte Aktion'));
+      n++;
+    }
+    return { changed: n };
   }
 
   // ---------- Alarme für die gemeinsame Alarmliste (Monitoring › Alarme) ----------
@@ -675,5 +722,5 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
   }
   setInterval(cleanup, 3600 * 1000).unref?.();
 
-  return { start, poll, overview, healthByDevice, setProbeHealth, setProbeSummary, reported, adoptMany, liveByDevice, saveSource, adopt, link, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
+  return { start, poll, overview, healthByDevice, setProbeHealth, setProbeSummary, reported, adoptMany, liveByDevice, saveSource, adopt, link, bulk, addMute, removeMute, alerts, ack, unackedCount, mutes, needWrite: (acc, iid) => needWrite(acc, intgOf(iid).space_id) };
 }

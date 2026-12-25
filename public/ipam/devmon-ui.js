@@ -253,7 +253,12 @@ export function createDevmonUI(ctx) {
     mute: [t('Stummschalten'), [t('Für eine Zeit (z. B. Wartung): Das Gerät wird weiter abgefragt und Alarme werden aufgezeichnet, zählen aber nicht als offen und melden nichts.'),
       t('Läuft von selbst ab oder wird von Hand aufgehoben.')]],
     ignore: [t('Ignorieren'), [t('Dauerhaft ausblenden: Das Gerät bleibt ausgegraut in der Liste, erzeugt keine Alarme und wird nicht mit der CMDB verknüpft.'),
-      t('Für Geräte, die dich nicht interessieren (z. B. Gäste-Handys, Testgeräte). „Wieder überwachen“ macht es rückgängig.')]]
+      t('Für Geräte, die dich nicht interessieren (z. B. Gäste-Handys, Testgeräte). „Wieder überwachen“ macht es rückgängig.')]],
+    forget: [t('Jetzt entfernen'), [t('Nur für Geräte, die die Quelle nicht mehr meldet (z. B. in Home Assistant gelöscht): nimmt sie sofort aus der Liste, offene Alarme enden.'),
+      t('Ohne das verschwinden sie nach 30 Tagen von selbst. Meldet die Quelle ein Gerät wieder, erscheint es wieder.')]],
+    sleep: [t('Ruht zwischendurch'), [t('Für Geräte, die sich nur zeitweise melden (z. B. Rauchmelder, Sensoren mit Akku): offline ist bis zu einer wählbaren Zeit normal – das Gerät gilt als OK („ruht“) und alarmiert nicht.'),
+      t('Erst wenn es länger kein Lebenszeichen gibt, wird es kritisch. Akku und andere Werte werden weiter geprüft – anders als beim Stummschalten oder Ignorieren.')]],
+    unignore: [t('Wieder überwachen'), [t('Hebt „Ignorieren“ auf: Das Gerät erzeugt wieder Alarme und wird wieder mit der CMDB verknüpft.')]]
   });
 
   async function ignore(d, on = true) {
@@ -261,15 +266,45 @@ export function createDevmonUI(ctx) {
     run(() => api('PUT', `${API}/devmon/link`, { integration_id: d.integration_id, ext_key: d.ext_key, ignored: on }), on ? t('Wird ignoriert') : t('Wird wieder überwacht'));
   }
   function muteDialog(d) {
+    const many = Array.isArray(d) ? d : null;
     const until = selectEl([['1', t('1 Stunde')], ['8', t('8 Stunden')], ['24', t('1 Tag')], ['168', t('7 Tage')], ['0', t('bis ich es aufhebe')]], '24');
     const note = input('', { placeholder: t('z. B. Wartung, Gerät wird getauscht') });
-    const m = openModal({ title: t('Stummschalten: {0}', d.name), body: h('div', { class: 'dns-form' }, field(t('Dauer'), until), field(t('Notiz (optional)'), note),
+    const m = openModal({ title: many ? t('{0} Geräte stummschalten', many.length) : t('Stummschalten: {0}', d.name), body: h('div', { class: 'dns-form' }, field(t('Dauer'), until), field(t('Notiz (optional)'), note),
       h('p', { class: 'muted small' }, t('Stumm heißt: Alarme werden weiter aufgezeichnet, zählen aber nicht als offen.'))) });
     m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(m, t('Stummschalten'), async () => {
       const hrs = Number(until.value);
-      await run(() => api('POST', `${API}/devmon/mutes`, { integration_id: d.integration_id, ext_key: d.ext_key, until: hrs ? new Date(Date.now() + hrs * 3600e3).toISOString() : null, until_ok: !hrs, note: note.value.trim() }), t('Stummgeschaltet'));
+      const when = { until: hrs ? new Date(Date.now() + hrs * 3600e3).toISOString() : null, until_ok: !hrs, note: note.value.trim() };
+      if (many) await run(() => api('POST', `${API}/devmon/bulk`, { action: 'mute', items: many.map(itemRef), ...when }), t('{0} Geräte stummgeschaltet', many.length));
+      else await run(() => api('POST', `${API}/devmon/mutes`, { integration_id: d.integration_id, ext_key: d.ext_key, ...when }), t('Stummgeschaltet'));
+      if (many) picked.clear();
       m.close();
     })));
+  }
+  const itemRef = d => ({ integration_id: d.integration_id, ext_key: d.ext_key });
+  // Gerät meldet sich nur zeitweise (Akku, Schlafmodus): offline bis zu N Stunden ist normal – kein Alarm, nicht kritisch
+  function sleepDialog(list) {
+    const cur = list.length === 1 ? String(list[0].sleep_h || 0) : (list.every(d => (d.sleep_h || 0) === (list[0].sleep_h || 0)) ? String(list[0].sleep_h || 0) : '');
+    const hrs = selectEl([...(cur === '' ? [['', t('mehrere Werte')]] : []), ['0', t('aus – offline ist ein Fehler')], ['6', t('bis 6 Stunden')], ['12', t('bis 12 Stunden')], ['24', t('bis 1 Tag')], ['48', t('bis 2 Tage')], ['168', t('bis 7 Tage')]], cur);
+    const m = openModal({ title: list.length === 1 ? t('Ruht zwischendurch: {0}', list[0].name) : t('{0} Geräte: ruhen zwischendurch', list.length), body: h('div', { class: 'dns-form' },
+      field(t('Offline ist normal'), hrs, t('So lange nach dem letzten Lebenszeichen gilt das Gerät als „ruht“ (OK) – erst danach ist es kritisch und alarmiert.')),
+      h('p', { class: 'muted small' }, t('Für Geräte, die sich nur zeitweise melden: Rauchmelder, Fenster- und Wassersensoren mit Akku, Geräte im Schlafmodus. Andere Werte (z. B. Akku) werden weiter geprüft.'))) });
+    m.overlay.querySelector('.modal').append(h('div', { class: 'modal-foot' }, ctx.footer(m, t('Speichern'), async () => {
+      if (hrs.value === '') return m.close();
+      await run(() => api('POST', `${API}/devmon/bulk`, { action: 'sleep', hours: Number(hrs.value), items: list.map(itemRef) }), Number(hrs.value) ? t('Gespeichert – offline bis {0} h ist normal', hrs.value) : t('Gespeichert – offline ist wieder ein Fehler'));
+      picked.clear();
+      m.close();
+    })));
+  }
+  async function bulkAct(list, action) {
+    const TXT = {
+      ignore: [t('Ignorieren'), t('{0} Geräte ignorieren? Sie bleiben ausgegraut in der Liste, erzeugen keine Alarme und werden nicht mit der CMDB verknüpft. Rückgängig möglich.', list.length), t('{0} Geräte werden ignoriert', list.length)],
+      unignore: [t('Wieder überwachen'), t('{0} Geräte wieder überwachen?', list.length), t('{0} Geräte werden wieder überwacht', list.length)],
+      forget: [t('Jetzt entfernen'), t('{0} Geräte entfernen, die die Quelle nicht mehr meldet? Ihre offenen Alarme enden. Meldet die Quelle eines wieder, erscheint es von selbst wieder.', list.length), t('{0} Geräte entfernt', list.length)]
+    }[action];
+    if (!(await confirmDialog({ title: TXT[0], message: TXT[1], danger: action === 'forget' }))) return;
+    await run(() => api('POST', `${API}/devmon/bulk`, { action, items: list.map(itemRef) }), TXT[2]);
+    picked.clear();
+    paint();
   }
   async function unmute(d) {
     if (!(await confirmDialog({ title: t('Stummschaltung aufheben'), message: t('Stummschaltung für „{0}“ aufheben?', d.name) }))) return;
@@ -375,7 +410,9 @@ export function createDevmonUI(ctx) {
         can && !d.device && d.match !== 'ignored' ? explain(h('button', { class: 'btn small-btn primary', onclick: () => adoptDialog(d) }, icon('mdi-plus', '', 'sm'), ` ${t('In die CMDB übernehmen …')}`), ...HELP().adopt) : null,
         can && d.match !== 'ignored' ? explain(h('button', { class: 'btn small-btn', onclick: () => linkDialog(d) }, icon('mdi-link-variant', '', 'sm'), ` ${t('Mit CMDB verknüpfen …')}`), ...HELP().link) : null,
         can ? (d.muted ? h('button', { class: 'btn small-btn', onclick: () => unmute(d) }, icon('mdi-bell-outline', '', 'sm'), ` ${t('Stummschaltung aufheben')}`) : explain(h('button', { class: 'btn small-btn', onclick: () => muteDialog(d) }, icon('mdi-bell-off-outline', '', 'sm'), ` ${t('Stummschalten …')}`), ...HELP().mute)) : null,
-        can ? explain(h('button', { class: 'btn small-btn', onclick: () => ignore(d, d.match !== 'ignored') }, icon(d.match === 'ignored' ? 'mdi-eye-outline' : 'mdi-eye-off-outline', '', 'sm'), ` ${d.match === 'ignored' ? t('Wieder überwachen') : t('Ignorieren …')}`), ...(d.match === 'ignored' ? [t('Wieder überwachen'), [t('Hebt „Ignorieren“ auf: Das Gerät erzeugt wieder Alarme und wird wieder mit der CMDB verknüpft.')]] : HELP().ignore)) : null),
+        can ? explain(h('button', { class: 'btn small-btn', onclick: () => ignore(d, d.match !== 'ignored') }, icon(d.match === 'ignored' ? 'mdi-eye-outline' : 'mdi-eye-off-outline', '', 'sm'), ` ${d.match === 'ignored' ? t('Wieder überwachen') : t('Ignorieren …')}`), ...(d.match === 'ignored' ? HELP().unignore : HELP().ignore)) : null,
+        can && d.source_kind !== 'cmdb' && d.match !== 'ignored' ? explain(h('button', { class: 'btn small-btn', onclick: () => sleepDialog([d]) }, icon('mdi-sleep', '', 'sm'), ` ${d.sleep_h ? t('Ruht bis {0} h …', d.sleep_h) : t('Ruht zwischendurch …')}`), ...HELP().sleep) : null,
+        can && d.stale ? explain(h('button', { class: 'btn small-btn', onclick: () => bulkAct([d], 'forget') }, icon('mdi-delete-outline', '', 'sm'), ` ${t('Jetzt entfernen')}`), ...HELP().forget) : null),
       d.device ? h('div', { class: 'devmon-mon' }, h('div', { class: 'small strong' }, t('Geräte-Tests (Probes)')), monitorSection(ctx, d.device.id, load)) : null,
       ports,
       d.lldp?.length && !ports ? h('div', { class: 'small muted' }, t('LLDP: {0}', d.lldp.map(l => l.name || l.mac).join(', '))) : null);
@@ -388,7 +425,7 @@ export function createDevmonUI(ctx) {
     const srcs = data.sources;
     const anyOn = srcs.some(s => s.settings.enabled);
     const rows = items.filter(d => (!f.src || String(d.integration_id) === f.src) && (!f.loc || (f.loc === 'none' ? !d.location_id : String(d.location_id ?? '') === f.loc))
-      && (f.state === 'all' || (f.state === 'problem' ? isProblem(d) : ['crit', 'warn', 'unknown', 'unmonitored'].includes(f.state) ? hsOf(d) === f.state : f.state === 'unassigned' ? !d.device && d.match !== 'ignored' : f.state === 'update' ? !!d.update : true)));
+      && (f.state === 'all' || (f.state === 'problem' ? isProblem(d) : ['crit', 'warn', 'unknown', 'unmonitored'].includes(f.state) ? hsOf(d) === f.state : f.state === 'unassigned' ? !d.device && d.match !== 'ignored' : f.state === 'update' ? !!d.update : f.state === 'stale' ? !!d.stale : true)));
     const kpi = (label, value, sub, onclick, cls = '') => h(onclick ? 'button' : 'div', { class: `dhcp-kpi${cls ? ` ${cls}` : ''}`, onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
     const live = items.filter(d => d.match !== 'ignored');
     const byH = st => live.filter(d => hsOf(d) === st);
@@ -480,6 +517,7 @@ export function createDevmonUI(ctx) {
           ...d.alerts.filter(a => a.kind === 'port').slice(0, 2).map(a => h('span', { class: 'chip tiny warn', title: t(a.message) }, t('Port {0}', a.port))),
           d.muted ? h('span', { class: 'chip tiny', title: d.muted.note || '' }, icon('mdi-bell-off-outline', '', 'xs'), ` ${t('stumm')}`) : null,
           d.stale ? h('span', { class: 'chip tiny' }, t('nicht mehr gemeldet')) : null,
+          d.sleep_h && !d.stale ? h('span', { class: 'chip tiny', title: t('offline bis {0} h ist normal', d.sleep_h) }, icon('mdi-sleep', '', 'xs'), ` ${t('ruht zwischendurch')}`) : null,
           d.probes?.length ? h('span', { class: 'chip tiny', title: t('{0} Messungen von Probes', d.probes.length) }, icon('mdi-radar', '', 'xs'), ` ${t('Probe')}`) : null].filter(Boolean);
         const old = d.run_ok_at && d.fresh_ms && Date.now() - Date.parse(d.run_ok_at) > d.fresh_ms;
         return [h('tr', { class: `row dm-row hl-row-${st}${isOpen ? ' open picked' : ''}${picked.has(k) ? ' dm-sel' : ''}`, onclick: () => { if (isOpen) open.delete(k); else open.add(k); paintList(); } },
@@ -522,10 +560,16 @@ export function createDevmonUI(ctx) {
       const notIn = sel.filter(d => !d.device && d.source_kind !== 'cmdb');
       const bar = sel.length ? h('div', { class: 'bulk-bar' },
         h('span', { class: 'bulk-count' }, t('{0} ausgewählt', sel.length)),
-        h('span', { class: 'muted small bulk-hint' }, notIn.length ? t('{0} davon noch nicht in der CMDB – werden beim Einrichten übernommen', notIn.length) : t('Überwachung für alle markierten Geräte einrichten')),
+        h('span', { class: 'muted small bulk-hint' }, notIn.length ? t('{0} davon noch nicht in der CMDB', notIn.length) : ''),
         h('span', { class: 'tb-space' }),
-        notIn.length ? h('button', { class: 'btn small-btn', onclick: () => bulkAdopt(notIn) }, t('In die CMDB übernehmen ({0})', notIn.length)) : null,
-        h('button', { class: 'btn small-btn primary', onclick: () => bulkSetup(sel) }, t('Überwachung einrichten …')),
+        notIn.length ? explain(h('button', { class: 'btn small-btn', onclick: () => bulkAdopt(notIn) }, t('In die CMDB übernehmen ({0})', notIn.length)), ...HELP().adopt) : null,
+        (() => { const src = sel.filter(d => d.source_kind !== 'cmdb'); const live2 = src.filter(d => d.match !== 'ignored'); const ign = src.filter(d => d.match === 'ignored'); const stale = src.filter(d => d.stale);
+          return [live2.length ? explain(h('button', { class: 'btn small-btn', onclick: () => muteDialog(live2) }, icon('mdi-bell-off-outline', '', 'sm'), ` ${t('Stummschalten ({0}) …', live2.length)}`), ...HELP().mute) : null,
+            live2.length ? explain(h('button', { class: 'btn small-btn', onclick: () => sleepDialog(live2) }, icon('mdi-sleep', '', 'sm'), ` ${t('Ruht zwischendurch ({0}) …', live2.length)}`), ...HELP().sleep) : null,
+            live2.length ? explain(h('button', { class: 'btn small-btn', onclick: () => bulkAct(live2, 'ignore') }, icon('mdi-eye-off-outline', '', 'sm'), ` ${t('Ignorieren ({0}) …', live2.length)}`), ...HELP().ignore) : null,
+            ign.length ? explain(h('button', { class: 'btn small-btn', onclick: () => bulkAct(ign, 'unignore') }, icon('mdi-eye-outline', '', 'sm'), ` ${t('Wieder überwachen ({0})', ign.length)}`), ...HELP().unignore) : null,
+            stale.length ? explain(h('button', { class: 'btn small-btn', onclick: () => bulkAct(stale, 'forget') }, icon('mdi-delete-outline', '', 'sm'), ` ${t('Jetzt entfernen ({0})', stale.length)}`), ...HELP().forget) : null]; })(),
+        explain(h('button', { class: 'btn small-btn primary', onclick: () => bulkSetup(sel) }, t('Überwachung einrichten …')), t('Überwachung einrichten'), [t('Legt für alle markierten Geräte Geräte-Tests der Probes aus einem Geräteprofil an (z. B. Ping für Shellys). Geräte, die noch nicht in der CMDB sind, werden dabei übernommen.')]),
         h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { picked.clear(); paintList(); } }, icon('mdi-close', '', 'sm'))) : null;
       put(listBox, bar, h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table devmon-table dm-fixed' }, thead, h('tbody', {}, list.length ? body.filter(Boolean)
         : h('tr', {}, h('td', { colspan: cols, class: 'ipam-empty muted' }, items.length ? t('Kein Gerät passt zum Filter.') : t('Die Quellen haben noch keine Geräte gemeldet.')))))));
@@ -544,7 +588,7 @@ export function createDevmonUI(ctx) {
         kpi(t('Updates'), String(live.filter(d => d.update).length), t('Firmware verfügbar'), () => setState('update'), live.some(d => d.update) ? 'pend' : ''),
         kpi(t('Nicht in der CMDB'), String(live.filter(d => !d.device).length), t('gemeldet, aber nicht verknüpft'), () => setState('unassigned'))),
       h('div', { class: 'alert-filter' }, qSlot, srcSel, locSel,
-        h('div', { class: 'seg' }, [['all', t('alle')], ['problem', t('Probleme')], ['unmonitored', t('nicht überwacht')], ['unassigned', t('nicht in der CMDB')], ['update', t('Updates')]].map(([v, l]) => h('button', { class: f.state === v ? 'on' : '', onclick: () => { f.state = v; saveF(); paint(); } }, l))),
+        h('div', { class: 'seg' }, [['all', t('alle')], ['problem', t('Probleme')], ['unmonitored', t('nicht überwacht')], ['unassigned', t('nicht in der CMDB')], ['update', t('Updates')], ...(items.some(d => d.stale) || f.state === 'stale' ? [['stale', t('nicht mehr gemeldet ({0})', items.filter(d => d.stale).length)]] : [])].map(([v, l]) => h('button', { class: f.state === v ? 'on' : '', onclick: () => { f.state = v; saveF(); paint(); } }, l))),
         h('button', { class: `chip${f.group ? ' on' : ''}`, onclick: () => { f.group = !f.group; saveF(); paintList(); } }, t('nach Standort'))),
       listBox));
     paintList();

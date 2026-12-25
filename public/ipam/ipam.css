@@ -3208,3 +3208,4 @@ input.colf-q { width: 280px; max-width: 100%; }
 .probe-osi-block.int { border-left-color: #6f8f86; }
 /* Suche wartet auf Enter (große Liste) */
 input.grid-filter.pending, input.col-filter.pending { outline: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.probe-noalarm { color: var(--muted); display: inline-flex; margin-left: 4px; opacity: .8; }

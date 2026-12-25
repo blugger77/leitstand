@@ -831,7 +831,7 @@ export function createProbesUI(ctx) {
             const open = openTests.has(x.id);
             const tr = h('tr', { class: `row${open ? ' picked' : ''}`, title: open ? t('Verlauf schließen') : t('Verlauf öffnen'), onclick: () => { if (open) openTests.delete(x.id); else openTests.add(x.id); renderTable(); } },
               h('td', { class: 'pick' }, lvDot(shownLv(x))),
-              h('td', { title: x.name }, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), h('span', { class: 'probe-tname-t' }, x.name),
+              h('td', { title: x.name }, h('div', { class: 'probe-tname' }, h('span', { class: `probe-caret${open ? ' open' : ''}`, 'aria-hidden': 'true' }, open ? '▾' : '▸'), h('span', { class: 'probe-tname-t' }, x.name), x.alarms === false ? h('span', { class: 'probe-noalarm', title: t('Alarmiert nicht – misst und zeichnet nur auf') }, icon('mdi-bell-off-outline', '', 'xs')) : null,
                 hasTestHelp(x.kind) ? h('button', { class: 'probe-help-btn', title: t('Was misst dieser Test?'), onclick: e => { e.stopPropagation(); testHelp(x.kind); } }, icon('mdi-help-circle-outline', '', 'xs')) : null)),
               h('td', { class: 'nowrap' }, h('span', { class: 'probe-tname' }, icon(KIND_ICON[x.kind], '', 'sm'), h('span', {}, KIND()[x.kind]))),
               h('td', { class: 'mono small' }, clipCell(targetText(x, pr), x, pr)),
@@ -3308,13 +3308,14 @@ export function createProbesUI(ctx) {
   const bulkFlat = x => {
     const f = cmpFlat(x);
     f.enabled = !!x.enabled;
+    f.alarms = x.alarms !== false;
     f['th.bl.on'] = !!x.thresholds?.bl?.on;
     if (x.description !== undefined) f.description = x.description || '';
     f.origin = x.origin?.name ? `${x.origin.type === 'tpl' ? t('Vorlage') : t('Kopie')} „${x.origin.name}“` : '';
     return f;
   };
   function bulkEditDialog(list) {
-    const L = { ...CMP_LABEL(), enabled: t('Eingeschaltet'), description: t('Beschreibung'), origin: t('Herkunft'), interval: t('Abstand (s)'), 'th.breach_s': t('Alarm nach (min)'), 'th.clear_s': t('Entwarnung nach (min)') };
+    const L = { ...CMP_LABEL(), enabled: t('Eingeschaltet'), alarms: t('Alarmiert'), description: t('Beschreibung'), origin: t('Herkunft'), interval: t('Abstand (s)'), 'th.breach_s': t('Alarm nach (min)'), 'th.clear_s': t('Entwarnung nach (min)') };
     const EN = BULK_ENUM();
     const flats = new Map(list.map(x => [x.id, bulkFlat(x)]));
     const kinds = [...new Set(list.map(x => x.kind))];
@@ -3326,16 +3327,16 @@ export function createProbesUI(ctx) {
         .map(q => [String(q.id), q.tenant_id ? `${q.name} · ${tenantNameOf(q.tenant_id)}` : q.builtin ? `${q.name} · ${t('mitgeliefert')}` : q.name]);
     }
     // Schlüssel je Art aus allen Tests dieser Art (auch nicht gewählten) – so fehlen keine optionalen Einstellungen
-    const perKind = kinds.map(k => new Set(['interval', 'store', 'enabled', 'description', 'origin', 'th.bl.on', ...BULK_TH(k), ...tests().filter(x => x.kind === k).flatMap(x => Object.keys(bulkFlat(x)))]));
+    const perKind = kinds.map(k => new Set(['interval', 'store', 'enabled', 'alarms', 'description', 'origin', 'th.bl.on', ...BULK_TH(k), ...tests().filter(x => x.kind === k).flatMap(x => Object.keys(bulkFlat(x)))]));
     let keys = [...perKind[0]].filter(k => perKind.every(ks => ks.has(k)) && !CMP_OWN.has(k) && !CMP_SKIP.test(k));
     if (mixed) keys = keys.filter(k => !k.startsWith('th.') || BULK_MIXED_TH.has(k));
     // Baseline-Feinheiten nur, wenn sie bei allen eingeschaltet ist
     if (!list.every(x => x.thresholds?.bl?.on)) keys = keys.filter(k => !k.startsWith('th.bl.') || k === 'th.bl.on');
     const sample = k => { for (const x of tests()) { const v = bulkFlat(x)[k]; if (x.kind === list[0].kind || mixed) if (!cmpEmpty(v)) return v; } return undefined; };
-    const typeOf = k => (k === 'enabled' || k === 'th.bl.on' ? 'bool' : k === 'origin' ? 'origin' : EN[k] ? 'enum' : k === 'interval' || k === 'th.breach_s' || k === 'th.clear_s' ? 'num' : (() => { const v = sample(k); return typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? 'num' : v && typeof v === 'object' ? 'complex' : 'text'; })());
+    const typeOf = k => (k === 'enabled' || k === 'alarms' || k === 'th.bl.on' ? 'bool' : k === 'origin' ? 'origin' : EN[k] ? 'enum' : k === 'interval' || k === 'th.breach_s' || k === 'th.clear_s' ? 'num' : (() => { const v = sample(k); return typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? 'num' : v && typeof v === 'object' ? 'complex' : 'text'; })());
     const complex = keys.filter(k => typeOf(k) === 'complex');
     keys = keys.filter(k => typeOf(k) !== 'complex');
-    const order = k => (['enabled', 'interval', 'store', 'description', 'origin'].includes(k) ? 0 : k.startsWith('p.') ? 1 : k.startsWith('th.bl.') ? 3 : 2);
+    const order = k => (['enabled', 'alarms', 'interval', 'store', 'description', 'origin'].includes(k) ? 0 : k.startsWith('p.') ? 1 : k.startsWith('th.bl.') ? 3 : 2);
     const LK = Object.keys(L);
     keys.sort((a, b) => order(a) - order(b) || LK.indexOf(a) - LK.indexOf(b));
     const vals = k => list.map(x => flats.get(x.id)[k]);
@@ -3415,7 +3416,7 @@ export function createProbesUI(ctx) {
           const thresholds = JSON.parse(JSON.stringify(x.thresholds || {}));
           const b = {};
           for (const [k, v] of ch) {
-            if (k === 'origin') { if (v === 'clear') b.origin = null; } else if (['interval', 'store', 'enabled', 'description'].includes(k)) b[k] = k === 'description' ? (v ?? '') : v;
+            if (k === 'origin') { if (v === 'clear') b.origin = null; } else if (['interval', 'store', 'enabled', 'alarms', 'description'].includes(k)) b[k] = k === 'description' ? (v ?? '') : v;
             else if (k === 'th.bl.on') thresholds.bl = { ...(thresholds.bl || {}), on: v };
             else if (k.startsWith('p.')) { if (v === undefined) delete params[k.slice(2)]; else params[k.slice(2)] = v; }
             else if (k.startsWith('th.bl.')) { thresholds.bl = { ...(thresholds.bl || {}) }; if (v === undefined) delete thresholds.bl[k.slice(6)]; else thresholds.bl[k.slice(6)] = v; }
@@ -3839,6 +3840,7 @@ export function createProbesUI(ctx) {
     const tenant = selectEl(tenantOptions(), String(src?.tenant_id ?? (ctx.viewTenant?.() || '')));
     const interval = input(String(src?.interval ?? 60), { type: 'number', min: 30, class: 'dns-num' });
     const enabled = h('input', { type: 'checkbox', checked: x ? x.enabled : true });
+    const alarmsOn = h('input', { type: 'checkbox', checked: src ? src.alarms !== false : true });
     const desc = input(src?.description || '', { placeholder: t('optional') });
     // Sicht für die Gliederung „Internet / intern“: automatisch aus dem Ziel oder fest
     const reachSel = selectEl([['', t('automatisch (aus dem Ziel)')], ['internet', t('Internet')], ['internal', t('intern')]], src?.reach || '');
@@ -4271,7 +4273,7 @@ export function createProbesUI(ctx) {
     const sections = [
       sec('general', 'mdi-card-text-outline', t('Allgemein'),
         h('div', { class: 'probe-tgrid' }, h('div', { class: 'span2' }, field(t('Art'), kind)), h('div', { class: 'span2' }, field(t('Name'), name)),
-          field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval), h('div', { class: 'span2 probe-tsec-check' }, chk(enabled, t('Eingeschaltet'), t('ausgeschaltet bleibt der Test mit allen Messwerten erhalten, die Probes messen ihn aber nicht')))),
+          field(t('Mandant'), tenant), field(t('Abstand (Sekunden)'), interval), h('div', { class: 'span2 probe-tsec-check' }, chk(enabled, t('Eingeschaltet'), t('ausgeschaltet bleibt der Test mit allen Messwerten erhalten, die Probes messen ihn aber nicht')), chk(alarmsOn, t('Alarmiert'), t('aus: misst und zeichnet auf (Verlauf, Alarmliste stumm), macht das Gerät aber nicht gelb oder rot – z. B. für Geräte, die sich nur zeitweise melden')))),
         h('div', { class: 'muted small' }, t('Ping/DNS/HTTP/API/NTP/Port-Check/Probe zu Probe ab 15 s (ab Agent 1.5.9, ältere Agents messen höchstens alle 30 s), LDAP/RADIUS ab 30 s, SNMP/DHCP/SMTP/SSH ab 60 s, Traceroute ab 300 s, Speedtest ab 600 s (10 min)')),
         h('div', { class: 'ipam-two' }, field(t('Beschreibung'), desc), field(t('Sicht'), reachSel, t('für die Gliederung „Internet / intern“ bei den Probes'))),
         field(t('Gehört zu Gerät'), devSel, t('Geräte-Test: zählt zum Gesundheitszustand des Geräts (Monitoring › Geräte). Ohne Gerät ist es ein Dienst-Test. Nur Geräte desselben Mandanten.')), devSug,
@@ -4309,7 +4311,7 @@ export function createProbesUI(ctx) {
                 : k === 'speed' ? { down_mb: f.dmb.value, up_mb: f.umb.value, down_url: f.durl.value, up_url: f.uurl.value }
                   : { target: f.target.value, max_hops: f.hops.value, count: f.tcount.value };
       return {
-        kind: k, name: name.value, tenant_id: tenant.value || null, copy_from: isNew && src?.copy_from && src.kind === k ? src.copy_from : undefined, interval: Number(interval.value), params, enabled: enabled.checked, description: desc.value, reach: reachSel.value,
+        kind: k, name: name.value, tenant_id: tenant.value || null, copy_from: isNew && src?.copy_from && src.kind === k ? src.copy_from : undefined, interval: Number(interval.value), params, enabled: enabled.checked, alarms: alarmsOn.checked, description: desc.value, reach: reachSel.value,
         device_id: devSel.value ? Number(devSel.value) : null,
         target: tp.get(), packages: (data.packages || []).length ? [...pkgPick.set] : undefined,
         thresholds: { warn: warn.value, crit: crit.value, loss_warn: lossW.value, loss_crit: lossC.value, profile_id: thProf.value || null, dir: dir.value || undefined, lines: thLinesSel.value || undefined,

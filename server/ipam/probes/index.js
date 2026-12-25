@@ -287,6 +287,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   addCols('probe_tests', { package_id: 'INTEGER' });
   // Sicht des Tests für die Gliederung „Internet / intern“: '' = automatisch aus dem Ziel, sonst internet | internal
   addCols('probe_tests', { reach: "TEXT NOT NULL DEFAULT ''" });
+  // Alarme aus: der Test misst und zeichnet auf (Verlauf, Alarmliste stumm), macht das Gerät aber nicht kritisch
+  addCols('probe_tests', { alarms: 'INTEGER NOT NULL DEFAULT 1' });
   // Pakete sind Container mit Verweisen: ein Test kann in mehreren Paketen stecken und läuft dort, wo er selbst
   // zugewiesen ist, und dort, wo eines seiner Pakete zugewiesen ist
   db.exec('CREATE TABLE IF NOT EXISTS probe_package_tests (package_id INTEGER NOT NULL, test_id INTEGER NOT NULL, PRIMARY KEY (package_id, test_id))');
@@ -781,7 +783,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const pubTest = t => ({
     id: t.id, tenant_id: t.tenant_id ?? null, name: t.name, kind: t.kind, params: maskParams(t.kind, json(t.params, {})), interval: t.interval_s,
     target: json(t.target, {}), thresholds: json(t.thresholds, {}), effective: effTh(t), enabled: !!t.enabled, description: t.description, updated_at: t.updated_at, store: t.store || 'all',
-    packages: pkgsOf(t.id), origin: json(t.origin, {}), device_id: t.device_id ?? null, reach: t.reach || ''
+    packages: pkgsOf(t.id), origin: json(t.origin, {}), device_id: t.device_id ?? null, reach: t.reach || '', alarms: t.alarms !== 0
   });
   const tests = acc => db.prepare('SELECT * FROM probe_tests ORDER BY kind, lower(name)').all().filter(t => allowed(acc, 'view', t.tenant_id)).map(pubTest);
   // Platzhalter, die jede Probe selbst füllt: ihr Gateway und ihre DNS-Server (für Testpakete an vielen Standorten)
@@ -1131,14 +1133,15 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const origin = cur ? null : from ? { type: 'copy', id: from.id, name: from.name }
       : b.origin?.type === 'tpl' && b.origin.name ? { type: 'tpl', name: String(b.origin.name).slice(0, 100) } : {};
     const reach = 'reach' in b ? (['internet', 'internal'].includes(b.reach) ? b.reach : '') : cur?.reach || '';
+    const alarms = 'alarms' in b ? (b.alarms === false || b.alarms === 0 ? 0 : 1) : cur ? (cur.alarms ?? 1) : 1;
     if (cur) {
-      db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ?, device_id = ?, reach = ? WHERE id = ?')
-        .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, deviceId, reach, cur.id);
+      db.prepare('UPDATE probe_tests SET tenant_id = ?, name = ?, params = ?, interval_s = ?, target = ?, thresholds = ?, enabled = ?, description = ?, updated_at = ?, store = ?, device_id = ?, reach = ?, alarms = ? WHERE id = ?')
+        .run(tid, name, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, deviceId, reach, alarms, cur.id);
       // Herkunft (Vorlage/Kopie) ist nur ein Hinweis – auf Wunsch entfernen
       if (b.origin === null) db.prepare("UPDATE probe_tests SET origin = '{}' WHERE id = ?").run(cur.id);
     } else {
-      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, origin, device_id, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, JSON.stringify(origin), deviceId, reach).lastInsertRowid);
+      id = Number(db.prepare('INSERT INTO probe_tests (tenant_id, name, kind, params, interval_s, target, thresholds, enabled, description, updated_at, store, origin, device_id, reach, alarms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(tid, name, kind, JSON.stringify(params), interval, JSON.stringify(target), JSON.stringify(thresholds), enabled, desc, nowIso(), store, JSON.stringify(origin), deviceId, reach, alarms).lastInsertRowid);
     }
     if (pkgIds) {
       const tId = cur ? cur.id : id;
@@ -1823,6 +1826,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
         list.push({ ...base, dim, state, reason: state === 'ok' ? { k: '{0}: OK', a: [t.name] } : { k: '{0}: {1}', a: [t.name, msg || d.error || (state === 'crit' ? 'Fehler' : 'Warnung')] } });
       }
     }
+    // Tests mit „Alarme aus“: Ergebnis sichtbar, aber das Gerät wird dadurch nicht gelb oder rot
+    const quiet = new Set(db.prepare('SELECT id FROM probe_tests WHERE alarms = 0').all().map(r => r.id));
+    if (quiet.size) for (const list of out.values()) for (const x of list) {
+      if (quiet.has(x.test_id) && (x.state === 'warn' || x.state === 'crit')) { x.state = 'ok'; x.reason = { k: `${x.reason?.k || '{0}'} (ohne Alarm)`, a: x.reason?.a || [x.test] }; }
+    }
     return out;
   }
   const pubProfile = r => ({ id: r.id, builtin: !!r.builtin, key: r.builtin || null, tenant_id: r.tenant_id, kind: r.kind, name: r.name, ...json(r.data, {}),
@@ -2306,9 +2314,9 @@ exec bash ./probe-install.sh --url "$LEITSTAND" --code "$CODE" "\${EXTRA[@]}" "$
           st.alert_id = null;
         } else if (!st.alert_id) {
           st.alert_id = Number(db.prepare('INSERT INTO probe_alerts (probe_id, test_id, level, started_at, peak, last_value, message, metric, unit, muted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(p.id, t.id, to, st.cand_since, value, value, String(message || '').slice(0, 300), pk?.metric || '', pk?.unit || '', muteFor(p.id, t.id, to) || devInactive(t) ? 1 : 0).lastInsertRowid);
+            .run(p.id, t.id, to, st.cand_since, value, value, String(message || '').slice(0, 300), pk?.metric || '', pk?.unit || '', muteFor(p.id, t.id, to) || devInactive(t) || t.alarms === 0 ? 1 : 0).lastInsertRowid);
         } else if (LV[to] > LV[db.prepare('SELECT level FROM probe_alerts WHERE id = ?').get(st.alert_id)?.level || 'ok']) {
-          db.prepare('UPDATE probe_alerts SET level = ?, message = ?, muted = ? WHERE id = ?').run(to, String(message || '').slice(0, 300), muteFor(p.id, t.id, to) || devInactive(t) ? 1 : 0, st.alert_id);
+          db.prepare('UPDATE probe_alerts SET level = ?, message = ?, muted = ? WHERE id = ?').run(to, String(message || '').slice(0, 300), muteFor(p.id, t.id, to) || devInactive(t) || t.alarms === 0 ? 1 : 0, st.alert_id);
         }
         st.level = to; st.since = at; st.cand = null; st.cand_since = null;
       }
