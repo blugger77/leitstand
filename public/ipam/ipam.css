@@ -3173,3 +3173,15 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--accent-t
 .mon-embed { min-height: 40px; }
 .devmon-table tr.devmon-drow th { position: static; }
 .devmon-table tr.devmon-drow .devmon-detail { border-left: 0; }
+
+/* Spaltensuche (gemeinsamer Baustein colfilter.js) – wie bei IPAM › Adressen */
+.colf-slot { display: inline-flex; align-items: center; gap: 8px; }
+.colf-tools { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; }
+.colf-tools:empty { display: none; }
+input.colf-q { width: 280px; max-width: 100%; }
+.ipam-table select.col-filter { padding: 2px 4px; height: 24px; color: var(--muted); }
+.ipam-table select.col-filter.on { color: var(--text); }
+.ipam-table input.col-filter { height: 24px; }
+.ipam-table.colf-table { table-layout: fixed; width: 100%; }
+.ipam-table.colf-table td { overflow: hidden; text-overflow: ellipsis; }
+.ipam-detail .ipam-table-wrap.colf-wrap { width: auto; min-width: 0; }

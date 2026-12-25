@@ -1,5 +1,6 @@
 import { t, locale } from './i18n.js';
 import { healthDot, healthChip, healthTiles, monitorSection, setupDialog, bulkSetupDialog, reasonText, HEALTH_LABEL as HL } from './monitor-setup.js';
+import { createColFilter, resetButton } from './colfilter.js';
 
 // Monitoring › Geräte: die eine Liste für den Gesundheitszustand (Health) aller Geräte.
 // Quellen: UniFi Network und Proxmox VE (zentral abgefragt) sowie Geräte-Tests der Probes (am Standort gemessen).
@@ -23,7 +24,9 @@ export function createDevmonUI(ctx) {
   let data = null;
   let timer = null;
   const open = new Set();
-  const f = (() => { try { return { q: '', state: 'all', src: '', loc: '', group: true, ...JSON.parse(localStorage.getItem(FILTER_KEY) || '{}') }; } catch { return { q: '', state: 'all', src: '', loc: '', group: true }; } })();
+  const f = (() => { try { return { state: 'all', src: '', loc: '', group: true, ...JSON.parse(localStorage.getItem(FILTER_KEY) || '{}') }; } catch { return { state: 'all', src: '', loc: '', group: true }; } })();
+  let paintListRef = null;
+  const cf = createColFilter(h, 'devmon', { onChange: () => paintListRef?.() });
   const saveF = () => { try { localStorage.setItem(FILTER_KEY, JSON.stringify({ state: f.state, src: f.src, loc: f.loc, group: f.group, sort: f.sort, dir: f.dir })); } catch { /* egal */ } };
   const keyOf = d => `${d.integration_id}|${d.ext_key}`;
   const helpBox = (...kids) => h('div', { class: 'dns-help' }, icon('mdi-information-outline', '', 'sm'), h('div', {}, ...kids));
@@ -353,10 +356,8 @@ export function createDevmonUI(ctx) {
     const items = data.items;
     const srcs = data.sources;
     const anyOn = srcs.some(s => s.settings.enabled);
-    const qq = f.q.trim().toLowerCase();
     const rows = items.filter(d => (!f.src || String(d.integration_id) === f.src) && (!f.loc || String(d.location_id ?? '') === f.loc)
-      && (f.state === 'all' || (f.state === 'problem' ? isProblem(d) : ['crit', 'warn', 'unknown', 'unmonitored'].includes(f.state) ? hsOf(d) === f.state : f.state === 'unassigned' ? !d.device && d.match !== 'ignored' : f.state === 'update' ? !!d.update : true))
-      && (!qq || `${d.name} ${d.model} ${d.ip} ${d.mac} ${d.location} ${d.device?.name || ''} ${d.source}`.toLowerCase().includes(qq)));
+      && (f.state === 'all' || (f.state === 'problem' ? isProblem(d) : ['crit', 'warn', 'unknown', 'unmonitored'].includes(f.state) ? hsOf(d) === f.state : f.state === 'unassigned' ? !d.device && d.match !== 'ignored' : f.state === 'update' ? !!d.update : true)));
     const kpi = (label, value, sub, onclick, cls = '') => h(onclick ? 'button' : 'div', { class: `dhcp-kpi${cls ? ` ${cls}` : ''}`, onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
     const live = items.filter(d => d.match !== 'ignored');
     const byH = st => live.filter(d => hsOf(d) === st);
@@ -377,9 +378,7 @@ export function createDevmonUI(ctx) {
         h('div', { class: 'dg-btnrow' }, h('button', { class: 'btn primary', onclick: sourcesDialog }, t('Quellen einrichten …')), h('button', { class: 'btn', onclick: () => ctx.openSync() }, t('Zum Abgleich')))));
       return;
     }
-    const q = input(f.q, { placeholder: t('Name, Modell, IP, MAC, Standort …'), class: 'alert-q' });
-    let qt = null;
-    q.addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(() => { f.q = q.value; paintList(); }, 200); });
+    const qSlot = h('span', { class: 'colf-slot' });
     const srcSel = selectEl([['', t('alle Quellen')], ...srcs.filter(s => s.settings.enabled).map(s => [String(s.integration_id), s.name])], f.src);
     srcSel.addEventListener('change', () => { f.src = srcSel.value; saveF(); paint(); });
     const locIds = [...new Set(items.map(d => d.location_id ?? ''))];
@@ -387,9 +386,23 @@ export function createDevmonUI(ctx) {
     locSel.addEventListener('change', () => { f.loc = locSel.value; saveF(); paint(); });
     const errs = srcs.filter(s => s.settings.enabled && s.run && !s.run.ok);
     const listBox = h('div', {});
+    paintListRef = paintList;
     function paintList() {
-      const qq2 = f.q.trim().toLowerCase();
-      const list = rows.filter(d => !qq2 || `${d.name} ${d.model} ${d.ip} ${d.mac} ${d.location} ${d.device?.name || ''} ${d.source}`.toLowerCase().includes(qq2));
+      // Suche wie bei IPAM › Adressen: Freitext oben, darunter je Spalte ein Feld (Zahlen auch mit > und <)
+      cf.setCols([
+        { key: 'name', get: d => [d.name, KIND_LABEL()[d.kind], d.model, d.source].filter(Boolean).join(' ') },
+        { key: 'state', get: d => hsOf(d), options: ['crit', 'warn', 'unknown', 'unmonitored', 'maint', 'ok', 'ignored'].filter(s => rows.some(d => hsOf(d) === s)).map(s => [s, HL()[s] || s]) },
+        f.group ? undefined : { key: 'loc', get: d => d.location || '' },
+        { key: 'ip', get: d => [d.ip, d.mac].filter(Boolean).join(' ') },
+        { key: 'fw', get: d => [d.firmware, d.update ? t('Update auf {0}', d.update) : ''].filter(Boolean).join(' ') },
+        { key: 'up', get: d => (d.online ? dur(d.uptime) : '') },
+        { key: 'cpu', get: d => d.cpu ?? '' }, { key: 'mem', get: d => d.mem ?? '' }, { key: 'temp', get: d => d.temp ?? '' },
+        { key: 'ports', get: d => (d.ports?.length ? `${d.ports.filter(p => p.up).length}/${d.ports.length}` : d.clients ? String(d.clients) : '') },
+        { key: 'cmdb', get: d => (d.device ? d.device.name : d.match === 'ignored' ? t('ignoriert') : '') },
+        null
+      ].filter(c => c !== undefined));
+      put(qSlot, cf.search(t('Alle Spalten durchsuchen …')), resetButton(h, cf, paintList));
+      const list = cf.filter(rows);
       // Sortierung (gemerkt): Klick auf einen Spaltenkopf, nochmal = umgekehrt
       const RANKH = { crit: 5, warn: 4, unknown: 3, unmonitored: 2, maint: 1, ok: 0, ignored: -1 };
       const SORTS = {
@@ -405,8 +418,8 @@ export function createDevmonUI(ctx) {
       const thead = h('thead', {}, h('tr', {}, h('th', { class: 'pick dm-c-pick' }, h('input', { type: 'checkbox', title: t('Alle angezeigten auswählen'), checked: pickAll.length > 0 && pickAll.every(d => picked.has(keyOf(d))),
           onchange: e => { pickAll.forEach(d => (e.target.checked ? picked.add(keyOf(d)) : picked.delete(keyOf(d)))); paintList(); } })), th('name', t('Gerät'), 'dm-c-name'), th('state', t('Zustand'), 'dm-c-state'), f.group ? null : th(null, t('Standort'), 'dm-c-loc'),
         th('ip', t('IP'), 'dm-c-ip'), th(null, t('Firmware'), 'dm-c-fw'), th('up', t('Läuft seit'), 'num dm-c-up'), th('cpu', t('CPU'), 'dm-c-meter'), th('mem', t('RAM'), 'dm-c-meter'),
-        th('temp', t('Temp.'), 'num dm-c-temp'), th(null, t('Ports / Clients'), 'dm-c-ports'), th(null, t('CMDB'), 'dm-c-cmdb'), th('seen', t('Stand'), 'num dm-c-seen')));
-      const cols = thead.querySelectorAll('th').length;
+        th('temp', t('Temp.'), 'num dm-c-temp'), th(null, t('Ports / Clients'), 'dm-c-ports'), th(null, t('CMDB'), 'dm-c-cmdb'), th('seen', t('Stand'), 'num dm-c-seen')), cf.row({ lead: 1 }));
+      const cols = thead.rows[0].cells.length;
       // ruhige Balken: gedämpft, ab Warnung gelb, ab Fehler rot
       const meter = (v, w, c) => {
         if (v === null || v === undefined) return h('span', { class: 'muted' }, '–');
@@ -481,8 +494,8 @@ export function createDevmonUI(ctx) {
         notIn.length ? h('button', { class: 'btn small-btn', onclick: () => bulkAdopt(notIn) }, t('In die CMDB übernehmen ({0})', notIn.length)) : null,
         h('button', { class: 'btn small-btn primary', onclick: () => bulkSetup(sel) }, t('Überwachung einrichten …')),
         h('button', { class: 'icon-btn', title: t('Auswahl aufheben'), onclick: () => { picked.clear(); paintList(); } }, icon('mdi-close', '', 'sm'))) : null;
-      put(listBox, bar, list.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table devmon-table dm-fixed' }, thead, h('tbody', {}, body.filter(Boolean))))
-        : h('div', { class: 'ipam-empty muted' }, items.length ? t('Kein Gerät passt zum Filter.') : t('Die Quellen haben noch keine Geräte gemeldet.')));
+      put(listBox, bar, h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table devmon-table dm-fixed' }, thead, h('tbody', {}, list.length ? body.filter(Boolean)
+        : h('tr', {}, h('td', { colspan: cols, class: 'ipam-empty muted' }, items.length ? t('Kein Gerät passt zum Filter.') : t('Die Quellen haben noch keine Geräte gemeldet.')))))));
     }
     put(container, h('div', { class: 'ipam-detail full devmon-page' }, head,
       errs.map(s => h('div', { class: 'kv-error' }, t('{0}: {1}', s.name, t(s.run.error)))),
@@ -494,7 +507,7 @@ export function createDevmonUI(ctx) {
         kpi(t('Nicht überwacht'), String(byH('unmonitored').length), t('in der CMDB, ohne Quelle'), () => setState('unmonitored')),
         kpi(t('Updates'), String(live.filter(d => d.update).length), t('Firmware verfügbar'), () => setState('update'), live.some(d => d.update) ? 'pend' : ''),
         kpi(t('Nicht in der CMDB'), String(live.filter(d => !d.device).length), t('gemeldet, aber nicht verknüpft'), () => setState('unassigned'))),
-      h('div', { class: 'alert-filter' }, q, srcSel, locSel,
+      h('div', { class: 'alert-filter' }, qSlot, srcSel, locSel,
         h('div', { class: 'seg' }, [['all', t('alle')], ['problem', t('Probleme')], ['unmonitored', t('nicht überwacht')], ['unassigned', t('nicht in der CMDB')], ['update', t('Updates')]].map(([v, l]) => h('button', { class: f.state === v ? 'on' : '', onclick: () => { f.state = v; saveF(); paint(); } }, l))),
         h('button', { class: `chip${f.group ? ' on' : ''}`, onclick: () => { f.group = !f.group; saveF(); paintList(); } }, t('nach Standort'))),
       listBox));

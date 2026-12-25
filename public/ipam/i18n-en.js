@@ -6614,5 +6614,13 @@ export default {
   '{0}/{1} Interfaces': '{0}/{1} interfaces',
   'Probe steht an einem anderen Standort': 'Probe is at a different location',
   'Noch kein Ergebnis – die Probe misst beim nächsten Durchlauf.': 'No result yet – the probe measures on its next run.',
-  'Der Test läuft nicht auf dieser Probe.': 'The test does not run on this probe.'
+  'Der Test läuft nicht auf dieser Probe.': 'The test does not run on this probe.',
+  'Spalte filtern: Text enthält · =Text genau · !Text enthält nicht · - leer · * nicht leer · >80 bzw. <10 bei Zahlen': 'Filter column: text contains · =text exact · !text does not contain · - empty · * not empty · >80 or <10 for numbers',
+  'Spalte filtern': 'Filter column',
+  'Enter zum Filtern': 'press Enter to filter',
+  'Text eintippen und mit Enter suchen': 'Type text and press Enter to search',
+  'Kein Eintrag passt zum Filter.': 'No entry matches the filter.',
+  'eigenes': 'own',
+  'zum Verschieben Filter und Sortierung aufheben': 'clear filter and sorting to reorder',
+  'alle angezeigten wählen': 'select all shown'
 };
