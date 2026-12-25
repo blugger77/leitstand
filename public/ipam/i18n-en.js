@@ -6652,5 +6652,7 @@ export default {
   'Im Einsatz': 'In use',
   'Tests, die aus diesem Profil angelegt wurden': 'Tests created from this profile',
   'Profile': 'Profiles',
-  'Profile kopiert': 'Profiles copied'
+  'Profile kopiert': 'Profiles copied',
+  'Erreichbarkeit, Aufbewahrung und Schlüssel gelten für alle Mandanten – zum Ändern oben auf „Global“ wechseln. Probes für diesen Mandanten legst du rechts oben an.': 'Reachability, retention and keys apply to all tenants – switch to “Global” at the top to change them. Create probes for this tenant at the top right.',
+  'Erreichbarkeit, Aufbewahrung und Schlüssel gelten für alle Mandanten und brauchen globale Admin-Rechte.': 'Reachability, retention and keys apply to all tenants and need global admin permissions.'
 };

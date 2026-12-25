@@ -5556,6 +5556,13 @@ export function createProbesUI(ctx) {
         h('div', { class: 'net-chips' }, data.canAdmin ? h('button', { class: 'btn small-btn primary', onclick: () => createProbeDialog() }, t('Probe anlegen …')) : null)),
       h('div', { class: 'muted dns-loading' }, t('Lade …')));
     if (!data.canAdmin) { put(wrap, wrap.firstChild, h('div', { class: 'ipam-empty muted' }, t('Nur für Administratoren.'))); return wrap; }
+    // Erreichbarkeit, Aufbewahrung und Schlüssel gelten für alle Mandanten: nur unter „Global“ mit globalem Admin-Recht
+    if (!data.canSettings) {
+      put(wrap, wrap.firstChild, h('div', { class: 'dhcp-msg' }, ctx.viewTenant?.()
+        ? t('Erreichbarkeit, Aufbewahrung und Schlüssel gelten für alle Mandanten – zum Ändern oben auf „Global“ wechseln. Probes für diesen Mandanten legst du rechts oben an.')
+        : t('Erreichbarkeit, Aufbewahrung und Schlüssel gelten für alle Mandanten und brauchen globale Admin-Rechte.')));
+      return wrap;
+    }
     api('GET', `${API}/probes/settings`).then(st => {
       if (!wrap.isConnected) return;
       const pub = input(st.public_url || '', { class: 'mono', placeholder: 'https://probes.example.com:8443' });
