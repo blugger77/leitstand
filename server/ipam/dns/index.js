@@ -120,6 +120,17 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
 
   // ---------- Server ----------
 
+  // Ein DNS-Server gehört einem Mandanten (oder ist globale Infrastruktur). Ältere Einträge: Mandant aus den bedienten Bereichen,
+  // wenn alle zum selben Mandanten gehören
+  if (!db.prepare('PRAGMA table_info(dns_servers)').all().some(c => c.name === 'tenant_id')) {
+    db.exec('ALTER TABLE dns_servers ADD COLUMN tenant_id INTEGER');
+    for (const r of db.prepare('SELECT id, spaces FROM dns_servers').all()) {
+      const ts = [...new Set(json(r.spaces, []).map(sid => db.prepare('SELECT tenant_id FROM spaces WHERE id = ?').get(Number(sid))?.tenant_id ?? null))];
+      if (ts.length === 1 && ts[0]) db.prepare('UPDATE dns_servers SET tenant_id = ? WHERE id = ?').run(ts[0], r.id);
+    }
+  }
+  const tenantRef = v => (v ? (db.prepare('SELECT 1 FROM tenants WHERE id = ?').get(Number(v)) ? Number(v) : fail(T('Mandant nicht gefunden'))) : null);
+
   const rowOf = id => db.prepare('SELECT * FROM dns_servers WHERE id = ?').get(Number(id)) || fail(T('DNS-Server nicht gefunden'));
   const stateOf = row => json(row.state, {});
   const setState = (id, patch) => {
@@ -141,7 +152,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     const st = stateOf(row);
     const latest = bundledAgent().version;
     return {
-      id: row.id, name: row.name, url: row.url, fingerprint: fpText(row.fingerprint), role: row.role, primary_id: row.primary_id,
+      id: row.id, tenant_id: row.tenant_id ?? null, name: row.name, url: row.url, fingerprint: fpText(row.fingerprint), role: row.role, primary_id: row.primary_id,
       spaces: json(row.spaces, []), auto: !!row.auto, backup_every: row.backup_every, backup_keep: row.backup_keep,
       hostname: st.hostname || '', agent: st.agent || '', agentLatest: latest, agentOld: !!(st.agent && latest && cmpVersion(st.agent, latest) < 0),
       status: st.status || null, statusAt: st.statusAt || null, error: st.error || '', open: st.open ?? null, openZones: st.openZones || {}, checkedAt: st.checkedAt || null,
@@ -207,8 +218,8 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
     let name = String(body.name || '').trim().slice(0, 60);
     if (name && taken(name)) fail(T('Den Namen „{0}“ hat schon ein anderer Server', raw(name)));
     if (!name) name = [r.status.hostname, `${r.status.hostname}-${r.status.role}`, hostOfUrl(r.url)].find(n => n && !taken(n)) || r.url;
-    const id = Number(db.prepare(`INSERT INTO dns_servers (name, url, config_enc, fingerprint, role, primary_id, spaces, auto, state, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`).run(name, r.url, secrets.encrypt({ token: r.token }), normFp(r.fingerprint), r.status.role,
+    const id = Number(db.prepare(`INSERT INTO dns_servers (tenant_id, name, url, config_enc, fingerprint, role, primary_id, spaces, auto, state, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`).run(tenantRef(body.tenant_id), name, r.url, secrets.encrypt({ token: r.token }), normFp(r.fingerprint), r.status.role,
       pairOf(r.status), JSON.stringify(Array.isArray(body.spaces) ? body.spaces.map(Number) : []),
       JSON.stringify({ hostname: r.status.hostname, agent: r.status.agent, status: r.status, statusAt: nowIso() }), nowIso()).lastInsertRowid);
     note('DNS-Server eingetragen', `${name} (${r.status.role})`);
@@ -249,6 +260,7 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
       sets.backup_keep = v;
     }
     if ('primary_id' in body) sets.primary_id = body.primary_id ? Number(body.primary_id) : null;
+    if ('tenant_id' in body) sets.tenant_id = tenantRef(body.tenant_id);
     const keys = Object.keys(sets);
     if (keys.length) db.prepare(`UPDATE dns_servers SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map(k => sets[k]), row.id);
     note('DNS-Server geändert', sets.name || row.name);
@@ -726,8 +738,8 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   // ---------- DNS-Werkzeug: Abfrage wie dig, an mehrere Server, mit Auswertung ----------
   const PUBLIC_DNS = [['1.1.1.1', 'Cloudflare'], ['9.9.9.9', 'Quad9'], ['8.8.8.8', 'Google']];
   const systemResolvers = () => { try { return [...fs.readFileSync('/etc/resolv.conf', 'utf8').matchAll(/^nameserver\s+(\S+)/gm)].map(m => m[1]).filter(x => parseAddr(x)); } catch { return []; } };
-  function toolServers() {
-    const own = db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, name").all().map(r => {
+  function toolServers(canSee = () => true) {
+    const own = db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, name").all().filter(canSee).map(r => {
       let ip = ''; try { ip = new URL(r.url).hostname.replace(/^\[|\]$/g, ''); } catch { /* egal */ }
       return { key: `srv:${r.id}`, label: r.name, ip, port: 53, kind: 'own', role: r.role };
     }).filter(x => parseAddr(x.ip));
@@ -1721,13 +1733,13 @@ export function createDns({ db, store, journal, secrets, dataDir, logger = conso
   // ---------- Dashboard ----------
   // Je Server: Systemwerte (CPU, Speicher, Netz, Platte) als Verlauf, Abfrage-Leistung (Cache, Antwortzeiten,
   // Fehler), Sicherheit (DNSSEC, Name unbekannt); Raten aus aufeinanderfolgenden Zählerständen
-  function dashboard(hours = 24) {
+  function dashboard(hours = 24, canSee = () => true) {
     const h = Math.min(Math.max(Number(hours) || 24, 1), STATS_KEEP_DAYS * 24);
     const since = new Date(Date.now() - h * 3600000 - STATS_EVERY).toISOString();
     const bucketMs = h <= 24 ? 15 * 60000 : h <= 72 ? 3600000 : 6 * 3600000;
     const RTT_KEYS = ['10', '100', '500', '800', '1600', '1600+'];
     const out = [];
-    for (const row of db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, id").all()) {
+    for (const row of db.prepare("SELECT * FROM dns_servers ORDER BY CASE role WHEN 'primary' THEN 0 ELSE 1 END, id").all().filter(canSee)) {
       const samples = db.prepare('SELECT at, data FROM dns_stats WHERE server_id = ? AND at >= ? ORDER BY at').all(row.id, since).map(x => ({ at: x.at, ...json(x.data, {}) }));
       const sum = { requests: 0, success: 0, nxdomain: 0, servfail: 0, refused: 0, recursion: 0, tcp: 0, udp: 0, hits: 0, misses: 0, valOk: 0, valFail: 0 };
       const rtt = Object.fromEntries(RTT_KEYS.map(k => [k, 0]));
@@ -2157,7 +2169,8 @@ if [[ -t 0 ]]; then exec bash ns-install.sh "$@"; else exec bash ns-install.sh "
     const zones = db.prepare('SELECT * FROM dns_zones ORDER BY name').all().filter(z => zoneOk(view, z.name));
     const zoneIds = new Set(zones.map(z => z.id));
     return {
-      servers: view && !view.infra ? list().map(slimServer) : list(),
+      // Server des Mandanten ganz, fremde nur schlank und nur, wenn eine sichtbare Zone darauf liegt
+      servers: view ? list().filter(sv => view.server(sv) || zones.some(z => z.server_id === sv.id)).map(sv => (view.server(sv) ? sv : slimServer(sv))) : list(),
       zones: zones.map(publicZone),
       records: db.prepare('SELECT * FROM dns_records ORDER BY zone_id, name, type').all().filter(r => zoneIds.has(r.zone_id)),
       agentLatest: bundledAgent().version, agentAuto: agentAuto(),

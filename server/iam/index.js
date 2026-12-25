@@ -78,6 +78,7 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
     for (const g of rows) {
       if (g.scope === 'app' && APP_ROLES.includes(g.role)) a.app = a.app ? max(APP_ROLES, a.app, g.role) : g.role;
       if (g.scope === 'ipam' && g.role === 'rw') a.ipamGlobal = 'rw';
+      if (g.scope === 'ipam' && g.role === 'ro') a.ipamRead = true;
       if (g.scope === 'tenant' && TENANT_ROLES.includes(g.role)) a.tenants[g.scope_id] = a.tenants[g.scope_id] ? max(TENANT_ROLES, a.tenants[g.scope_id], g.role) : g.role;
       if (g.scope === 'space' && SPACE_ROLES.includes(g.role)) {
         if (g.principal_kind === 'user') direct[g.scope_id] = g.role;
@@ -205,7 +206,9 @@ export function createIam({ dataDir, secrets, adminPassword, request, tenants = 
     return {
       user: req.iam?.viewAs ? `${req.iam.user.username} (als ${req.iam.viewAs.label})` : req.iam?.user?.username || '',
       superuser: !!a?.superuser,
-      global: a?.superuser || a?.ipamGlobal ? 'rw' : canUseIpam(a) ? 'ro' : null,
+      global: a?.superuser || a?.ipamGlobal ? 'rw' : a?.ipamRead ? 'ro' : canUseIpam(a) ? 'ro' : null,
+      // „ro“ nur über Mandanten (kein eigenes Recht auf Netzplan global) – das IPAM-Modul prüft dann die Autark-Regel
+      globalVia: a?.superuser || a?.ipamGlobal || a?.ipamRead ? 'own' : 'tenants',
       tenants: { ...(a?.tenants || {}) },
       spaces: { ...(a?.spaces || {}) },
       viewAs: req.iam?.viewAs ? { label: req.iam.viewAs.label, kind: req.iam.viewAs.kind } : null

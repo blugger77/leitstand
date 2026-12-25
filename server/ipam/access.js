@@ -19,10 +19,38 @@ export const FULL_ACCESS = { user: '', superuser: true, global: 'rw', tenants: {
 export function createAccess(db) {
   const roleIn = (acc, tid) => (acc.superuser ? 'admin' : acc.tenants?.[tid] || null);
   const canRead = (acc, tid) => (tid === null || tid === undefined ? acc.superuser || !!acc.global : !!roleIn(acc, tid));
+  const autark = tid => !!db.prepare('SELECT autark FROM tenants WHERE id = ?').get(Number(tid))?.autark;
+  const tenantOfSpace = sid => db.prepare('SELECT tenant_id FROM spaces WHERE id = ?').get(Number(sid))?.tenant_id ?? null;
+
+  // Tatsächliche Rechte einer Anfrage:
+  // 1. Globales Lesen „über Mandanten“ (kein eigenes Recht auf „Netzplan global“) gilt nur, wenn mindestens einer dieser
+  //    Mandanten nicht autark ist – wer nur in autarken Mandanten Rechte hat, sieht keine globalen Einträge.
+  // 2. Mandant oben gewählt (view): Rechte auf diesen Mandanten beschränkt – auch für Superuser. Andere Mandanten und globale
+  //    Bereiche sind dann unsichtbar, globale Einträge nur lesbar (bei autarken Mandanten gar nicht). Superuser-Verwaltung
+  //    ('su', z. B. Mandanten anlegen) bleibt dem echten Superuser erlaubt.
+  function effective(acc, view) {
+    let a = acc;
+    if (!a.superuser && a.globalVia === 'tenants') {
+      const tids = new Set(Object.keys(a.tenants || {}).map(Number));
+      for (const [sid, r] of Object.entries(a.spaces || {})) if (r !== 'none') { const t = tenantOfSpace(sid); if (t === null) tids.add(null); else tids.add(t); }
+      if (![...tids].some(t => t === null || !autark(t))) a = { ...a, global: null };
+    }
+    const tid = Number(view);
+    if (!view || !Number.isInteger(tid) || !db.prepare('SELECT 1 FROM tenants WHERE id = ?').get(tid)) return a;
+    const role = a.superuser ? 'admin' : a.tenants?.[tid] || null;
+    const spaces = Object.fromEntries(Object.entries(a.spaces || {}).filter(([sid]) => tenantOfSpace(sid) === tid));
+    const allowed = !!role || Object.values(spaces).some(r => r !== 'none');
+    return {
+      user: a.user, viewAs: a.viewAs || null, superuser: false, realSuper: !!acc.superuser, view: tid, viewDenied: !allowed,
+      global: allowed && !autark(tid) && (a.superuser || a.global) ? 'ro' : null,
+      tenants: role ? { [tid]: role } : {}, spaces
+    };
+  }
   // Rolle in einem Bereich: eigener Eintrag (Überschreibung) vor dem geerbten Recht des Mandanten bzw. von „global“
   const inherited = (acc, tid) => (tid ? acc.tenants?.[tid] || null : acc.global === 'rw' ? 'admin' : acc.global ? 'ro' : null);
   function spaceRole(acc, sid, tid) {
     if (acc.superuser) return 'admin';
+    if (acc.view && (tid ?? null) !== acc.view) return null;
     const o = acc.spaces?.[sid];
     if (o) return o === 'none' ? null : o;
     return inherited(acc, tid);
@@ -32,7 +60,7 @@ export function createAccess(db) {
   function canWrite(acc, key) {
     if (acc.superuser) return true;
     if (key === null || key === undefined) return true;
-    if (key === 'su') return false;
+    if (key === 'su') return !!acc.realSuper;
     if (key === 'g' || key === 'A:g') return acc.global === 'rw';
     const sk = parseSpaceKey(key);
     if (sk) { const r = spaceRole(acc, sk.sid, sk.tid); return key.startsWith('A:') ? r === 'admin' : r === 'rw' || r === 'admin'; }
@@ -105,6 +133,11 @@ export function createAccess(db) {
           case 'integrations': keys.add(v.space_id ? holderScope(v) : 'g'); break;
           case 'devmon_sources': case 'devmon_links': case 'devmon_mutes': keys.add(holderScope(v)); break;
           case 'custom_fields': keys.add(`A:${tScope(v.tenant_id)}`); break;
+          // Monitoring: Zuordnungen gehören dem Mandanten ihres Pakets bzw. ihrer Probe
+          case 'probe_package_tests': keys.add(tScope(db.prepare('SELECT tenant_id FROM probe_packages WHERE id = ?').get(v.package_id)?.tenant_id
+            ?? parsed.find(x => x.tbl === 'probe_packages' && (x.old?.id === v.package_id || x.new?.id === v.package_id))?.[r.op === 'D' ? 'old' : 'new']?.tenant_id ?? null)); break;
+          case 'probe_mutes': case 'probe_baselines': keys.add(tScope(db.prepare('SELECT tenant_id FROM probes WHERE id = ?').get(v.probe_id)?.tenant_id ?? null)); break;
+          case 'sync_ignores': { const it = db.prepare('SELECT space_id FROM integrations WHERE id = ?').get(v.integration_id); keys.add(it?.space_id ? holderScope(it) : 'g'); break; }
           default: keys.add(tScope(v.tenant_id ?? null));
         }
       }
@@ -191,5 +224,5 @@ export function createAccess(db) {
     return !!r && !!key && key >= r.skey && key <= r.ekey;
   }
 
-  return { canRead, canWrite, roleIn, spaceRole, canReadSpace, scopesOfBatch, checkScopes, describe, need, needRead, readScope, filterDump, scopeOfSpace, scopeOfNet, scopeOfAddress, scopeOfZone, tenantOfScope };
+  return { effective, canRead, canWrite, roleIn, spaceRole, canReadSpace, scopesOfBatch, checkScopes, describe, need, needRead, readScope, filterDump, scopeOfSpace, scopeOfNet, scopeOfAddress, scopeOfZone, tenantOfScope };
 }

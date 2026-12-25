@@ -26,6 +26,8 @@ const S = (tag, attrs = {}, ...kids) => {
 };
 // Inhalt ersetzen, leere Teile (null/false) auslassen
 const put = (el, ...kids) => el.replaceChildren(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+// anhängen ohne leere Teile (natives append schreibt sonst „null“ als Text)
+const add = (el, ...kids) => el.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
 const numText = n => Number(n || 0).toLocaleString(locale());
 const sizeText = b => (b > 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 const hostOf = url => { try { return new URL(url).hostname.replace(/^\[|\]$/g, ''); } catch { return ''; } };
@@ -472,6 +474,8 @@ export function createDnsUI(ctx) {
     const token = input('', { type: 'password', autocomplete: 'off', placeholder: sv ? t('leer lassen = bisheriges Token') : t('Agent-Token aus der Ausgabe des Installationsskripts') });
     const fp = input(sv?.fingerprint || '', { class: 'mono small', placeholder: 'AA:BB:CC:…' });
     const name = input(sv?.name || '', { placeholder: role === 'secondary' ? 'ns2' : 'ns1' });
+    // Mandant des Servers: global = gemeinsame Infrastruktur, sonst nur dieser Mandant sieht und verwaltet ihn
+    const tenant = selectEl(ctx.tenantOptions(), String(sv ? sv.tenant_id ?? '' : ctx.viewTenant() || ''));
     const out = h('div', { class: 'dns-test' });
     const test = async () => {
       put(out, h('span', { class: 'muted small' }, t('Verbinde …')));
@@ -497,11 +501,12 @@ export function createDnsUI(ctx) {
       const r = await test();
       if (!r?.status) return;
       if (r.health.role !== role && !sv) return;
-      await run(() => (sv ? api('PUT', `${API}/dns/servers/${sv.id}`, { name: name.value, url: url.value, token: token.value || undefined, fingerprint: fp.value })
-        : api('POST', `${API}/dns/servers`, { name: name.value, url: url.value, token: token.value, fingerprint: fp.value })), sv ? t('Verbindung gespeichert') : t('{0} verbunden', name.value || r.status.hostname), after);
+      await run(() => (sv ? api('PUT', `${API}/dns/servers/${sv.id}`, { name: name.value, url: url.value, token: token.value || undefined, fingerprint: fp.value, tenant_id: tenant.value || null })
+        : api('POST', `${API}/dns/servers`, { name: name.value, url: url.value, token: token.value, fingerprint: fp.value, tenant_id: tenant.value || null })), sv ? t('Verbindung gespeichert') : t('{0} verbunden', name.value || r.status.hostname), after);
     };
     return h('div', { class: 'dns-form' },
       h('div', { class: 'ipam-two' }, field(t('Agent-URL'), url, t('https://, IP des Containers, Port 9053')), field(t('Name'), name, t('nur zur Anzeige'))),
+      ctx.model()?.tenants?.length ? field(t('Mandant'), tenant, t('Global = gemeinsame Infrastruktur. Mit Mandant sehen und verwalten nur dessen Benutzer den Server; gehören alle DNS-Server einem Mandanten, verwaltet er auch Filter, Abfrage-Log und Proxy.')) : null,
       field(t('Agent-Token'), token, t('Geheim – wird verschlüsselt gespeichert und nie angezeigt. Neues Token im Container: python3 /opt/leitstand-dns/ns-agent.py token')),
       field(t('Zertifikat-Fingerabdruck (SHA-256)'), fp, t('Aus der Ausgabe des Installationsskripts. Leer lassen und „Prüfen“: der Leitstand zeigt den Fingerabdruck des Servers zum Vergleichen.')),
       out,
@@ -677,14 +682,14 @@ export function createDnsUI(ctx) {
         h('div', { class: 'ipam-dtitle' }, icon('mdi-view-dashboard-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('DNS-Dashboard'))),
         h('div', { class: 'net-chips' }, ranges, busyBtn(t('Alle Server abfragen'), async () => { for (const sv of data.servers) await api('POST', `${API}/dns/servers/${sv.id}/refresh`).catch(() => null); await after(); }))));
     if (!data.servers.length) {
-      wrap.append(h('div', { class: 'ipam-empty' }, h('p', {}, t('Noch kein DNS-Server verbunden.')), h('button', { class: 'btn primary', onclick: () => setSection('setup') }, t('Einrichtung starten'))));
+      add(wrap, h('div', { class: 'ipam-empty' }, h('p', {}, t('Noch kein DNS-Server verbunden.')), h('button', { class: 'btn primary', onclick: () => setSection('setup') }, t('Einrichtung starten'))));
       return wrap;
     }
     const iss = issueTotals(p);
     const zones = zonesOf(p).filter(z => z.present);
     const kpi = (label, value, sub, onclick, cls = '') => h('button', { class: `dhcp-kpi${cls}`, onclick, disabled: !onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
     const body = h('div', {}, h('div', { class: 'muted dns-loading' }, t('Lade …')));
-    wrap.append(
+    add(wrap, 
       h('div', { class: 'dash-sec' }, t('Plan und Abgleich')),
       h('div', { class: 'dhcp-kpis' },
         kpi(t('Zonen'), String(zones.length), t('{0} vorwärts, {1} reverse', zones.filter(z => !z.reverse).length, zones.filter(z => z.reverse).length), () => setSection('zones')),
@@ -1113,7 +1118,7 @@ export function createDnsUI(ctx) {
       h('div', { class: 'ipam-dhead' },
         h('div', { class: 'ipam-dtitle' }, icon('mdi-folder-network-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Zonen')), h('span', { class: 'dt-name' }, p ? p.name : '')),
         h('div', { class: 'net-chips' }, p && canWrite() ? h('button', { class: 'btn small-btn primary', onclick: () => zoneDialog(p) }, t('Zone anlegen …')) : null)));
-    if (!p) { wrap.append(h('div', { class: 'ipam-empty muted' }, t('Zuerst ns1 verbinden.'))); return wrap; }
+    if (!p) { add(wrap, h('div', { class: 'ipam-empty muted' }, t('Zuerst ns1 verbinden.'))); return wrap; }
     const counts = new Map();
     const tbody = h('tbody', {}, zones.map(z => h('tr', { class: `row${z.present ? '' : ' muted'}`, onclick: () => setSection(`z:${z.id}`) },
       h('td', { class: 'mono net-link' }, z.name), h('td', {}, z.reverse ? t('Reverse') : t('Vorwärts')),
@@ -1124,7 +1129,7 @@ export function createDnsUI(ctx) {
       h('td', {}, !z.present ? h('span', { class: 'chip tiny warn' }, t('fehlt auf dem Server')) : z.managed ? h('span', { class: 'chip tiny ok' }, t('verwaltet')) : h('span', { class: 'chip tiny' }, t('nur angezeigt'))),
       h('td', { class: 'small' }, !z.managed ? '–' : z.auto === null || z.auto === undefined ? h('span', { class: 'muted' }, t('wie Server')) : z.auto ? h('span', { class: 'chip tiny ok' }, t('automatisch')) : h('span', { class: 'chip tiny' }, t('bei Bedarf'))),
       h('td', { class: 'mono num small' }, z.serial ?? '–'))));
-    wrap.append(
+    add(wrap, 
       helpBox(t('Vorwärts-Zonen (my.home) beantworten „Name → IP“, Reverse-Zonen (1.168.192.in-addr.arpa) „IP → Name“. Ist eine Zone „nur angezeigt“, lässt der Netzplan ihre Einträge in Ruhe.')),
       zones.length ? h('div', { class: 'ipam-table-wrap' }, h('table', { class: 'ipam-table' },
         h('thead', {}, h('tr', {}, ...[t('Zone'), t('Art'), ...(tenantList().length ? [t('Mandant')] : []), t('Einträge aus dem Plan'), t('Freie Einträge'), 'TTL', t('Status'), t('Übertragen'), t('Seriennummer')].map(x => h('th', {}, x)))), tbody))
@@ -1514,14 +1519,14 @@ export function createDnsUI(ctx) {
     const KINDS = o.kinds;
     const mins = Math.round(st.bucketMs / 60000);
     const bucketText = mins >= 60 ? t('{0} h', mins / 60) : t('{0} min', mins);
-    wrap.append(h('div', { class: 'dns-chart-head' },
+    add(wrap, h('div', { class: 'dns-chart-head' },
       h('span', { class: 'section-title' }, t(o.title, bucketText)), h('span', { class: 'tb-space' }),
       h('div', { class: `dns-legend small${o.onLegend ? ' clickable' : ''}` }, KINDS.map(([k, l, col]) => h(o.onLegend ? 'button' : 'span', { class: `dns-leg${o.hidden?.has(k) ? ' off' : ''}`, title: o.onLegend ? (o.hidden?.has(k) ? t('einblenden') : t('ausblenden')) : '', onclick: o.onLegend ? () => o.onLegend(k) : null }, h('span', { class: `sw ${col ? '' : k}`, style: col ? { background: col } : {} }), l)),
         o.onLegend && o.hidden?.size ? h('button', { class: 'link-btn small', onclick: () => o.onLegend(null) }, t('alle einblenden')) : null)));
-    if (!series.length) { wrap.append(h('div', { class: 'dns-chart-box dns-chart-empty muted small' }, t('Noch kein Verlauf.'))); return wrap; }
+    if (!series.length) { add(wrap, h('div', { class: 'dns-chart-box dns-chart-empty muted small' }, t('Noch kein Verlauf.'))); return wrap; }
     const box = h('div', { class: 'dns-chart-box' });
     const tip = h('div', { class: 'map-tip dns-chart-tip', hidden: true });
-    wrap.append(box, tip);
+    add(wrap, box, tip);
     const end = Date.now();
     const start = end - st.hours * 3600000;
     const first = Math.floor(start / st.bucketMs);
@@ -1746,7 +1751,7 @@ export function createDnsUI(ctx) {
     const p = current();
     const wrap = h('div', { class: 'ipam-detail' },
       h('div', { class: 'ipam-dhead' }, h('div', { class: 'ipam-dtitle' }, icon('mdi-file-import-outline', '', 'sm'), h('span', { class: 'dt-net' }, t('Zonendateien übernehmen')))));
-    if (!p) { wrap.append(h('div', { class: 'ipam-empty muted' }, t('Zuerst ns1 verbinden.'))); return wrap; }
+    if (!p) { add(wrap, h('div', { class: 'ipam-empty muted' }, t('Zuerst ns1 verbinden.'))); return wrap; }
     importState ||= { files: [], analysis: null, picks: {}, space: '', keepTtl: false, filter: 'todo' };
     const S2 = importState;
     const fileIn = h('input', { type: 'file', multiple: true, hidden: true });
@@ -1834,7 +1839,7 @@ export function createDnsUI(ctx) {
               async () => { importState = null; busyWith = ''; await after(); setSection('sync'); });
           }, 'btn primary') : null));
     }
-    wrap.append(
+    add(wrap, 
       helpBox(t('Bestehende Zonendateien (BIND-Format) einlesen. Hostnamen landen an den Adressen im Netzplan, CNAMEs als weitere Namen, MX/TXT/SRV … als freie Einträge. Vorher siehst du jeden Eintrag mit Hinweisen und entscheidest je Zeile. Übertragen wird erst danach im Abgleich.')),
       h('div', { class: 'ipam-two' }, field(t('Neue Adressen in Bereich'), spaceSel, t('Für A-Einträge, deren IP im Plan noch fehlt, aber in einem Netz dieses Bereichs liegt.')), h('div', {})),
       drop, fileIn, result);

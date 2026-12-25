@@ -6622,5 +6622,10 @@ export default {
   'Kein Eintrag passt zum Filter.': 'No entry matches the filter.',
   'eigenes': 'own',
   'zum Verschieben Filter und Sortierung aufheben': 'clear filter and sorting to reorder',
-  'alle angezeigten wählen': 'select all shown'
+  'alle angezeigten wählen': 'select all shown',
+  'DNS-Zone': 'DNS zone',
+  'Global = gemeinsame Infrastruktur. Mit Mandant sehen und verwalten nur dessen Benutzer den Server; gehören alle DNS-Server einem Mandanten, verwaltet er auch Filter, Abfrage-Log und Proxy.': 'Global = shared infrastructure. With a tenant, only its users see and manage the server; if all DNS servers belong to one tenant, it also manages the filter, query log and proxy.',
+  'über einen nicht autarken Mandanten': 'via a non-autonomous tenant',
+  'geerbt: über einen nicht autarken Mandanten': 'inherited: via a non-autonomous tenant',
+  'Profil „{0}“ ist global – der autarke Mandant verwendet nur eigene Profile (vorher kopieren)': 'Profile “{0}” is global – the autonomous tenant only uses its own profiles (copy it first)'
 };

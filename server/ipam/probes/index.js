@@ -252,7 +252,22 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   // Bereich (z. B. Edge/Core) für die Gliederung in der Seitenleiste, Typ (z. B. LXC Proxmox, Raspberry Pi 4) – leer: vom Agent erkannt
   addCols('probes', { area: "TEXT NOT NULL DEFAULT ''", platform: "TEXT NOT NULL DEFAULT ''" });
   // Einsatzbereiche mit Reihenfolge und Beschreibung; die Probe merkt sich den Namen (probes.area)
-  db.exec("CREATE TABLE IF NOT EXISTS probe_areas (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL DEFAULT 0)");
+  // Sie gehören einem Mandanten (oder sind global – nicht für autarke Mandanten); Name je Mandant eindeutig
+  const AREA_SQL = "CREATE TABLE IF NOT EXISTS probe_areas (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, name TEXT NOT NULL COLLATE NOCASE, description TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL DEFAULT 0)";
+  db.exec(AREA_SQL);
+  if (!db.prepare('PRAGMA table_info(probe_areas)').all().some(c => c.name === 'tenant_id')) {
+    // ältere Version: Bereiche waren für alle gemeinsam – jeder Mandant, dessen Probes einen Bereich verwenden, bekommt ihn als eigenen
+    transaction(db, () => {
+      db.exec('ALTER TABLE probe_areas RENAME TO probe_areas_old');
+      db.exec(AREA_SQL);
+      const put = db.prepare('INSERT INTO probe_areas (tenant_id, name, description, sort) VALUES (?, ?, ?, ?)');
+      for (const a of db.prepare('SELECT * FROM probe_areas_old ORDER BY sort, id').all()) {
+        const users = db.prepare('SELECT DISTINCT tenant_id FROM probes WHERE lower(area) = lower(?)').all(a.name).map(r => r.tenant_id ?? null);
+        for (const tid of users.length ? users : [null]) put.run(tid, a.name, a.description, a.sort);
+      }
+      db.exec('DROP TABLE probe_areas_old');
+    });
+  }
   addCols('probe_results', { g_ms: 'REAL', l3_ms: 'REAL', l4_ms: 'REAL', g_ok: 'INTEGER', l3_ok: 'INTEGER', l4_ok: 'INTEGER' });
   const HL = ['g_ms_n', 'g_ms_sum', 'l3_ms_n', 'l3_ms_sum', 'l4_ms_n', 'l4_ms_sum', 'g_n', 'g_okn', 'l3_n', 'l3_okn', 'l4_n', 'l4_okn'];
   addCols('probe_hourly', Object.fromEntries(HL.map(c => [c, c.endsWith('sum') ? 'REAL NOT NULL DEFAULT 0' : 'INTEGER NOT NULL DEFAULT 0'])));
@@ -409,58 +424,72 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     return { code, expires: exp };
   }
   // Einsatzbereich: vorhandene Schreibweise übernehmen, neue Bereiche ans Ende der Reihenfolge
-  function areaName(v) {
+  // Einsatzbereich einer Probe von Mandant tid: eigener Bereich des Mandanten, sonst ein globaler (nicht bei autarken), sonst neu beim Mandanten
+  const isAutarkT = tid => !!(tid && db.prepare('SELECT autark FROM tenants WHERE id = ?').get(tid)?.autark);
+  const areaOf = (name, tid) => db.prepare('SELECT * FROM probe_areas WHERE name = ? AND tenant_id IS ?').get(name, tid ?? null)
+    || (tid && !isAutarkT(tid) ? db.prepare('SELECT * FROM probe_areas WHERE name = ? AND tenant_id IS NULL').get(name) : null);
+  function areaName(v, tid) {
     const n = String(v || '').trim().slice(0, 40);
     if (!n) return '';
-    const ex = db.prepare('SELECT name FROM probe_areas WHERE name = ?').get(n);
+    const ex = areaOf(n, tid);
     if (ex) return ex.name;
-    db.prepare('INSERT INTO probe_areas (name, sort) VALUES (?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM probe_areas))').run(n);
+    db.prepare('INSERT INTO probe_areas (tenant_id, name, sort) VALUES (?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM probe_areas))').run(tid ?? null, n);
     return n;
   }
   // Bereiche, die Probes haben, aber (z. B. aus älteren Versionen) noch nicht in der Tabelle stehen
   function syncAreas() {
-    for (const r of db.prepare("SELECT DISTINCT area FROM probes WHERE area != ''").all()) areaName(r.area);
+    for (const r of db.prepare("SELECT DISTINCT area, tenant_id FROM probes WHERE area != ''").all()) if (!areaOf(r.area, r.tenant_id)) areaName(r.area, r.tenant_id);
   }
   function areas(acc) {
     syncAreas();
     const vis = db.prepare('SELECT tenant_id, area FROM probes').all().filter(p => allowed(acc, 'view', p.tenant_id));
-    return db.prepare('SELECT * FROM probe_areas ORDER BY sort, lower(name)').all().map(a => ({ id: a.id, name: a.name, description: a.description, sort: a.sort,
-      probes: vis.filter(p => (p.area || '').toLowerCase() === a.name.toLowerCase()).length }));
+    return db.prepare('SELECT * FROM probe_areas ORDER BY sort, lower(name)').all().filter(a => allowed(acc, 'view', a.tenant_id ?? null)).map(a => ({
+      id: a.id, tenant_id: a.tenant_id ?? null, name: a.name, description: a.description, sort: a.sort,
+      probes: vis.filter(p => (p.area || '').toLowerCase() === a.name.toLowerCase() && areaOf(p.area, p.tenant_id)?.id === a.id).length }));
   }
-  const needGlobalAdmin = acc => { if (!allowed(acc, 'admin', null)) fail(T('Keine Berechtigung')); };
   // verschachtelbar: läuft die Aktion schon in einer Transaktion (Journal für Rückgängig/Protokoll), läuft sie darin mit
   const inTx = fn => transaction(db, fn);
+  // Probes, die einen Bereich verwenden (gleicher Name, Bereich passt zu ihrem Mandanten)
+  const probesOfArea = a => db.prepare('SELECT id, area, tenant_id FROM probes WHERE lower(area) = lower(?)').all(a.name).filter(p => areaOf(p.area, p.tenant_id)?.id === a.id);
+  const areaById = (acc, id) => {
+    const a = db.prepare('SELECT * FROM probe_areas WHERE id = ?').get(Number(id));
+    if (!a || !allowed(acc, 'view', a.tenant_id ?? null)) fail(T('Einsatzbereich nicht gefunden'));
+    need(acc, 'admin', a.tenant_id ?? null);
+    return a;
+  };
   function saveArea(acc, id, b) {
-    needGlobalAdmin(acc);
-    const cur = id ? db.prepare('SELECT * FROM probe_areas WHERE id = ?').get(Number(id)) || fail(T('Einsatzbereich nicht gefunden')) : null;
+    const cur = id ? areaById(acc, id) : null;
+    const tid = cur ? cur.tenant_id ?? null : b.tenant_id ? Number(b.tenant_id) : acc.view || null;
+    if (!cur) need(acc, 'admin', tid);
     const name = 'name' in b || !cur ? String(b.name || '').trim().slice(0, 40) || fail(T('Name fehlt')) : cur.name;
-    const dup = db.prepare('SELECT id FROM probe_areas WHERE name = ?').get(name);
+    const dup = db.prepare('SELECT id FROM probe_areas WHERE name = ? AND tenant_id IS ?').get(name, tid);
     if (dup && dup.id !== cur?.id) fail(T('Einen Einsatzbereich mit diesem Namen gibt es schon'));
     const desc = 'description' in b ? String(b.description || '').slice(0, 200) : cur?.description || '';
     inTx(() => {
       if (cur) {
+        const users = probesOfArea(cur);
         db.prepare('UPDATE probe_areas SET name = ?, description = ? WHERE id = ?').run(name, desc, cur.id);
         // umbenannt: alle Probes des Bereichs ziehen mit
-        if (name !== cur.name) db.prepare('UPDATE probes SET area = ? WHERE lower(area) = lower(?)').run(name, cur.name);
-      } else db.prepare('INSERT INTO probe_areas (name, description, sort) VALUES (?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM probe_areas))').run(name, desc);
+        if (name !== cur.name) for (const p of users) db.prepare('UPDATE probes SET area = ? WHERE id = ?').run(name, p.id);
+      } else db.prepare('INSERT INTO probe_areas (tenant_id, name, description, sort) VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM probe_areas))').run(tid, name, desc);
     });
     note(cur ? 'Einsatzbereich geändert' : 'Einsatzbereich angelegt', name, null);
     return areas(acc);
   }
   function removeArea(acc, id) {
-    needGlobalAdmin(acc);
-    const a = db.prepare('SELECT * FROM probe_areas WHERE id = ?').get(Number(id)) || fail(T('Einsatzbereich nicht gefunden'));
+    const a = areaById(acc, id);
     inTx(() => {
-      db.prepare("UPDATE probes SET area = '' WHERE lower(area) = lower(?)").run(a.name);
+      const users = probesOfArea(a);
       db.prepare('DELETE FROM probe_areas WHERE id = ?').run(a.id);
+      for (const p of users) db.prepare("UPDATE probes SET area = '' WHERE id = ?").run(p.id);
     });
     note('Einsatzbereich gelöscht', a.name, null);
     return areas(acc);
   }
   function orderAreas(acc, ids) {
-    needGlobalAdmin(acc);
+    const list = (Array.isArray(ids) ? ids : []).map(id => areaById(acc, id));
     const up = db.prepare('UPDATE probe_areas SET sort = ? WHERE id = ?');
-    inTx(() => (Array.isArray(ids) ? ids : []).forEach((id, i) => up.run(i + 1, Number(id))));
+    inTx(() => list.forEach((a, i) => up.run(i + 1, a.id)));
     return areas(acc);
   }
   // mehrere Probes auf einmal: Einsatzbereich und/oder Typ
@@ -480,7 +509,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     if (db.prepare('SELECT 1 FROM probes WHERE lower(name) = lower(?)').get(name)) fail(T('Eine Probe mit diesem Namen gibt es schon'));
     const loc = checkLocation(b.location_id, tid);
     const r = db.prepare('INSERT INTO probes (name, description, tenant_id, location_id, area, platform, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(name, String(b.description || '').slice(0, 500), tid, loc, areaName(b.area), String(b.platform || '').trim().slice(0, 60), nowIso());
+      .run(name, String(b.description || '').slice(0, 500), tid, loc, areaName(b.area, tid), String(b.platform || '').trim().slice(0, 60), nowIso());
     const id = Number(r.lastInsertRowid);
     note('Probe angelegt', name, tid);
     const enroll = newEnroll(id);
@@ -496,7 +525,7 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const loc = 'location_id' in b ? checkLocation(b.location_id, tid) : p.location_id;
     db.prepare('UPDATE probes SET name = ?, description = ?, tenant_id = ?, location_id = ?, disabled = ?, area = ?, platform = ? WHERE id = ?')
       .run(name, 'description' in b ? String(b.description || '').slice(0, 500) : p.description, tid, loc, 'disabled' in b ? (b.disabled ? 1 : 0) : p.disabled,
-        'area' in b ? areaName(b.area) : p.area || '', 'platform' in b ? String(b.platform || '').trim().slice(0, 60) : p.platform || '', p.id);
+        'area' in b || tid !== p.tenant_id ? areaName('area' in b ? b.area : p.area, tid) : p.area || '', 'platform' in b ? String(b.platform || '').trim().slice(0, 60) : p.platform || '', p.id);
     note('Probe geändert', name, tid);
     return publicProbe(probeRow(p.id));
   }
@@ -1068,7 +1097,11 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
     const from = !cur && b.copy_from ? testRow(b.copy_from) : null;
     if (from) { need(acc, 'tests', from.tenant_id); if (from.kind !== kind) fail(T('Test passt nicht zum Auftrag')); }
     const params = b.params ? cleanParams(kind, b.params, json((cur || from)?.params, {})) : json(cur?.params, {});
-    if (params.profile_id) { const pr = db.prepare('SELECT tenant_id, name FROM probe_profiles WHERE id = ?').get(params.profile_id); if (pr?.tenant_id && pr.tenant_id !== tid) fail(T('Profil „{0}“ gehört zu einem anderen Mandanten', raw(pr.name))); }
+    if (params.profile_id) {
+      const pr = db.prepare('SELECT tenant_id, name, builtin FROM probe_profiles WHERE id = ?').get(params.profile_id);
+      if (pr?.tenant_id && pr.tenant_id !== tid) fail(T('Profil „{0}“ gehört zu einem anderen Mandanten', raw(pr.name)));
+      if (pr && !pr.builtin && !pr.tenant_id && isAutarkT(tid)) fail(T('Profil „{0}“ ist global – der autarke Mandant verwendet nur eigene Profile (vorher kopieren)', raw(pr.name)));
+    }
     if (kind === 'p2p' && tid) { const peer = probeRow(params.peer_id); if (peer.tenant_id !== tid) fail(T('Probe „{0}“ gehört zu einem anderen Mandanten', raw(peer.name))); }
     const interval = Math.min(86400, Math.max(MIN_INTERVAL[kind], Math.round(Number(b.interval ?? cur?.interval_s) || 60)));
     // eigene Zuweisung – dazu kommt die Zuweisung der Pakete, in denen der Test steckt
@@ -1727,7 +1760,8 @@ export function createProbes({ db, logger = console, accounting = null, acl, Acc
   const pubProfile = r => ({ id: r.id, builtin: !!r.builtin, key: r.builtin || null, tenant_id: r.tenant_id, kind: r.kind, name: r.name, ...json(r.data, {}),
     used: db.prepare('SELECT COUNT(*) AS n FROM probe_tests WHERE json_extract(params, \'$.profile_id\') = ?').get(r.id).n });
   function profiles(acc) {
-    return db.prepare('SELECT * FROM probe_profiles ORDER BY builtin IS NULL, kind, name').all().filter(r => allowed(acc, 'view', r.tenant_id)).map(pubProfile);
+    // mitgelieferte Profile sind für alle da (auch autarke Mandanten), eigene nach Mandant
+    return db.prepare('SELECT * FROM probe_profiles ORDER BY builtin IS NULL, kind, name').all().filter(r => r.builtin || allowed(acc, 'view', r.tenant_id)).map(pubProfile);
   }
   function saveProfile(acc, id, b) {
     const cur = id ? db.prepare('SELECT * FROM probe_profiles WHERE id = ?').get(Number(id)) || fail(T('Profil nicht gefunden')) : null;

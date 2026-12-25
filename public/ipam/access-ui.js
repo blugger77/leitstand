@@ -62,15 +62,23 @@ export function createAccessUI(ctx) {
       const any = data.grants.some(g => g.scope !== 'app' && g.role !== 'none' && ((kindOf === 'u' && g.principal_kind === 'user' && g.principal_id === idOf) || (g.principal_kind === 'group' && ef.gids.includes(g.principal_id))));
       return any ? { role: 'viewer', via: t('automatisch, weil Rechte im Netzplan'), cls: 'inh' } : null;
     }
-    if (node.scope === 'ipam') { const b = ef.best('ipam'); return b ? { ...b, cls: '' } : { role: 'ro', via: t('jeder Netzplan-Benutzer liest globale Einträge'), cls: 'inh' }; }
+    if (node.scope === 'ipam') { const b = ef.best('ipam'); return b ? { ...b, cls: '' } : viaTenants(ef) ? { role: 'ro', via: t('über einen nicht autarken Mandanten'), cls: 'inh' } : null; }
     if (node.scope === 'tenant') { const b = ef.best('tenant', node.id); return b ? { ...b, cls: '' } : null; }
     const own = ef.best('space', node.id);
     if (own) return { ...own, cls: 'ovr', via: `${own.via} · ${t('überschreibt')}` };
     const par = node.tenant_id ? ef.best('tenant', node.tenant_id) : ef.best('ipam');
     if (par) return { role: node.tenant_id ? par.role : 'rw', via: t('geerbt von {0}', node.tenant_id ? tenantName(node.tenant_id) : t('Netzplan global')), cls: 'inh' };
-    if (!node.tenant_id) return { role: 'ro', via: t('geerbt: globale Einträge lesen alle'), cls: 'inh' };
+    if (!node.tenant_id) return viaTenants(ef) ? { role: 'ro', via: t('geerbt: über einen nicht autarken Mandanten'), cls: 'inh' } : null;
     return null;
   }
+  // Globale Einträge lesen ohne eigenes Recht: nur, wer in mindestens einem nicht autarken Mandanten (oder einem globalen Bereich) ein Recht hat –
+  // wer nur in autarken Mandanten Rechte hat, sieht nichts Globales (wie auf dem Server)
+  function viaTenants(ef) {
+    const mine = g => (kindOf === 'u' && g.principal_kind === 'user' && g.principal_id === idOf) || (g.principal_kind === 'group' && ef.gids.includes(g.principal_id));
+    return data.grants.some(g => mine(g) && g.role !== 'none' && ((g.scope === 'tenant' && !data.tenants.find(x => x.id === g.scope_id)?.autark)
+      || (g.scope === 'space' && !data.tenants.find(x => x.id === spaceTenantOf(g.scope_id))?.autark)));
+  }
+  const spaceTenantOf = sid => (data.spaces || []).find(x => x.id === sid)?.tenant_id ?? null;
   const tenantName = id => data.tenants.find(x => x.id === id)?.name || `#${id}`;
 
   // ---------- Recht setzen ----------

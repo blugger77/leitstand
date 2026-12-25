@@ -227,19 +227,22 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   const router = express.Router();
 
   // Rechte der Anfrage für das Journal (Prüfung je Aktion, Rückgängig/Verlauf je Benutzer)
-  const accOf = req => req._ipamAcc || (req._ipamAcc = access(req) || { ...FULL_ACCESS, superuser: false, global: null });
+  // Mandant oben in der Oberfläche (Cookie, gilt auch für Downloads und Links): beschränkt die Rechte der Anfrage auf diesen Mandanten
+  const viewOf = req => { const m = /(?:^|;\s*)ipam_tenant=(\d+)/.exec(req.headers.cookie || ''); return m ? Number(m[1]) : null; };
+  const realAccOf = req => req._ipamReal || (req._ipamReal = access(req) || { ...FULL_ACCESS, superuser: false, global: null });
+  const accOf = req => req._ipamAcc || (req._ipamAcc = acl.effective(realAccOf(req), viewOf(req)));
   const ctxOf = req => {
     const acc = accOf(req);
     return {
       user: acc.user,
       check: scopes => acl.checkScopes(acc, scopes),
       allowed: scopes => scopes.every(k => acl.canWrite(acc, k)),
-      readable: scopes => scopes.every(k => (k === 'su' ? !!acc.superuser : acl.readScope(acc, k.replace(/^A:/, ''))))
+      readable: scopes => scopes.every(k => (k === 'su' ? !!(acc.superuser || acc.realSuper) : acl.readScope(acc, k.replace(/^A:/, ''))))
     };
   };
   const need = (req, key) => acl.need(accOf(req), key);
   const needRead = (req, key) => acl.needRead(accOf(req), key);
-  const needSuper = req => { if (!accOf(req).superuser) throw new AccessError(T('Nur für Superuser')); };
+  const needSuper = req => { if (!realAccOf(req).superuser) throw new AccessError(T('Nur für Superuser')); };
   // Integrationen: Bereich des Zielbereichs, Verwaltung = Admin des Mandanten (bzw. global RW)
   const integrationScope = id => {
     const row = db.prepare('SELECT space_id FROM integrations WHERE id = ?').get(Number(id));
@@ -308,6 +311,14 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     return out;
   }
 
+  // Mandanten, zwischen denen der Benutzer oben wechseln darf (nach seinen echten Rechten, nicht nach der Auswahl)
+  function viewTenants(req) {
+    const real = acl.effective(realAccOf(req), null);
+    return db.prepare('SELECT id, name, autark FROM tenants ORDER BY lower(name)').all()
+      .filter(tn => real.superuser || real.tenants?.[tn.id] || Object.entries(real.spaces || {}).some(([sid, r]) => r !== 'none' && db.prepare('SELECT tenant_id FROM spaces WHERE id = ?').get(Number(sid))?.tenant_id === tn.id))
+      .map(tn => ({ id: tn.id, name: tn.name, autark: !!tn.autark }));
+  }
+
   // Alles auf einmal – beschränkt auf das, was der Benutzer sehen darf
   router.get('/version', (req, res) => res.json({ v: version }));
   router.get('/', read(req => {
@@ -340,7 +351,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     // Namen der Integrationen (für „woher kommt der Wert“ in den Hinweisen) – nur sichtbare Bereiche
     const integrationNames = Object.fromEntries(db.prepare('SELECT id, name, space_id FROM integrations').all()
       .filter(r => acc.superuser || acl.readScope(acc, acl.scopeOfSpace(r.space_id))).map(r => [r.id, r.name]));
-    return { ...d, version, tz: probes.leitstandTz(), integrationNames, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsOpenZones, dnsZoneTenant, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, global: acc.global, tenants: acc.tenants, spaces: acc.spaces || {}, viewAs: acc.viewAs || null } };
+    return { ...d, version, tz: probes.leitstandTz(), integrationNames, dhcp: dhcpScopes, dhcpOpen, dnsOpen, dnsOpenZones, dnsZoneTenant, dnsZones, dnsState, resolver, vendors: vendorsOf(d.addresses), history: journal.history(), access: { user: acc.user, superuser: !!acc.superuser, realSuper: !!realAccOf(req).superuser, view: acc.view || null, global: acc.global, tenants: acc.tenants, spaces: acc.spaces || {}, viewAs: acc.viewAs || null }, viewTenants: viewTenants(req) };
   }));
 
   // Standorte, VRFs, eigene Felder
@@ -363,7 +374,11 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     if (!acc.superuser && acc.global !== 'rw' && !Object.values(acc.tenants).includes('admin')) throw new AccessError(T('Nur für Admins'));
     return store.internal.tenancy.globals();
   }));
-  router.post('/tenants/assign', route(req => registry.assignTenants(body(req).items)));
+  // DNS-Server stehen nicht im Journal: Rechte hier prüfen (global schreiben und Zielmandant schreiben)
+  router.post('/tenants/assign', route(req => {
+    for (const it of (Array.isArray(body(req).items) ? body(req).items : []).filter(x => x?.table === 'dns_servers')) { need(req, 'g'); need(req, tKey(it.tenant_id ? Number(it.tenant_id) : null)); }
+    return registry.assignTenants(body(req).items);
+  }));
   router.post('/tenants', route(req => registry.createTenant(body(req))));
   router.put('/tenants/:id', route(req => registry.updateTenant(req.params.id, body(req))));
   router.delete('/tenants/:id', route(req => registry.removeTenant(req.params.id, req.query.mode === 'all' ? 'all' : 'keep')));
@@ -467,8 +482,34 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
 
   // DNS (BIND über den Leitstand DNS-Agenten): Lesen mit globalem Leserecht, Ändern mit globalem Schreibrecht
   // DNS-Server, Einrichtung, Import und Abgleich-Werkzeuge: Infrastruktur (global)
-  const dnsRead = req => needRead(req, 'g');
-  const dnsWrite = req => need(req, 'g');
+  // Gemeinsame DNS-Funktionen (Filter, Abfrage-Log, Proxy, Agent-Installation, Import): globales Recht – oder der Mandant besitzt
+  // die ganze DNS-Infrastruktur (alle DNS-Server gehören ihm, z. B. ein Heimnetz als autarker Mandant)
+  const dnsInfra = (req, write) => {
+    const acc = accOf(req);
+    if (write ? acl.canWrite(acc, 'g') : acl.readScope(acc, 'g')) return;
+    const all = db.prepare('SELECT tenant_id FROM dns_servers').all();
+    if (all.length && all.every(r => r.tenant_id && (write ? acl.canWrite(acc, tKey(r.tenant_id)) : acl.readScope(acc, tKey(r.tenant_id))))) return;
+    need(req, 'g');
+  };
+  const dnsRead = req => dnsInfra(req, false);
+  const dnsWrite = req => dnsInfra(req, true);
+  // DNS-Server gehören einem Mandanten (oder sind globale Infrastruktur): Lesen/Ändern je Server
+  const srvScope = id => tKey(db.prepare('SELECT tenant_id FROM dns_servers WHERE id = ?').get(Number(id))?.tenant_id ?? null);
+  const srvRead = (req, id) => needRead(req, srvScope(id));
+  const srvWrite = (req, id) => need(req, srvScope(id));
+  // Plan/Abweichungen/Übertragen eines Servers: sein Mandant – oder eine eigene Zone liegt auf ihm (dann nur diese Zonen)
+  const srvOrZones = (req, id, write) => {
+    const acc = accOf(req);
+    const key = srvScope(id);
+    if (write ? acl.canWrite(acc, key) : acl.readScope(acc, key)) return;
+    const prim = db.prepare('SELECT id, role, primary_id FROM dns_servers WHERE id = ?').get(Number(id));
+    const pid = prim?.role === 'secondary' ? prim.primary_id : prim?.id;
+    const zones = db.prepare('SELECT tenant_id FROM dns_zones WHERE server_id = ?').all(pid ?? -1);
+    if (zones.some(z => (write ? acl.canWrite(acc, tKey(z.tenant_id ?? null)) : acl.readScope(acc, tKey(z.tenant_id ?? null))))) return;
+    needRead(req, key);
+  };
+  // Mandant eines neuen Servers: angegeben, sonst der oben gewählte
+  const newSrvTenant = req => { const b = body(req); return 'tenant_id' in b ? (b.tenant_id ? Number(b.tenant_id) : null) : accOf(req).view || null; };
   // Zonen gehören einem Mandanten (oder global): Sicht und Schreibrecht je Zone
   const zoneTenantMap = () => { const m = new Map(); for (const z of db.prepare('SELECT name, tenant_id FROM dns_zones').all()) if (!m.has(z.name)) m.set(z.name, z.tenant_id ?? null); return m; };
   const tKey = tid => (tid ? `t:${tid}` : 'g');
@@ -478,6 +519,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     const zt = zoneTenantMap();
     return {
       infra: acl.readScope(acc, 'g'),
+      server: sv => acl.readScope(acc, tKey(sv.tenant_id ?? null)),
       zone: name => acl.readScope(acc, tKey(zt.get(name) ?? null)),
       space: id => acl.readScope(acc, acl.scopeOfSpace(id))
     };
@@ -496,31 +538,32 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     acl.need(acc, 'g');
   };
   // Abfrage-Log und Filter: wer was abfragt, betrifft alle Mandanten – nur für Administratoren der Infrastruktur (global schreiben)
-  const dnsAdmin = req => need(req, 'g');
+  const dnsAdmin = req => dnsInfra(req, true);
   const inJournal = (req, label) => fn => journal.withContext(ctxOf(req), () => journal.run(label, fn));
   router.get('/dns', read(req => { dnsAny(req, false); return dns.dump(dnsView(req)); }));
-  router.post('/dns/test', slow(async req => { dnsWrite(req); const r = await dns.test(body(req), body(req).id ? dns.serverOf(body(req).id) : null); delete r.token; return r; }));
-  router.get('/dns/servers/:id/check', slow(req => { dnsRead(req); return dns.checkConf(req.params.id); }));
-  router.post('/dns/servers', slow(req => { dnsWrite(req); return dns.create(body(req)); }));
-  router.put('/dns/servers/:id', slow(req => { dnsWrite(req); return dns.update(req.params.id, body(req)); }));
-  router.delete('/dns/servers/:id', read(req => { dnsWrite(req); return dns.remove(req.params.id); }));
-  router.post('/dns/servers/:id/refresh', slow(req => { dnsRead(req); return dns.refresh(req.params.id); }));
-  router.get('/dns/servers/:id/overview', slow(req => { dnsRead(req); return dns.overview(req.params.id); }));
-  router.get('/dns/servers/:id/settings', slow(req => { dnsRead(req); return dns.getSettings(req.params.id); }));
-  router.put('/dns/servers/:id/settings', slow(req => { dnsWrite(req); return dns.putSettings(req.params.id, body(req)); }));
-  router.get('/dns/servers/:id/plan', read(req => { dnsAny(req, false); return dns.planView(req.params.id, dnsView(req)); }));
-  router.get('/dns/servers/:id/suggest', read(req => { dnsRead(req); return dns.suggest(req.params.id); }));
-  router.get('/dns/servers/:id/diff', slow(req => { dnsAny(req, false); return dns.diff(req.params.id, req.query.zone || null, dnsView(req)); }));
-  router.post('/dns/servers/:id/push', slow(req => { dnsAny(req, true); return dns.push(req.params.id, body(req).keys, { allowZone: dnsAllowZone(req) }); }));
+  router.post('/dns/test', slow(async req => { if (body(req).id) srvWrite(req, body(req).id); else need(req, tKey(newSrvTenant(req))); const r = await dns.test(body(req), body(req).id ? dns.serverOf(body(req).id) : null); delete r.token; return r; }));
+  router.get('/dns/servers/:id/check', slow(req => { srvRead(req, req.params.id); return dns.checkConf(req.params.id); }));
+  router.post('/dns/servers', slow(req => { const tid = newSrvTenant(req); need(req, tKey(tid)); return dns.create({ ...body(req), tenant_id: tid }); }));
+  router.put('/dns/servers/:id', slow(req => { srvWrite(req, req.params.id); if ('tenant_id' in body(req)) need(req, tKey(body(req).tenant_id ? Number(body(req).tenant_id) : null)); return dns.update(req.params.id, body(req)); }));
+  router.delete('/dns/servers/:id', read(req => { srvWrite(req, req.params.id); return dns.remove(req.params.id); }));
+  router.post('/dns/servers/:id/refresh', slow(req => { srvRead(req, req.params.id); return dns.refresh(req.params.id); }));
+  router.get('/dns/servers/:id/overview', slow(req => { srvRead(req, req.params.id); return dns.overview(req.params.id); }));
+  router.get('/dns/servers/:id/settings', slow(req => { srvRead(req, req.params.id); return dns.getSettings(req.params.id); }));
+  router.put('/dns/servers/:id/settings', slow(req => { srvWrite(req, req.params.id); return dns.putSettings(req.params.id, body(req)); }));
+  router.get('/dns/servers/:id/plan', read(req => { srvOrZones(req, req.params.id, false); return dns.planView(req.params.id, dnsView(req)); }));
+  router.get('/dns/servers/:id/suggest', read(req => { srvRead(req, req.params.id); return dns.suggest(req.params.id); }));
+  router.get('/dns/servers/:id/diff', slow(req => { srvOrZones(req, req.params.id, false); return dns.diff(req.params.id, req.query.zone || null, dnsView(req)); }));
+  router.post('/dns/servers/:id/push', slow(req => { srvOrZones(req, req.params.id, true); return dns.push(req.params.id, body(req).keys, { allowZone: dnsAllowZone(req) }); }));
   // Abfragen und Filter (Blocklisten)
   router.get('/dns/queries', read(req => { dnsAdmin(req); return dns.queries.list(req.query); }));
   router.get('/dns/queries/stats', read(req => { dnsAdmin(req); return dns.queries.stats(req.query); }));
   // Dashboard: Server (Zustand, System, Leistung) für alle mit globaler Leseberechtigung; Abfrage-Auswertung
   // (geblockt, auffällige Clients) nur für Administratoren, weil sie Abfragen aller Mandanten zeigt
   router.get('/dns/dashboard', read(req => {
-    dnsRead(req);
+    dnsAny(req, false);
     const hours = Number(req.query.hours) || 24;
-    const d = dns.dashboard(hours);
+    const acc = accOf(req);
+    const d = dns.dashboard(hours, r => acl.readScope(acc, tKey(r.tenant_id ?? null)));
     let admin = false;
     try { dnsAdmin(req); admin = true; } catch { admin = false; }
     if (admin) {
@@ -555,26 +598,26 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
     for (const sc of new Set(ids.map(id => acl.scopeOfAddress(id)))) needRead(req, sc);
     return dns.pushAddresses(ids, { allowZone: dnsAllowZone(req), dryRun: true });
   }));
-  router.post('/dns/servers/:id/ignore', read(req => { dnsWrite(req); return dns.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
-  router.post('/dns/servers/:id/pull', slow(req => { dnsWrite(req); return dns.pull(req.params.id, body(req).keys, inJournal(req, null)); }));
+  router.post('/dns/servers/:id/ignore', read(req => { srvWrite(req, req.params.id); return dns.ignore(req.params.id, body(req).keys, body(req).ignore !== false); }));
+  router.post('/dns/servers/:id/pull', slow(req => { srvWrite(req, req.params.id); return dns.pull(req.params.id, body(req).keys, inJournal(req, null)); }));
   router.get('/dns/zones/guess-tenant', read(req => { dnsRead(req); return { tenant_id: dns.guessTenant(String(req.query.name || '')) }; }));
-  router.post('/dns/servers/:id/zones', slow(req => { dnsWrite(req); return Array.isArray(body(req).names) ? dns.createZones(req.params.id, body(req).names) : dns.createZone(req.params.id, body(req)); }));
-  router.get('/dns/servers/:id/stats', read(req => { dnsRead(req); return dns.stats(req.params.id, req.query.hours); }));
-  router.get('/dns/servers/:id/backups', read(req => { dnsRead(req); return dns.backups(req.params.id); }));
-  router.post('/dns/servers/:id/backups', slow(req => { dnsWrite(req); return dns.backupNow(req.params.id); }));
+  router.post('/dns/servers/:id/zones', slow(req => { srvWrite(req, req.params.id); return Array.isArray(body(req).names) ? dns.createZones(req.params.id, body(req).names) : dns.createZone(req.params.id, body(req)); }));
+  router.get('/dns/servers/:id/stats', read(req => { srvRead(req, req.params.id); return dns.stats(req.params.id, req.query.hours); }));
+  router.get('/dns/servers/:id/backups', read(req => { srvRead(req, req.params.id); return dns.backups(req.params.id); }));
+  router.post('/dns/servers/:id/backups', slow(req => { srvWrite(req, req.params.id); return dns.backupNow(req.params.id); }));
   router.get('/dns/servers/:id/backups/:file', (req, res) => {
-    try { dnsWrite(req); res.download(dns.backupPath(req.params.id, req.params.file)); } catch (err) { res.status(err instanceof AccessError ? 403 : 400).json({ error: translate(err.msg ?? err.message, langOf(req)) }); }
+    try { srvWrite(req, req.params.id); res.download(dns.backupPath(req.params.id, req.params.file)); } catch (err) { res.status(err instanceof AccessError ? 403 : 400).json({ error: translate(err.msg ?? err.message, langOf(req)) }); }
   });
-  router.delete('/dns/servers/:id/backups/:file', read(req => { dnsWrite(req); return dns.removeBackup(req.params.id, req.params.file); }));
+  router.delete('/dns/servers/:id/backups/:file', read(req => { srvWrite(req, req.params.id); return dns.removeBackup(req.params.id, req.params.file); }));
   router.post('/dns/servers/:id/restore', express.raw({ type: 'application/octet-stream', limit: '300mb' }), slow(req => {
-    dnsWrite(req);
+    srvWrite(req, req.params.id);
     return Buffer.isBuffer(req.body) && req.body.length ? dns.restore(req.params.id, { data: req.body }) : dns.restore(req.params.id, { file: req.query.file });
   }));
-  router.post('/dns/servers/:id/agent-update', slow(req => { dnsWrite(req); return dns.updateAgent(req.params.id); }));
+  router.post('/dns/servers/:id/agent-update', slow(req => { srvWrite(req, req.params.id); return dns.updateAgent(req.params.id); }));
   router.put('/dns/agent-auto', route(req => { dnsWrite(req); return dns.setAgentAuto(!!body(req).auto); }));
-  router.get('/dns/tool/servers', read(req => { dnsWrite(req); const acc = accOf(req); return { ...dns.toolServers(), probes: probes.list(acc).filter(p => p.enrolled && !p.disabled).map(p => ({ id: p.id, name: p.name, online: p.online, agent: p.agent })) }; }));
+  router.get('/dns/tool/servers', read(req => { dnsAny(req, true); const acc = accOf(req); return { ...dns.toolServers(r => acl.readScope(acc, tKey(r.tenant_id ?? null))), probes: probes.list(acc).filter(p => p.enrolled && !p.disabled).map(p => ({ id: p.id, name: p.name, online: p.online, agent: p.agent })) }; }));
   router.post('/dns/tool', slow(async req => {
-    dnsWrite(req);
+    dnsAny(req, true);
     const b = body(req);
     if (!b.via || b.via === 'leitstand') return dns.dnsTool(b);
     const acc = accOf(req);

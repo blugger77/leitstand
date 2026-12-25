@@ -183,6 +183,8 @@ export function createTenancy(db, { fail }) {
 
   // Globale Einträge: Liste mit Verwendung und Vorschlag (genau ein Mandant verwendet ihn → dieser)
   const ASSIGNABLE = ['locations', 'vlan_groups', 'vlans', 'asns', 'ad_sites', 'vrfs', 'zones', 'custom_fields', 'templates'];
+  // Einträge, die einfach einem Mandanten gehören (ohne Verwendungsprüfung)
+  const OWNED = ['racks', 'diagrams', 'probes', 'probe_tests', 'probe_packages', 'probe_profiles', 'probe_device_profiles', 'probe_thresholds', 'probe_boards', 'probe_charts', 'probe_groups', 'probe_areas', 'dns_servers', 'dns_zones'];
   function globals() {
     const out = [];
     for (const table of ASSIGNABLE) {
@@ -199,11 +201,27 @@ export function createTenancy(db, { fail }) {
         out.push({ table, id: r.id, label, uses: us.length, tenants, suggest: tenants.length === 1 && tenants[0] !== null ? tenants[0] : null });
       }
     }
+    // Monitoring, Racks, Pläne und DNS ohne Mandant – Vorschlag über den Standort bzw. die Bereiche (nur wenn eindeutig)
+    const has = tb => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(tb);
+    const locT = id => (id ? db.prepare('SELECT tenant_id FROM locations WHERE id = ?').get(id)?.tenant_id ?? null : null);
+    for (const table of OWNED.filter(has)) {
+      for (const r of db.prepare(`SELECT * FROM ${table} WHERE tenant_id IS NULL`).all()) {
+        let suggest = null;
+        if ('location_id' in r) suggest = locT(r.location_id);
+        if (table === 'probe_tests' && r.device_id) suggest = db.prepare('SELECT s.tenant_id FROM devices d JOIN spaces s ON s.id = d.space_id WHERE d.id = ?').get(r.device_id)?.tenant_id ?? null;
+        if (table === 'dns_servers') {
+          let sp = []; try { sp = JSON.parse(r.spaces || '[]'); } catch { /* egal */ }
+          const ts = [...new Set(sp.map(sid => db.prepare('SELECT tenant_id FROM spaces WHERE id = ?').get(Number(sid))?.tenant_id ?? null))];
+          suggest = ts.length === 1 ? ts[0] : null;
+        }
+        out.push({ table, id: r.id, label: r.name, uses: 0, tenants: [], suggest });
+      }
+    }
     return out;
   }
 
   // Globale Einträge, die ein Mandant verwendet (verhindern „autark“)
   const globalsUsedBy = tenantId => globals().filter(g => g.tenants.includes(tenantId));
 
-  return { users, globals, globalsUsedBy, isAutark, tenantRef, spaceTenant, isTemplateSpace, tenantOf, compatible, checkRef, checkRefs, usageConflicts, setTenant, spaceConflicts, clearConflicts, tenantName };
+  return { OWNED, users, globals, globalsUsedBy, isAutark, tenantRef, spaceTenant, isTemplateSpace, tenantOf, compatible, checkRef, checkRefs, usageConflicts, setTenant, spaceConflicts, clearConflicts, tenantName };
 }

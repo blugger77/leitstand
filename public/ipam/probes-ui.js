@@ -5326,10 +5326,13 @@ export function createProbesUI(ctx) {
     const areaDialog = a => {
       const name = input(a?.name || '', { placeholder: t('z. B. Core oder Edge') });
       const desc = input(a?.description || '', { placeholder: t('z. B. große Probes im Rechenzentrum') });
+      // Mandant des Bereichs (fest nach dem Anlegen); global = für alle nicht autarken Mandanten
+      const tenant = selectEl(tenantOptions(), String(a ? a.tenant_id ?? '' : ctx.viewTenant?.() || ''));
+      if (a || ctx.viewTenant?.()) tenant.disabled = true;
       modal(a ? t('Einsatzbereich bearbeiten') : t('Einsatzbereich anlegen'), h('div', { class: 'dns-form' },
-        field(t('Name'), name, a && a.probes ? t('Umbenennen ändert den Bereich bei allen {0} Probes mit.', a.probes) : ''),
+        h('div', { class: 'ipam-two' }, field(t('Name'), name, a && a.probes ? t('Umbenennen ändert den Bereich bei allen {0} Probes mit.', a.probes) : ''), field(t('Mandant'), tenant)),
         field(t('Beschreibung'), desc, t('erscheint beim Darüberfahren in der Seitenleiste'))),
-      t('Speichern'), mm => run(() => api(a ? 'PUT' : 'POST', `${API}/probe-areas${a ? `/${a.id}` : ''}`, { name: name.value, description: desc.value }), t('Gespeichert'), async () => { mm.close(); await reload(); }));
+      t('Speichern'), mm => run(() => api(a ? 'PUT' : 'POST', `${API}/probe-areas${a ? `/${a.id}` : ''}`, { name: name.value, description: desc.value, ...(a ? {} : { tenant_id: tenant.value || null }) }), t('Gespeichert'), async () => { mm.close(); await reload(); }));
       requestAnimationFrame(() => name.focus());
     };
     const delArea = async a => {

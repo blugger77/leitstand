@@ -727,11 +727,12 @@ export function createRegistry(db, store) {
   function assignTenants(items) {
     if (!Array.isArray(items) || !items.length) fail(T('Nichts ausgewählt'));
     const done = transaction(db, () => items.slice(0, MAX_BULK * 4).map(it => {
-      const table = ASSIGN_TABLES[it?.table];
+      const table = ASSIGN_TABLES[it?.table] || (tenancy.OWNED.includes(it?.table) ? it.table : null);
       if (!table) fail(T('Unbekannte Art „{0}“', raw(String(it?.table))));
       const row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(Number(it.id)) || fail(T('Eintrag nicht gefunden'));
       const to = tenancy.tenantRef(it.tenant_id);
-      tenancy.setTenant(it.table, row, to);
+      if (tenancy.OWNED.includes(table)) db.prepare(`UPDATE ${table} SET tenant_id = ? WHERE id = ?`).run(to, row.id);
+      else tenancy.setTenant(it.table, row, to);
       // VLAN-Gruppe: ihre VLANs folgen
       if (table === 'vlan_groups' && to !== null) db.prepare('UPDATE vlans SET tenant_id = ? WHERE group_id = ?').run(to, row.id);
       return it;
