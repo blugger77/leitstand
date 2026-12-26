@@ -213,6 +213,8 @@ function drawSide(rack, side, P0, sel, drag, { nums = true, dim = true, shade = 
       + (mine || it.show_name === 0 || it.kind === 'shelf' ? '' : sticker(cat ? Math.max(3.5, (iwid - Math.min(iwid, (cat.width_mm || 440) * (DW - 2) / 450)) / 2 + 3) : full ? 11 : 3.5, 1.4, it.name))
       + (it.status === 'spare' ? `<rect x="${iwid - 36}" y="1.6" width="24" height="6.4" rx="1.2" fill="#c9ad72" fill-opacity=".9"/><text x="${iwid - 24}" y="6.3" class="rk-tag" text-anchor="middle">${esc(t('Reserve'))}</text>` : '')
       + (planned ? `<rect x="0" y="0.5" width="${iwid}" height="${hh - 1}" rx="1" fill="none" stroke="${P.sel}" stroke-dasharray="3 2" stroke-width=".8"/>` : '')
+      // überwachtes Gerät: Betriebs-LED (grün atmend, bei Warnung/Fehler in der Farbe des Zustands)
+      + (mine && it.health && it.u_height > 0 && it.kind !== 'shelf' ? `<g class="rk-pwr ${it.health.state || 'ok'}"><circle cx="${f1x(iwid - (full ? 13 : 5))}" cy="${f1x(Math.min(4.2, hh / 2))}" r="1.15"/><circle class="halo" cx="${f1x(iwid - (full ? 13 : 5))}" cy="${f1x(Math.min(4.2, hh / 2))}" r="2.6"/></g>` : '')
       + (mine && HL_STROKE[it.health?.state] ? `<rect x="-1" y="-.5" width="${iwid + 2}" height="${hh + 1}" rx="2" fill="none" stroke="${HL_STROKE[it.health.state]}" stroke-width="1.8"${it.health.state === 'unknown' ? ' stroke-dasharray="4 3"' : ''}><title>${esc(hlTip(it.health))}</title></rect>` : '')
       + (isSel(sel, it.id) ? `<rect x="-2" y="-1.5" width="${iwid + 4}" height="${hh + 3}" rx="2" fill="none" stroke="${P.sel}" stroke-width="1.6"/>` : '')
       + '</g>');
@@ -236,23 +238,26 @@ const RACK_CSS = P => `.rk-item.far{opacity:.5}.rk-hl-a{fill:none;stroke:${P.sel
     .rk-num{font-family:"JetBrains Mono",Consolas,monospace;font-size:7.5px;fill:${P.num}}
     .rk-tag{font-size:4.6px;font-weight:700;fill:#1b1b1b}.rk-pdu{font-family:"JetBrains Mono",Consolas,monospace;font-size:4.4px;fill:#9fd09f}
     .rear{opacity:.78}.ghost{opacity:.5}.planned{opacity:.6}${FACE_CSS}${CATALOG_CSS}
-    .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}
+    .rk-head{font-size:15px;font-weight:700;fill:${P.title}}.rk-meta{font-size:10px;fill:${P.muted}}.rk-side{font-size:10.5px;font-weight:600;fill:${P.muted};letter-spacing:.08em}.rk-side.small{font-size:6.5px;letter-spacing:.12em;opacity:.8}
     .rk-rname{font-size:12px;font-weight:700;fill:${P.title}}`;
 
+const f1x = v => Math.round(v * 10) / 10;
 // Health des verknüpften CMDB-Geräts als Umrandung (OK bleibt ohne Rahmen – ruhige Darstellung)
 const HL_STROKE = { warn: '#c4a35a', crit: '#b97a7a', unknown: '#8a9199' };
 const hlTip = hl => `${{ warn: t('Warnung'), crit: t('Kritisch'), unknown: t('Unbekannt') }[hl.state] || ''}${hl.reason ? ` – ${reasonText(hl.reason)}` : ''}`;
-export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true, rear = true, plain = false, dim = true, shade = true } = {}) {
+// compact: für die Ansicht im Netzplan – ohne großen Titel (Name und Angaben stehen daneben in der Leiste),
+// „Vorderseite/Rückseite“ klein über dem Rack, schmale Ränder: beim Einpassen wird das Rack größer
+export function drawRack(rack, { theme = 'dark', sel = null, drag = null, title = true, rear = true, plain = false, dim = true, shade = true, compact = false } = {}) {
   const P = THEME[theme] || THEME.dark;
   const F = drawSide(rack, 'front', P, sel, drag, { dim, shade }), R = rear ? drawSide(rack, 'rear', P, sel, drag, { dim, shade }) : { svg: '', width: 0 };
-  const gap = rear ? 60 : 0, head = title ? 88 : 30;
-  const W = F.width + gap + R.width + 40, H = head + F.height + 40;
+  const gap = rear ? (compact ? 44 : 60) : 0, head = compact ? 20 : title ? 88 : 30, mx = compact ? 8 : 20;
+  const W = F.width + gap + R.width + mx * 2, H = head + F.height + (compact ? 10 : 40);
   const css = RACK_CSS(P);
   const meta = [rack.room && `${t('Raum')} ${rack.room}`, rack.row_pos && `${t('Position')} ${rack.row_pos}`, `${rack.height_u} ${t('HE')}`, `${rack.width_mm} × ${rack.depth_mm} mm`, rack.vendor && [rack.vendor, rack.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="rksvg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs>${rackDefs(P)}</defs><style>${scopeCss(css, 'rksvg')}</style>${plain ? '' : `<rect width="${W}" height="${H}" fill="${P.bg}"/>`}`
     + (title ? `<text x="20" y="28" class="rk-head">${esc(rack.name)}</text><text x="20" y="46" class="rk-meta">${esc(meta)}</text>` : '')
-    + `<text x="${20 + F.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('VORDERSEITE'))}</text>${rear ? `<text x="${20 + F.width + gap + R.width / 2}" y="${head - 12}" class="rk-side" text-anchor="middle">${esc(t('RÜCKSEITE'))}</text>` : ''}`
-    + `<g transform="translate(20,${head})">${F.svg}</g>${rear ? `<g transform="translate(${20 + F.width + gap},${head})">${R.svg}</g>` : ''}</svg>`;
+    + `<text x="${mx + F.width / 2}" y="${head - (compact ? 6 : 12)}" class="rk-side${compact ? ' small' : ''}" text-anchor="middle">${esc(t('VORDERSEITE'))}</text>${rear ? `<text x="${mx + F.width + gap + R.width / 2}" y="${head - (compact ? 6 : 12)}" class="rk-side${compact ? ' small' : ''}" text-anchor="middle">${esc(t('RÜCKSEITE'))}</text>` : ''}`
+    + `<g transform="translate(${mx},${head})">${F.svg}</g>${rear ? `<g transform="translate(${mx + F.width + gap},${head})">${R.svg}</g>` : ''}</svg>`;
   return { svg, width: W, height: H, head, sideW: F.width, gap };
 }
 
@@ -489,7 +494,7 @@ export function createRackUI(ctx) {
     if (!els.paper || !cur) return;
     const r = view === 'room' ? drawRoom(roomRacks(roomKey(cur)), { theme, title: roomTitle(roomKey(cur)), sel: cur.id, drag: roomDrag && roomDrag.moved ? roomDrag : null })
       : rackView === 'side' ? drawRackSide(cur, { theme, plain: theme === 'dark', rails: railDrag ? railDrag.now : null })
-      : drawRack(cur, { theme, rear: rackView === 'both', dim: opts.dim, shade: opts.shade, plain: theme === 'dark', sel: picked().length > 1 ? multi : sel, drag: drag && drag.moved ? drag : null });
+      : drawRack(cur, { theme, title: false, compact: true, rear: rackView === 'both', dim: opts.dim, shade: opts.shade, plain: theme === 'dark', sel: picked().length > 1 ? multi : sel, drag: drag && drag.moved ? drag : null });
     els.paper.innerHTML = r.svg;
     els.size = r;
     fit();
@@ -662,6 +667,7 @@ export function createRackUI(ctx) {
       return;
     }
     if (!d.moved && d.port !== null) { const it = cur.items.find(x => x.id === d.id); if (it) portDialog(it, d.port); return; }
+    if (!d.moved && d.port === null) { paintCanvas(); const it = cur.items.find(x => x.id === d.id); if (it) portCard(it); return; }
     if (!d.moved || (d.u === d.u0 && d.x === d.x0 && d.lift === d.lift0)) { paintCanvas(); return; }
     if (!d.ok) { toast(t('Dort ist kein Platz'), 'error'); paintCanvas(); return; }
     await run(() => api('PUT', `${API}/rack-items/${d.id}`, { u_pos: d.u, x_frac: d.x, ...(d.lift !== undefined ? { lift_mm: d.lift } : {}) }));
@@ -1175,6 +1181,54 @@ export function createRackUI(ctx) {
     if (!pe) return toast(t('Bitte direkt auf einen Port klicken'), 'error');
     connectPorts(from, L.port, to, pe.dataset.port);
   }
+  // Klick auf Patchfeld oder Switch: schwebende Karte mit allen Ports – Zustand, Ziel, Link; Klick auf einen Port öffnet ihn
+  function closePortCard() { els.canvas?.parentElement?.querySelector('.rk-portcard')?.remove(); }
+  function portCard(it) {
+    closePortCard();
+    const live = withLive([...cur.items]).find(x => x.id === it.id) || it;
+    const pm = portMapOf(live);
+    const n = Number(it.ports ?? CATALOG[it.model_key]?.ports ?? 0) || 0;
+    const keys = [...new Set([...Array.from({ length: n }, (_, i) => String(i + 1)), ...Object.keys(pm).filter(k => /^\d+$/.test(k))])].sort(portSort);
+    if (!keys.length) return;
+    const g = els.paper.querySelector(`[data-item="${it.id}"]`);
+    const host = els.canvas.parentElement;
+    const stOf = e => {
+      if (!e) return 'free';
+      if (e.undoc) return e.live ? 'undoc' : 'free';
+      if (!(e.used || e.peer || String(e.to || '').trim())) return 'free';
+      if (e.live) return 'live';
+      if (e.link && !e.link.up) return 'down';
+      return e.peer ? 'linked' : 'used';
+    };
+    const ST = { free: t('frei'), used: t('belegt, ohne Verbinder'), linked: t('verbunden'), live: t('verbunden · Link aktiv'), down: t('dokumentiert, kein Link'), undoc: t('Link, nicht dokumentiert') };
+    const speed = l => (l?.speed ? (l.speed >= 1000 ? `${l.speed / 1000}G` : `${l.speed}M`) : '');
+    const used = keys.filter(k => stOf(pm[k]) !== 'free').length;
+    const card = h('div', { class: 'rk-portcard' },
+      h('div', { class: 'rk-pc-head' }, h('span', { class: 'strong' }, it.name || t('Einbau')), h('span', { class: 'muted small' }, t('{0} von {1} Ports belegt', used, keys.length)), h('span', { class: 'tb-space' }),
+        h('button', { class: 'icon-btn', title: t('Schließen'), onclick: closePortCard }, icon('mdi-close', '', 'sm'))),
+      h('div', { class: 'rk-pc-grid', style: { '--cols': String(Math.min(12, Math.max(4, Math.ceil(keys.length / 2)))) } }, keys.map(k => {
+        const e = pm[k]; const st = stOf(e);
+        const label = peerText(e) || e?.to || '';
+        return h('button', { class: `rk-pc-port ${st}`, title: [portLabel(k), ST[st], label, e?.link?.up ? [speed(e.link), e.link.poe_w ? `PoE ${e.link.poe_w} W` : ''].filter(Boolean).join(' · ') : '', e?.note].filter(Boolean).join('\n'),
+          onclick: () => { closePortCard(); if (ctx.canWrite(cur?.tenant_id ?? null)) portDialog(it, k); } },
+          h('span', { class: 'rk-pc-nr mono' }, k), h('span', { class: 'rk-pc-led' }), h('span', { class: 'rk-pc-lbl' }, label || (st === 'free' ? '' : ST[st])),
+          e?.link?.up ? h('span', { class: 'rk-pc-sp mono' }, [speed(e.link), e.link.poe_w ? `${Math.round(e.link.poe_w)}W` : ''].filter(Boolean).join(' ')) : null);
+      })),
+      h('div', { class: 'rk-pc-legend small muted' }, ['live', 'linked', 'used', 'down', 'undoc', 'free'].map(st => h('span', {}, h('i', { class: `rk-pc-dot ${st}` }), ST[st]))));
+    host.append(card);
+    // neben das Gerät, innerhalb des sichtbaren Bereichs
+    // unter das Gerät (sonst darüber), seitlich im Zeichenbereich gehalten
+    const hr = host.getBoundingClientRect(); const cv = els.canvas.getBoundingClientRect(); const gr = g?.getBoundingClientRect(); const cr = card.getBoundingClientRect();
+    const L = cv.left - hr.left + 8, R = cv.right - hr.left - cr.width - 8, T = cv.top - hr.top + 8, B = cv.bottom - hr.top - cr.height - 8;
+    let x = gr ? gr.left - hr.left : L; let y = gr ? gr.bottom - hr.top + 10 : T;
+    if (gr && y > B) y = gr.top - hr.top - cr.height - 10;
+    x = Math.max(L, Math.min(x, R)); y = Math.max(T, Math.min(y, Math.max(T, B)));
+    card.style.left = `${x}px`; card.style.top = `${y}px`;
+    setTimeout(() => {
+      const off = ev => { if (!card.isConnected) return document.removeEventListener('pointerdown', off, true); if (!card.contains(ev.target)) { closePortCard(); document.removeEventListener('pointerdown', off, true); } };
+      document.addEventListener('pointerdown', off, true);
+    }, 0);
+  }
   function portDialog(it, nr) {
     nr = String(nr);
     const pm = portMapOf(it);
@@ -1237,7 +1291,22 @@ export function createRackUI(ctx) {
     const root = els.paper.firstElementChild;
     const inv = root.getScreenCTM().inverse();
     const box = el => { const bb = el.getBBox(), M = inv.multiply(el.getScreenCTM()); const p1 = new DOMPoint(bb.x, bb.y).matrixTransform(M), p2 = new DOMPoint(bb.x + bb.width, bb.y + bb.height).matrixTransform(M); return { x: Math.min(p1.x, p2.x), y: Math.min(p1.y, p2.y), w: Math.abs(p2.x - p1.x), h: Math.abs(p2.y - p1.y) }; };
-    const A = a.map(box), Bx = b.map(box);
+    // Gegenstelle auf derselben Seite (vorne/hinten) wie der Port bevorzugen – sonst zeigt die Linie auf eine
+    // zweite Darstellung desselben Geräts (Rückansicht, durchscheinend) und wirkt verbogen
+    const sideOf = el => el.closest('svg > g[transform]');
+    const same = b.filter(el => sideOf(el) === sideOf(a[0]) && !el.closest('.ghost, .far, .rear'));
+    const pool = same.length ? same : b;
+    const A = a.map(box);
+    const c0 = A[0] ? [A[0].x + A[0].w / 2, A[0].y + A[0].h / 2] : [0, 0];
+    // je Gegenstelle (Gerät + Port) nur die nächstgelegene Darstellung
+    const dist = r => Math.hypot(r.x + r.w / 2 - c0[0], r.y + r.h / 2 - c0[1]);
+    const best = new Map();
+    for (const el of pool) {
+      const k = `${el.closest('[data-item]')?.dataset.item}|${el.dataset.port || ''}`;
+      const r = box(el);
+      if (!best.has(k) || dist(r) < dist(best.get(k))) best.set(k, r);
+    }
+    const Bx = [...best.values()].sort((p, q) => dist(p) - dist(q));
     const ns = 'http://www.w3.org/2000/svg';
     const gg = document.createElementNS(ns, 'g'); gg.id = 'rk-hl'; gg.setAttribute('pointer-events', 'none');
     const rect = (r, cls) => { const e = document.createElementNS(ns, 'rect'); e.setAttribute('x', r.x - 1.5); e.setAttribute('y', r.y - 1.5); e.setAttribute('width', r.w + 3); e.setAttribute('height', r.h + 3); e.setAttribute('rx', 1.5); e.setAttribute('class', cls); gg.append(e); };

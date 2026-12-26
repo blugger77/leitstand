@@ -346,6 +346,7 @@ The device is the **one master record**: the same entry is chosen in the rack it
 - **Automatic assignment:** If a MAC of the device appears on another address (sync or manual), the address immediately belongs to the device and gets its name.
 - **Rename only on the device:** In IPAM the host name shows a device chip and is locked. Renaming the device changes all addresses (DNS follows). **Detach from device** frees the address again; the name stays.
 - **Free old addresses:** If the device has not been seen on a **dynamic** address for the grace period (default 24 hours, 1 hour – 30 days) but more recently elsewhere (same IP family), the old address is freed; its DNS record goes too. Only addresses assigned to a **device** whose status is DHCP or comes from reconciliation are freed; **reservations**, network gateways, manually maintained and never-observed addresses always stay (the same MAC alone is not enough – routers and servers often have the same MAC in several VLANs). "Clean up now" shows what is due. Everything is in the time machine and the accounting log and can be undone.
+- **Leftovers on free addresses:** if a dynamic address is already free (lease expired) but still carries a MAC, name or device, and the device has meanwhile been seen on another address, the Leitstand removes these leftovers right away – even without clean-up switched on.
 - **Phones:** set "Private Wi-Fi address" to **"Fixed"** for your own Wi-Fis, otherwise the MAC changes.
 - **Tenants:** devices belong to a space and therefore to its tenant. You only see devices, suggestions and clean-ups of spaces you may read, following the tenant selection at the top. Creating, assigning, detaching and the clean-up grace period (per space) need write access to the space. A MAC is only matched within the same space – never across tenants. Template spaces have no devices.
 
@@ -438,6 +439,8 @@ Devices with **“DNS follows the current IP”** get A/AAAA and PTR only for th
 
 ## DHCP
 
+**Sidebar:** scopes are shown as a tree – by **location** (like the network in IPAM) and **group**, collapsible (remembered); from 13 scopes on with a search field. The divider to the view can be dragged (double-click fits) – as in DNS, probes and reconcile.
+
 View **DHCP** (top, next to “IPAM”). The network plan is the source of truth: scopes and reservations are maintained here and pushed to the DHCP server on demand – never automatically, always with a preview. Networks without a scope look as before.
 
 ### Dashboard
@@ -521,6 +524,8 @@ Two DNS servers of your own (BIND9, each in an LXC container on Proxmox), fully 
 - Every address with a hostname gets an **A/AAAA** record and – if the reverse zone exists – a **PTR**. The **DNS name** column in the address table shows the name as it is in DNS; the **DNS domain** column in the network table (can be shown) the domain per network.
 
 ### Queries and filter (like Pi-hole)
+
+- **Query log:** time range as in the dashboard (default: last 7 days, custom ranges, shift, live). For evaluations over hours and days the Leitstand pre-sums the queries per hour – 7 days load in a fraction of the time (on the first start after the update this is summed in the background). Automatic refresh only redraws the parts that changed.
 
 - **DNS › Filter:** block lists (ads, trackers, malicious sites) directly in ns1/ns2 – no Pi-hole needed. Suggested lists (StevenBlack, HaGeZi, OISD) or your own addresses (hosts format, plain domain lists or Adblock `||name^`). Blocked names answer “does not exist” (NXDOMAIN, recommended) or 0.0.0.0. Plus an **own block list**, **always allowed** (applies before all lists) and **clients without filter** (IPs/networks). Each server loads the lists itself (daily or as set; needs internet access from the container). “Why blocked?” shows which list blocks a name. **Pause** for 10, 30 or 60 minutes (Filter or Query log › Blocked) – afterwards ns1/ns2 turn the filter back on by themselves, even if Leitstand is not running. Technically: BIND Response Policy Zones (RPZ).
 - **DNS › Filter › Exceptions:** *Always allowed*, *Own blocklist* and *Clients without filter* as tables with search, a comment per entry, date and hits of the last 24 hours; tick several and remove them, "Several …" to paste whole lists. For clients it shows what the network plan knows about the IP (hostname, FQDN, device). Clients can be unfiltered **for a while** (30 minutes to 24 hours); afterwards Leitstand filters them again. Changes take effect immediately.
@@ -647,6 +652,14 @@ View **Monitoring › Probes** (synthetic monitoring). Next to each test name th
 
 ## Monitoring › Devices
 
+**Filters:** at the top the state (all, problems, critical, warning, unknown, OK) and **properties** – each click *any → only → without*: monitored, in the CMDB, muted, rests in between, ignored, no longer reported, update available (e.g. “without muted”). Muted devices do not count in *critical/warning* – they have their own **Muted** box.
+
+**Own thresholds per device:** **Thresholds …** on a device relaxes or tightens the number rules of the Home Assistant mapping for this device only (e.g. weaker Wi-Fi signal in the basement). An empty field switches that level off for the device.
+
+**Names:** if you rename a device in the source (e.g. in UniFi), the linked CMDB device follows – but only if it carried exactly the source's old name; names you set by hand stay.
+
+**Histories:** when you expand a device, the histories of its device tests stay closed until you click one. Live up to 1 hour the chart moves finely with time; on refresh it stays instead of briefly disappearing. Outage areas sit centred on the affected measurements.
+
 **No longer reported:** if you delete a device in the source (e.g. in Home Assistant), monitoring shows it as “no longer reported” – the filter **no longer reported (count)** shows only these. They disappear by themselves after 30 days, **Remove now** (single or for all marked) does it right away. Ignoring is not needed for this.
 
 **Rests in between:** for devices that only report from time to time (smoke detectors, battery sensors): offline is normal up to a chosen time (6 h – 7 days) – the device is OK (“resting”), does not alarm, and only becomes critical without a sign of life beyond that. Battery and other values are still checked. Unlike **Mute** (for maintenance, limited in time) and **Ignore** (permanently not monitored at all).
@@ -752,6 +765,11 @@ Network diagrams are built from **building blocks** and can be **edited** freely
 - Changes are saved automatically. Deleting a diagram asks first and cannot be undone.
 
 ## Racks
+
+- **View:** name and details of the rack are in the panel on the right – above the rack only a small *front/rear*. “Fit whole sheet” shows the rack as large as possible (print and export keep the title).
+- **Ports:** **blue** = in use but without a connector (no cable to a peer in the rack), **green** = connected; active links flicker like a switch's activity LED. Red = documented but no link; ochre = link but not documented.
+- **Port assignment:** clicking a patch panel or switch (not a port) opens a card with all ports – state, target, speed and PoE; clicking a port opens it for editing.
+- **Monitored devices** show a power LED: breathing green, ochre on warning, red and faster on error.
 
 Under **Racks** you document cabinets and what is inside them – to scale, front and rear.
 

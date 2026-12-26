@@ -6790,5 +6790,14 @@ export default {
   'Scopes suchen …': 'Search scopes …',
   'zuklappen': 'collapse',
   'aufklappen': 'expand',
-  'Kein Scope passt.': 'No scope matches.'
+  'Kein Scope passt.': 'No scope matches.',
+  'frei': 'free',
+  'belegt, ohne Verbinder': 'in use, no connector',
+  'verbunden': 'connected',
+  'verbunden · Link aktiv': 'connected · link up',
+  'dokumentiert, kein Link': 'documented, no link',
+  'Link, nicht dokumentiert': 'link, not documented',
+  '{0} von {1} Ports belegt': '{0} of {1} ports in use',
+  'Einbau': 'Item',
+  'Schließen': 'Close'
 };

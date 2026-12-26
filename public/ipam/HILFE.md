@@ -344,6 +344,7 @@ Das Gerät ist der **eine Stammsatz**: Derselbe Eintrag wird im Rack-Einbau gew�
 - **Automatisch zuordnen:** Taucht eine MAC des Geräts auf einer anderen Adresse auf (Abgleich oder von Hand), gehört die Adresse sofort zum Gerät und bekommt seinen Namen.
 - **Name ändern nur am Gerät:** Im IPAM zeigt der Hostname ein Geräte-Kärtchen; der Name ist dort gesperrt. Umbenennen im Gerät ändert alle Adressen (DNS zieht mit). **Vom Gerät lösen** gibt die Adresse wieder frei, der Name bleibt.
 - **Alte Adressen freigeben:** Wird das Gerät seit der Frist (Standard 24 Stunden, 1 Stunde – 30 Tage) nicht mehr auf einer **dynamischen** Adresse gesehen, aber woanders neuer (gleiche IP-Familie), wird die alte Adresse frei; der DNS-Eintrag geht mit. Freigegeben werden nur Adressen, die einem **Gerät** zugeordnet sind und deren Status DHCP ist oder aus dem Abgleich stammt; **Reservierungen**, Gateways der Netze, von Hand gepflegte und nie beobachtete Adressen bleiben immer (gleiche MAC allein reicht nicht – Router und Server haben oft in mehreren VLANs dieselbe MAC). „Jetzt bereinigen“ zeigt, was fällig ist. Alles steht in der Zeitmaschine und im Accounting-Log und lässt sich rückgängig machen.
+- **Reste an freien Adressen:** Ist eine dynamische Adresse schon frei (Lease abgelaufen), trägt aber noch MAC, Namen oder Gerät, und das Gerät wurde inzwischen auf einer anderen Adresse gesehen, räumt der Leitstand diese Reste sofort weg – auch ohne eingeschaltete Bereinigung.
 - **Handys:** „Private WLAN-Adresse“ für die eigenen WLANs auf **„Fest“** stellen, sonst wechselt die MAC.
 - **Mandanten:** Geräte gehören zu einem Bereich und damit zu dessen Mandanten. Man sieht nur die Geräte, Vorschläge und Bereinigungen der Bereiche, die man lesen darf, und folgt der Mandantenauswahl oben. Anlegen, Zuordnen, Lösen und die Frist der Bereinigung (je Bereich) brauchen Schreibrechte im Bereich. Eine MAC wird nur innerhalb desselben Bereichs zugeordnet – nie über Mandanten hinweg. Vorlagen-Bereiche haben keine Geräte.
 
@@ -436,6 +437,8 @@ Geräte mit **„DNS folgt der aktuellen IP“** bekommen A/AAAA und PTR nur fü
 
 ## DHCP
 
+**Seitenleiste:** Die Scopes stehen als Baum – nach **Standort** (wie das Netz im IPAM) und **Gruppe**, auf- und zuklappbar (gemerkt); ab 13 Scopes mit Suchfeld. Die Trennleiste zur Ansicht lässt sich ziehen (Doppelklick passt an) – wie in DNS, Probes und Abgleich.
+
 Ansicht **DHCP** (oben neben „IPAM“). Der Netzplan ist führend: Scopes und Reservierungen werden hier gepflegt und auf Knopfdruck zum DHCP-Server übertragen – nie automatisch, immer mit Vorschau. Netze ohne Scope sehen aus wie bisher.
 
 ### Dashboard
@@ -519,6 +522,8 @@ Zwei eigene DNS-Server (BIND9 in je einem LXC-Container auf Proxmox), die der Ne
 - Aus jeder Adresse mit Hostname entsteht ein **A/AAAA**-Eintrag und – wenn es die Reverse-Zone gibt – ein **PTR**. Spalte **DNS-Name** in der Adress-Tabelle zeigt den Namen, wie er im DNS steht; Spalte **DNS-Domain** in der Netz-Tabelle (einblendbar) die Domain je Netz.
 
 ### Abfragen und Filter (wie Pi-hole)
+
+- **Abfrage-Log:** Zeitraum wie im Dashboard (Standard: letzte 7 Tage, eigene Zeiträume, verschieben, Live). Für Auswertungen über Stunden und Tage summiert der Leitstand die Abfragen je Stunde vor – 7 Tage laden dadurch in einem Bruchteil der Zeit (beim ersten Start nach dem Update wird im Hintergrund aufsummiert). Beim automatischen Aktualisieren werden nur die Bereiche neu gezeichnet, die sich geändert haben.
 
 - **DNS › Filter:** Blocklisten (Werbung, Tracker, Schadseiten) direkt in ns1/ns2 – du brauchst kein Pi-hole mehr. Vorgeschlagene Listen (StevenBlack, HaGeZi, OISD) oder eigene Adressen (hosts-Format, reine Domainlisten oder Adblock `||name^`). Gesperrte Namen antworten mit „gibt es nicht“ (NXDOMAIN, empfohlen) oder 0.0.0.0. Dazu **eigene Sperrliste**, **immer erlaubt** (gilt vor allen Listen) und **Clients ohne Filter** (IPs/Netze). Jeder Server lädt die Listen selbst (täglich oder wie eingestellt; braucht Internet-Zugang aus dem Container). „Warum gesperrt?“ zeigt, welche Liste einen Namen sperrt. **Pausieren** für 10, 30 oder 60 Minuten (Filter oder Abfrage-Log › Geblockt) – danach schalten ns1/ns2 den Filter von selbst wieder ein, auch wenn der Leitstand nicht läuft. Technisch: BIND Response Policy Zones (RPZ).
 - **DNS › Filter › Ausnahmen:** *Immer erlaubt*, *Eigene Sperrliste* und *Clients ohne Filter* als Tabellen mit Suche, Kommentar je Eintrag, Datum und Treffern der letzten 24 Stunden; mehrere ankreuzen und entfernen, „Mehrere …“ zum Einfügen ganzer Listen. Bei Clients steht dabei, was der Netzplan über die IP weiß (Hostname, FQDN, Gerät). Clients lassen sich **auf Zeit** ungefiltert schalten (30 Minuten bis 24 Stunden), danach filtert der Leitstand sie von selbst wieder. Änderungen wirken sofort.
@@ -645,6 +650,14 @@ Ansicht **Monitoring › Probes** (synthetisches Monitoring). Neben jedem Testna
 
 ## Monitoring › Geräte
 
+**Filter:** oben Zustand (alle, Probleme, kritisch, Warnung, unbekannt, OK) und **Merkmale** – je Klick *egal → nur → ohne*: überwacht, in der CMDB, stumm, ruht zwischendurch, ignoriert, nicht mehr gemeldet, Update verfügbar (z. B. „ohne stumm“). Stummgeschaltete zählen in *Kritisch/Warnung* nicht mit – sie haben ihre eigene Box **Stumm**.
+
+**Eigene Grenzwerte je Gerät:** Am Gerät **Grenzwerte …** lockert oder verschärft die Zahlen-Regeln der Home-Assistant-Zuordnung nur für dieses Gerät (z. B. schwächeres WLAN-Signal im Keller). Ein leeres Feld schaltet die Stufe für das Gerät ab.
+
+**Namen:** Benennst du ein Gerät in der Quelle um (z. B. in UniFi), zieht das verknüpfte CMDB-Gerät mit – aber nur, wenn es bisher genau den alten Namen der Quelle trug; von Hand vergebene Namen bleiben.
+
+**Verläufe:** Beim Aufklappen eines Geräts bleiben die Verläufe der Geräte-Tests zu, bis du einen anklickst. Live bis 1 Stunde wandert die Grafik fein mit der Zeit; beim Aktualisieren bleibt sie stehen, statt kurz zu verschwinden. Ausfall-Flächen liegen mittig auf den betroffenen Messpunkten.
+
 **Nicht mehr gemeldet:** Löschst du ein Gerät in der Quelle (z. B. in Home Assistant), zeigt das Monitoring es als „nicht mehr gemeldet“ – der Filter **nicht mehr gemeldet (Anzahl)** zeigt nur diese. Nach 30 Tagen verschwinden sie von selbst, **Jetzt entfernen** (einzeln oder für alle markierten) sofort. Ignorieren ist dafür nicht nötig.
 
 **Ruht zwischendurch:** Für Geräte, die sich nur zeitweise melden (Rauchmelder, Sensoren mit Akku): offline ist bis zu einer gewählten Zeit (6 h – 7 Tage) normal – das Gerät ist OK („ruht“), alarmiert nicht, und erst ohne Lebenszeichen darüber hinaus wird es kritisch. Akku und andere Werte werden weiter geprüft. Anders als **Stummschalten** (für Wartung, zeitlich begrenzt) und **Ignorieren** (dauerhaft gar nicht überwachen).
@@ -750,6 +763,11 @@ Netzwerk-Diagramme entstehen aus **Bausteinen** und lassen sich frei **bearbeite
 - Gespeichert wird beim Bearbeiten automatisch. Löschen eines Diagramms fragt nach und lässt sich nicht rückgängig machen.
 
 ## Racks
+
+- **Ansicht:** Name und Angaben des Racks stehen in der Leiste rechts – über dem Rack nur klein *Vorderseite/Rückseite*. „Ganzes Blatt einpassen“ zeigt das Rack so groß wie möglich (Druck und Export behalten den Titel).
+- **Ports:** **blau** = belegt, aber ohne Verbinder (kein Kabel zu einer Gegenstelle im Rack), **grün** = verbunden, aktive Links flackern wie die Aktivitäts-LED eines Switches. Rot = dokumentiert, aber kein Link; ocker = Link, aber nicht dokumentiert.
+- **Portbelegung:** Klick auf ein Patchfeld oder einen Switch (nicht auf einen Port) öffnet eine Karte mit allen Ports – Zustand, Ziel, Geschwindigkeit und PoE; Klick auf einen Port öffnet ihn zum Bearbeiten.
+- **Überwachte Geräte** haben eine Betriebs-LED: grün atmend, bei Warnung ocker, bei Fehler rot und schneller.
 
 Unter **Racks** dokumentierst du Schränke und was darin steckt – maßstabsgetreu, vorne und hinten.
 

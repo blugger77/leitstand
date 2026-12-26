@@ -79,18 +79,19 @@ const boot = (x, y, w, h, col = '#4f8f78') => {
 const pmOf = it => { try { return typeof it?.port_map === 'string' ? JSON.parse(it.port_map || '{}') : it?.port_map || {}; } catch { return {}; } };
 // Port gilt als gesteckt, wenn er als belegt markiert, verbunden oder beschriftet ist (Beschriftung = dort ist etwas gepatcht)
 const patched = e => !!(e && (e.used || e.peer || String(e.to || '').trim() || (e.undoc && e.live)));
-// Farbschema der Stecker: nur „belegt“ blau, belegt mit Ziel/Beschriftung (oder verbunden) grün,
+// Farbschema der Stecker: belegt ohne Verbinder blau, verbunden (Kabel zur Gegenstelle) grün,
 // Gegenstelle erreichbar (live) grün und leicht blinkend
 const PORT_COL = { used: '#4d79a4', label: '#4f8f78', live: '#4f9a6e', down: '#a8706a', undoc: '#b8924f' };
 // undoc: Link laut Monitoring, aber nicht dokumentiert · down: dokumentiert, laut Monitoring kein Link
 const portState = e => {
   if (!e) return '';
   if (e.undoc) return e.live ? 'undoc' : '';
-  const lab = !!(e.peer || String(e.to || '').trim());
-  if (!(e.used || lab)) return '';
+  // grün nur mit Verbindung (Kabel zu einer Gegenstelle im Rack); belegt oder nur beschriftet ohne Verbinder: blau
+  const txt = !!String(e.to || '').trim();
+  if (!(e.used || e.peer || txt)) return '';
   if (e.live) return 'live';
   if (e.link && !e.link.up) return 'down';
-  return lab ? 'label' : 'used';
+  return e.peer ? 'label' : 'used';
 };
 const liveWrap = (st, svg) => (st === 'live' || st === 'undoc' ? `<g class="rk-live">${svg}</g>` : svg);
 // Link-Angaben aus dem Monitoring für den Tooltip
