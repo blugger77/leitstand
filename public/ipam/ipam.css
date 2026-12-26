@@ -2348,11 +2348,11 @@ tr.dns-q-blocked td { background: color-mix(in srgb, #c48f86 7%, transparent); }
 .probe-tile-btns { display: flex; gap: 2px; padding-bottom: 10px; }
 .probe-tile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 10px; }
 .probe-board-bar select { width: auto; flex: 0 0 auto; }
-/* Probes: Seitenleiste mit verschiebbarer Trennleiste */
-.ipam-main.other:has(> .ipam-mode-root > .probe-split) { grid-template-columns: var(--probe-side-w, 340px) 7px minmax(0, 1fr); }
-.ipam-main.other:has(> .ipam-mode-root > .probe-split) > .ipam-mode-root > .ipam-side { border-right: 0; min-width: 0; }
+/* DHCP, DNS, Probes, Abgleich: Seitenleiste mit verschiebbarer Trennleiste */
+.ipam-main.other:has(> .ipam-mode-root > .side-split) { grid-template-columns: var(--mode-side-w, 300px) 7px minmax(0, 1fr); }
+.ipam-main.other:has(> .ipam-mode-root > .side-split) > .ipam-mode-root > .ipam-side { border-right: 0; min-width: 0; }
 .ipam-side.measure .ipam-row { width: max-content; overflow: visible; }
-@media (max-width: 900px) { .ipam-main.other:has(> .ipam-mode-root > .probe-split) { grid-template-columns: 1fr; } .probe-split { display: none; } }
+@media (max-width: 900px) { .ipam-main.other:has(> .ipam-mode-root > .side-split) { grid-template-columns: 1fr; } .side-split { display: none; } }
 /* Testpakete: gleiche Spalten in allen Paket-Tabellen */
 .probe-pkg-tbl { table-layout: fixed; width: 100%; }
 .probe-pkg-tbl col.c-pick { width: 40px; }
@@ -3224,3 +3224,7 @@ input.grid-filter.pending, input.col-filter.pending { outline: 1px dashed color-
 .dm-th-row { display: grid; grid-template-columns: 1fr auto 110px 110px; gap: 10px 14px; align-items: end; padding: 8px 0; border-top: 1px solid var(--border); }
 .dm-th-row label.small { display: flex; flex-direction: column; gap: 3px; }
 .dash-susp-row { position: relative; }
+.dhcp-side-search { padding: 2px 10px 6px 26px; }
+.dhcp-side-search input { width: 100%; height: 28px; font-size: 12.5px; }
+.dhcp-side-node .ipam-label { font-weight: 600; }
+.dhcp-side-node.over .ipam-sub { color: #c4a35a; }

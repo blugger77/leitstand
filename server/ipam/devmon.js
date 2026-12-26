@@ -194,6 +194,8 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       const up = db.prepare(`INSERT INTO devmon_state (integration_id, ext_key, data, online, seen_at, changed_at) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT (integration_id, ext_key) DO UPDATE SET data = excluded.data, seen_at = excluded.seen_at,
         changed_at = CASE WHEN devmon_state.online IS excluded.online THEN devmon_state.changed_at ELSE excluded.changed_at END, online = excluded.online`);
+      // bisherige Namen: hat die Quelle ein Gerät umbenannt, zieht die CMDB mit (siehe unten)
+      const oldNames = new Map(db.prepare("SELECT ext_key, json_extract(data, '$.name') AS n FROM devmon_state WHERE integration_id = ?").all(id).map(x => [x.ext_key, x.n || '']));
       begin(db);
       try {
         for (const it of items) up.run(id, String(it.key), JSON.stringify(it), it.online ? 1 : 0, at, at);
@@ -203,6 +205,7 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
           ON CONFLICT (integration_id) DO UPDATE SET last_at = excluded.last_at, ok_at = excluded.ok_at, ok = 1, error = '', fails = 0, count = excluded.count, ms = excluded.ms`).run(id, at, at, items.length, Date.now() - t0);
         commit(db);
       } catch (err) { rollback(db); throw err; }
+      followNames(id, items, oldNames);
       evaluate(id, at);
       return { ok: true, count: items.length };
     } catch (err) {
@@ -212,6 +215,26 @@ export function createDevmon({ db, acl, sync, devices, journal, accounting, fail
       evaluateFailure(id, at, msg);
       return { ok: false, error: msg };
     } finally { running.delete(id); }
+  }
+
+  // Umbenennen in der Quelle (z. B. in UniFi): das verknüpfte CMDB-Gerät bekommt den neuen Namen – aber nur,
+  // wenn es bisher genau den alten Namen der Quelle trug (von Hand vergebene Namen bleiben)
+  function followNames(iid, items, oldNames) {
+    const intg = db.prepare('SELECT id, space_id FROM integrations WHERE id = ?').get(iid);
+    if (!intg) return;
+    const changed = items.filter(it => { const o = oldNames.get(String(it.key)); return o && it.name && o !== it.name; });
+    if (!changed.length) return;
+    const match = matcher(intg.space_id);
+    for (const it of changed) {
+      const old = oldNames.get(String(it.key));
+      const m = match(iid, it);
+      if (!m?.device_id || m.how === 'ignored') continue;
+      const dev = db.prepare('SELECT id, name FROM devices WHERE id = ?').get(m.device_id);
+      if (!dev || dev.name !== old) continue;
+      try {
+        journal.run(`Name aus der Quelle übernommen: ${old} → ${it.name}`, () => devices.update(dev.id, { name: it.name }));
+      } catch (err) { logger.warn?.('Geräte-Monitoring (Name):', err.message); }
+    }
   }
 
   function tick() {

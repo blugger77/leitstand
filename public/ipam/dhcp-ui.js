@@ -1,3 +1,4 @@
+import { createSideSplit } from './sidesplit.js';
 import { t, locale } from './i18n.js';
 import { ensureBarFade } from './barfade.js';
 import { showTip } from './chart-tip.js';
@@ -63,6 +64,7 @@ export function createDhcpUI(ctx) {
   const localX = (e, el) => (e.clientX - el.getBoundingClientRect().left) / zoomOf(el);
 
   const { h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, footer, field, input, selectEl, goToNet, when, ago } = ctx;
+  const split = createSideSplit({ h, key: 'leitstand.ipam.dhcp.sidew', def: 300 });
   const model = () => ctx.model();
   let data = { scopes: [], servers: [] };
   let section = (() => { try { return localStorage.getItem(SECTION_KEY) || 'dash'; } catch { return 'dash'; } })();
@@ -72,6 +74,11 @@ export function createDhcpUI(ctx) {
   let diffCache = null;
   const leaseAsked = new Set();
 
+  // Seitenleiste: zugeklappte Standorte/Gruppen (gemerkt) und Suche
+  const CLOSED_KEY = 'leitstand.ipam.dhcp.closed';
+  const closedGroups = new Set((() => { try { return JSON.parse(localStorage.getItem(CLOSED_KEY) || '[]'); } catch { return []; } })());
+  const saveClosed = () => { try { localStorage.setItem(CLOSED_KEY, JSON.stringify([...closedGroups])); } catch { /* egal */ } };
+  let scopeQ = '';
   const setSection = s => { section = s; diffCache = null; try { localStorage.setItem(SECTION_KEY, s); } catch { /* egal */ } paint(); };
   const netOf = s => model().nets.get(s.net_id);
   const visible = s => { const n = netOf(s); return !!n && ctx.spaceVisible(n.space.id); };
@@ -1302,6 +1309,54 @@ export function createDhcpUI(ctx) {
         sv.checkError ? h('span', { class: 'mode-badge err', title: t(sv.checkError) }, '!') : n ? h('span', { class: 'mode-badge' }, String(n)) : null);
     };
     const group = label => h('div', { class: 'dhcp-side-group muted small' }, label);
+    // Scopes als Baum: Standort (aus dem IPAM, wie das Netz) › Gruppe › Scope – auf- und zuklappbar, ab vielen Scopes
+    // mit Suche. So bleibt die Leiste auch bei hunderten Scopes übersichtlich.
+    const scopeRow = (sc, d) => h('div', {
+      class: `ipam-row k-net dhcp-side-scope${section === `s:${sc.id}` ? ' sel' : ''}${overWarn(sc) ? ' over' : ''}`, style: { '--d': d },
+      title: `${sc.network}${sc.name ? ` · ${sc.name}` : ''} – ${sc.current ? t('{0} von {1} Adressen im Pool', sc.current.used, sc.current.size) : t('noch keine Leases')}`,
+      onclick: () => setSection(`s:${sc.id}`)
+    }, h('span', { class: 'caret none' }), h('span', { class: 'mono ipam-label' }, sc.network), h('span', { class: 'dhcp-side-name' }, sc.name || sc.net_name || ''),
+      h('span', { class: 'ipam-sub mono' }, sc.current ? pctText(sc.current.pct) : '–'));
+    const locKey = sc => {
+      const n = netOf(sc);
+      const e = n && ctx.effLocation ? ctx.effLocation(n) : { mode: null };
+      if (e.mode === 'single') { const l = model().locations.get(e.id); return l ? l.name : t('ohne Standort'); }
+      if (e.mode === 'multi') return t('mehrere Standorte');
+      return t('ohne Standort');
+    };
+    function scopeTree(list) {
+      const q = scopeQ.trim().toLowerCase();
+      const hits = q ? list.filter(sc => `${sc.network} ${sc.name || ''} ${sc.net_name || ''} ${sc.grp || ''} ${locKey(sc)}`.toLowerCase().includes(q)) : list;
+      const out = [];
+      if (list.length > 12) {
+        const inp = h('input', { class: 'dhcp-side-q', type: 'search', placeholder: t('Scopes suchen …'), value: scopeQ });
+        inp.addEventListener('input', () => { scopeQ = inp.value; const pos = inp.selectionStart; paint(); const n = container?.querySelector('.dhcp-side-q'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
+        out.push(h('div', { class: 'dhcp-side-search' }, inp));
+      }
+      const byLoc = new Map();
+      for (const sc of hits) { const k = locKey(sc); (byLoc.get(k) || byLoc.set(k, []).get(k)).push(sc); }
+      const locs = [...byLoc.keys()].sort((x, y) => x.localeCompare(y, locale()));
+      const multiLoc = locs.length > 1;
+      const node = (key, label, items, d, kids) => {
+        const selIn = items.some(sc => `s:${sc.id}` === section);
+        const open = !!q || selIn || !closedGroups.has(key);
+        const worst = Math.max(0, ...items.map(sc => sc.current?.pct ?? 0));
+        return [h('div', { class: `ipam-row k-space dhcp-side-node${worst >= 85 ? ' over' : ''}`, style: { '--d': d }, title: open ? t('zuklappen') : t('aufklappen'),
+          onclick: () => { if (closedGroups.has(key)) closedGroups.delete(key); else closedGroups.add(key); saveClosed(); paint(); } },
+          h('span', { class: `caret${open ? ' open' : ''}` }), h('span', { class: 'ipam-label' }, label),
+          h('span', { class: 'ipam-sub' }, String(items.length))), ...(open ? kids() : [])];
+      };
+      const grpPart = (items, d, prefix) => {
+        const grps = [...new Set(items.map(x => x.grp || ''))];
+        const sorted = items.slice().sort((a, b2) => cmpNet(a, b2));
+        if (grps.length <= 1 && !grps[0]) return sorted.map(sc => scopeRow(sc, d));
+        return grps.sort((x, y) => (x || '\uffff').localeCompare(y || '\uffff')).flatMap(g => node(`${prefix}|g:${g}`, g || t('ohne Gruppe'), sorted.filter(x => (x.grp || '') === g), d, () => sorted.filter(x => (x.grp || '') === g).map(sc => scopeRow(sc, d + 1))));
+      };
+      if (!multiLoc) out.push(...grpPart(hits, 1, 'all'));
+      else for (const l of locs) out.push(...node(`l:${l}`, l, byLoc.get(l), 1, () => grpPart(byLoc.get(l), 2, `l:${l}`)));
+      if (q && !hits.length) out.push(h('div', { class: 'muted small reg-hint' }, t('Kein Scope passt.')));
+      return out;
+    }
     // Gliederung wie bei Probes und DNS: Überblick · Scopes · Server · Verwaltung
     const side = h('div', { class: 'ipam-side side-nav' },
       h('div', { class: 'reg-side-head' }, h('span', { class: 'section-title' }, 'DHCP')),
@@ -1310,14 +1365,7 @@ export function createDhcpUI(ctx) {
         item('dash', t('Dashboard'), null, 'mdi-view-dashboard-outline'),
         group(t('Scopes')),
         item('overview', t('Alle Scopes'), all.length, 'mdi-ip-network-outline'),
-        ...[...all].sort((a, b) => (a.grp || '\uffff').localeCompare(b.grp || '\uffff') || cmpNet(a, b)).flatMap((sc, i, arr) => [
-          groupsOf(all).length && (i === 0 || arr[i - 1].grp !== sc.grp) ? h('div', { class: 'dhcp-side-sub muted small' }, sc.grp || t('ohne Gruppe')) : null,
-          h('div', {
-          class: `ipam-row k-net dhcp-side-scope${section === `s:${sc.id}` ? ' sel' : ''}${overWarn(sc) ? ' over' : ''}`, style: { '--d': 1 },
-          title: `${sc.network}${sc.name ? ` · ${sc.name}` : ''} – ${sc.current ? t('{0} von {1} Adressen im Pool', sc.current.used, sc.current.size) : t('noch keine Leases')}`,
-          onclick: () => setSection(`s:${sc.id}`)
-        }, h('span', { class: 'caret none' }), h('span', { class: 'mono ipam-label' }, sc.network), h('span', { class: 'dhcp-side-name' }, sc.name || sc.net_name || ''),
-          h('span', { class: 'ipam-sub mono' }, sc.current ? pctText(sc.current.pct) : '–'))]).filter(Boolean),
+        ...scopeTree(all),
         servers().length ? group(t('Server')) : null,
         ...servers().map(srvItem),
         group(t('Verwaltung')),
@@ -1329,7 +1377,8 @@ export function createDhcpUI(ctx) {
     else if (section === 'import') main = importView();
     else if (section === 'overview') main = overview();
     else main = dashboardView();
-    container.replaceChildren(side, main);
+    container.replaceChildren(side, split.el, main);
+    split.apply();
   }
 
   async function refresh() {

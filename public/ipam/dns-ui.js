@@ -1,5 +1,6 @@
 import { t, locale, lang } from './i18n.js';
 import { createTimeRange } from './timerange.js';
+import { createSideSplit } from './sidesplit.js';
 import { ensureBarFade } from './barfade.js';
 import { RECORD_TYPES, ttlText, parseTtl, checkData } from './dnsname.js';
 import { blocks as mdBlocks, chapters as mdChapters } from './help.js';
@@ -1867,6 +1868,7 @@ export function createDnsUI(ctx) {
   // ---------- Abfragen (wer hat was gefragt – wie Pi-hole) ----------
 
   // Zeitraum des Abfrage-Logs: dieselbe Auswahl wie Dashboard und Probes, Standard die letzten 7 Tage
+  const split = createSideSplit({ h, key: 'leitstand.ipam.dns.sidew', def: 300 });
   const qRange = createTimeRange({ h, icon, key: 'dns-qlog', maxHours: 192, def: 168, onChange: () => paint() });
   const qHoursNow = () => qRange.hours();
   // Filter der Liste bleiben gemerkt (auch nach dem Neuladen)
@@ -2809,15 +2811,16 @@ export function createDnsUI(ctx) {
     lastPainted = section;
     clearTimeout(swapTimer);
     swapObs?.disconnect();
-    if (!same) { put(container, side, main); return; }
+    if (!same) { put(container, side, split.el, main); split.apply(); return; }
     const top = old.scrollTop;
     const holder = h('div', { class: 'dns-offscreen', 'aria-hidden': 'true' }, main);
-    put(container, side, old, holder);
+    put(container, side, split.el, old, holder);
+    split.apply();
     const swap = () => {
       swapObs?.disconnect();
       clearTimeout(swapTimer);
       if (!holder.isConnected) return;
-      put(container, side, main);
+      put(container, side, split.el, main);
       main.scrollTop = top;
     };
     const ready = () => !main.querySelector('.dns-loading');

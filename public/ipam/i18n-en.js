@@ -6784,5 +6784,11 @@ export default {
   'Stumm': 'Muted',
   'davon {0} mit Problem': '{0} of them with a problem',
   'nichts stummgeschaltet': 'nothing muted',
-  '{0} Tage': '{0} days'
+  '{0} Tage': '{0} days',
+  'ohne Standort': 'without location',
+  'mehrere Standorte': 'several locations',
+  'Scopes suchen …': 'Search scopes …',
+  'zuklappen': 'collapse',
+  'aufklappen': 'expand',
+  'Kein Scope passt.': 'No scope matches.'
 };

@@ -326,14 +326,16 @@ export function createDevices({ db, store, journal, logger = console }) {
     const groups = new Map();
     // Gateways der Netze nie (Router haben in jedem VLAN dieselbe MAC)
     const gateways = new Set(db.prepare("SELECT gateway FROM nets WHERE space_id = ? AND gateway != ''").all(spaceId).map(n => n.gateway));
-    for (const a of db.prepare("SELECT id, space_id, family, skey, address, hostname, mac, status, dhcp_res, device_id, field_src FROM addresses WHERE space_id = ? AND status IN ('used', 'dhcp')").all(spaceId)) {
+    // auch schon freie Adressen, die noch MAC, Namen oder Gerät der früheren Vergabe tragen (Lease abgelaufen)
+    for (const a of db.prepare("SELECT id, space_id, family, skey, address, hostname, mac, status, dhcp_res, device_id, field_src FROM addresses WHERE space_id = ? AND (status IN ('used', 'dhcp') OR (status = 'free' AND (mac != '' OR hostname != '' OR device_id IS NOT NULL)))").all(spaceId)) {
       // Nur Adressen eines Geräts (vom Benutzer angelegt) – gleiche MAC allein heißt nicht „gleiches, umgezogenes Gerät“
       // (Router, Server mit mehreren VLANs auf einer Netzwerkkarte)
       const h = hexOf(a.mac);
       const dev = a.device_id || (h.length === 12 ? devMac.get(`${a.space_id}|${h}`) : null);
       if (!dev || gateways.has(a.address)) continue;
       // Nur dynamisch gelernte Adressen: Status DHCP oder vom Abgleich gesetzt – nie von Hand gepflegte
-      if (a.status !== 'dhcp' && !json(a.field_src, {}).status) continue;
+      const fs = json(a.field_src, {});
+      if (a.status === 'free' ? !(fs.status || fs.mac || fs.hostname) : a.status !== 'dhcp' && !fs.status) continue;
       const key = `d|${dev}`;
       (groups.get(key) || groups.set(key, []).get(key)).push({ ...a, seen: seenAt.get(`${a.space_id}|${a.family}|${a.skey}`) || '' });
     }
@@ -346,9 +348,10 @@ export function createDevices({ db, store, journal, logger = console }) {
         if (a === newest || a.dhcp_res) continue;               // Reservierungen nie
         if (a.family !== newest.family) continue;               // IPv4 und IPv6 gelten nebeneinander
         if (!a.seen) continue;                                   // nie beobachtet (von Hand eingetragen): nicht anfassen
-        if (Date.parse(a.seen) > cut) continue;                  // noch innerhalb der Frist gesehen
+        // schon frei (Lease abgelaufen): Reste gleich wegräumen; sonst erst nach der Frist
+        if (a.status !== 'free' && Date.parse(a.seen) > cut) continue;
         if (a.seen >= newest.seen) continue;
-        out.push({ id: a.id, address: a.address, hostname: a.hostname, seen: a.seen || null, now: newest.address, now_seen: newest.seen });
+        out.push({ id: a.id, address: a.address, hostname: a.hostname, seen: a.seen || null, now: newest.address, now_seen: newest.seen, free: a.status === 'free' });
       }
     }
     return { space_id: spaceId, cfg, items: out };
@@ -366,8 +369,11 @@ export function createDevices({ db, store, journal, logger = console }) {
     return { freed, items: all };
   }
   function cleanupSpace(spaceId, force) {
-    const { cfg, items } = cleanupPlan(spaceId);
-    if ((!cfg.enabled && !force) || !items.length) return { freed: 0, items: [] };
+    const plan = cleanupPlan(spaceId);
+    const { cfg } = plan;
+    // Reste an schon freien Adressen räumen wir immer weg (die Vergabe ist vorbei), belegte nur mit eingeschalteter Bereinigung
+    const items = cfg.enabled || force ? plan.items : plan.items.filter(x => x.free);
+    if (!items.length) return { freed: 0, items: [] };
     journal.run(`Bereinigt: ${items.length} ${items.length === 1 ? 'alte Adresse' : 'alte Adressen'} (Gerät woanders gesehen)`, () => {
       for (const it of items) {
         db.prepare("UPDATE addresses SET status = 'free', mac = '', hostname = '', device_id = NULL, field_src = '{}', updated_at = ? WHERE id = ?").run(nowIso(), it.id);

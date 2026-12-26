@@ -1,3 +1,4 @@
+import { createSideSplit } from './sidesplit.js';
 import { t } from './i18n.js';
 
 // Abgleich mit Integrationen (OPNsense, UniFi, DNS, Ping) und Zeitpläne für Ping/DNS.
@@ -14,6 +15,7 @@ const GROUPS = () => [['discover', t('Entdecken')], ['enrich', t('Anreichern')],
 
 export function createSyncUI(ctx) {
   const { h, api, toast, openModal, confirmDialog, icon, svgIcon, API, act, footer, field, input, selectEl, goToNet, when, ago } = ctx;
+  const split = createSideSplit({ h, key: 'leitstand.ipam.sync.sidew', def: 300 });
   const model = () => ctx.model();
   let data = { kinds: [], integrations: [], schedules: [] };
   let section = (() => { try { return localStorage.getItem(SECTION_KEY) || ''; } catch { return ''; } })();
@@ -448,7 +450,8 @@ export function createSyncUI(ctx) {
     if (section === 'integrations') main = integrationsView();
     else if (section === 'schedules') main = schedulesView();
     else main = findingsView(data.integrations.find(i => `i:${i.id}` === section));
-    el.replaceChildren(side, main);
+    el.replaceChildren(side, split.el, main);
+    split.apply();
   }
 
   async function refresh() {
