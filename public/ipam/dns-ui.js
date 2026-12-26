@@ -1866,7 +1866,9 @@ export function createDnsUI(ctx) {
 
   // ---------- Abfragen (wer hat was gefragt – wie Pi-hole) ----------
 
-  let qHours = 24;
+  // Zeitraum des Abfrage-Logs: dieselbe Auswahl wie Dashboard und Probes, Standard die letzten 7 Tage
+  const qRange = createTimeRange({ h, icon, key: 'dns-qlog', maxHours: 192, def: 168, onChange: () => paint() });
+  const qHoursNow = () => qRange.hours();
   // Filter der Liste bleiben gemerkt (auch nach dem Neuladen)
   const QF_KEY = 'leitstand.ipam.dns.qfilter';
   const QF_EMPTY = { name: '', client: '', blocked: '', qtype: '' };
@@ -1876,9 +1878,22 @@ export function createDnsUI(ctx) {
   let qTab = (() => { try { return localStorage.getItem('leitstand.ipam.dns.qtab') || 'top'; } catch { return 'top'; } })();
   const setQTab = id => { qTab = id; try { localStorage.setItem('leitstand.ipam.dns.qtab', id); } catch { /* egal */ } paint(); };
 
+  // Kinder von a durch die von b ersetzen – nur, was sich geändert hat (gleiche Struktur: eine Ebene tiefer weiter)
+  function patchKids(a, b, depth) {
+    const ka = [...a.children]; const kb = [...b.children];
+    if (ka.length !== kb.length || depth <= 0) { a.replaceChildren(...kb); return; }
+    ka.forEach((x, i) => {
+      const y = kb[i];
+      if (x.isEqualNode(y)) return;
+      // Grafiken (SVG) und Listen mit Klick-Aktionen ganz tauschen; Container mit gleichem Aufbau weiter hinein
+      const txt = n => [...n.childNodes].filter(c => c.nodeType === 3).map(c => c.textContent).join('\u0001');
+      if (x.cloneNode(false).isEqualNode(y.cloneNode(false)) && x.childElementCount && x.childElementCount === y.childElementCount && x.childNodes.length === y.childNodes.length && txt(x) === txt(y) && !x.querySelector(':scope > svg')) patchKids(x, y, depth - 1);
+      else x.replaceWith(y);
+    });
+  }
   function queriesView() {
     const wrap = h('div', { class: `ipam-detail dns-queries q-${qTab}` });
-    const ranges = h('div', { class: 'seg' }, [[1, '1 h'], [24, '24 h'], [168, t('7 Tage')]].map(([v, l]) => h('button', { class: qHours === v ? 'on' : '', onclick: () => { qHours = v; paint(); } }, l)));
+    const ranges = qRange.el();
     const tabs = h('div', { class: 'seg dns-tabs dns-qtabs' }, [['top', t('Top-DNS'), 'mdi-chart-donut'], ['blocked', t('Geblockt'), 'mdi-shield-off-outline'], ['list', t('Letzte Abfragen'), 'mdi-format-list-text']]
       .map(([id, label, ico]) => h('button', { class: qTab === id ? 'on' : '', onclick: () => setQTab(id) }, icon(ico, '', 'xs'), label)));
     const body = h('div', { class: 'dns-q-body' }, h('div', { class: 'muted dns-loading' }, t('Lade Abfragen …')));
@@ -1886,14 +1901,16 @@ export function createDnsUI(ctx) {
     put(wrap, h('div', { class: 'ipam-dhead dns-qhead' },
       h('div', { class: 'ipam-dtitle' }, icon('mdi-format-list-text', '', 'sm'), h('span', { class: 'dt-net' }, t('Abfrage-Log'))),
       tabs, h('span', { class: 'tb-space' }), h('div', { class: 'net-chips' }, ranges)), body);
-    const qs = () => { const p = new URLSearchParams({ hours: String(qHours) }); for (const [k, v] of Object.entries(qFilter)) if (v) p.set(k, v); return p; };
+    const qs = () => { const p = new URLSearchParams(qRange.query()); for (const [k, v] of Object.entries(qFilter)) if (v) p.set(k, v); return p; };
     let seq = 0;
     let lastSig = '';
     // Neu zeichnen ohne Flackern: alte Höhe halten, bis der neue Inhalt steht – die Seite springt nicht
-    const swap = fn => {
+    const swap = (fn, auto = false) => {
+      // automatisch: neu zeichnen ohne einzufügen, dann nur die Teile austauschen, die sich wirklich geändert haben
+      if (auto && body.childElementCount) { const tmp = h('div', {}); fn(tmp); patchKids(body, tmp, 3); return; }
       const hgt = body.offsetHeight;
       if (hgt) body.style.minHeight = `${hgt}px`;
-      fn();
+      fn(body);
       requestAnimationFrame(() => requestAnimationFrame(() => { body.style.minHeight = ''; }));
     };
     const load = async (auto = false) => {
@@ -1906,14 +1923,14 @@ export function createDnsUI(ctx) {
           const sig = JSON.stringify([qTab, cfg.config, cfg.servers.map(x => [x.ok, x.status?.paused_until, x.status?.state?.count]), st]);
           if (auto && sig === lastSig) return;
           lastSig = sig;
-          swap(() => (qTab === 'top' ? drawTop : drawBlocked)(body, cfg, st, () => load()));
+          swap(el => (qTab === 'top' ? drawTop : drawBlocked)(el, cfg, st, () => load()), auto);
         } else {
           const [cfg, rows] = await Promise.all([api('GET', `${API}/dns/filter`), api('GET', `${API}/dns/queries?${qs()}&limit=500`)]);
           if (my !== seq) return;
           const sig = JSON.stringify([qTab, cfg.config, rows]);
           if (auto && sig === lastSig) return;
           lastSig = sig;
-          swap(() => drawList(body, cfg, rows, () => load()));
+          swap(el => drawList(el, cfg, rows, () => load()), auto);
         }
       } catch (err) { if (!auto) put(body, h('div', { class: 'kv-error' }, err.message)); }
     };
@@ -1996,7 +2013,7 @@ export function createDnsUI(ctx) {
   let qSearchKeep = false; // nach dem Suchen den Cursor im Suchfeld lassen
   const saveQV = () => { try { localStorage.setItem(QV_KEY, JSON.stringify(qView)); } catch { /* egal */ } };
   const statsQs = () => {
-    const p = new URLSearchParams({ hours: String(qHours), top: '25' });
+    const p = new URLSearchParams(qRange.query()); p.set('top', '25');
     if (qView.hide.length) p.set('xclients', qView.hide.map(x => x.ip).join(','));
     if (qView.noptr) p.set('noptr', '1');
     if (qFocus?.client) p.set('client', qFocus.client);
@@ -2055,8 +2072,9 @@ export function createDnsUI(ctx) {
     const c = cfg.config;
     const tot = st.totals;
     const series = st.series.map(x => ({ t: x.t, total: x.n, v: { ok: x.n - x.b, fail: x.b } }));
-    const perMin = tot.queries / Math.max(1, (qHours * 60));
-    const range = qHours === 168 ? t('7 Tage') : `${qHours} h`;
+    const hrs = st.from && st.to ? (Date.parse(st.to) - Date.parse(st.from)) / 3600000 : qHoursNow();
+    const perMin = tot.queries / Math.max(1, (hrs * 60));
+    const range = hrs >= 47.5 ? t('{0} Tage', Math.round(hrs / 24)) : hrs >= 1 ? `${Math.round(hrs)} h` : `${Math.round(hrs * 60)} min`;
     const clientRows = st.clients.map(r => ({ n: r.n, b: r.b, label: r.host || r.k, ip: r.host ? r.k : '', tip: t('Nur Abfragen dieses Clients zeigen'),
       onPick: () => setFocus({ client: r.k, label: r.host || r.k }), menu: () => clientMenu(r.k, reload), acts: [listLink({ client: r.k }), hideBtn(r.k, r.host || r.k)] }));
     const nameRows = st.domains.map(r => ({ n: r.n, b: r.b, label: r.k, mono: true, tip: t('Nur Abfragen dieses Namens zeigen'),

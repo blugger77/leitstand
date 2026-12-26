@@ -65,7 +65,8 @@ const selOk = (r, e) => (!r.domain || e.domain === r.domain) && (!r.dc || e.dc =
 const fmt = v => String(Math.round(v * 10) / 10);
 
 // Rohgeräte aus HA → Monitoring-Geräte: nur passende, mit Erreichbarkeit, Art und Health-Aussagen je Dimension
-export function applyHa(items, ha) {
+// ov: eigene Grenzwerte je Gerät (Schlüssel der Quelle) und Regel – { key: { 'WLAN-Signal': { warn, crit } } }
+export function applyHa(items, ha, ov = new Map()) {
   const maps = activeMaps(ha);
   const out = [];
   for (const d of items) {
@@ -77,6 +78,9 @@ export function applyHa(items, ha) {
     let temp = null;
     let update = '';
     let firmware = d.firmware;
+    const own = ov.get(String(d.key)) || {};
+    // Werte je Zahlen-Regel: fürs Anpassen der Grenzwerte an einem einzelnen Gerät
+    const nums = [];
     if (avail.length) {
       for (const r of m.rules) {
         const hits = avail.filter(e => e.state !== 'unknown' && selOk(r, e));
@@ -100,8 +104,11 @@ export function applyHa(items, ha) {
           const v = num(e.state);
           if (v === null) continue;
           if (r.col === 'temp') temp = temp === null ? v : Math.max(temp, v);
-          const hit = x => x !== null && (r.dir === 'below' ? v <= x : v >= x);
-          const st = hit(r.crit) ? 'crit' : hit(r.warn) ? 'warn' : 'ok';
+          const hit = x => x !== null && x !== undefined && (r.dir === 'below' ? v <= x : v >= x);
+          const o = own[r.label] || {};
+          const warn = 'warn' in o ? o.warn : r.warn; const crit = 'crit' in o ? o.crit : r.crit;
+          if (!nums.some(n => n.label === r.label)) nums.push({ label: r.label, dir: r.dir || 'above', warn: r.warn ?? null, crit: r.crit ?? null, own: Object.keys(o).length ? { warn: o.warn ?? null, crit: o.crit ?? null } : null, value: v, unit: e.unit || '' });
+          const st = hit(crit) ? 'crit' : hit(warn) ? 'warn' : 'ok';
           res.push({ state: st, reason: st === 'ok' ? R('{0}: OK', r.label) : R('{0}: {1}', r.each ? e.name : r.label, `${fmt(v)}${e.unit ? ` ${e.unit}` : ''}`), e });
         }
         if (!res.length) continue;
@@ -114,7 +121,7 @@ export function applyHa(items, ha) {
     }
     const { entities, ...rest } = d;
     out.push({ ...rest, kind: m.kind, map: m.name, firmware, update, temp, online: avail.length > 0, state: avail.length ? 1 : 0, hdims,
-      extra: { area: d.area, integration: d.integration, map: m.name, entities: ents.length, unavailable: ents.length - avail.length } });
+      extra: { area: d.area, integration: d.integration, map: m.name, entities: ents.length, unavailable: ents.length - avail.length }, ha_nums: nums });
   }
   return out;
 }

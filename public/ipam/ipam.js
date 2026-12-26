@@ -403,7 +403,7 @@ function createView(host, opts) {
     { id: 'dhcp', label: 'DHCP', icon: 'mdi-swap-horizontal', modes: ['dhcp'] },
     { id: 'dns', label: 'DNS', icon: 'mdi-web', modes: ['dns'] },
     { sep: true },
-    { id: 'infra', label: t('Infrastruktur'), icon: 'mdi-office-building-outline', modes: ['locations', 'racks', 'devices'] },
+    { id: 'infra', label: t('Infrastruktur'), icon: 'mdi-office-building-outline', modes: ['devices', 'locations', 'racks'] },
     { id: 'mon', label: t('Monitoring'), icon: 'mdi-pulse', modes: ['devmon', 'probes'] },
     { sep: true },
     { id: 'plans', label: t('Pläne'), icon: 'mdi-vector-polyline', modes: ['diagrams'] }

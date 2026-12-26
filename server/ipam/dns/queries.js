@@ -35,15 +35,57 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     CREATE INDEX IF NOT EXISTS q_at ON queries (at);
     CREATE INDEX IF NOT EXISTS q_client ON queries (client, at);
     CREATE INDEX IF NOT EXISTS q_name ON queries (name, at);
-    -- Dashboard: Zählen je Client und geblockte Namen ohne die Tabelle selbst zu lesen (abdeckende Indizes)
-    CREATE INDEX IF NOT EXISTS q_dash ON queries (at, client, blocked, name);
-    CREATE INDEX IF NOT EXISTS q_blk ON queries (blocked, at, name);
+    -- frühere abdeckende Indizes fürs Dashboard: ersetzt durch die Stunden-Summen (qhour)
+    DROP INDEX IF EXISTS q_dash;
+    DROP INDEX IF EXISTS q_blk;
+    PRAGMA temp_store = MEMORY;
+    -- Stunden-Summen: je Stunde (UTC), Client, Name, Typ, geblockt und Server die Anzahl – Auswertungen über
+    -- Tage lesen diese statt jeder einzelnen Abfrage (per Trigger aktuell gehalten)
+    CREATE TABLE IF NOT EXISTS qhour (
+      h TEXT NOT NULL, client TEXT NOT NULL, name TEXT NOT NULL, qtype TEXT NOT NULL, blocked INTEGER NOT NULL, server_id INTEGER NOT NULL, n INTEGER NOT NULL,
+      PRIMARY KEY (h, client, name, qtype, blocked, server_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS qhour_meta (k TEXT PRIMARY KEY, v TEXT);
   `);
   // dieselbe Zeile nie doppelt (z. B. wenn ein Server das Log nach einem Neustart noch einmal liefert)
   try {
     qdb.exec('DELETE FROM queries WHERE id NOT IN (SELECT MIN(id) FROM queries GROUP BY server_id, at, client, name, qtype)');
     qdb.exec('CREATE UNIQUE INDEX IF NOT EXISTS q_uniq ON queries (server_id, at, client, name, qtype)');
   } catch (err) { logger.warn?.('DNS-Abfragen:', err.message); }
+  // Trigger: neue Abfragen zählen, nachträglich als geblockt markierte umbuchen (Löschen beim Aufräumen nicht –
+  // dort fallen die alten Stunden als Ganzes weg)
+  const UPS = (row, blk, d) => `INSERT INTO qhour (h, client, name, qtype, blocked, server_id, n) VALUES (substr(${row}.at, 1, 13), ${row}.client, ${row}.name, ${row}.qtype, ${blk}, ${row}.server_id, ${d})
+      ON CONFLICT (h, client, name, qtype, blocked, server_id) DO UPDATE SET n = n + ${d};`;
+  const hourState = () => qdb.prepare("SELECT v FROM qhour_meta WHERE k = 'state'").get()?.v || '';
+  if (!hourState()) {
+    // einmalig: Trigger anlegen, bisherige Abfragen (bis zur jetzigen höchsten Nummer) im Hintergrund aufsummieren
+    const maxId = qdb.prepare('SELECT MAX(id) AS m FROM queries').get()?.m || 0;
+    qdb.exec(`
+      CREATE TRIGGER IF NOT EXISTS qh_ins AFTER INSERT ON queries BEGIN ${UPS('NEW', 'NEW.blocked', 1)} END;
+      CREATE TRIGGER IF NOT EXISTS qh_upd AFTER UPDATE OF blocked ON queries WHEN OLD.blocked != NEW.blocked BEGIN ${UPS('OLD', 'OLD.blocked', -1)} ${UPS('NEW', 'NEW.blocked', 1)} END;`);
+    qdb.prepare("INSERT OR REPLACE INTO qhour_meta (k, v) VALUES ('state', ?)").run(`fill:${maxId}`);
+  }
+  // Auffüllen tageweise (neueste zuerst), zwischendurch Luft für andere Anfragen
+  const hoursReady = () => hourState() === 'ready';
+  (function fillHours() {
+    const st = hourState();
+    if (!st.startsWith('fill:')) return;
+    const maxId = Number(st.slice(5));
+    const done = qdb.prepare("SELECT v FROM qhour_meta WHERE k = 'filled_to'").get()?.v || null; // ältester fertiger Tag
+    const first = qdb.prepare('SELECT MIN(at) AS a FROM queries').get()?.a;
+    // je Stunde ein Schritt (kurz, blockiert nichts merklich); „filled_to“ = älteste fertige Stunde
+    const hr = done ? new Date(Date.parse(`${done}:00:00Z`) - 3600000).toISOString().slice(0, 13) : new Date(Date.now() + 3600000).toISOString().slice(0, 13);
+    if (!first || hr < first.slice(0, 13)) { qdb.prepare("INSERT OR REPLACE INTO qhour_meta (k, v) VALUES ('state', 'ready')").run(); logger.info?.('DNS-Abfragen: Stunden-Summen bereit'); return; }
+    try {
+      qdb.exec('BEGIN');
+      qdb.prepare(`INSERT INTO qhour (h, client, name, qtype, blocked, server_id, n)
+        SELECT substr(at, 1, 13), client, name, qtype, blocked, server_id, COUNT(*) FROM queries WHERE at >= ? AND at < ? AND id <= ? GROUP BY 1, 2, 3, 4, 5, 6
+        ON CONFLICT (h, client, name, qtype, blocked, server_id) DO UPDATE SET n = n + excluded.n`).run(hr, `${hr}:99`, maxId);
+      qdb.prepare("INSERT OR REPLACE INTO qhour_meta (k, v) VALUES ('filled_to', ?)").run(hr);
+      qdb.exec('COMMIT');
+    } catch (err) { try { qdb.exec('ROLLBACK'); } catch { /* egal */ } logger.warn?.('DNS-Abfragen (Stunden-Summen):', err.message); return; }
+    setTimeout(fillHours, 50).unref?.();
+  })();
   const getSetting = (k, d) => { const r = db.prepare('SELECT value FROM ipam_settings WHERE key = ?').get(k); return r ? JSON.parse(r.value) : d; };
   const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO ipam_settings (key, value) VALUES (?, ?)').run(k, JSON.stringify(v));
 
@@ -352,7 +394,7 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
   }
   function trim() {
     const cut = new Date(Date.now() - config().retention_days * 86400000).toISOString();
-    try { qdb.prepare('DELETE FROM queries WHERE at < ?').run(cut); } catch (err) { logger.warn?.('DNS-Abfragen:', err.message); }
+    try { qdb.prepare('DELETE FROM queries WHERE at < ?').run(cut); qdb.prepare('DELETE FROM qhour WHERE h < ?').run(cut.slice(0, 13)); } catch (err) { logger.warn?.('DNS-Abfragen:', err.message); }
   }
   setInterval(() => { collect(); }, 15000).unref?.();
   setInterval(trim, 3600000).unref?.();
@@ -374,6 +416,13 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     // Ausschnitt (z. B. eine angeklickte Säule im Verlauf)
     if (q.from && !Number.isNaN(Date.parse(q.from))) { w.push('at >= ?'); args.push(new Date(q.from).toISOString()); }
     if (q.to && !Number.isNaN(Date.parse(q.to))) { w.push('at < ?'); args.push(new Date(q.to).toISOString()); }
+    const f = filterOf(q);
+    return { sql: `WHERE ${[...w, ...f.w].join(' AND ')}`, args: [...args, ...f.args], hours };
+  }
+  // Filter ohne Zeit (gelten für Einzelabfragen und Stunden-Summen gleich)
+  function filterOf(q) {
+    const w = [];
+    const args = [];
     if (q.client) { w.push('client = ?'); args.push(String(q.client)); }
     if (q.name) { w.push('name LIKE ?'); args.push(`%${String(q.name).toLowerCase()}%`); }
     if (q.blocked === '1' || q.blocked === '0') { w.push('blocked = ?'); args.push(Number(q.blocked)); }
@@ -387,7 +436,36 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     const hide = String(q.xclients || '').split(',').map(x => x.trim()).filter(x => /^[0-9a-fA-F.:]{2,45}$/.test(x)).slice(0, 50);
     if (hide.length) { w.push(`client NOT IN (${hide.map(() => '?').join(', ')})`); args.push(...hide); }
     if (q.noptr === '1') w.push("qtype != 'PTR'");
-    return { sql: `WHERE ${w.join(' AND ')}`, args, hours };
+    return { w, args };
+  }
+  // Zeitfenster [von, bis) als Zwischentabelle „w“ (client, name, qtype, blocked, server_id, h, n):
+  // ab 6 Stunden aus den Stunden-Summen plus den angeschnittenen Rand-Stunden aus den Einzelabfragen,
+  // darunter direkt aus den Einzelabfragen (je Minute zusammengefasst)
+  function windowOf(q) {
+    const hours = Math.min(24 * 90, Math.max(1, Number(q.hours) || 24));
+    const to = q.to && !Number.isNaN(Date.parse(q.to)) ? new Date(Math.min(Date.now() + 60000, Date.parse(q.to))) : new Date();
+    const from = q.from && !Number.isNaN(Date.parse(q.from)) ? new Date(q.from) : new Date(Date.now() - hours * 3600000);
+    return { from, to, hours: Math.max(1 / 60, (to - from) / 3600000) };
+  }
+  function withWin(q, fn) {
+    const { from, to, hours } = windowOf(q);
+    const f = filterOf(q);
+    const fw = f.w.length ? ` AND ${f.w.join(' AND ')}` : '';
+    const fa = from.toISOString(); const ta = to.toISOString();
+    const hourly = hours > 6 && hoursReady();
+    qdb.exec('DROP TABLE IF EXISTS temp.w');
+    if (hourly) {
+      // volle Stunden aus qhour, Ränder aus queries
+      const h0 = new Date(Math.ceil(from / 3600000) * 3600000).toISOString(); const h1 = new Date(Math.floor(to / 3600000) * 3600000).toISOString();
+      qdb.prepare(`CREATE TEMP TABLE w AS
+        SELECT client, name, qtype, blocked, server_id, h, n FROM qhour WHERE h >= ? AND h < ?${fw}
+        UNION ALL SELECT client, name, qtype, blocked, server_id, substr(at, 1, 13) AS h, COUNT(*) AS n FROM queries WHERE at >= ? AND at < ?${fw} GROUP BY 1, 2, 3, 4, 5, 6
+        UNION ALL SELECT client, name, qtype, blocked, server_id, substr(at, 1, 13) AS h, COUNT(*) AS n FROM queries WHERE at >= ? AND at < ?${fw} GROUP BY 1, 2, 3, 4, 5, 6`)
+        .run(h0.slice(0, 13), h1.slice(0, 13), ...f.args, fa, h0 < ta ? h0 : ta, ...f.args, h1 > fa ? h1 : fa, ta, ...f.args);
+    } else {
+      qdb.prepare(`CREATE TEMP TABLE w AS SELECT client, name, qtype, blocked, server_id, substr(at, 1, 16) AS h, COUNT(*) AS n FROM queries WHERE at >= ? AND at < ?${fw} GROUP BY 1, 2, 3, 4, 5, 6`).run(fa, ta, ...f.args);
+    }
+    try { return fn({ from, to, hours, hourly }); } finally { qdb.exec('DROP TABLE IF EXISTS temp.w'); }
   }
   // Auffällige Clients (einfache Regeln, je Zeitraum): sehr viele Anfragen, sehr viele verschiedene Namen
   // (typisch für Schadsoftware, die zufällige Namen probiert) oder viele geblockte Anfragen
@@ -421,11 +499,12 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     const key = JSON.stringify([min(q.from), min(q.to), q.xclients || '']);
     const hit = dashCache.get(key);
     if (hit && Date.now() - hit.at < 60000) return hit.v;
-    const { sql, args } = where(q);
-    const rows = qdb.prepare(`SELECT client AS k, COUNT(*) AS n, COUNT(DISTINCT name) AS d, SUM(blocked) AS b FROM queries INDEXED BY q_dash ${sql} GROUP BY client`).all(...args);
-    const totals = { queries: rows.reduce((a, r) => a + r.n, 0), blocked: rows.reduce((a, r) => a + (r.b || 0), 0), clients: rows.length };
-    const blockedDomains = qdb.prepare(`SELECT name AS k, COUNT(*) AS n, COUNT(*) AS b FROM queries INDEXED BY q_blk ${sql} AND blocked = 1 GROUP BY name ORDER BY n DESC LIMIT 5`).all(...args);
-    const v = { totals, blockedDomains, suspicious: suspicious(q, rows) };
+    const v = withWin(q, () => {
+      const rows = qdb.prepare('SELECT client AS k, SUM(n) AS n, COUNT(DISTINCT name) AS d, SUM(blocked * n) AS b FROM w GROUP BY client').all();
+      const totals = { queries: rows.reduce((a, r) => a + r.n, 0), blocked: rows.reduce((a, r) => a + (r.b || 0), 0), clients: rows.length };
+      const blockedDomains = qdb.prepare('SELECT name AS k, SUM(n) AS n, SUM(n) AS b FROM w WHERE blocked = 1 GROUP BY name ORDER BY n DESC LIMIT 5').all();
+      return { totals, blockedDomains, suspicious: suspicious(q, rows) };
+    });
     dashCache.set(key, { at: Date.now(), v });
     if (dashCache.size > 20) dashCache.delete(dashCache.keys().next().value);
     return v;
@@ -439,43 +518,63 @@ export function createDnsQueries({ db, dataDir, agent, servers, stateOf, setStat
     return qdb.prepare(`SELECT * FROM queries ${sql} ORDER BY at DESC, id DESC LIMIT ?`).all(...args, limit)
       .map(r => ({ ...r, host: names.get(r.client) || '', server: srv.get(r.server_id) || '' }));
   }
+  // Auswertung (Top-DNS, Geblockt): eine Zwischentabelle fürs Zeitfenster, darauf alle Zahlen – kurz zwischengespeichert,
+  // die Seite fragt regelmäßig neu
+  const statsCache = new Map();
   function stats(q = {}) {
-    const { sql, args, hours } = where(q);
-    const one = (s, ...a) => qdb.prepare(s).get(...a);
-    const tot = one(`SELECT COUNT(*) AS n, SUM(blocked) AS b, COUNT(DISTINCT client) AS c, COUNT(DISTINCT name) AS d FROM queries ${sql}`, ...args);
+    const min = v => (v ? Math.round(Date.parse(v) / 60000) : '');
+    const key = JSON.stringify([q.from ? min(q.from) : `h${q.hours}`, min(q.to), q.client, q.name, q.blocked, q.qtype, q.server, q.xclients, q.noptr, q.top, q.btop, Math.floor(Date.now() / 30000)]);
+    const hit = statsCache.get(key);
+    if (hit) return hit;
+    const v = withWin(q, w => statsOf(q, w));
+    statsCache.set(key, v);
+    while (statsCache.size > 30) statsCache.delete(statsCache.keys().next().value);
+    return v;
+  }
+  function statsOf(q, { from, to, hours }) {
+    const one = (sq, ...a) => qdb.prepare(sq).get(...a);
+    const all = (sq, ...a) => qdb.prepare(sq).all(...a);
+    const tot = one('SELECT SUM(n) AS n, SUM(blocked * n) AS b, COUNT(DISTINCT client) AS c, COUNT(DISTINCT name) AS d FROM w');
     const names = clientNames();
     const topN = Math.min(100, Math.max(5, Number(q.top) || 15));
-    const top = (col, extra = '', n = topN) => qdb.prepare(`SELECT ${col} AS k, COUNT(*) AS n, SUM(blocked) AS b FROM queries ${sql}${extra} GROUP BY ${col} ORDER BY n DESC LIMIT ${n}`).all(...args);
-    const bucket = hours <= 1 ? 60000 : hours <= 6 ? 300000 : hours <= 24 ? 900000 : hours <= 24 * 7 ? 3600000 : 86400000;
-    const series = qdb.prepare(`SELECT CAST(strftime('%s', at) AS INTEGER) * 1000 / ${bucket} AS k, COUNT(*) AS n, SUM(blocked) AS b FROM queries ${sql} GROUP BY k ORDER BY k`).all(...args)
-      .map(r => ({ t: new Date(r.k * bucket).toISOString(), n: r.n, b: r.b || 0 }));
-    const types = top('qtype', '', 12);
-    // Geblockt im Detail: Clients mit den meisten Sperren, Verlauf je gesperrtem Namen (die häufigsten, Standard 15, + Rest)
-    const blockedClients = qdb.prepare(`SELECT client AS k, SUM(blocked) AS b, COUNT(*) AS n FROM queries ${sql} GROUP BY client HAVING b > 0 ORDER BY b DESC LIMIT ${topN}`).all(...args)
-      .map(r => ({ ...r, host: names.get(r.k) || '' }));
-    const btop = Math.min(20, Math.max(1, Number(q.btop) || 15));
-    const top5 = qdb.prepare(`SELECT name FROM queries ${sql} AND blocked = 1 GROUP BY name ORDER BY COUNT(*) DESC LIMIT ${btop}`).all(...args).map(r => r.name);
-    const bseries = new Map();
-    for (const r of qdb.prepare(`SELECT CAST(strftime('%s', at) AS INTEGER) * 1000 / ${bucket} AS k, name, COUNT(*) AS n FROM queries ${sql} AND blocked = 1 GROUP BY k, name`).all(...args)) {
-      const e = bseries.get(r.k) || { t: new Date(r.k * bucket).toISOString(), v: {} };
-      const key = top5.includes(r.name) ? r.name : '';
-      e.v[key] = (e.v[key] || 0) + r.n;
-      bseries.set(r.k, e);
+    const top = (col, extra = '', n = topN) => all(`SELECT ${col} AS k, SUM(n) AS n, SUM(blocked * n) AS b FROM w${extra} GROUP BY ${col} ORDER BY n DESC LIMIT ${n}`);
+    // Abschnitte: bis 1 h je Minute, bis 6 h je 5 Minuten, bis 1 Tag je Viertelstunde, bis 8 Tage je Stunde, sonst je Tag
+    const bucket = hours <= 1.05 ? 60000 : hours <= 6 ? 300000 : hours <= 24 ? 900000 : hours <= 24 * 8 ? 3600000 : 86400000;
+    // h ist „JJJJ-MM-TTTHH“ (Stunden) bzw. „JJJJ-MM-TTTHH:MM“ (Minuten)
+    const tOf = hs => Date.parse(hs.length === 13 ? `${hs}:00:00Z` : `${hs}:00Z`);
+    const bk = hs => Math.floor(tOf(hs) / bucket) * bucket;
+    const sMap = new Map();
+    for (const r of all('SELECT h, SUM(n) AS n, SUM(blocked * n) AS b FROM w GROUP BY h')) {
+      const k = bk(r.h); const e = sMap.get(k) || { t: new Date(k).toISOString(), n: 0, b: 0 };
+      e.n += r.n; e.b += r.b || 0; sMap.set(k, e);
     }
+    const series = [...sMap.values()].sort((x, y) => (x.t < y.t ? -1 : 1));
+    const types = top('qtype', '', 12);
+    const blockedClients = all(`SELECT client AS k, SUM(blocked * n) AS b, SUM(n) AS n FROM w GROUP BY client HAVING b > 0 ORDER BY b DESC LIMIT ${topN}`).map(r => ({ ...r, host: names.get(r.k) || '' }));
+    const btop = Math.min(20, Math.max(1, Number(q.btop) || 15));
+    const top5 = all(`SELECT name FROM w WHERE blocked = 1 GROUP BY name ORDER BY SUM(n) DESC LIMIT ${btop}`).map(r => r.name);
+    const bseries = new Map();
+    for (const r of all('SELECT h, name, SUM(n) AS n FROM w WHERE blocked = 1 GROUP BY h, name')) {
+      const k = bk(r.h);
+      const e = bseries.get(k) || { t: new Date(k).toISOString(), v: {} };
+      const kk = top5.includes(r.name) ? r.name : '';
+      e.v[kk] = (e.v[kk] || 0) + r.n;
+      bseries.set(k, e);
+    }
+    const perSrv = new Map(all('SELECT server_id AS id, SUM(n) AS n FROM w GROUP BY server_id').map(r => [r.id, r.n]));
     return {
-      hours, bucketMs: bucket,
+      hours, bucketMs: bucket, from: from.toISOString(), to: to.toISOString(),
       totals: { queries: tot.n || 0, blocked: tot.b || 0, clients: tot.c || 0, domains: tot.d || 0 },
       clients: top('client').map(r => ({ ...r, host: names.get(r.k) || '' })),
       domains: top('name'),
-      blockedDomains: top('name', ' AND blocked = 1'),
-      types, series, blockedClients, blockedTop: top5, blockedSeries: [...bseries.values()],
+      blockedDomains: top('name', ' WHERE blocked = 1'),
+      types, series, blockedClients, blockedTop: top5, blockedSeries: [...bseries.values()].sort((x, y) => (x.t < y.t ? -1 : 1)),
       since: one('SELECT MIN(at) AS at FROM queries')?.at || null,
       // je DNS-Server: wie viele Abfragen dort ankamen und wann zuletzt abgeholt wurde
       servers: servers().map(row => {
         const stt = stateOf(row);
-        const n = one(`SELECT COUNT(*) AS n FROM queries ${sql} AND server_id = ?`, ...args, row.id)?.n || 0;
         // logging: schreibt BIND wirklich mit? (null = unbekannt, ältere Agenten melden das nicht)
-        return { id: row.id, name: row.name, role: row.role, n, at: stt.qAt || null, error: stt.qError || null, logging: stt.status?.querylog_active ?? null, diag: stt.qDiag || null };
+        return { id: row.id, name: row.name, role: row.role, n: perSrv.get(row.id) || 0, at: stt.qAt || null, error: stt.qError || null, logging: stt.status?.querylog_active ?? null, diag: stt.qDiag || null };
       })
     };
   }

@@ -118,6 +118,9 @@ export function createProbesUI(ctx) {
   let testSort = { key: 'name', dir: 1 };
   // Gliederung der Tests (gemerkt): nach OSI-Schicht, nach Sicht (Internet / intern) oder eine Liste
   const OSI_KEY = 'leitstand.ipam.probes.osi';
+  // Tests auf einer Probe: alle, nur Dienste oder nur Geräte-Tests (Geräte-Monitoring)
+  const PSCOPE_KEY = 'leitstand.ipam.probes.pscope';
+  let probeScope = (() => { try { const v = localStorage.getItem(PSCOPE_KEY); return ['svc', 'dev'].includes(v) ? v : 'all'; } catch { return 'all'; } })();
   let groupMode = (() => { try { const v = localStorage.getItem(OSI_KEY); return v === '0' ? 'list' : v === 'reach' ? 'reach' : 'osi'; } catch { return 'osi'; } })();
   const setGroupMode = (v, after) => { groupMode = v; try { localStorage.setItem(OSI_KEY, v === 'list' ? '0' : v === 'reach' ? 'reach' : '1'); } catch { /* egal */ } after(); };
   const groupSeg = after => h('div', { class: 'seg small-seg', title: t('Gliederung: nach OSI-Schicht, nach Sicht (Internet oder eigenes Netz) oder alles in einer Liste') },
@@ -291,7 +294,8 @@ export function createProbesUI(ctx) {
   };
   const lvDot = lv => h('span', { class: `probe-lv ${lv}`, title: LEVEL()[lv] });
   const kpi = (label, value, sub, onclick, cls = '') => h(onclick ? 'button' : 'div', { class: `dhcp-kpi${cls}`, onclick }, h('span', { class: 'info-key' }, label), h('strong', {}, value), sub ? h('span', { class: 'muted small' }, sub) : null);
-  const tenantChip = tid => (tid ? h('span', { class: 'chip tiny', title: t('Mandant') }, tenantNameOf(tid)) : null);
+  // Mandant nur zeigen, wenn mehrere Mandanten gleichzeitig sichtbar sind (Gesamtansicht) – im Mandanten ist er überall gleich
+  const tenantChip = tid => (tid && !ctx.viewTenant?.() ? h('span', { class: 'chip tiny', title: t('Mandant') }, tenantNameOf(tid)) : null);
 
   async function load() { [data] = await Promise.all([api('GET', `${API}/probes`), kit.loadProfiles(true).catch(() => null)]); }
   // Letzte Antwort je Adresse sofort zeigen (kein „Lade …“-Flackern beim Aktualisieren), dann frisch holen
@@ -784,7 +788,7 @@ export function createProbesUI(ctx) {
         { key: 'at', get: x => (x.last ? ago(x.last.at) : '') }
       ]);
       const renderTable = () => {
-        const list = cf.filter(d.tests).sort((a, b) => SORT[testSort.key](a, b) * testSort.dir || a.name.localeCompare(b.name, locale()));
+        const list = cf.filter(d.tests).filter(x => probeScope === 'all' || (probeScope === 'dev') === !!x.device_id).sort((a, b) => SORT[testSort.key](a, b) * testSort.dir || a.name.localeCompare(b.name, locale()));
         const th = (key, label, cls = '') => h('th', {
           class: `sortable${testSort.key === key ? ' on' : ''} ${cls}`, title: t('Sortieren'),
           onclick: () => { testSort = testSort.key === key ? { key, dir: -testSort.dir } : { key, dir: key === 'at' || key === 'value' ? -1 : 1 }; renderTable(); }
@@ -887,6 +891,8 @@ export function createProbesUI(ctx) {
         fitLater(holder, 'probe', 'c-det');
         put(tools, cf.search(t('Alle Spalten durchsuchen …')), h('span', { class: 'tb-space' }),
           h('span', { class: 'muted small' }, cf.active() ? t('{0} von {1} Tests', list.length, d.tests.length) : t('{0} Tests', d.tests.length)), resetButton(h, cf, renderTable),
+          d.tests.some(x => x.device_id) ? h('div', { class: 'seg small-seg', title: t('Dienste: eigenständige Messungen (Ping, DNS, Webseiten …); Geräte: Tests, die zu einem CMDB-Gerät gehören (Geräte-Monitoring)') },
+            [['all', t('Alle')], ['svc', t('Dienste')], ['dev', t('Geräte')]].map(([v, l]) => h('button', { class: probeScope === v ? 'on' : '', onclick: () => { probeScope = v; try { localStorage.setItem(PSCOPE_KEY, v); } catch { /* egal */ } renderTable(); } }, `${l} ${v === 'all' ? d.tests.length : d.tests.filter(x => (v === 'dev') === !!x.device_id).length}`))) : null,
           groupSeg(renderTable),
           h('button', { class: 'btn small-btn', onclick: () => { for (const x of list) openTests.add(x.id); renderTable(); } }, t('Alle aufklappen')),
           h('button', { class: 'btn small-btn', disabled: !openTests.size, onclick: () => { openTests.clear(); cursor.t = null; cursor.pinned = false; renderTable(); } }, t('Alle zuklappen')));
@@ -1121,6 +1127,19 @@ export function createProbesUI(ctx) {
     if (xx <= x0) return 'now';
     return xx - x0 <= maxAhead ? xx : null;
   }
+  // Neuer Zeitraum (z. B. nach dem Verschieben): bis die neuen Werte da sind, bleibt die bisherige Grafik
+  // gedimmt stehen statt „Lade …“ – so springt die Seite nicht
+  const prevSeries = new Map();
+  function reloadOf(key, box) {
+    const rk = JSON.stringify(range);
+    const prev = prevSeries.get(key);
+    prevSeries.set(key, { box, rk });
+    const old = prev?.box;
+    if (!old || old === box || !old.querySelector('svg')) return null;
+    const kids = [...old.children].slice(1).filter(k => !k.classList.contains('dhcp-msg'));
+    // gleicher Zeitraum (Aktualisieren im Live-Betrieb): unverändert stehen lassen, nur bei neuem Zeitraum gedimmt
+    return kids.length ? h('div', { class: prev.rk === rk ? 'probe-keep' : 'probe-reload' }, ...kids) : null;
+  }
   function seriesBox(p, x, all = []) {
     if (x.kind === 'api' || (x.kind === 'snmp' && !(x.last?.data?.interfaces || []).length && (x.last?.data?.values || []).length)) return valuesBox(p, x);
     if (x.kind === 'snmp') return snmpBox(p, x);
@@ -1148,7 +1167,7 @@ export function createProbesUI(ctx) {
     const outBtn = x.kind === 'api' || x.kind === 'snmp' || !data.canTests ? null : h('button', { class: 'chip probe-fc-toggle', title: t('Messfehler und Ausreißer ausblenden – auch direkt im Diagramm per Rechtsklick'), onclick: e => { e.stopPropagation(); outlierDialog(p, x); } }, t('Ausreißer …'));
     put(box, h('div', { class: 'probe-series-head' }, h('span', { class: 'section-title' }, x.name), h('span', { class: 'tb-space' }),
       cmpSel ? h('label', { class: 'probe-cmp small muted' }, t('Vergleichen mit'), cmpSel) : null, blBtn, outBtn, muteBtn, rangeSeg(x)),
-      hintEl, h('div', { class: 'muted small' }, t('Lade …')));
+      hintEl, reloadOf(`${p.id}:${x.id}`, box) || h('div', { class: 'muted small' }, t('Lade …')));
     const cmpOk = compare && snmpTests.some(y => y.id === compare.testId);
     const overlayP = cmpOk ? api('GET', `${API}/probes/${p.id}/series/${compare.testId}?${rq()}&iface=${encodeURIComponent(compare.iface)}`).catch(() => null) : Promise.resolve(null);
     // ohne Vergleich gleich zeichnen (aus dem Zwischenspeicher ohne „Lade …“ dazwischen)
@@ -1666,8 +1685,11 @@ export function createProbesUI(ctx) {
       const { t0, t1, iw, padL } = ticks.ctx;
       const xOf = v => padL + ((Math.min(t1, Math.max(t0, v)) - t0) / (t1 - t0)) * iw;
       const bands = [];
+      // Ein Alarm beginnt mit der fehlgeschlagenen Messung und endet erst mit der nächsten guten – um einen halben
+      // Messabstand nach vorn gerückt liegt die Fläche mittig auf den betroffenen Messpunkten statt bis zum nächsten
+      const half = (s?.test?.interval || 0) * 500;
       for (const a of al) {
-        const x1 = xOf(Date.parse(a.started_at)); const x2 = xOf(a.ended_at ? Date.parse(a.ended_at) : Date.now());
+        const x1 = xOf(Date.parse(a.started_at) - half); const x2 = xOf(a.ended_at ? Date.parse(a.ended_at) - half : Date.now());
         if (x2 - x1 < 0.5 && (Date.parse(a.started_at) > t1 || (a.ended_at && Date.parse(a.ended_at) < t0))) continue;
         const w = Math.max(2, x2 - x1);
         bands.push(S('rect', { x: x1 - (w - (x2 - x1)) / 2, y: top, width: w, height: bottom - top, class: `probe-alarm-band ${a.level}` }),
@@ -1879,6 +1901,25 @@ export function createProbesUI(ctx) {
         if (dx) el.setAttribute('transform', `translate(${tx.toFixed(1)} 0)`); else el.removeAttribute('transform');
       }
     };
+    // Live bis 1 Stunde: die Grafik wandert zwischen zwei Aktualisierungen fein mit der Zeit nach links
+    // (wie ein laufender Schreiber); Cursor, Auswahl und die Werte-Achse bleiben stehen
+    if (t1 - t0 <= 3600000 + 60000 && Math.abs(Date.now() - t1) < 90000 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const born = Date.now();
+      const still = new Set([sel, gate, line, dotsG]);
+      const parts = () => [...svg.children].filter(el => !still.has(el) && !(el.tagName === 'text' && Number(el.getAttribute('x')) <= pad.l + 2));
+      let els = null;
+      const step = () => {
+        if (!svg.isConnected) return;
+        if (!drag) {
+          const tx = -((Date.now() - born) / (t1 - t0)) * iw;
+          if (-tx > iw * 0.08) return; // ohne neue Werte nicht endlos weiterschieben
+          els ||= parts();
+          for (const el of els) el.setAttribute('transform', `translate(${tx.toFixed(2)} 0)`);
+        }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }
     svg.addEventListener('mousedown', e => { if (e.button !== 0) return; e.preventDefault(); drag = { t: timeAt(e), x: e.clientX, select: e.shiftKey }; dragged = false; });
     svg.addEventListener('mousemove', e => {
       if (drag && (e.buttons & 1) && Math.abs(e.clientX - drag.x) > 5) {
@@ -2060,7 +2101,9 @@ export function createProbesUI(ctx) {
         const end = () => { if (run) kids.push(S('rect', { x: run.a, width: Math.max(2, run.b - run.a), y: pad.t, height: ih, class: `probe-fail-band${run.all ? ' all' : ''}` })); run = null; };
         for (const q of s.points) {
           if (q.ok === null || q.ok === undefined || q.ok >= 1) { end(); continue; }
-          const tt = Date.parse(q.t);
+          // um den Zeitpunkt der Messung herum (wie der Punkt der Linie), nicht ab Abschnittsbeginn – sonst wirkt
+          // der Ausfall bis zum nächsten Messpunkt verschoben
+          const tt = qAt(q, s.bucketMs) - s.bucketMs / 2;
           const a = Math.max(pad.l, xs(tt));
           const b = Math.min(pad.l + iw, xs(tt + s.bucketMs));
           const all = q.ok === 0;
@@ -2161,8 +2204,8 @@ export function createProbesUI(ctx) {
       // Flächen unter alle Linien legen (Reihenfolge der Linien: größte Schicht zuerst, also hinten)
       if (areaKids.length) { const first = kids.findIndex(k => k.getAttribute?.('class')?.startsWith('probe-line')); kids.splice(first < 0 ? kids.length : first, 0, ...areaKids); }
       if (fails) for (const q of s.points) if (q.ok !== null && q.ok !== undefined && q.ok < 1) {
-        const tt = Date.parse(q.t);
-        kids.push(S('rect', { x: xs(tt), width: Math.max(2, xs(tt + s.bucketMs) - xs(tt)), y: pad.t + ih - 4, height: 4, class: `probe-fail${q.ok === 0 ? ' all' : ''}` }));
+        const tt = qAt(q, s.bucketMs) - s.bucketMs / 2;
+        kids.push(S('rect', { x: Math.max(pad.l, xs(tt)), width: Math.max(2, Math.min(pad.l + iw, xs(tt + s.bucketMs)) - Math.max(pad.l, xs(tt))), y: pad.t + ih - 4, height: 4, class: `probe-fail${q.ok === 0 ? ' all' : ''}` }));
       }
       const svg = S('svg', { class: 'dhcp-days-svg', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, ...kids);
       box.replaceChildren(svg);

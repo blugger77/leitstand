@@ -74,6 +74,10 @@ function testResults(ctx, x) {
 
 // Geräte-Tests als Tabelle – Format wie Probes › Tests; ein Klick klappt den Verlauf auf (eingebettet aus der Probes-Oberfläche)
 const openMon = new Set();
+// Verläufe der Geräte-Tests sind beim Aufklappen eines Geräts zu – geöffnet werden sie per Klick (und bleiben es beim Aktualisieren)
+const monOf = new Map(); // Gerät → Tests
+const infoCache = new Map();
+export function closeMonitors(deviceId) { for (const id of monOf.get(deviceId) || []) openMon.delete(id); }
 const mainValueOf = l => {
   if (!l || l.error) return l?.error ? t('Fehler') : '–';
   if (l.ping) return `${nfmt(l.ping.avg, 2)} ms`;
@@ -126,10 +130,21 @@ function testTable(ctx, info, unlink) {
 // Liefert einen Abschnitt mit den verknüpften Tests und den Knöpfen „Überwachung einrichten …“ / „Vorhandenen Test verknüpfen …“.
 export function monitorSection(ctx, deviceId, onChange) {
   const { h, api, API, icon, toast, confirmDialog, ago } = ctx;
-  const box = h('div', { class: 'mon-sec' }, h('div', { class: 'muted small' }, t('Lade …')));
+  // beim regelmäßigen Aktualisieren sofort mit dem letzten Stand zeichnen – kein „Lade …“-Blinken
+  const cached = infoCache.get(deviceId);
+  const box = h('div', { class: 'mon-sec' }, cached ? null : h('div', { class: 'muted small' }, t('Lade …')));
   const load = async () => {
+    const c = infoCache.get(deviceId);
+    let drawnFrom = null;
+    if (c && !box.childElementCount) { render(c.info); drawnFrom = c.s; }
     let info;
     try { info = await api('GET', `${API}/probe-device-tests/${deviceId}`); } catch (err) { put(box, h('div', { class: 'kv-error' }, err.message)); return; }
+    const sj = JSON.stringify(info);
+    infoCache.set(deviceId, { info, s: sj });
+    monOf.set(deviceId, (info.linked || []).map(x => x.id));
+    if (drawnFrom !== sj) render(info);
+  };
+  const render = info => {
     const probeAt = info.probes.filter(p => info.device.location_id && p.location_id === info.device.location_id);
     const unlink = x => async e => {
       e?.stopPropagation();

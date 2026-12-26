@@ -1075,7 +1075,7 @@ export function createIpamModule({ dataDir, logger = console, secrets, http, acc
   // Inventar: „nicht mehr gemeldet“ zur Kenntnis nehmen und behalten (bis die Quelle es wieder meldet)
   router.post('/devices/:id/keep', read(req => { need(req, acl.scopeOfSpace(devices.requireDevice(req.params.id).space_id)); db.prepare('UPDATE devices SET mon_seen = NULL WHERE id = ?').run(Number(req.params.id)); return { ok: true }; }));
   router.put('/devmon/link', logged(req => `Monitoring: Zuordnung geändert`, req => devmon.link(accOf(req), body(req))));
-  router.post('/devmon/bulk', logged(req => `Monitoring: ${(body(req).items || []).length} Geräte – ${({ mute: 'stummgeschaltet', ignore: 'ignoriert', unignore: 'wieder überwacht', forget: 'entfernt', sleep: 'ruht zwischendurch' })[body(req).action] || ''}`, req => devmon.bulk(accOf(req), body(req), accOf(req).user)));
+  router.post('/devmon/bulk', logged(req => `Monitoring: ${(body(req).items || []).length} Geräte – ${({ mute: 'stummgeschaltet', ignore: 'ignoriert', unignore: 'wieder überwacht', forget: 'entfernt', sleep: 'ruht zwischendurch', th: 'eigene Grenzwerte' })[body(req).action] || ''}`, req => devmon.bulk(accOf(req), body(req), accOf(req).user)));
   router.post('/devmon/mutes', logged('Monitoring: stummgeschaltet', req => devmon.addMute(accOf(req), body(req), accOf(req).user)));
   router.delete('/devmon/mutes/:id', logged('Monitoring: Stummschaltung aufgehoben', req => devmon.removeMute(accOf(req), req.params.id)));
   router.get('/probe-charts', read(req => probes.charts(accOf(req))));
